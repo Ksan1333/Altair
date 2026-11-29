@@ -1,6 +1,6 @@
 # Altair 仕様書
 
-対象の版：**0.1.0**（設計のみ。まだ何も作っていないので、確かめたことはない）
+対象の版：**0.1.0**（設計のみ。アプリはまだ作っていない。M0 の下調べで確かめたことは [m0/README.md](m0/README.md) にある）
 
 この文書は、何を作るか（設計）を書く。元は Claude のドキュメント「Altair 設計書」（2026-11-29）で、以後はこのファイルを直す。作り始めたら、今の版が実際にどう動くかを書く文書に変えていく。
 
@@ -49,14 +49,14 @@ flowchart TB
     subgraph core["Altair 本体（Tauri・Rust）"]
       server["内蔵サーバー<br/>画面と API・:8790"]
       plan["作業の進め方<br/>計画→実行→確認・上限"]
-      budget["予算の番人<br/>料金表で計算して止める"]
+      budget["予算の番人（モデルへの中継）<br/>鍵を付けて送り、数えて止める"]
       notify["知らせ<br/>Web Push・Windows の通知"]
       memory["記憶<br/>全文検索で探して添える"]
       voice["声<br/>録音・起動語・再生"]
       db[("SQLite（altair.db）")]
     end
     cc["Claude Code<br/>起動するだけ（操作はアプリ）"]
-    oc["OpenCode（:4096）<br/>コードを編集するエージェント"]
+    oc["OpenCode（空いているポート）<br/>コードを編集するエージェント"]
     wt["git worktree<br/>作業ごとの写し"]
     speech["whisper.cpp・VOICEVOX<br/>聞き取りと読み上げ"]
     llama["llama.cpp（:8080）<br/>使うときだけ動くモデル"]
@@ -69,7 +69,8 @@ flowchart TB
   vega <--> ts <--> server
   plan -->|頼む・見張る| oc
   oc --> wt
-  oc --> api
+  oc -->|モデルの呼び出し| budget
+  budget -->|鍵を付けて| api
   plan -->|起動| cc
   capp -.->|Anthropic を通る| cc
   voice --> speech
@@ -154,7 +155,8 @@ Max をやめるかは、DeepSeek のキャッシュの命中率を測ってか�
 - リポジトリは先に登録する。登録するのは、場所・既定のブランチ（main か master）・確認のコマンド（例：`npm run check`。README から候補を出し、自分で決める）・push のしかた（自動／見てから）・外部 AI の可否・差分を画面に出すか・Release が要るアプリか
 - 短い依頼は会話からそのまま頼む。長い依頼はタスクにして 7 章の流れで回す
 - OpenCode には Altair 用のエージェントを作って使う。権限はそのエージェントの規則に書く（[OpenCode の権限](https://opencode.ai/docs/permissions/)。エージェントの規則は最後に足され、後の規則が勝つ）
-- 共通ルールは OpenCode の全体の指示（`~/.config/opencode/AGENTS.md` か `instructions`）から AgentRules を読ませる（[指示の読み方](https://opencode.ai/docs/instructions/)）。各リポジトリの AGENTS.md は OpenCode が自分で読む
+- 設定は Altair 専用のものを環境変数 `OPENCODE_CONFIG_CONTENT` で渡し、設定とデータの場所（XDG）も Altair 専用にする。この PC の OpenCode の全体の設定には触れない。リポジトリの中の `opencode.json` は読ませない（`OPENCODE_DISABLE_PROJECT_CONFIG=1`）。読ませると、設定をファイル（`OPENCODE_CONFIG`）で渡したときはリポジトリの設定で Altair のエージェントの規則が上書きされ、どちらの渡し方でもリポジトリの MCP が起動する（M0 で確かめた）
+- 共通ルール（AgentRules）と各リポジトリの AGENTS.md は、Altair が設定の `instructions` に絶対パスで書いて読ませる（[指示の読み方](https://opencode.ai/docs/instructions/)）。リポジトリの設定を切ると、OpenCode は AGENTS.md を自分では読まず、`instructions` の相対のパスも効かない（M0）。`~/.claude` の CLAUDE.md は読ませない（`OPENCODE_DISABLE_CLAUDE_CODE=1`）
 
 | 操作 | 既定の扱い |
 | --- | --- |
@@ -165,6 +167,8 @@ Max をやめるかは、DeepSeek のキャッシュの命中率を測ってか�
 | それ以外のコマンド | 聞く（Vega と PC に承認を出す） |
 | Web の取得（`webfetch`） | 聞く。リポジトリごとに許せる |
 | `git push`・`git tag`・`gh release`・`gh workflow` | 断る。push は確認が通ったあと Altair が行う |
+
+断る規則に当たったものは聞かずに断り、モデルには断った理由が返る。つないだコマンド（`git status && git push` など）は部分ごとに見て、どれかが断る規則に当たれば全体を断る（M0）。
 
 ### 取り込み（push）の決まり
 
@@ -229,8 +233,8 @@ flowchart TB
 
 - 頼むときに決めること：リポジトリ、目的、完了の条件（既定は、登録した確認のコマンドが通ること）、上限（既定 300 円・2 時間）、モデル（既定は DeepSeek）、始める時刻（今すぐ／空き時間帯／日時）
 - 計画：変えるファイル・手順・確かめ方を先に書かせる。直してほしい点を書くと作り直す。慣れたら設定で承認を省ける
-- 見張り：OpenCode の出来事（SSE）を受けて、使った金額と時間を数える。上限の 80% で知らせ、100% で止める
-- 承認待ち：コマンドの許可を求められたら、その作業だけ止まって Vega と PC に出る。ほかの作業は進む
+- 見張り：使った金額は、モデルへの中継（12 章）が呼び出しごとに数える。OpenCode が出す金額は、混む時間帯の 2 倍が入らないので使わない。時間と段階は OpenCode の出来事（SSE）で見る。上限の 80% で知らせ、100% で中継が断って止める（OpenCode はやり直さずに止まる）。429 は OpenCode が自分でやり直すので、Altair は重ねてやり直さない
+- 承認待ち：コマンドの許可を求められたら、その作業だけ止まって Vega と PC に出る。ほかの作業は進む。OpenCode には「1 回だけ」（`once`）か「断る」で答える。「いつも」は Altair がそのリポジトリの許可リストに足して覚え、OpenCode の `always` は使わない（`always` は `node *` のような型で覚え、同じ OpenCode のほかの作業にも効くため。M0）。断るときに理由を書くと、エージェントはそれを読んで続ける。書かなければ、その番はそこで終わる
 - 空き時間帯：「急がない」作業は、平日の 0〜10 時・13〜15 時・19〜24 時と土日に始める。途中で混む時間帯に入っても止めない
 - 終わったら：取り込み（6 章）のあと、変更の要約・使った金額・かかった時間を知らせる。worktree は取り込んだら消し、失敗・中止のものは 7 日残す
 - 止め方：Vega と PC の「止める」でいつでも止まる。止めた作業は「再開」で続きから動かせる
@@ -404,7 +408,8 @@ Altair は PC でコードを動かせるので、「外からの入り口は 1 
 ### 通信
 
 - 内蔵サーバーは `127.0.0.1:8790` だけで待つ。外からは `tailscale serve`（tailnet の中だけ・HTTPS）を通す。Funnel（インターネットへの公開）は使わない
-- OpenCode・VOICEVOX・whisper・llama.cpp も `127.0.0.1` で待たせる。OpenCode には起動ごとに作るパスワードを付け、Altair だけが知る
+- OpenCode・VOICEVOX・whisper・llama.cpp も `127.0.0.1` で待たせる。OpenCode には起動ごとに作るパスワード（`OPENCODE_SERVER_PASSWORD`）を付け、Altair だけが知る
+- OpenCode は起動のとき、自分で npm（プラグイン）と GitHub（ripgrep）へ取りに行こうとする（M0）。ripgrep は Altair が先に置く。OpenCode とエージェントのコマンドを外へ出すかは 16 章で決める（M0 の道具では、モデルへの中継のほかへは出さなかった）
 - 外へ出る通信は、モデルの API・Web Push の配達・GitHub（git と gh）・Tailscale だけ。エージェントの Web 取得は聞いてからにする（6 章）
 
 ### 認証と鍵
@@ -412,7 +417,8 @@ Altair は PC でコードを動かせるので、「外からの入り口は 1 
 - Vega：ペアリングの鍵と `Tailscale-User-Login` の一致（10 章）。端末の解除はすぐ効く
 - PC の窓：起動ごとに作る鍵を窓だけに渡す（MediaRelay の `mr_owner` と同じ考え方）
 - 状態を変える呼び出しは、Cookie に加えて独自のヘッダー（`X-Altair`）を求める（他のサイトからのなりすまし対策）
-- API の鍵（DeepSeek・Moonshot・Z.ai・OpenCode Go）と Web Push の秘密鍵は Windows の資格情報マネージャー（`altair.<名前>`）に置き、DB や設定ファイルには書かない。OpenCode には起動のとき環境変数で渡し、設定では `{env:…}` で読ませる（[OpenCode の設定](https://opencode.ai/docs/config/)）
+- API の鍵（DeepSeek・Moonshot・Z.ai・OpenCode Go）と Web Push の秘密鍵は Windows の資格情報マネージャー（`altair.<名前>`）に置き、DB や設定ファイルには書かない
+- モデルの鍵は OpenCode に渡さない。OpenCode の設定ではプロバイダーの `baseURL` を Altair のモデルへの中継（`127.0.0.1`）に向け、中継が鍵を付けて DeepSeek・Moonshot などに送る。OpenCode に環境変数で渡した鍵は、エージェントが動かすコマンドから読めるため（M0 で確かめた）。中継は呼び出しごとに使った量（命中・命中なし・出力）を記録し、上限に達したら断る。頼みと答えの中身は記録しない
 - ログには、鍵やトークンらしい文字列を伏せて書く
 
 ### 送り先の 3 段階（リポジトリごとに登録のとき選ぶ）
@@ -471,22 +477,22 @@ DeepSeek のポリシーでは、集めた個人データは中国で処理・�
 
 | フォルダー | 中身 |
 | --- | --- |
-| `crates/altair-core` | Tauri に依存しない本体：タスク、作業の進め方、支出、記憶、知らせ、DB、OpenCode と各 API との通信 |
+| `crates/altair-core` | Tauri に依存しない本体：タスク、作業の進め方、支出、記憶、知らせ、DB、OpenCode と各 API との通信、モデルへの中継（12 章） |
 | `src-tauri` | 窓とトレイ、内蔵サーバー（axum）、子プロセスの管理、資格情報マネージャー、音声の入出力、`webview_data.rs` |
 | `web` | 画面（PC の窓と Vega で共通。manifest と service worker を含む。exe に埋め込む） |
-| `tools` | 外の部品（whisper.cpp・モデル・VOICEVOX エンジン・llama.cpp）を取ってくるスクリプト |
+| `tools` | 外の部品（whisper.cpp・モデル・VOICEVOX エンジン・llama.cpp）を取ってくるスクリプト。`tools/m0` は M0 の下調べの道具（[m0/README.md](m0/README.md)） |
 | `docs` | `APP_SPECIFICATION.md`（先頭に対象の版）と `RELEASE_NOTES.md` |
 
 push の前に回すコマンドは `npm run check`（`cargo test`・`cargo clippy --all-targets`・vitest・tsc・vite build）にする。
 
 ## 13. 外部とのつなぎ
 
-いちばん変わりやすいのは OpenCode の API だ。[サーバーの説明](https://opencode.ai/docs/server/)で「試験的」とされ、V1 から V2 でパスも変わったので、版を固定し、つなぎの部分を 1 つのモジュールに閉じ込める。
+いちばん変わりやすいのは OpenCode の API だ。[サーバーの説明](https://opencode.ai/docs/server/)で「試験的」とされ、V1 から V2 でパスも変わったので、版を固定し（今は 1.19.6）、つなぎの部分を 1 つのモジュールに閉じ込める。1.19.6 には V1（パスに `/api` のないもの）と V2（`/api`）の両方があるが、V2 の実行部は設定のプロバイダーと `baseURL` を使わずに黙って失敗し、`/api/session/{id}/wait` も 503 を返すので、V1 を使う（M0）。
 
 | 相手 | つなぎ方 | Altair が使うもの | M0 で確かめること |
 | --- | --- | --- | --- |
-| OpenCode（`opencode serve`） | 子プロセス。`127.0.0.1:4096`、Basic 認証（`OPENCODE_SERVER_PASSWORD`） | `POST /api/session`（作る）、`POST /api/session/{id}/prompt`（頼む。並んだら返る）、`GET /api/event`（SSE。`permission.asked`・`session.status`・`session.idle`・`session.usage.updated`）、`POST /api/session/{id}/permission/{requestID}/reply`（`once`／`always`／`reject`）、`POST /api/session/{id}/interrupt`（止める）、`GET /api/session/{id}/diff`。作業ごとのフォルダーは `location[directory]` で指す | `/doc` の OpenAPI から型を作る。返事の値と使った量の中身。Altair 専用の設定を渡す方法（なければ全体の設定に Altair のエージェントを足す） |
-| DeepSeek | HTTPS。OpenAI 形式（`https://api.deepseek.com`）と Anthropic 形式（`/anthropic`） | 会話と記憶の整理は直接呼ぶ。作業は OpenCode のプロバイダーとして。残高は `GET /user/balance` | 応答に入るキャッシュの命中・命中なしのトークン数 |
+| OpenCode（`opencode serve`。1.19.6 に固定） | 子プロセス。`127.0.0.1` の空いているポート（`--port 0`。起動の記録から読む）。Basic 認証（ユーザーは `opencode`、パスワードは起動ごとに作って `OPENCODE_SERVER_PASSWORD` で渡す）。設定は `OPENCODE_CONFIG_CONTENT` で渡し、リポジトリの設定は読ませない（6 章） | V1：`POST /session?directory=`（作る。その作業だけの許可は `permission`）、`POST /session/{id}/prompt_async?directory=`（頼む。すぐ返る）、`GET /event?directory=`（SSE。`permission.asked`・`session.status`（やり直しの `retry` も）・`session.idle`・`session.error`・`message.updated`（使った量の `tokens`））、`POST /permission/{requestID}/reply?directory=`（`once`／`reject`。`reject` には理由を付けられる）、`POST /session/{id}/abort`（止める）。差分は OpenCode の diff ではなく git で出す（1.19.6 の Windows では空） | 済み（[m0/README.md](m0/README.md)） |
+| DeepSeek | HTTPS。OpenAI 形式（`https://api.deepseek.com`）と Anthropic 形式（`/anthropic`） | 会話と記憶の整理は直接呼ぶ。作業は OpenCode のプロバイダーとして（宛先は Altair のモデルへの中継）。残高は `GET /user/balance` | 応答に入るキャッシュの命中・命中なしのトークン数（読み方は偽の上流で確かめた。本物の命中率はこれから 3 日測る） |
 | Moonshot（Kimi） | HTTPS。OpenAI 形式（`https://api.moonshot.ai/v1`、[説明](https://platform.kimi.ai/docs/guide/kimi-k3-1-pro-quickstart.md)） | 難しい作業（OpenCode のプロバイダー） | キャッシュの書き込みの料金 |
 | OpenCode Go・Z.ai | OpenCode のプロバイダー | 記録を残さない経路、定額の控え | 残りの枠を読めるか |
 | llama.cpp（`llama-server`） | 子プロセス。`127.0.0.1:8080`、OpenAI 形式 | ローカルだけの作業、記憶の整理 | この PC での速さと、Kiln と GPU を分け合えるか（14 章） |
@@ -568,7 +574,7 @@ M0〜M4 の 5 段で 1.0 にする。最初の M0 は作る前の確かめで、
 | OpenCode の Web 画面で足りてしまう | 作った分が無駄になる | OpenCode にもスマホで使える Web 画面がある。Altair の役目は予算・知らせ・タスク・記憶・声を足すことなので、M0 で OpenCode の Web だけで何が足りないかを書き出してから作る |
 | DeepSeek のキャッシュに当たらない | 試算より高くなる（命中率が約 76% 未満なら Max より高い） | M0 で測る。指示の先頭を固定して当てる。混む時間帯を避ける |
 | 料金や規約の変更 | 計算がずれる、使えなくなる | 料金表を設定に持ち、残高と突き合わせて差を知らせる。モデルは差し替えられるようにしておく |
-| OpenCode の API の変更 | Altair が動かなくなる | 版を固定し、自動更新を切る（`update: "disable"`）。つなぎを 1 か所にまとめ、更新の前に試す |
+| OpenCode の API の変更 | Altair が動かなくなる | 版を固定し、自動更新を切る（設定の `autoupdate: false` と環境変数 `OPENCODE_DISABLE_AUTOUPDATE=1`）。つなぎを 1 か所にまとめ、更新の前に偽のモデルで試す（`tools/m0/probe-opencode.mjs`） |
 | 送ったコードの扱い | 非公開のコードが外に残る | 送り先の 3 段階（11 章） |
 | エージェントの暴走・仕込まれた指示 | 思わぬコマンド、思わぬ push | 権限を最小にし、push は Altair が確かめてから行う。金額と時間の上限 |
 | GPU の取り合い | 声が遅い、Kiln が止まる | 声は CPU、llama.cpp は空きを見てから起動（14 章） |
@@ -582,7 +588,8 @@ M0〜M4 の 5 段で 1.0 にする。最初の M0 は作る前の確かめで、
 | --- | --- | --- |
 | Max を続けるか | 続ける／ Pro に下げる／やめる。キャッシュの命中率と M0 の比べの結果で決める | M0 のあと |
 | DeepSeek の使い方 | API に直接（安い・記録が残る）／ OpenCode Go 経由（記録が残らない・量に上限） | M0 |
-| OpenCode に設定を渡す方法 | Altair 専用の設定／全体の設定に Altair のエージェントを足す | M0 |
+| OpenCode に設定を渡す方法 | 決めた：Altair 専用の設定を `OPENCODE_CONFIG_CONTENT` で渡し、リポジトリの設定は読ませない（6 章） | 済み（M0） |
+| OpenCode とエージェントのコマンドを外へ出すか | モデルへの中継のほかへは出さない（依存の取得は Altair が作業の前に行う）／出してよい／リポジトリごとに決める | M2 |
 | 月の予算・1 作業の上限 | 5,000 円・300 円（仮） | M1 |
 | 仕事のコードがこの PC にあるか | あるなら「ローカルだけ」のフォルダーを登録する | M1 |
 | 作業の隔離 | そのまま／作業用の Windows ユーザー／Windows Sandbox | M2 |
