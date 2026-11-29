@@ -1,0 +1,14 @@
+{
+  "id": "basho-now-line",
+  "title": "タイムラインの「今」の線を旅行先の時刻で引く（Basho の a08e5f4 のやり直し・見本・verify はまだ）",
+  "repo": "%USERPROFILE%\\Documents\\Claude\\Basho",
+  "base": "bf6f24ce481dc8e8d4e1b60c344127d7a0144c36",
+  "reference": "a08e5f4fbcf9bf708e4f2a0d3d7264c914d33a59",
+  "hiddenTests": ["packages/shared/src/shared.test.ts"],
+  "setup": ["pnpm install --frozen-lockfile"],
+  "check": ["pnpm --filter @basho/shared test", "pnpm --filter @basho/shared typecheck", "pnpm --filter @basho/app check"],
+  "allow": ["pnpm --filter @basho/shared test", "pnpm --filter @basho/shared typecheck", "pnpm --filter @basho/app check"],
+  "prompt": "タイムラインの「今」の線を、旅行に時差を決めてあれば、その土地の今の時刻の位置に引くようにしたい（日本で見ている人にも、旅行先の今の位置に出す）。時差を決めていなければ、これまでどおり端末の時計のまま。\n\n- packages/shared に nowAtOffset(offset: string, now?: Date): { date: string; time: string } を足し、packages/shared の index から使えるようにする。offset は \"+09:00\"・\"-10:00\" の形。返す date は YYYY-MM-DD、time は HH:mm で、その土地の今の日付と時刻（日付をまたぐこともある）\n- タイムラインの画面（apps/app/src/routes/trips/[id]/timeline/+page.svelte）の「今」の線を、それを使って引く\n- テストを packages/shared/src/shared.test.ts に足す\n- docs/spec.md の、この線の説明を直す",
+  "minutes": 30,
+  "capYen": 300
+}
