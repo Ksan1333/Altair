@@ -1,0 +1,21 @@
+<!-- 共通ルール（消さない） -->
+> **共通ルール：** 作業の前に、Ksan1333 の全プロジェクト共通のルール（非公開リポジトリ `Ksan1333/AgentRules` の `AGENTS.md`）を読み、それに従うこと。この PC では `%USERPROFILE%\Documents\Claude\AgentRules\AGENTS.md`、ない環境では `gh api repos/Ksan1333/AgentRules/contents/AGENTS.md -H "Accept: application/vnd.github.raw"` で読める。特に、GitHub Actions は使わない（ワークフローを作らない・動かさない。テストとビルドはこの PC で行う）。Release（`gh release create`）はユーザーが実行し、エージェントは実行しない。このファイルには、このプロジェクトだけの決まりを書く。
+
+# Altair の決まり
+
+- 既定のブランチは `main`。
+- 何を作るかは仕様書 `docs/APP_SPECIFICATION.md`（先頭に対象の版）に従う。元は Claude のドキュメント「Altair 設計書」だが、直すのはこのファイル。
+- 今は設計だけ（0.1.0・未実装）。最初の M0（下調べ）で「安いモデルで仕事になるか」を確かめ、次へ進む条件を満たしてから M1 に進む（仕様書の 15 章）。
+- PC の本体が Altair、スマホのブラウザーの画面が Vega。識別子は `com.ksan1333.altair`。
+- 構成は Iori に合わせる。`crates/altair-core` は Tauri に依存しない本体、`src-tauri` は窓・トレイ・内蔵サーバー、`web` は画面（React・Vite・TypeScript。PC の窓と Vega で共通）。
+- データは `%USERPROFILE%\.ksanhub\Altair`（環境変数 `KSANHUB_HOME` があればそちら）。テストでは環境変数を見ない。作業用の git worktree は `%USERPROFILE%\.altair-work` に置き、データの場所には置かない。
+- 内蔵サーバーは `127.0.0.1` でだけ待つ。外からは `tailscale serve`（HTTPS の 8443）だけで、LAN や Tailscale の IP では待たない。スマホの紐づけは MediaRelay と同じペアリングを使い、新しいログインの仕組みは足さない。
+- API の鍵は Windows の資格情報マネージャー（`altair.<名前>`）に置く。DB・設定ファイル・git には入れない。
+- Claude の契約のログイン（OAuth）を Altair から使わない。Claude は `claude remote-control` を起動するだけで、トークンには触れない。
+- Altair が動かすエージェント（OpenCode）に `git push`・`git tag`・`gh release`・`gh workflow` をさせない。push は確認のコマンドが通ったあと Altair が行う。
+- 仕事（SES の現場）のコードは外部の AI に送らない（送り先「ローカルだけ」）。
+- 例やサンプルに実在の人や端末の名前を使わない（「[端末名]」のように書く）。
+
+## push の前に回すコマンド
+
+- まだない。M1 で `npm run check`（`cargo test`・`cargo clippy --all-targets`・vitest・tsc・vite build）を作る。
