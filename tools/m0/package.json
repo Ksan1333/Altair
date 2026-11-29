@@ -1,0 +1,12 @@
+{
+  "name": "altair-m0",
+  "private": true,
+  "type": "module",
+  "description": "M0（下調べ）の道具。OpenCode の版はここで固定する",
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "dependencies": {
+    "opencode-ai": "1.19.6"
+  }
+}

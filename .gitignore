@@ -1,0 +1,5 @@
+node_modules/
+target/
+dist/
+.claude/worktrees/
+tools/m0/out/
