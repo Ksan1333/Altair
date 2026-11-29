@@ -1,0 +1,178 @@
+/*
+ * Altair・Vega の色と形の決まり（CSS 変数）。値は design-system.md と同じ。
+ * 画面ではこの変数だけを使い、色コードを直接書かない。web/src に写して使う。
+ *
+ * <html> に 4 つの属性を付けて切り替える：
+ *   data-style   = "sky"（早見盤・既定） | "simple"（シンプル）
+ *   data-theme   = "dark" | "light"（設定が「Windows／端末に合わせる」なら prefers-color-scheme から決める）
+ *   data-surface = "altair"（PC の窓） | "vega"（スマホ）
+ *   data-icon    = "B"（既定） | "A" | "C"
+ */
+
+:root {
+  /* 書体（2 つだけ） */
+  --font-ui: "BIZ UDPGothic", sans-serif;
+  --font-code: "Cascadia Mono", monospace;
+
+  /* 余白の段 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+
+  /* 影と、下から出るメニューの後ろ */
+  --scrim: rgba(13, 19, 34, 0.55);
+
+  /* 動き */
+  --ease-arrive: cubic-bezier(0.2, 0, 0, 1);
+  --dur-arrive: 180ms;
+  --dur-toast: 150ms;
+}
+
+/* ---------- PC と Vega で違う大きさ ---------- */
+[data-surface="altair"] {
+  --text-caption: 13px;
+  --text-body: 14px;
+  --text-section: 16px;
+  --text-title: 24px;
+  --radius-control: 4px;
+  --radius-surface: 8px;
+  --button-height: 32px;
+  --button-height-approval: 36px;
+}
+[data-surface="vega"] {
+  --text-caption: 13px;
+  --text-body: 15px;
+  --text-section: 17px;
+  --text-title: 22px;
+  --radius-control: 12px;
+  --radius-surface: 20px;
+  --button-height: 48px;
+  --button-height-approval: 48px;
+}
+
+/* ---------- 色：シンプル ---------- */
+[data-style="simple"][data-theme="dark"] {
+  --bg: #0D1322;
+  --surface: #151D30;
+  --line: #26304A;
+  --border: #5F6B88;
+  --text: #E9EDF5;
+  --sub: #A2ABBD;
+  --good: #5BD39A;
+  --bad: #FF8A80;
+  --on-accent: #0B1220;
+  --code-bg: #0D1322;
+  --diff-add: #163326;
+  --diff-del: #3A1D24;
+  --menu-border: #5F6B88;
+  --shadow-float: none;
+}
+[data-style="simple"][data-theme="light"] {
+  --bg: #F5F7FB;
+  --surface: #FFFFFF;
+  --line: #DCE1EA;
+  --border: #848EA2;
+  --text: #141B2D;
+  --sub: #4D5669;
+  --good: #1E7A4B;
+  --bad: #B3261E;
+  --on-accent: #FFFFFF;
+  --code-bg: #F5F7FB;
+  --diff-add: #E3F3E8;
+  --diff-del: #FBE6E4;
+  --menu-border: #DCE1EA;
+  --shadow-float: 0 8px 24px rgba(13, 19, 34, 0.16);
+}
+
+/* ---------- 色：早見盤（枠・時刻の環・円盤の 3 層。円盤は明るい表示でも暗い） ---------- */
+[data-style="sky"][data-theme="dark"] {
+  --bg: #0D1322;
+  --surface: #151D30;
+  --line: #26304A;
+  --border: #5F6B88;
+  --text: #E9EDF5;
+  --sub: #A2ABBD;
+  --good: #5BD39A;
+  --bad: #FF8A80;
+  --on-accent: #0B1220;
+  --code-bg: #0D1322;
+  --diff-add: #163326;
+  --diff-del: #3A1D24;
+  --menu-border: #5F6B88;
+  --shadow-float: none;
+  --disc: #070B15;
+  --disc-text: #E9EDF5;
+  --disc-sub: #A2ABBD;
+  --disc-line: #1C2438;
+  --disc-star: #2E3854;
+  --busy: #7C88A6;
+  --on-disc-accent: #0B1220;
+}
+[data-style="sky"][data-theme="light"] {
+  --bg: #ECEFF5;
+  --surface: #FFFFFF;
+  --line: #D5DBE5;
+  --border: #848EA2;
+  --text: #141B2D;
+  --sub: #4D5669;
+  --good: #1E7A4B;
+  --bad: #B3261E;
+  --on-accent: #FFFFFF;
+  --code-bg: #F5F7FB;
+  --diff-add: #E3F3E8;
+  --diff-del: #FBE6E4;
+  --menu-border: #D5DBE5;
+  --shadow-float: 0 8px 24px rgba(13, 19, 34, 0.16);
+  --disc: #0D1322;
+  --disc-text: #E9EDF5;
+  --disc-sub: #A2ABBD;
+  --disc-line: #26304A;
+  --disc-star: #3A4560;
+  --busy: #4D5669;
+  --on-disc-accent: #0B1220;
+}
+
+/* ---------- 差し色：アイコンの星の色（PC は Altair の星、Vega は Vega の星） ---------- */
+[data-surface="altair"][data-icon="B"] { --accent-on-dark: #46D3EA; --accent-on-light: #0A7287; }
+[data-surface="altair"][data-icon="A"] { --accent-on-dark: #F0B65A; --accent-on-light: #9A5B0C; }
+[data-surface="altair"][data-icon="C"] { --accent-on-dark: #F07A5A; --accent-on-light: #B23E22; }
+[data-surface="vega"][data-icon="B"] { --accent-on-dark: #A894FF; --accent-on-light: #5B45C2; }
+[data-surface="vega"][data-icon="A"] { --accent-on-dark: #8DB8FF; --accent-on-light: #2B5CB0; }
+[data-surface="vega"][data-icon="C"] { --accent-on-dark: #F07A5A; --accent-on-light: #B23E22; }
+
+/* つながりの印（Altair ━━ Vega）の 2 つの点 */
+[data-icon="B"] { --star-altair-on-dark: #46D3EA; --star-altair-on-light: #0A7287; --star-vega-on-dark: #A894FF; --star-vega-on-light: #5B45C2; }
+[data-icon="A"] { --star-altair-on-dark: #F0B65A; --star-altair-on-light: #9A5B0C; --star-vega-on-dark: #8DB8FF; --star-vega-on-light: #2B5CB0; }
+[data-icon="C"] { --star-altair-on-dark: #F07A5A; --star-altair-on-light: #B23E22; --star-vega-on-dark: #F07A5A; --star-vega-on-light: #B23E22; }
+
+[data-theme="dark"] {
+  --accent: var(--accent-on-dark);
+  --accent-inverse: var(--accent-on-light); /* 短い知らせ（地が逆の明るさ）の「元に戻す」 */
+  --star-altair: var(--star-altair-on-dark);
+  --star-vega: var(--star-vega-on-dark);
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  --accent: var(--accent-on-light);
+  --accent-inverse: var(--accent-on-dark);
+  --star-altair: var(--star-altair-on-light);
+  --star-vega: var(--star-vega-on-light);
+  color-scheme: light;
+}
+/* 早見盤の円盤の上（いつも暗い）で使う差し色 */
+[data-style="sky"] { --accent-disc: var(--accent-on-dark); }
+
+/* 短い知らせ（下に出るもの）は、文字の色を地に、地の色を文字にする */
+[data-theme] { --toast-bg: var(--text); --toast-text: var(--bg); }
+
+/* フォーカスの輪：差し色の 2px を 2px 外側に */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-arrive: 0ms; --dur-toast: 0ms; }
+}

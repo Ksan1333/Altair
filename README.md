@@ -8,7 +8,7 @@
 - コードの編集は OpenCode に任せ、普段のモデルは DeepSeek。使った金額を円で見せ、上限で止める
 - 通信は自宅の PC と Tailscale の中だけ。インターネットには公開しない
 
-仕様は [docs/APP_SPECIFICATION.md](docs/APP_SPECIFICATION.md)。画面の基準は [docs/design/design-system.md](docs/design/design-system.md) と [docs/design/avoid-list.md](docs/design/avoid-list.md)（ホームの見た目は星座早見盤が既定でシンプルも選べる。アプリのアイコンは B が既定で、A・C も選べる）。
+仕様は [docs/APP_SPECIFICATION.md](docs/APP_SPECIFICATION.md)。画面の設計は [docs/design/](docs/design/README.md)：基準（design-system.md・avoid-list.md）・色の CSS 変数（tokens.css）・アイコンの SVG・スクリーンショット・Edge で開ける試作品（ホームの見た目は星座早見盤が既定でシンプルも選べる。アプリのアイコンは B が既定で、A・C も選べる）。
 
 ## 構成（予定）
 
