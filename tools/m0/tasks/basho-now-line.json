@@ -1,6 +1,6 @@
 {
   "id": "basho-now-line",
-  "title": "タイムラインの「今」の線を旅行先の時刻で引く（Basho の a08e5f4 のやり直し・見本・verify はまだ）",
+  "title": "タイムラインの「今」の線を旅行先の時刻で引く（Basho の a08e5f4 のやり直し・見本・2026-11-29 に verify 済み）",
   "repo": "%USERPROFILE%\\Documents\\Claude\\Basho",
   "base": "bf6f24ce481dc8e8d4e1b60c344127d7a0144c36",
   "reference": "a08e5f4fbcf9bf708e4f2a0d3d7264c914d33a59",
