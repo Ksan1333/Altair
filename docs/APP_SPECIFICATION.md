@@ -8,7 +8,7 @@
 
 Altair は自宅の Windows PC に常駐する、自分専用の AI アシスタント。スマホ（Galaxy の Chrome）からはブラウザーの画面 **Vega** で使い、Tailscale を通して外からもつなぐ。
 
-- 識別子：`com.ksan1333.altair`。アイコンと色はまだ決めていない
+- 識別子：`com.ksan1333.altair`。アイコンは B が既定で、設定で A・C にも変えられる（10 章の「見た目」）。色・書体などの基準は [design/design-system.md](design/design-system.md)
 - ねらい：Claude の Max（月約 2 万円）に頼りきらず、安いモデル（既定は DeepSeek）とローカルのモデルで足りる作業はそちらに回す。使った金額を円で見せ、上限で止める
 - Iori との関係：Iori は外部と通信しない方針なので、今のまま残す。外部の API を使う Altair は別のアプリにする
 
@@ -325,9 +325,26 @@ Altair の内蔵サーバーは `127.0.0.1` でだけ待ち、LAN や Tailscale 
 | 承認 | コマンドの許可（1 回だけ／いつも／断る）、push の確認、モデルを変える提案 |
 | 支出 | 日・月の金額、モデル別・作業別、キャッシュの命中率、残高、月額の契約 |
 | 記憶 | 一覧・検索・編集・固定・削除 |
-| 設定 | 端末（一覧と解除）・通知・予算・モデル・リポジトリ・声 |
+| 設定 | 端末（一覧と解除）・通知・予算・モデル・リポジトリ・声・見た目（アイコンと明るさ） |
 
-PC の窓だけにあるもの：ペアリングの番号、`tailscale serve` の設定、子プロセス（OpenCode・VOICEVOX・whisper・llama.cpp）の状態と再起動。PC の窓は右クリックのメニューなど Windows の慣習に合わせ、説明文は 13px 以上にする。
+PC の窓だけにあるもの：ペアリングの番号、`tailscale serve` の設定、子プロセス（OpenCode・VOICEVOX・whisper・llama.cpp）の状態と再起動。PC の窓は右クリックのメニューなど Windows の慣習に合わせ、説明文は 13px 以上にする。色・書体・角の丸み・動きの値は [design/design-system.md](design/design-system.md)、避ける見た目は [design/avoid-list.md](design/avoid-list.md) に書いた。描き起こしは Claude のデザインの台「Altair・Vega のアイコンとデザイン案」にあり、スタイルの 3 案（①夜空の星図 ②①の明るい版 ③星座早見盤）を PC とスマホで触って比べられる。
+
+### 見た目（アイコンと明るさ）
+
+アプリのアイコンは 3 案から選べる。既定は B（2026-11-29 に決めた）。PC と Vega で 1 つの設定にし、どちらで変えても両方に効く。
+
+| 案 | 形 |
+| --- | --- |
+| B（既定） | 黒い角丸の地に白い A（Altair）と V（Vega）。点の色は Altair が `#46D3EA`、Vega が `#A894FF` |
+| A | 天の川をはさんだ二つ星。Altair が金、Vega が青 |
+| C | 明るい地に朱の星と星座の線 |
+
+- 差し色は選んだアイコンの星の色にする（PC は Altair の星、Vega は Vega の星。値は design-system.md）。
+- 変わるもの：窓とタスクバーのボタン（起動中）のアイコン、トレイのアイコン、Windows の通知のアイコン（通知の `appLogoOverride` で出す）、Vega の画面の中のアイコン。
+- 変わらないもの：スタートメニュー・デスクトップのショートカットと、タスクバーのピン留め。exe に入っている B のまま（M1 では変えない）。
+- Vega のホーム画面のアイコン：manifest のアイコンを案ごとに別の URL にする。Chrome はアイコンの URL が変わると、アプリの更新として扱い、確かめてから入れ替える（[manifest の更新](https://web.dev/articles/manifest-updates)、[Chrome の更新の扱い](https://developer.chrome.com/blog/improvements-to-web-app-updates)）。すぐ変えたいときは、ホーム画面から消して足し直す。Galaxy の Chrome でいつ入れ替わるかは未確認。
+- 明るさ：「Windows に合わせる」（Vega は「端末に合わせる」）・暗い・明るい。既定は合わせる。
+- タイトルバーの色は地の色に合わせる（Windows 11 の `DWMWA_CAPTION_COLOR`。Windows 10 では既定の色のまま）。
 
 | ID | できること | 段階 |
 | --- | --- | --- |
@@ -340,6 +357,7 @@ PC の窓だけにあるもの：ペアリングの番号、`tailscale serve` �
 | VEGA-07 | 押して話す | M3 |
 | VEGA-08 | 記憶の画面 | M4 |
 | VEGA-09 | PC につながらないとき、最後に見たホームを読むだけで出す | v1 |
+| VEGA-10 | 見た目の設定：アイコン（B が既定・A・C）と明るさを選ぶ。PC と Vega で同じ設定にし、差し色も合わせて変える | M1 |
 
 ## 11. 安全とプライバシー
 
@@ -529,7 +547,7 @@ M0〜M4 の 5 段で 1.0 にする。最初の M0 は作る前の確かめで、
 | OpenCode に設定を渡す方法 | Altair 専用の設定／全体の設定に Altair のエージェントを足す | M0 |
 | 月の予算・1 作業の上限 | 5,000 円・300 円（仮） | M1 |
 | 仕事のコードがこの PC にあるか | あるなら「ローカルだけ」のフォルダーを登録する | M1 |
-| アイコンと色 | — | M1 |
+| 画面のスタイル | ①夜空の星図（暗い）／②①の明るい版／③星座早見盤。デザインの台で触って選ぶ（アイコンは B を既定にすると決めた） | M1 の前 |
 | 作業の隔離 | そのまま／作業用の Windows ユーザー／Windows Sandbox | M2 |
 | 声のキャラクター | VOICEVOX のキャラクターから選ぶ | M3 |
 | 起動語 | 「アルタイル」を学習させる／英語の既製のモデル | M3 |
@@ -554,3 +572,6 @@ M0〜M4 の 5 段で 1.0 にする。最初の M0 は作る前の確かめで、
 - [VOICEVOX エンジン](https://github.com/VOICEVOX/voicevox_engine)と[クレジットの説明（窓の杜）](https://forest.watch.impress.co.jp/docs/news/1392112.html)
 - [kotoba-whisper-v2.0（whisper.cpp 用）](https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0-ggml)
 - [livekit-wakeword](https://github.com/livekit/livekit-wakeword)
+- PWA のアイコンの入れ替え：[How Chrome handles updates to the web app manifest（web.dev）](https://web.dev/articles/manifest-updates)・[A better way to update your web apps（Chrome、2026-01-21）](https://developer.chrome.com/blog/improvements-to-web-app-updates)
+- 画面の決まりの参考：[Fluent 2](https://fluent2.microsoft.design/)・[Material Design 3](https://m3.material.io/)
+- [BIZ UD フォントが Windows 10 October 2018 Update から入っていること（窓の杜）](https://forest.watch.impress.co.jp/docs/news/1149745.html)
