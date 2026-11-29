@@ -15,7 +15,7 @@
 - Altair が動かすエージェント（OpenCode）に `git push`・`git tag`・`gh release`・`gh workflow` をさせない。push は確認のコマンドが通ったあと Altair が行う。
 - 仕事（SES の現場）のコードは外部の AI に送らない（送り先「ローカルだけ」）。
 - 例やサンプルに実在の人や端末の名前を使わない（「[端末名]」のように書く）。
-- 画面を作る・直すときは `.claude/skills/build-ui/SKILL.md` の手順に従う（先に `docs/design/design-system.md` と `docs/design/avoid-list.md` を読む）。アプリのアイコンは B が既定で、設定で A・C にも変えられる。
+- 画面を作る・直すときは `.claude/skills/build-ui/SKILL.md` の手順に従う（先に `docs/design/design-system.md` と `docs/design/avoid-list.md` を読む）。ホームの見た目は星座早見盤が既定で、設定でシンプル（一覧）にも切り替えられる。アプリのアイコンは B が既定で、A・C にも変えられる。書体は BIZ UDPゴシック（コードだけ Cascadia Mono）。
 
 ## push の前に回すコマンド
 
