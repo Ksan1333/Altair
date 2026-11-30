@@ -1,13 +1,13 @@
 # M0（下調べ）の記録
 
-対象：OpenCode 1.19.6（npm の `opencode-ai`。`tools/m0/package.json` で固定）。記録の日：2026-11-29。
+対象：OpenCode 1.19.6（npm の `opencode-ai`。`tools/m0/package.json` で固定）。記録の日：2026-11-29（OpenCode の Web 画面は 11-30）。
 
 ## いまの状態
 
 - **次へ進む条件（5 件のうち 3 件以上が DeepSeek か Kimi で確認に通る）は、まだ満たしていない。** 本物のモデルではまだ 1 件も動かしていない（鍵の登録とお金のかかる実行は利用者が行う。下の「利用者の手順」）。M1 には進んでいない。
-- 済んだこと：OpenCode の API を偽のモデルで試した（`probe-opencode.mjs` 31 項目・`check-relay.mjs` 13 項目）。命中率の測り方（`measure.mjs`・`report.mjs`・中継）。5 件の比べ方（`bench.mjs`。`check-bench.mjs` 10 項目）。単体テスト 14 件（`npm test`）。
-- 仕様書（6・12・13・15・16 章と構成の図）は、ここで分かった形に直した。
-- 残り：OpenCode の Web 画面で足りないものの書き出し、本物での測定と比べ。
+- 済んだこと：OpenCode の API を偽のモデルで試した（`probe-opencode.mjs` 31 項目・`check-relay.mjs` 13 項目）。命中率の測り方（`measure.mjs`・`report.mjs`・中継）。5 件の比べ方（`bench.mjs`。`check-bench.mjs` 10 項目）。単体テスト 14 件（`npm test`）。OpenCode の Web 画面で足りないものの書き出し（[opencode-web.md](opencode-web.md)。承認と会話は OpenCode の Web にもあるが、予算・閉じていても届く知らせ・タスク・記憶・声・端末ごとの守りはない）。
+- 仕様書（3 章の構成の図と 6・7・11・12・13・16 章）は、ここで分かった形に直した。
+- 残り：本物での測定と比べ（下の「利用者の手順」）と、そのあとの結果（`docs/m0/results.md`）。
 
 ## 1. OpenCode の API で分かったこと（偽のモデルで確かめた）
 
@@ -75,9 +75,8 @@ Iori・Kiln・Notoha は Rust のテストが本体と同じファイルにあ�
 ## 6. 確かめたこと・確かめていないこと
 
 - 確かめた（この PC・偽のモデル）：1〜3 の各項目（31＋13＋10 項目と単体テスト 14 件）、資格情報マネージャーの読み出し（架空の値を作って読み、すぐ消した）、見本の課題の `verify`（本物の Basho で、出発点＋隠したテストは落ち、答えの commit は通った）。
-- 確かめていない：本物の DeepSeek・Kimi の応答（usage の形・キャッシュの命中・Kimi のキャッシュの書き込みの項目名）、OpenCode が置いた ripgrep を使うか（この PC に rg がなく、取る操作が止められた）、TUI（`measure.mjs` は `opencode run` でだけ試した）、OpenCode の Web 画面。
+- 確かめていない：本物の DeepSeek・Kimi の応答（usage の形・キャッシュの命中・Kimi のキャッシュの書き込みの項目名）、OpenCode が置いた ripgrep を使うか（この PC に rg がなく、取る操作が止められた）、TUI（`measure.mjs` は `opencode run` でだけ試した）、OpenCode の Web 画面を実機のスマホで開くこと（[opencode-web.md](opencode-web.md)）。
 
 ## 7. 残り
 
-- OpenCode の Web 画面で足りないものの書き出し（仕様書 15 章の M0 の 4 つめ）
 - 本物の測定と比べのあとの結果（`docs/m0/results.md`）
