@@ -69,6 +69,18 @@ export function visibleApprovals(l: Live): Approval[] {
   return l.approvals.filter((a) => !l.hidden.has(a.id));
 }
 
+/** 持ち主の答えを待っている作業（計画・止めて聞く・取り込みの承認） */
+export const WAITING = ["plan", "stuck", "review"];
+
+export function waitingTasks(l: Live): Task[] {
+  return l.tasks.filter((t) => t.assignee === "altair" && WAITING.includes(t.status));
+}
+
+/** 承認の画面に出る数（コマンドの許可と、答えを待っている作業） */
+export function waitingCount(l: Live): number {
+  return visibleApprovals(l).length + waitingTasks(l).length;
+}
+
 export const RUNNING = ["planning", "plan", "running", "approval", "checking", "stuck", "merging", "review", "queued"];
 /** 止められる状態（止めると中断。再開で続ける） */
 export const STOPPABLE = ["planning", "plan", "running", "approval", "checking", "stuck", "merging", "review", "queued"];

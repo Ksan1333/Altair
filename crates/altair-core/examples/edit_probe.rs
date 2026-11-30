@@ -48,6 +48,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     state.set_opencode(Some(OpenCode::new(&state, plan)));
     state.set_work_root(work_root);
+    // 5 つ目に watch を渡すと、見張り（時間の上限・知らせ・予約。30 秒ごと）も動かす（tools/m0/probe-m2.mjs）
+    if args.next().as_deref() == Some("watch") {
+        tokio::spawn(altair_core::work::watch(Arc::downgrade(&state), altair_core::power::KeepAwake::start()));
+    }
     // Vega として頼むときに付ける `Tailscale-User-Login`（架空の名前。本物の Tailscale は読まない）
     let login = "probe@example.invalid";
     state.set_tailscale_login(Some(login.into()));

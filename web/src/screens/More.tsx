@@ -3,6 +3,7 @@ import { Icon, type IconName } from "../components/Icon";
 import { routeHash, type Route } from "../lib/route";
 
 const ITEMS: { label: string; note: string; icon: IconName; route: Route }[] = [
+  { label: "承認", note: "コマンドの許可・計画・取り込みなど、答えを待っているもの", icon: "work", route: { name: "approvals" } },
   { label: "タスク", note: "自分の TODO と期限", icon: "tasks", route: { name: "tasks" } },
   { label: "記憶", note: "Altair が覚えていること", icon: "memory", route: { name: "memory" } },
   { label: "知らせ", note: "これまでの知らせ・この端末に届ける・種類", icon: "settings", route: { name: "settings", section: "notify" } },

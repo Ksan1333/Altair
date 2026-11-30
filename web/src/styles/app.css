@@ -1818,3 +1818,20 @@ code.select {
   font-size: var(--text-caption);
   font-weight: 700;
 }
+
+/* 承認の画面（M2-6） */
+.waiting-item + .waiting-item {
+  margin-top: var(--space-6);
+}
+.waiting-title {
+  margin: 0 0 var(--space-2);
+  font-weight: 700;
+}
+.more-waiting {
+  margin: var(--space-2) 0 var(--space-4);
+}
+.more-waiting a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--button-height);
+}

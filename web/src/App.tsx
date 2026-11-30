@@ -5,9 +5,10 @@ import { StatusBar } from "./components/StatusBar";
 import { TitleBar } from "./components/TitleBar";
 import { ToastHost } from "./components/Toast";
 import { api, ApiError, type Look, type Me } from "./lib/api";
-import { LiveProvider, RUNNING, useLive, visibleApprovals } from "./lib/live";
+import { LiveProvider, RUNNING, useLive, waitingCount } from "./lib/live";
 import { applyLook, savedLook, surfaceFromCookie } from "./lib/look";
 import { go, navKey, useRoute, type Route } from "./lib/route";
+import { Approvals as ApprovalsScreen } from "./screens/Approvals";
 import { Chat } from "./screens/Chat";
 import { Home } from "./screens/Home";
 import { More } from "./screens/More";
@@ -85,6 +86,7 @@ const SCREEN_NAMES: Record<Route["name"], string> = {
   memory: "記憶",
   settings: "設定",
   more: "その他",
+  approvals: "承認",
 };
 
 function Shell() {
@@ -94,7 +96,7 @@ function Shell() {
   useAmbience(!live.vega && live.look.sound, live.look.volume);
   const homeName = live.look.home === "sky" ? "今日の空" : "ホーム";
   const name = route.name === "home" ? homeName : SCREEN_NAMES[route.name];
-  const waiting = visibleApprovals(live).length;
+  const waiting = waitingCount(live);
   const running = live.tasks.filter((t) => t.assignee === "altair" && RUNNING.includes(t.status)).length;
   const key = navKey(route, live.vega);
 
@@ -135,6 +137,8 @@ function Shell() {
         return <Settings section={route.section} />;
       case "more":
         return <More />;
+      case "approvals":
+        return <ApprovalsScreen />;
       case "chat":
         return <Chat id={route.id} />;
       case "memory":
@@ -154,7 +158,7 @@ function Shell() {
   return (
     <div className="app pc">
       <Cosmos motion={live.look.motion} />
-      <TitleBar icon={live.look.icon} screen={name} approvals={waiting} running={running} onOpenWork={() => go({ name: "work" })} />
+      <TitleBar icon={live.look.icon} screen={name} approvals={waiting} running={running} onOpenWork={() => go({ name: "approvals" })} />
       <SideNav current={key} home={live.look.home} waiting={waiting} />
       <main className="main">{screen}</main>
       <StatusBar />

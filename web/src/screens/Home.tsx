@@ -5,7 +5,7 @@ import { requestNewWork, WorkRows } from "./Work";
 import { dueLabel } from "./Tasks";
 import { SpendSummary } from "./Spend";
 import { clock, greeting, statusLabel, yen } from "../lib/format";
-import { RUNNING, useLive, visibleApprovals, type Live } from "../lib/live";
+import { RUNNING, useLive, visibleApprovals, waitingCount, type Live } from "../lib/live";
 import { go, routeHash } from "../lib/route";
 import type { Spend, Task } from "../lib/types";
 import { useData } from "../lib/useData";
@@ -36,6 +36,11 @@ function Approvals({ live, max }: { live: Live; max: number }) {
         const t = a.taskId ? byId.get(a.taskId) : undefined;
         return <ApprovalCard key={a.id} approval={a} taskTitle={t?.title} repoName={t?.repoName} vega={live.vega} hidden={false} onHide={live.hide} onDone={live.reload} />;
       })}
+      {waitingCount(live) > list.length && (
+        <p className="more-waiting">
+          <a href="#/approvals">{list.length > 0 ? `ほかに ${waitingCount(live) - list.length} 件の承認待ち` : `承認待ち ${waitingCount(live)} 件（計画・取り込みなど）`}</a>
+        </p>
+      )}
     </>
   );
 }
@@ -76,7 +81,7 @@ function SimpleHome() {
   const work = live.tasks.filter((t) => t.assignee === "altair");
   const active = work.filter((t) => RUNNING.includes(t.status));
   const recent = work.filter((t) => !RUNNING.includes(t.status)).slice(0, 5);
-  const waiting = visibleApprovals(live).length;
+  const waiting = waitingCount(live);
   const due = dueToday(live.tasks);
   return (
     <div className="page">
@@ -387,7 +392,7 @@ function SkyHome() {
     }),
     ...due.map<Star>((t) => ({ key: t.id, hour: hourOf(t.dueMs ?? now), kind: "due", name: t.title, note: dueLabel(t.dueMs), href: routeHash({ name: "tasks" }) })),
   ];
-  const waiting = visibleApprovals(live).length;
+  const waiting = waitingCount(live);
   const size = live.vega ? 352 : 552;
 
   return (

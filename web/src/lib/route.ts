@@ -10,7 +10,8 @@ export type Route =
   | { name: "spend" }
   | { name: "memory" }
   | { name: "settings"; section?: SettingsSection }
-  | { name: "more" };
+  | { name: "more" }
+  | { name: "approvals" };
 
 export type SettingsSection = "look" | "notify" | "devices" | "repos" | "agent";
 const SECTIONS: SettingsSection[] = ["look", "notify", "devices", "repos", "agent"];
@@ -27,6 +28,7 @@ export function parseRoute(hash: string): Route {
     case "spend":
     case "memory":
     case "more":
+    case "approvals":
       return { name: parts[0] };
     case "work":
       return parts[1] ? { name: "work-detail", id: parts[1] } : { name: "work" };
@@ -56,7 +58,7 @@ export function routeHash(r: Route): string {
 
 /** その画面で、ナビのどれを選んだ形にするか（作業の詳しい画面は「作業」。Vega ではタスク・記憶・設定は「その他」） */
 export function navKey(r: Route, vega: boolean): NavKey {
-  const key: NavKey = r.name === "work-detail" ? "work" : r.name;
+  const key: NavKey = r.name === "work-detail" || r.name === "approvals" ? "work" : r.name;
   if (vega && (key === "tasks" || key === "memory" || key === "settings")) return "more";
   return key;
 }

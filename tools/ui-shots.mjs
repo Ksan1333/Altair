@@ -66,6 +66,8 @@ shots.push({ name: "pc-work-plan", vega: false, size: PC, look: { home: "sky", i
 shots.push({ name: "vega-work-plan", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/work-plan" });
 shots.push({ name: "pc-work-stuck", vega: false, size: PC, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/work-stuck" });
 shots.push({ name: "vega-work-stuck", vega: true, size: PHONE, look: { home: "sky", icon: "C", theme: "light" }, hash: "#/work-stuck" });
+shots.push({ name: "pc-approvals", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/approvals" });
+shots.push({ name: "vega-approvals", vega: true, size: PHONE, look: { home: "simple", icon: "A", theme: "light" }, hash: "#/approvals" });
 shots.push({ name: "vega-work-new", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work", click: ".page-head .btn.primary" });
 shots.push({ name: "pc-work-queued", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work-queued" });
 shots.push({ name: "pc-work-money", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work-money" });
