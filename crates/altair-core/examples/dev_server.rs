@@ -1,33 +1,161 @@
 //! 窓なしで内蔵サーバーだけを動かす（画面をヘッドレスのブラウザーで確かめるときや、Vega を作るとき用）。
 //!
-//!   cargo run -p altair-core --example dev_server -- <データのフォルダー> [ポート]
+//!   cargo run -p altair-core --example dev_server -- <データのフォルダー> [ポート] [--sample]
 //!
-//! データは渡したフォルダーに置く（本物のデータの場所は使わない）。ポートを省くと空いている番号。
+//! データは渡したフォルダーに置く（本物のデータの場所は使わない）。ポートを省くか 0 なら空いている番号。
 //! 始まったら `{"port": …, "ownerKey": "…"}` を 1 行出す。ownerKey はこの起動だけの持ち主の鍵で、
 //! ブラウザーの Cookie（`altair_owner`）に入れると PC の窓と同じに扱われる。止めるときはプロセスを終わらせる。
+//!
+//! `--sample` を付けると、画面を撮るための架空のデータ（作業・承認待ち・TODO・支出・端末）を入れ、
+//! Vega として開くための `vegaKey`（端末の鍵）と `tailscaleLogin`（`Tailscale-User-Login` に付ける値）も出す。
+//! 空のフォルダーにだけ入れる（2 回目は入れない）。
 
-use altair_core::db::Store;
+use altair_core::db::{Repo, Store, Task, UsageRecord};
 use altair_core::home::{DB_FILE, SETTINGS_FILE};
+use altair_core::pricing::Usage;
 use altair_core::server::{self, AppState, auth};
 use altair_core::settings::Settings;
+use serde_json::json;
 use std::path::PathBuf;
+
+const SAMPLE_LOGIN: &str = "sample@example.invalid";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args().skip(1);
-    let dir = PathBuf::from(args.next().ok_or("データのフォルダーを渡してください")?);
-    let port: u16 = match args.next() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let sample = args.iter().any(|a| a == "--sample");
+    let mut rest = args.iter().filter(|a| *a != "--sample");
+    let dir = PathBuf::from(rest.next().ok_or("データのフォルダーを渡してください")?);
+    let port: u16 = match rest.next() {
         Some(p) => p.parse()?,
         None => 0,
     };
     std::fs::create_dir_all(&dir)?;
+    let fresh = !dir.join(DB_FILE).exists();
     let store = Store::open(&dir.join(DB_FILE))?;
     let settings_path = dir.join(SETTINGS_FILE);
     let settings = Settings::load(&settings_path)?;
     let key = auth::new_secret();
+    let mut out = json!({ "ownerKey": key });
+    if sample {
+        if fresh {
+            let vega = auth::new_secret();
+            fill_sample(&store, &vega, settings.yen_per_usd)?;
+            std::fs::write(dir.join("vega-key.txt"), &vega)?;
+        }
+        out["vegaKey"] = json!(std::fs::read_to_string(dir.join("vega-key.txt")).unwrap_or_default().trim());
+        out["tailscaleLogin"] = json!(SAMPLE_LOGIN);
+    }
     let state = AppState::new(store, settings, Some(settings_path), Some(key.clone()));
+    if sample {
+        state.set_tailscale_login(Some(SAMPLE_LOGIN.into()));
+    }
     let running = server::start(state, port).await?;
-    println!("{}", serde_json::json!({ "port": running.port(), "ownerKey": key }));
+    out["port"] = json!(running.port());
+    println!("{out}");
     std::future::pending::<()>().await;
     Ok(())
+}
+
+/// 架空の見本（名前は sample-*。実在の人・端末・リポジトリの名前は使わない）
+fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::error::Error>> {
+    let now = altair_core::now_ms();
+    let min = 60_000;
+    let repo = |name: &str| -> Result<Repo, Box<dyn std::error::Error>> {
+        Ok(s.add_repo(&Repo {
+            id: String::new(),
+            name: name.into(),
+            path: format!(r"C:\sample\{name}"),
+            default_branch: "main".into(),
+            check_command: "npm run check".into(),
+            allow_commands: vec![],
+            push_mode: "review".into(),
+            destination: "open".into(),
+            show_diff: true,
+            needs_release: false,
+            server_paths: vec![],
+            created_ms: 0,
+            updated_ms: 0,
+        })?)
+    };
+    let (app, tool, web) = (repo("sample-app")?, repo("sample-tool")?, repo("sample-web")?);
+    let task = |title: &str, repo: &Repo, status: &str, ago_min: i64, limit: i64| -> Result<Task, Box<dyn std::error::Error>> {
+        let t = s.insert_task(&Task {
+            title: title.into(),
+            assignee: "altair".into(),
+            repo_id: Some(repo.id.clone()),
+            goal: format!("{title}。終わったら npm run check が通ること。"),
+            status: status.into(),
+            model: "deepseek/deepseek-flash".into(),
+            limit_yen: Some(limit),
+            ..Default::default()
+        })?;
+        let branch = format!("altair/{}", &t.id[t.id.len() - 8..]);
+        s.conn().execute(
+            "UPDATE tasks SET created_ms = ?2, updated_ms = ?3, branch = ?4 WHERE id = ?1",
+            rusqlite::params![t.id, now - ago_min * min, now - ago_min.min(3) * min, branch],
+        )?;
+        s.add_task_event(&t.id, "started", &json!({}))?;
+        s.conn().execute("UPDATE task_events SET at_ms = ?2 WHERE task_id = ?1", rusqlite::params![t.id, now - ago_min * min])?;
+        Ok(t)
+    };
+    let a = task("設定画面に書き出しボタンを足す", &app, "approval", 18, 300)?;
+    let b = task("ログの日付の書式をそろえる", &tool, "running", 41, 300)?;
+    let _c = task("README の手順を直す", &web, "queued", 2, 100)?;
+    let d = task("依存の更新を調べる", &app, "done", 170, 300)?;
+    s.conn().execute("UPDATE tasks SET updated_ms = ?2, result = 'モデルが終わりました' WHERE id = ?1", rusqlite::params![d.id, now - 48 * min])?;
+    s.add_task_event(&d.id, "session.idle", &json!(null))?;
+    s.add_approval(Some(&a.id), None, "sample-request-1", "bash", &json!({ "command": "npm install date-fns", "patterns": ["npm install date-fns"] }))?;
+    s.conn().execute("UPDATE approvals SET created_ms = ?1", rusqlite::params![now - 2 * min])?;
+    s.add_task_event(&a.id, "approval.asked", &json!({ "kind": "bash" }))?;
+    s.conn().execute(
+        "UPDATE task_events SET at_ms = ?2 WHERE task_id = ?1 AND kind = 'approval.asked'",
+        rusqlite::params![a.id, now - 2 * min],
+    )?;
+
+    // 支出（円で 1,284 円ほど。今日は 152 円）
+    let use_ = |at: i64, task: Option<&Task>, provider: &str, model: &str, yen: f64| {
+        s.record_usage(&UsageRecord {
+            at_ms: at,
+            provider: provider.into(),
+            model: model.into(),
+            task_id: task.map(|t| t.id.clone()),
+            conversation_id: None,
+            oc_session: None,
+            usage: Usage { prompt: 52_000, hit: 48_000, miss: 4_000, cache_write: 0, output: 1_800, reasoning: 0 },
+            peak: false,
+            usd: yen / rate,
+            status: "ok",
+            note: None,
+            ms: 4_000,
+        })
+    };
+    use_(now - 10 * min, Some(&a), "deepseek", "deepseek-flash", 38.0)?;
+    use_(now - 20 * min, Some(&b), "deepseek", "deepseek-flash", 112.0)?;
+    use_(now - 30 * min, None, "deepseek", "deepseek-flash", 2.0)?;
+    let day = 86_400_000;
+    let start_of_month = {
+        let (y, m) = altair_core::clock::month_jst(now);
+        altair_core::clock::month_range_jst(y, m).0
+    };
+    let past_days = ((now - start_of_month) / day).max(1);
+    for i in 1..=past_days.min(10) {
+        use_(now - i * day, Some(&d), "deepseek", "deepseek-flash", 87.9)?;
+    }
+    use_(now - 2 * day, None, "moonshotai", "kimi-k3.1-pro", 253.0)?;
+    s.add_subscription("[契約の名前]", 3_000, start_of_month, None)?;
+
+    // 自分の TODO（今日が期限 2 件）
+    let end_of_day = start_of_day_jst(now) + day - min;
+    for title in ["sample-app 1.4.0 の Release ノートを書く", "sample-tool の issue #12 に返事をする"] {
+        s.insert_task(&Task { title: title.into(), assignee: "me".into(), status: "todo".into(), due_ms: Some(end_of_day), ..Default::default() })?;
+    }
+    let dev = s.add_device("[端末名]", &auth::hash_secret(vega_key))?;
+    s.touch_device(dev)?;
+    Ok(())
+}
+
+fn start_of_day_jst(ms: i64) -> i64 {
+    let jst = 9 * 3_600_000;
+    (ms + jst).div_euclid(86_400_000) * 86_400_000 - jst
 }

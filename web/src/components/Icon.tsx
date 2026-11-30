@@ -1,0 +1,58 @@
+// 画面の中のアイコン（線の SVG。デザインの台の試作品と同じく、Segoe Fluent Icons・Material Symbols に近い形を線で描く）。
+// 1 つの系統にそろえ、絵文字は使わない。色は文字の色（currentColor）に従う。
+
+export type IconName =
+  | "sky"
+  | "home"
+  | "chat"
+  | "work"
+  | "tasks"
+  | "spend"
+  | "memory"
+  | "settings"
+  | "more"
+  | "plus"
+  | "back"
+  | "phone"
+  | "trash"
+  | "copy";
+
+const PATHS: Record<IconName, string> = {
+  sky: "M10 2.5a7.5 7.5 0 1 0 0 15a7.5 7.5 0 1 0 0-15M10 10L7.5 5.5M13 8.2a.6.6 0 1 0 0 .01",
+  home: "M3.5 9L10 3.5L16.5 9M5 8v8.5h3.5v-5h3v5H15V8",
+  chat: "M3.5 4.5h13v9h-7l-4 3v-3h-2z",
+  work: "M3 4.5h14v11H3zM6 8.5l2.5 2l-2.5 2M10.5 12.5h3.5",
+  tasks: "M3.5 6l1.5 1.5L7.5 5M3.5 12l1.5 1.5l2.5-2.5M10 6.5h6.5M10 12.5h6.5",
+  spend: "M10 2.5a7.5 7.5 0 1 0 0 15a7.5 7.5 0 1 0 0-15M6.8 5.8L10 10l3.2-4.2M10 10v4.5M7 10h6M7 12.3h6",
+  memory: "M5 3.5h9.5v13H5a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 5 3.5M7 7h5M7 10h5",
+  settings:
+    "M10 7a3 3 0 1 0 0 6a3 3 0 1 0 0-6M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4",
+  more: "M5 10h.01M10 10h.01M15 10h.01",
+  plus: "M10 4v12M4 10h12",
+  back: "M12.5 4.5L7 10l5.5 5.5",
+  phone: "M6.5 2.5h7v15h-7zM9.3 15h1.4",
+  trash: "M4 5.5h12M8 5.5V3.5h4v2M5.5 5.5l.8 11h7.4l.8-11",
+  copy: "M7 7h9.5v9.5H7zM4 13V3.5h9.5",
+};
+
+export function Icon({ name, size = 16, label }: { name: IconName; size?: number; label?: string }) {
+  const dots = name === "more";
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={dots ? 2.6 : 1.4}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      role={label ? "img" : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+      focusable="false"
+    >
+      <path d={PATHS[name]} />
+    </svg>
+  );
+}

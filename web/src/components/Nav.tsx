@@ -1,0 +1,63 @@
+// ナビ。PC は左の縦の一覧（幅 220px、いちばん下に設定）、Vega は下の 5 つのタブ（design-system.md「PC と Vega で分けること」）。
+import type { HomeLook } from "../lib/api";
+import { routeHash, type NavKey, type Route } from "../lib/route";
+import { Icon, type IconName } from "./Icon";
+
+interface Item {
+  key: NavKey;
+  label: string;
+  icon: IconName;
+  route: Route;
+}
+
+function homeItem(home: HomeLook): Item {
+  return home === "sky" ? { key: "home", label: "今日の空", icon: "sky", route: { name: "home" } } : { key: "home", label: "ホーム", icon: "home", route: { name: "home" } };
+}
+
+export function SideNav({ current, home, waiting }: { current: NavKey; home: HomeLook; waiting: number }) {
+  const items: Item[] = [
+    homeItem(home),
+    { key: "chat", label: "会話", icon: "chat", route: { name: "chat" } },
+    { key: "work", label: "作業", icon: "work", route: { name: "work" } },
+    { key: "tasks", label: "タスク", icon: "tasks", route: { name: "tasks" } },
+    { key: "spend", label: "支出", icon: "spend", route: { name: "spend" } },
+    { key: "memory", label: "記憶", icon: "memory", route: { name: "memory" } },
+  ];
+  const settings: Item = { key: "settings", label: "設定", icon: "settings", route: { name: "settings" } };
+  const link = (it: Item) => (
+    <a key={it.key} href={routeHash(it.route)} className={`nav-item${current === it.key ? " on" : ""}`} aria-current={current === it.key ? "page" : undefined}>
+      <Icon name={it.icon} />
+      <span>{it.label}</span>
+      {it.key === "work" && waiting > 0 && <span className="nav-count" aria-label={`承認待ち ${waiting} 件`}>{waiting}</span>}
+    </a>
+  );
+  return (
+    <nav className="sidenav" aria-label="画面">
+      <div className="nav-list">{items.map(link)}</div>
+      <div className="nav-list">{link(settings)}</div>
+    </nav>
+  );
+}
+
+export function BottomTabs({ current, home, waiting }: { current: NavKey; home: HomeLook; waiting: number }) {
+  const items: Item[] = [
+    homeItem(home),
+    { key: "chat", label: "会話", icon: "chat", route: { name: "chat" } },
+    { key: "work", label: "作業", icon: "work", route: { name: "work" } },
+    { key: "spend", label: "支出", icon: "spend", route: { name: "spend" } },
+    { key: "more", label: "その他", icon: "more", route: { name: "more" } },
+  ];
+  return (
+    <nav className="tabs" aria-label="画面">
+      {items.map((it) => (
+        <a key={it.key} href={routeHash(it.route)} className={`tab${current === it.key ? " on" : ""}`} aria-current={current === it.key ? "page" : undefined}>
+          <span className="tab-icon">
+            <Icon name={it.icon} size={22} />
+            {it.key === "work" && waiting > 0 && <span className="tab-badge" aria-label={`承認待ち ${waiting} 件`} />}
+          </span>
+          <span className="tab-label">{it.label}</span>
+        </a>
+      ))}
+    </nav>
+  );
+}

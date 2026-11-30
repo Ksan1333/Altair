@@ -1,0 +1,108 @@
+// 内蔵サーバーの API が返す形（crates/altair-core/src/server の json! と db の Serialize に合わせる）
+
+export interface Task {
+  id: string;
+  title: string;
+  /** altair（Altair が動かす作業）・me（自分の TODO） */
+  assignee: "altair" | "me";
+  repoId: string | null;
+  goal: string;
+  /** todo・running・approval・done・failed・canceled */
+  status: string;
+  priority: number;
+  dueMs: number | null;
+  model: string;
+  limitYen: number | null;
+  worktree: string | null;
+  branch: string | null;
+  baseCommit: string | null;
+  result: string;
+  createdMs: number;
+  updatedMs: number;
+  yen: number;
+  repoName: string | null;
+}
+
+export interface TaskEvent {
+  atMs: number;
+  /** started・failed・session.idle・session.error など */
+  kind: string;
+  body: unknown;
+}
+
+export interface ChangedFile {
+  path: string;
+  added: number;
+  removed: number;
+  untracked: boolean;
+}
+
+export interface TaskDetail extends Task {
+  usage: { calls: number; hit: number; miss: number; cacheWrite: number; output: number };
+  hitRate: number | null;
+  events: TaskEvent[];
+  approvals: Approval[];
+  files: ChangedFile[] | null;
+}
+
+export interface Approval {
+  id: number;
+  taskId: string | null;
+  /** bash・edit・webfetch・external_directory など */
+  kind: string;
+  body: { command?: string; patterns?: string[]; directory?: string; [k: string]: unknown };
+  status: string;
+  createdMs: number;
+}
+
+export interface AgentStatus {
+  version: string;
+  status: { state: "stopped" | "starting" | "running" | "failed"; message?: string };
+}
+
+export interface Spend {
+  month: string;
+  budget: { monthlyYen: number; taskYen: number };
+  apiYen: number;
+  subscriptionsYen: number;
+  totalYen: number;
+  remainingYen: number;
+  usedRatio: number | null;
+  hitRate: number | null;
+  calls: number;
+  uncounted: number;
+  refused: number;
+  errors: number;
+  byDay: { day: string; yen: number }[];
+  byModel: { provider: string; model: string; yen: number; calls: number; hitRate: number | null }[];
+  byTask: { taskId: string; title: string; yen: number; calls: number }[];
+  subscriptions: { id: number; name: string; monthlyYen: number; startedMs: number; endedMs: number | null }[];
+}
+
+export interface Device {
+  id: number;
+  name: string;
+  createdMs: number;
+  lastUsedMs: number | null;
+  current: boolean;
+}
+
+export interface TailscaleInfo {
+  installed: boolean;
+  running: boolean;
+  login: string | null;
+  url: string | null;
+  serve: { state: "none" | "ours" | "other"; target?: string } | null;
+  command: string;
+}
+
+export interface Repo {
+  id: string;
+  name: string;
+  path: string;
+  defaultBranch: string;
+  checkCommand: string;
+  allowCommands: string[];
+  pushMode: "auto" | "review";
+  destination: "open" | "no_retention" | "local";
+}

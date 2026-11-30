@@ -22,6 +22,10 @@ pub fn create_main(app: &AppHandle, port: u16, owner_key: &str, data_dir: PathBu
         .title("Altair")
         .inner_size(1280.0, 800.0)
         .min_inner_size(960.0, 600.0)
+        // Windows のタイトルバーは出さず、画面のいちばん上の帯を窓の帯にする（Kiln・MediaShelf と同じ）。
+        // 縁をつかんで大きさを変えるのと、Windows 11 の影・角の丸みは Tauri がそのまま付ける
+        .decorations(false)
+        .shadow(true)
         // 画面を読むまでの地の色（白く光らないように）
         .background_color(tauri::window::Color((bg >> 16) as u8, (bg >> 8) as u8, bg as u8, 255))
         .data_directory(data_dir)

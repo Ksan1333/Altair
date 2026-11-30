@@ -386,6 +386,28 @@ async fn 自分のtodoは足して変えて消せ_作業はローカルだけの
 }
 
 #[tokio::test]
+async fn 窓の操作はpcの窓からだけ_窓の側に渡す() {
+    let st = state();
+    st.set_tailscale_login(Some(LOGIN.into()));
+    let body = || Body::from(json!({ "action": "toggle-maximize" }).to_string());
+    let (s, _, _) = send(&st, LOOPBACK, json_req("POST", "/api/window", &owner_cookie()), body()).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "窓がないとき");
+    let got = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let g = got.clone();
+    st.on_window(move |a| {
+        g.lock().unwrap().push(a);
+        a == window::WindowAction::ToggleMaximize
+    });
+    let (s, _, j) = send(&st, LOOPBACK, json_req("POST", "/api/window", &owner_cookie()), body()).await;
+    assert_eq!((s, j["maximized"].clone()), (StatusCode::OK, json!(true)));
+    let token = auth::new_secret();
+    st.store.add_device("[端末名]", &auth::hash_secret(&token)).unwrap();
+    let vega = json_req("POST", "/api/window", &format!("{TOKEN_COOKIE}={token}")).header(TS_LOGIN_HEADER, LOGIN);
+    assert_eq!(send(&st, LOOPBACK, vega, body()).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(*got.lock().unwrap(), vec![window::WindowAction::ToggleMaximize]);
+}
+
+#[tokio::test]
 async fn manifestのアイコンは今の案のurlになる() {
     let st = state();
     st.set_tailscale_login(Some(LOGIN.into()));

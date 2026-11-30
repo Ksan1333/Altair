@@ -1,0 +1,307 @@
+// 作業の詳しい画面（design-system.md「作業の詳しい画面」）。段階・承認待ち・ログの要約・変えたファイルと差分・お金と時間。
+import { useEffect, useState } from "react";
+import { ApprovalCard } from "../components/ApprovalCard";
+import { Icon } from "../components/Icon";
+import { Menu, useMenu } from "../components/Menu";
+import { Stage, StageNames } from "../components/Stage";
+import { useToast } from "../components/Toast";
+import { api } from "../lib/api";
+import { clock, duration, percent, statusLabel, yen } from "../lib/format";
+import { RUNNING, useLive } from "../lib/live";
+import { routeHash } from "../lib/route";
+import type { ChangedFile, TaskDetail, TaskEvent } from "../lib/types";
+import { useData } from "../lib/useData";
+import { taskMenu } from "./Work";
+
+type Tab = "log" | "files";
+
+export function WorkDetail({ id }: { id: string }) {
+  const live = useLive();
+  const toast = useToast();
+  const d = useData<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}`, 4000);
+  const [tab, setTab] = useState<Tab>("log");
+  const { menu, setMenu } = useMenu();
+  const t = d.data;
+  const homeName = live.look.home === "sky" ? "今日の空" : "ホーム";
+
+  if (d.error && !t) {
+    return (
+      <div className="page">
+        <p className="error" role="alert">
+          {d.error.message}
+        </p>
+        <a href={routeHash({ name: "work" })}>作業の一覧へ</a>
+      </div>
+    );
+  }
+  if (!t) return <div className="page sub">読み込んでいます</div>;
+
+  const reload = () => {
+    d.reload();
+    live.reload();
+  };
+  const running = RUNNING.includes(t.status);
+  const now = Date.now();
+  const end = running ? now : t.updatedMs;
+  const stop = () =>
+    api(`/api/tasks/${t.id}/stop`, { method: "POST" })
+      .then(() => toast({ text: "止めました" }))
+      .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
+      .finally(reload);
+  const started = t.events.find((e) => e.kind === "started")?.atMs ?? t.createdMs;
+  const times = ["—", `${clock(started)}〜`];
+
+  return (
+    <div className="page detail">
+      <header className="page-head">
+        <div>
+          {!live.vega && (
+            <nav className="crumbs sub" aria-label="場所">
+              <a href={routeHash({ name: "home" })}>{homeName}</a> › <a href={routeHash({ name: "work" })}>作業</a>
+            </nav>
+          )}
+          {live.vega && (
+            <a className="back" href={routeHash({ name: "work" })}>
+              <Icon name="back" size={20} />
+              作業
+            </a>
+          )}
+          <h1>{t.title}</h1>
+          <p className="sub">
+            {t.repoName ?? ""}
+            {t.branch && (
+              <>
+                {" "}
+                <code>{t.branch}</code>
+              </>
+            )}
+          </p>
+        </div>
+        <div className="head-actions">
+          {running && (
+            <button type="button" className="btn" onClick={() => void stop()}>
+              止める
+            </button>
+          )}
+          <button type="button" className="btn" disabled title="確認のコマンドが通ってから取り込めます（M2 で作ります）">
+            取り込む
+          </button>
+          <button
+            type="button"
+            className="btn icon"
+            aria-label="その他"
+            title="その他"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setMenu({ x: r.left - 200, y: r.bottom + 4, title: t.title, items: taskMenu(t, reload, toast).filter((m) => m.label !== "開く") });
+            }}
+          >
+            <Icon name="more" />
+          </button>
+        </div>
+      </header>
+
+      <section className="section stage-box" aria-label="段階">
+        <Stage status={t.status} big showLabel={false} />
+        <StageNames status={t.status} times={times} />
+        <p className={`stage-now${t.status === "approval" ? " wait" : t.status === "failed" ? " bad" : ""}`}>
+          {statusLabel(t.status)}
+          {t.result && <span className="sub">　{t.result}</span>}
+        </p>
+      </section>
+
+      {t.status !== "canceled" &&
+        t.approvals.map((a) => <ApprovalCard key={a.id} approval={a} vega={live.vega} hidden={live.hidden.has(a.id)} onHide={live.hide} onDone={reload} openLink={false} />)}
+
+      <div className="detail-grid">
+        <div>
+          <div className="tabs-inline" role="tablist">
+            <button type="button" role="tab" aria-selected={tab === "log"} className={tab === "log" ? "on" : ""} onClick={() => setTab("log")}>
+              ログの要約
+            </button>
+            <button type="button" role="tab" aria-selected={tab === "files"} className={tab === "files" ? "on" : ""} onClick={() => setTab("files")}>
+              変えたファイル{t.files ? `（${t.files.length}）` : ""}
+            </button>
+          </div>
+          {tab === "log" ? <Log events={t.events} goal={t.goal} /> : <Files task={t} />}
+        </div>
+        <aside className="side">
+          <section className="section">
+            <h2>お金と時間</h2>
+            <Meter label="金額" value={`${yen(t.yen)}${t.limitYen != null ? ` / ${yen(t.limitYen)}` : ""}`} ratio={t.limitYen ? t.yen / t.limitYen : null} />
+            <Meter label="時間" value={duration(started, end)} ratio={null} />
+          </section>
+          <section className="section">
+            <h2>この作業</h2>
+            <dl className="facts">
+              <dt>リポジトリ</dt>
+              <dd>{t.repoName ?? "—"}</dd>
+              <dt>ブランチ</dt>
+              <dd>{t.branch ? <code>{t.branch}</code> : "—"}</dd>
+              <dt>モデル</dt>
+              <dd>{t.model || "—"}</dd>
+              <dt>呼び出し</dt>
+              <dd>{t.usage.calls} 回</dd>
+              <dt>入力</dt>
+              <dd>
+                {(t.usage.hit + t.usage.miss).toLocaleString("ja-JP")} トークン
+                {t.hitRate != null && <span className="sub">（キャッシュ {percent(t.hitRate)}）</span>}
+              </dd>
+              <dt>出力</dt>
+              <dd>{t.usage.output.toLocaleString("ja-JP")} トークン</dd>
+              {!live.vega && (
+                <>
+                  <dt>worktree</dt>
+                  <dd className="path">{t.worktree ?? "（消しました）"}</dd>
+                </>
+              )}
+            </dl>
+          </section>
+        </aside>
+      </div>
+      <Menu menu={menu} onClose={() => setMenu(null)} sheet={live.vega} />
+    </div>
+  );
+}
+
+function Meter({ label, value, ratio }: { label: string; value: string; ratio: number | null }) {
+  return (
+    <div className="meter">
+      <div className="meter-head">
+        <span>{label}</span>
+        <span className="strong">{value}</span>
+      </div>
+      {ratio != null && (
+        <div className="bar" role="img" aria-label={`上限の ${percent(ratio)}`}>
+          <i style={{ width: `${Math.min(100, ratio * 100)}%` }} />
+          <b className="mark80" aria-hidden="true" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+const EVENT_TEXT: Record<string, string> = {
+  started: "頼みました",
+  failed: "始められませんでした",
+  "approval.asked": "承認を求めました",
+  "session.idle": "モデルが終わりました",
+  "session.error": "エラーで止まりました",
+  stopped: "止めました",
+  discarded: "捨てました（worktree を消しました）",
+};
+
+function eventText(e: TaskEvent): string {
+  const b = e.body as { message?: string; error?: { message?: string } } | null;
+  const extra = b?.message ?? b?.error?.message;
+  return `${EVENT_TEXT[e.kind] ?? e.kind}${extra ? `：${extra}` : ""}`;
+}
+
+function Log({ events, goal }: { events: TaskEvent[]; goal: string }) {
+  const list = [...events].reverse();
+  return (
+    <div className="log">
+      <ol className="rows">
+        {list.map((e, i) => (
+          <li key={`${e.atMs}-${i}`} className="log-row">
+            <span className="sub time">{clock(e.atMs)}</span>
+            <span>{eventText(e)}</span>
+          </li>
+        ))}
+      </ol>
+      <h3>頼んだこと</h3>
+      <p className="goal">{goal}</p>
+    </div>
+  );
+}
+
+function Files({ task }: { task: TaskDetail }) {
+  const files = task.files;
+  const [sel, setSel] = useState<string | null>(null);
+  const path = sel ?? files?.[0]?.path ?? null;
+  if (!files) return <p className="sub">worktree がないので、変えたファイルを出せません。</p>;
+  if (!files.length) return <p className="sub">まだファイルを変えていません。</p>;
+  return (
+    <div className="files">
+      <ul className="file-list" role="listbox" aria-label="変えたファイル">
+        {files.map((f) => (
+          <FileRow key={f.path} f={f} on={f.path === path} onPick={() => setSel(f.path)} />
+        ))}
+      </ul>
+      {path && <Diff id={task.id} path={path} />}
+    </div>
+  );
+}
+
+function FileRow({ f, on, onPick }: { f: ChangedFile; on: boolean; onPick: () => void }) {
+  const i = f.path.lastIndexOf("/");
+  return (
+    <li role="option" aria-selected={on} tabIndex={0} className={on ? "on" : undefined} onClick={onPick} onKeyDown={(e) => e.key === "Enter" && onPick()}>
+      <span className="strong">{f.path.slice(i + 1)}</span>
+      <span className="sub">{i >= 0 ? f.path.slice(0, i) : ""}</span>
+      <span className="counts">
+        <span className="add">＋{f.added}</span> <span className="del">−{f.removed}</span>
+      </span>
+    </li>
+  );
+}
+
+interface Line {
+  old: number | null;
+  now: number | null;
+  sign: "+" | "-" | " ";
+  text: string;
+}
+
+/** git の差分を行に分ける（ファイルの頭の行は出さない） */
+export function parseDiff(diff: string): Line[] {
+  const out: Line[] = [];
+  let a = 0;
+  let b = 0;
+  for (const raw of diff.split("\n")) {
+    const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+    if (m) {
+      a = Number(m[1]);
+      b = Number(m[2]);
+      continue;
+    }
+    if (!a && !b) continue;
+    if (raw.startsWith("\\")) continue;
+    if (raw.startsWith("+")) out.push({ old: null, now: b++, sign: "+", text: raw.slice(1) });
+    else if (raw.startsWith("-")) out.push({ old: a++, now: null, sign: "-", text: raw.slice(1) });
+    else if (raw.startsWith(" ")) out.push({ old: a++, now: b++, sign: " ", text: raw.slice(1) });
+  }
+  return out;
+}
+
+function Diff({ id, path }: { id: string; path: string }) {
+  const [state, setState] = useState<{ lines: Line[] } | { error: string } | null>(null);
+  useEffect(() => {
+    let stale = false;
+    setState(null);
+    api<{ diff: string }>(`/api/tasks/${encodeURIComponent(id)}/diff?path=${encodeURIComponent(path)}`)
+      .then((r) => !stale && setState({ lines: parseDiff(r.diff) }))
+      .catch((e: unknown) => !stale && setState({ error: e instanceof Error ? e.message : String(e) }));
+    return () => {
+      stale = true;
+    };
+  }, [id, path]);
+  if (!state) return <p className="sub">差分を読んでいます</p>;
+  if ("error" in state) return <p className="error">{state.error}</p>;
+  return (
+    <div className="diff" role="region" aria-label={`${path} の差分`} tabIndex={0}>
+      <table>
+        <tbody>
+          {state.lines.map((l, i) => (
+            <tr key={i} className={l.sign === "+" ? "add" : l.sign === "-" ? "del" : undefined}>
+              <td className="ln">{l.old ?? ""}</td>
+              <td className="ln">{l.now ?? ""}</td>
+              <td className="sg">{l.sign === " " ? "" : l.sign === "+" ? "＋" : "−"}</td>
+              <td className="tx">{l.text}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

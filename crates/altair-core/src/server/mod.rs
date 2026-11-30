@@ -10,6 +10,7 @@ mod repos;
 mod spend;
 mod tasks;
 mod web;
+pub mod window;
 
 #[cfg(test)]
 mod tests;
@@ -49,10 +50,14 @@ pub struct AppState {
     work_root: RwLock<Option<PathBuf>>,
     /// いま出しているペアリングの番号（1 度に 1 つ）
     pairing: std::sync::Mutex<Option<pairing::PairCode>>,
+    /// 窓の操作（窓の側が入れる。テストと窓なしの起動では None）
+    window_hook: RwLock<Option<WindowHook>>,
 }
 
 pub type Shared = Arc<AppState>;
 type LookHook = Arc<dyn Fn(Look) + Send + Sync>;
+/// 窓の操作を受ける。戻り値は操作のあと最大化しているか
+pub type WindowHook = Arc<dyn Fn(window::WindowAction) -> bool + Send + Sync>;
 
 impl AppState {
     pub fn new(store: Store, settings: Settings, settings_path: Option<PathBuf>, owner_key: Option<String>) -> Shared {
@@ -66,12 +71,22 @@ impl AppState {
             opencode: RwLock::new(None),
             work_root: RwLock::new(None),
             pairing: std::sync::Mutex::new(None),
+            window_hook: RwLock::new(None),
         })
     }
 
     /// 見た目が変わったら呼んでもらう（PC でも Vega でも、変えたらここに来る）
     pub fn on_look_changed(&self, f: impl Fn(Look) + Send + Sync + 'static) {
         *self.look_hook.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
+    }
+
+    /// 画面のいちばん上の帯から窓を動かすときに呼んでもらう
+    pub fn on_window(&self, f: impl Fn(window::WindowAction) -> bool + Send + Sync + 'static) {
+        *self.window_hook.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
+    }
+
+    pub(crate) fn window_hook(&self) -> Option<WindowHook> {
+        self.window_hook.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub(crate) fn notify_look(&self, look: Look) {
@@ -178,6 +193,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/agent", get(approvals::agent_status))
         .route("/api/approvals", get(approvals::list))
         .route("/api/approvals/{id}", post(approvals::answer))
+        .route("/api/window", post(window::act))
         .route("/api/pairing", post(pairing::start).delete(pairing::cancel))
         .route("/api/pair", post(pairing::pair))
         .route("/api/devices", get(pairing::devices))

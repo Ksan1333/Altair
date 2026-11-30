@@ -1,0 +1,185 @@
+#!/usr/bin/env node
+// 画面をヘッドレスの Edge で撮って確かめる（窓は出さない。外へは通信しない）。build-ui の手順の 5・6。
+// 架空のデータ（dev_server --sample）で内蔵サーバーを動かし、PC の窓（1280×800・960 幅）と Vega（390 幅）で、
+// ホームの見た目・明るさ・アイコンの組み合わせを撮る。あわせて、文字のコントラスト（4.5:1、大きな文字は 3:1）と、
+// Vega の押せる所の高さ（48px 以上）を測って、外れたものを出す。
+//
+//   cargo build -p altair-core --example dev_server && npm run build
+//   node tools/ui-shots.mjs [出力先]   （既定は tools/out/ui-shots。撮った PNG と report.json）
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import readline from "node:readline";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const out = path.resolve(process.argv[2] ?? path.join(root, "tools", "out", "ui-shots"));
+const only = process.env.SHOTS ? new Set(process.env.SHOTS.split(",")) : null;
+fs.rmSync(out, { recursive: true, force: true });
+fs.mkdirSync(out, { recursive: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---- 架空のデータで内蔵サーバー ----
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "altair-ui-"));
+const exe = path.join(root, "target", "debug", "examples", process.platform === "win32" ? "dev_server.exe" : "dev_server");
+const server = spawn(exe, [dataDir, "0", "--sample"], { stdio: ["ignore", "pipe", "inherit"], windowsHide: true });
+const info = await new Promise((resolve, reject) => {
+  readline.createInterface({ input: server.stdout }).once("line", (l) => resolve(JSON.parse(l)));
+  server.once("exit", (c) => reject(new Error(`dev_server が終わった（${c}）`)));
+});
+const base = `http://127.0.0.1:${info.port}`;
+const setLook = (look) =>
+  fetch(`${base}/api/settings/look`, { method: "PUT", headers: { cookie: `altair_owner=${info.ownerKey}`, "x-altair": "1", "content-type": "application/json" }, body: JSON.stringify(look) });
+
+// ---- 撮るもの ----
+const PC = { w: 1280, h: 800 };
+const NARROW = { w: 960, h: 700 };
+const PHONE = { w: 390, h: 844 };
+const shots = [];
+for (const theme of ["dark", "light"]) {
+  for (const home of ["sky", "simple"]) {
+    shots.push({ name: `pc-home-${home}-${theme}`, vega: false, size: PC, look: { home, icon: "B", theme }, hash: "#/" });
+    shots.push({ name: `vega-home-${home}-${theme}`, vega: true, size: PHONE, look: { home, icon: "B", theme }, hash: "#/", full: true });
+  }
+}
+for (const icon of ["A", "C"]) {
+  shots.push({ name: `pc-home-simple-dark-icon${icon}`, vega: false, size: PC, look: { home: "simple", icon, theme: "dark" }, hash: "#/" });
+  shots.push({ name: `vega-home-simple-light-icon${icon}`, vega: true, size: PHONE, look: { home: "simple", icon, theme: "light" }, hash: "#/" });
+}
+const screens = ["work", "work-detail", "tasks", "spend", "settings/look", "settings/devices", "settings/repos", "chat"];
+for (const s of screens) {
+  shots.push({ name: `pc-${s.replace("/", "-")}`, vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: `#/${s}` });
+  shots.push({ name: `vega-${s.replace("/", "-")}`, vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "dark" }, hash: `#/${s}`, full: true });
+}
+shots.push({ name: "pc-narrow-home-simple", vega: false, size: NARROW, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/" });
+shots.push({ name: "pc-narrow-work-detail", vega: false, size: NARROW, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work-detail" });
+shots.push({ name: "pc-narrow-home-sky", vega: false, size: NARROW, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/" });
+shots.push({ name: "vega-more", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/more" });
+shots.push({ name: "vega-pair", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/", unpaired: true });
+
+// 作業の詳しい画面は、承認待ちの作業を開く
+const tasks = await (await fetch(`${base}/api/tasks`, { headers: { cookie: `altair_owner=${info.ownerKey}` } })).json();
+const waiting = tasks.tasks.find((t) => t.status === "approval");
+
+// ---- 測る（ページの中で動かす） ----
+const MEASURE = `(() => {
+  const lum = (c) => { const m = c.match(/[\\d.]+/g); if (!m) return null; const [r,g,b,a=1] = m.map(Number); const f = (v) => { v/=255; return v<=0.03928 ? v/12.92 : Math.pow((v+0.055)/1.055, 2.4); }; return { l: 0.2126*f(r)+0.7152*f(g)+0.0722*f(b), a }; };
+  const bgOf = (el) => { for (let e = el; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; const v = lum(c); if (v && v.a > 0.5) return v.l; } return lum(getComputedStyle(document.body).backgroundColor).l; };
+  const bad = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const seen = new Set();
+  while (walker.nextNode()) {
+    const el = walker.currentNode.parentElement;
+    if (!el || seen.has(el) || !walker.currentNode.textContent.trim()) continue;
+    seen.add(el);
+    if (el.closest("svg")) continue;
+    const cs = getComputedStyle(el);
+    if (cs.visibility === "hidden" || cs.display === "none" || el.getClientRects().length === 0) continue;
+    const fg = lum(cs.color); if (!fg) continue;
+    const bg = bgOf(el);
+    const ratio = (Math.max(fg.l, bg) + 0.05) / (Math.min(fg.l, bg) + 0.05);
+    const size = parseFloat(cs.fontSize); const bold = Number(cs.fontWeight) >= 700;
+    const need = size >= 24 || (size >= 18.66 && bold) ? 3 : 4.5;
+    if (el.closest("button:disabled")) continue;
+    if (ratio < need) bad.push({ text: walker.currentNode.textContent.trim().slice(0, 30), ratio: Math.round(ratio*100)/100, need });
+    if (size < 13 && !el.closest(".nav-count, .tab-label, code")) bad.push({ text: walker.currentNode.textContent.trim().slice(0, 30), small: size });
+  }
+  const targets = [];
+  if (document.documentElement.dataset.surface === "vega") {
+    for (const el of document.querySelectorAll("button, a, input:not([type=radio]):not([type=checkbox]), select, [role=menuitem], [role=option]")) {
+      if (el.closest("p, dd, .crumbs, .sub, .section-head, svg")) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      if (r.height < 47.5) targets.push({ text: (el.textContent || el.getAttribute("aria-label") || el.tagName).trim().slice(0, 30), h: Math.round(r.height) });
+    }
+  }
+  const overflow = document.documentElement.scrollWidth > window.innerWidth + 1;
+  return JSON.stringify({ bad, targets, overflow, font: getComputedStyle(document.body).fontFamily });
+})()`;
+
+// ---- Edge ----
+function findEdge() {
+  const c = [
+    process.env.EDGE_PATH,
+    path.join(process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)", "Microsoft", "Edge", "Application", "msedge.exe"),
+    path.join(process.env.ProgramFiles ?? "C:\\Program Files", "Microsoft", "Edge", "Application", "msedge.exe"),
+  ].find((p) => p && fs.existsSync(p));
+  if (!c) throw new Error("Edge（msedge.exe）が見つかりません");
+  return c;
+}
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), "altair-shots-"));
+const edge = spawn(findEdge(), ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--proxy-server=http://127.0.0.1:9", "--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "about:blank"], {
+  stdio: "ignore",
+  windowsHide: true,
+});
+const report = {};
+try {
+  let port;
+  for (let i = 0; i < 100 && !port; i++) {
+    await sleep(100);
+    const f = path.join(profile, "DevToolsActivePort");
+    if (fs.existsSync(f)) port = Number(fs.readFileSync(f, "utf8").split(/\r?\n/)[0]);
+  }
+  const page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === "page");
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((res, rej) => ((ws.onopen = res), (ws.onerror = rej)));
+  let id = 1;
+  const pending = new Map();
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.id && pending.has(m.id)) {
+      pending.get(m.id)(m);
+      pending.delete(m.id);
+    }
+  };
+  const send = (method, params = {}) => new Promise((r) => ((pending.set(id, r), ws.send(JSON.stringify({ id: id++, method, params })))));
+  await send("Network.enable");
+  await send("Page.enable");
+
+  for (const s of shots) {
+    if (only && !only.has(s.name)) continue;
+    await setLook(s.look);
+    await send("Network.clearBrowserCookies");
+    await send("Storage.clearDataForOrigin", { origin: base, storageTypes: "local_storage,service_workers,cache_storage" });
+    if (s.vega) {
+      await send("Network.setExtraHTTPHeaders", { headers: { "Tailscale-User-Login": info.tailscaleLogin } });
+      if (!s.unpaired) await send("Network.setCookie", { name: "altair_token", value: info.vegaKey, url: base, httpOnly: true });
+    } else {
+      await send("Network.setExtraHTTPHeaders", { headers: {} });
+      await send("Network.setCookie", { name: "altair_owner", value: info.ownerKey, url: base });
+    }
+    await send("Emulation.setDeviceMetricsOverride", { width: s.size.w, height: s.size.h, deviceScaleFactor: 1, mobile: s.vega });
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: s.look.theme === "light" ? "light" : "dark" }] });
+    const hash = s.hash === "#/work-detail" ? `#/work/${waiting.id}` : s.hash;
+    // # の後ろだけが違うと読み直さないので、いったん空のページへ
+    await send("Page.navigate", { url: "about:blank" });
+    await sleep(100);
+    await send("Page.navigate", { url: `${base}/${hash}` });
+    await sleep(1500);
+    const m = await send("Runtime.evaluate", { expression: MEASURE, returnByValue: true });
+    const res = JSON.parse(m.result.result.value);
+    let clip;
+    if (s.full) {
+      const h = await send("Runtime.evaluate", { expression: "document.documentElement.scrollHeight", returnByValue: true });
+      const fullH = Math.min(4000, Math.max(s.size.h, h.result.result.value));
+      await send("Emulation.setDeviceMetricsOverride", { width: s.size.w, height: fullH, deviceScaleFactor: 1, mobile: s.vega });
+      await sleep(400);
+      clip = { x: 0, y: 0, width: s.size.w, height: fullH, scale: 1 };
+    }
+    const shot = await send("Page.captureScreenshot", { format: "png", ...(clip ? { clip } : {}) });
+    fs.writeFileSync(path.join(out, `${s.name}.png`), Buffer.from(shot.result.data, "base64"));
+    report[s.name] = res;
+    const notes = [res.bad.length && `コントラスト・大きさ ${res.bad.length}`, res.targets.length && `押せる所 ${res.targets.length}`, res.overflow && "横にはみ出し"].filter(Boolean);
+    console.log(`${notes.length ? "NG " : "OK "} ${s.name}${notes.length ? "  " + notes.join("・") : ""}`);
+  }
+  ws.close();
+} finally {
+  edge.kill();
+  server.kill();
+  await sleep(300);
+  fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+  fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });
+  fs.writeFileSync(path.join(out, "report.json"), JSON.stringify(report, null, 2));
+}
+console.log(`→ ${out}`);

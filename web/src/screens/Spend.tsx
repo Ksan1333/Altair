@@ -1,0 +1,194 @@
+// 支出：今月の金額（文の中の金額だけ太く）、予算の棒（80% に印）、モデル別・作業別・日別、月額の契約。
+import { useState, type FormEvent } from "react";
+import { useToast } from "../components/Toast";
+import { api } from "../lib/api";
+import { deepseekBand, percent, whenLabel, yen } from "../lib/format";
+import { useLive } from "../lib/live";
+import { routeHash } from "../lib/route";
+import type { Spend as SpendData } from "../lib/types";
+import { useData } from "../lib/useData";
+
+const PROVIDERS: Record<string, string> = { deepseek: "DeepSeek", moonshotai: "Kimi", local: "ローカル" };
+
+export function todayKey(now = Date.now()): string {
+  return new Date(now + 9 * 3600_000).toISOString().slice(0, 10);
+}
+
+/** 今月の支出の 1 文と棒（ホームでも使う） */
+export function SpendSummary({ s, compact = false }: { s: SpendData; compact?: boolean }) {
+  const month = Number(s.month.slice(5));
+  const today = s.byDay.find((d) => d.day === todayKey())?.yen ?? 0;
+  const ratio = s.usedRatio ?? 0;
+  const band = deepseekBand(Date.now());
+  return (
+    <div className="spend-summary">
+      <p>
+        {month} 月は <b>{yen(s.apiYen)}</b> を使いました（予算 {yen(s.budget.monthlyYen)} の {percent(ratio)}）。
+      </p>
+      <div className="bar" role="img" aria-label={`予算の ${percent(ratio)}`}>
+        <i style={{ width: `${Math.min(100, ratio * 100)}%` }} />
+        <b className="mark80" aria-hidden="true" />
+      </div>
+      <p className="sub">
+        今日は {yen(today)}です。
+        {compact && `${band.peak ? "DeepSeek は混む時間帯（料金 2 倍）" : "DeepSeek は空き時間帯"}です（${whenLabel(band.untilMs, Date.now())} まで）。`}
+        {!compact && s.subscriptionsYen > 0 && `月額の契約 ${yen(s.subscriptionsYen)}は別です。`}
+      </p>
+    </div>
+  );
+}
+
+export function Spend() {
+  const live = useLive();
+  const toast = useToast();
+  const d = useData<SpendData>("/api/spend", 15000);
+  const s = d.data;
+  if (d.error && !s)
+    return (
+      <div className="page">
+        <p className="error">{d.error.message}</p>
+      </div>
+    );
+  if (!s) return <div className="page sub">読み込んでいます</div>;
+
+  const removeSub = (id: number, name: string) =>
+    api(`/api/subscriptions/${id}`, { method: "DELETE" })
+      .then(() => toast({ text: `「${name}」を消しました` }))
+      .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
+      .finally(d.reload);
+
+  const days = [...s.byDay].reverse().slice(0, 14);
+  return (
+    <div className="page">
+      <header className="page-head">
+        <div>
+          <h1>支出</h1>
+          <p className="sub">モデルの料金は Altair の料金表で、呼び出しごとに数えています（DeepSeek の混む時間帯は 2 倍）。</p>
+        </div>
+      </header>
+      <section className="section">
+        <SpendSummary s={s} />
+        <p className="sub">
+          呼び出し {s.calls.toLocaleString("ja-JP")} 回
+          {s.hitRate != null && `、キャッシュの命中率 ${percent(s.hitRate)}`}
+          {s.refused > 0 && `、上限で断った ${s.refused} 回`}
+          {s.uncounted > 0 && `、数えられなかった ${s.uncounted} 回`}。
+        </p>
+      </section>
+
+      <div className="two-col">
+        <section className="section">
+          <h2>モデル別</h2>
+          {s.byModel.length ? (
+            <table className="table">
+              <tbody>
+                {s.byModel.map((m) => (
+                  <tr key={`${m.provider}/${m.model}`}>
+                    <td>
+                      {PROVIDERS[m.provider] ?? m.provider}
+                      <div className="sub">{m.model}</div>
+                    </td>
+                    <td className="num sub">{m.hitRate != null ? `キャッシュ ${percent(m.hitRate)}` : ""}</td>
+                    <td className="num">{yen(m.yen)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p className="sub">今月はまだ使っていません。</p>
+          )}
+        </section>
+        <section className="section">
+          <h2>作業別</h2>
+          {s.byTask.length ? (
+            <table className="table">
+              <tbody>
+                {s.byTask.map((t) => (
+                  <tr key={t.taskId}>
+                    <td>
+                      <a href={routeHash({ name: "work-detail", id: t.taskId })}>{t.title}</a>
+                    </td>
+                    <td className="num sub">{t.calls} 回</td>
+                    <td className="num">{yen(t.yen)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p className="sub">作業に結びついた支出はまだありません。</p>
+          )}
+        </section>
+      </div>
+
+      <div className="two-col">
+        <section className="section">
+          <h2>日別（新しい順・14 日まで）</h2>
+          {days.length ? (
+            <table className="table">
+              <tbody>
+                {days.map((x) => (
+                  <tr key={x.day}>
+                    <td>{x.day.slice(5).replace("-", "/")}</td>
+                    <td className="num">{yen(x.yen)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p className="sub">まだありません。</p>
+          )}
+        </section>
+        <section className="section">
+          <h2>月額の契約</h2>
+          <p className="sub">API とは別に払っているもの（予算の上限には入れません）。</p>
+          {s.subscriptions.length > 0 && (
+            <table className="table">
+              <tbody>
+                {s.subscriptions.map((x) => (
+                  <tr key={x.id}>
+                    <td>{x.name}</td>
+                    <td className="num">{yen(x.monthlyYen)}</td>
+                    <td className="num">
+                      <button type="button" className="btn small danger" onClick={() => void removeSub(x.id, x.name)} aria-label={`${x.name} を消す`}>
+                        消す
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <AddSubscription onAdded={d.reload} vega={live.vega} />
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function AddSubscription({ onAdded, vega }: { onAdded: () => void; vega: boolean }) {
+  const [name, setName] = useState("");
+  const [monthly, setMonthly] = useState("");
+  const [error, setError] = useState("");
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError("");
+    try {
+      await api("/api/subscriptions", { method: "POST", body: { name: name.trim(), monthlyYen: Number(monthly), startedMs: Date.now() } });
+      setName("");
+      setMonthly("");
+      onAdded();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+  return (
+    <form className={`inline-form${vega ? " stack" : ""}`} onSubmit={submit}>
+      <input aria-label="契約の名前" placeholder="契約の名前" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
+      <input aria-label="月額（円）" placeholder="月額（円）" inputMode="numeric" value={monthly} onChange={(e) => setMonthly(e.target.value.replace(/\D/g, ""))} />
+      <button type="submit" className="btn" disabled={!name.trim() || !monthly}>
+        足す
+      </button>
+      {error && <p className="error">{error}</p>}
+    </form>
+  );
+}

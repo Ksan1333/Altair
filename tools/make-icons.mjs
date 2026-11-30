@@ -187,6 +187,10 @@ await withHeadlessEdge(async (send) => {
     fs.writeFileSync(path.join(outDir, file), png);
   }
   fs.mkdirSync(vegaDir, { recursive: true });
+  // 窓のいちばん上の帯に出す Altair のアイコン（16px で描くので、あれば小さい用の形）
+  for (const v of ["a", "b", "c"]) {
+    fs.writeFileSync(path.join(vegaDir, `altair-${v}.svg`), svgFor(`altair-${v}`, 16));
+  }
   for (const v of ["a", "b", "c"]) {
     for (const size of VEGA_SIZES) {
       const { png } = await render(send, svgFor(`vega-${v}`, size), size);

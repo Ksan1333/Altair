@@ -11,6 +11,7 @@ mod webview_data;
 use altair_core::db::Store;
 use altair_core::opencode;
 use altair_core::relay::{self, RelayConfig, RunningRelay};
+use altair_core::server::window::WindowAction;
 use altair_core::server::{self, AppState, RunningServer, Shared};
 use altair_core::settings::{Look, Settings};
 use altair_core::{home, log};
@@ -66,6 +67,8 @@ pub fn run() {
                     }
                 });
             });
+            let handle = app.handle().clone();
+            ctx.state.on_window(move |action| window_action(&handle, action));
             app.manage(ctx);
             build_tray(app.handle())?;
             tracing::info!("Altair {} を起動しました（トレイまで {} ms）", altair_core::VERSION, started.elapsed().as_millis());
@@ -143,6 +146,26 @@ fn show_main(app: &AppHandle) -> tauri::Result<()> {
     let w = webview_data::create_main(app, ctx.port, &ctx.owner_key, ctx.webview_dir.clone(), &look)?;
     caption::apply(&w, &look);
     Ok(())
+}
+
+/// 画面のいちばん上の帯からの窓の操作。戻り値は、操作のあと最大化しているか
+fn window_action(app: &AppHandle, action: WindowAction) -> bool {
+    let Some(w) = app.get_webview_window(webview_data::MAIN) else { return false };
+    let done = match action {
+        WindowAction::State => Ok(()),
+        WindowAction::Minimize => w.minimize(),
+        WindowAction::ToggleMaximize => match w.is_maximized() {
+            Ok(true) => w.unmaximize(),
+            _ => w.maximize(),
+        },
+        // 閉じても Altair はトレイに残る（RunEvent::ExitRequested で止める）
+        WindowAction::Close => w.close(),
+        WindowAction::Drag => w.start_dragging(),
+    };
+    if let Err(e) = done {
+        tracing::warn!("窓を操作できません（{action:?}）: {e}");
+    }
+    w.is_maximized().unwrap_or(false)
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {

@@ -408,7 +408,9 @@ PC の窓だけにあるもの：ペアリングの番号、`tailscale serve` �
 - 変わらないもの：スタートメニュー・デスクトップのショートカットと、タスクバーのピン留め。exe に入っている B のまま（M1 では変えない）。
 - Vega のホーム画面のアイコン：manifest のアイコンを案ごとに別の URL にする。Chrome はアイコンの URL が変わると、アプリの更新として扱い、確かめてから入れ替える（[manifest の更新](https://web.dev/articles/manifest-updates)、[Chrome の更新の扱い](https://developer.chrome.com/blog/improvements-to-web-app-updates)）。すぐ変えたいときは、ホーム画面から消して足し直す。Galaxy の Chrome でいつ入れ替わるかは未確認。
 - 明るさ：「Windows に合わせる」（Vega は「端末に合わせる」）・暗い・明るい。既定は合わせる。
-- タイトルバーの色は地の色に合わせる（Windows 11 の `DWMWA_CAPTION_COLOR`。Windows 10 では既定の色のまま）。
+- 窓は Windows のタイトルバーを出さず（`decorations(false)`・影は残す）、画面のいちばん上の 32px の帯を窓の帯にする（Kiln・MediaShelf と同じ。2026-11-30 にユーザーの希望で変えた）。帯には、アイコンと「Altair › 今の画面」、承認待ちと動いている作業の数、最小化・最大化・閉じる（閉じるとトレイに残る）を置く。窓の操作は画面から `POST /api/window`（`state`・`minimize`・`toggle-maximize`・`close`・`drag`。PC の窓だけ）で頼む。空いている所をつかむと窓が動き、ダブルクリックで最大化・元に戻す。タイトルバーの色（`DWMWA_CAPTION_COLOR`）は、帯を出さない今は使わないが、決まりは `look` に残す。
+- 画面の移り先は `#/`（ホーム）・`#/chat`・`#/work`・`#/work/<id>`・`#/tasks`・`#/spend`・`#/memory`・`#/settings/<look|devices|repos|agent>`、Vega だけ `#/more`（タスク・記憶・設定への入り口）。PC は左のナビ、Vega は下の 5 つのタブ。キーは Ctrl+N（新しい作業）・F5（読み直す）。行は右クリック（Vega は長押し）でメニューを出す。
+- 画面の中のアイコンは、線の SVG を 1 つの系統で描いた（design-system.md の「アイコン」の Segoe Fluent Icons・Material Symbols は使わなかった。Vega で書体と同じく端末に入っていないため）。
 
 | ID | できること | 段階 |
 | --- | --- | --- |
@@ -594,7 +596,7 @@ M1 は次の順に作り、区切りごとに commit・push する。外部の�
 | M1-3 | OpenCode の起動とつなぎ（V1 の API・SSE・承認）：使うときに起こす（止まっていたら起こし直し、答えを待っていた承認は答えられないものにする）、版を確かめる（1.19.6 だけ）、Windows の Job に入れて Altair が落ちても残さない、窓を出さない、作業のフォルダーごとの出来事の購読、承認の記録と答え（`/api/approvals`。2 つの端末から答えても先の 1 つだけ）、様子（`/api/agent`） | 済み（2026-11-30）。OpenCode と ripgrep を `opencode\bin` に置く仕組み（インストーラーか前提ソフトの入れ方）はまだ |
 | M1-4 | リポジトリの登録と、短い編集の依頼（worktree）・タスクの一覧：`/api/repos`（登録・変更・外すは PC の窓だけ。`/api/repos/inspect` で候補を出す）、`/api/tasks`（頼む・自分の TODO・一覧・詳しい中身（使った量・命中率・記録・承認待ち・変えたファイル）・差分・止める・捨てる）、記録の表（版 4：元のコミット） | 済み（2026-11-30。本物の OpenCode と偽の上流で、API から頼んで worktree で書かれ、金額が円で出るまで確かめた。`tools/m0/probe-edit-rs.mjs`） |
 | M1-5 | ペアリングと Vega（manifest・service worker・`tailscale serve`）：`/api/pairing`（番号を出す・取り消す。PC の窓だけ）、`/api/pair`（Vega から）、`/api/devices`（一覧・解除）、`/api/tailscale`（様子と URL）・`/api/tailscale/serve`（8443 を向ける）、`/manifest.webmanifest`・`/sw.js` | API まで済み（2026-11-30。テストと、この PC の Tailscale を読むところまで確かめた。ペアリングの画面は M1-6。スマホからつなぐのは未確認） |
-| M1-6 | 画面（ホーム・会話・作業・タスク・支出・設定の「見た目」） | まだ |
+| M1-6 | 画面（ホーム・会話・作業・タスク・支出・設定の「見た目」） | 会話と記憶のほかは済み（2026-11-30）。ホーム（早見盤・シンプル）・作業（一覧・新しい作業・詳しい画面）・タスク・支出・設定（見た目・端末と Vega・リポジトリ・エージェント）・ペアリング・窓の帯（`/api/window`）。`tools/ui-shots.mjs` で架空のデータ（`dev_server --sample`）を撮り、33 枚でコントラスト・13px・Vega の 48px を測って確かめた。会話は M1-7、記憶は M2。窓の帯の動き（つかむ・大きさを変える・閉じる）と、スマホでの見え方は未確認。「いつも許す」は API が 1 回だけ・断るしか持たないので出していない |
 | M1-7 | 会話と、M1 の条件（Vega から頼んだ編集が worktree で行われ、金額が円で出る）を偽のモデルで通しで確かめる | まだ |
 
 ### リポジトリの準備

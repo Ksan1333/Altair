@@ -1,0 +1,77 @@
+// 画面の移動（#/作業 のようなハッシュ）。PC の窓と Vega で同じ道を使う。戻るボタン・ブラウザーの戻るで前の画面に戻れる。
+import { useEffect, useState } from "react";
+
+export type Route =
+  | { name: "home" }
+  | { name: "chat" }
+  | { name: "work" }
+  | { name: "work-detail"; id: string }
+  | { name: "tasks" }
+  | { name: "spend" }
+  | { name: "memory" }
+  | { name: "settings"; section?: SettingsSection }
+  | { name: "more" };
+
+export type SettingsSection = "look" | "devices" | "repos" | "agent";
+const SECTIONS: SettingsSection[] = ["look", "devices", "repos", "agent"];
+
+/** ナビの項目（どれを選んだ形にするか） */
+export type NavKey = "home" | "chat" | "work" | "tasks" | "spend" | "memory" | "settings" | "more";
+
+export function parseRoute(hash: string): Route {
+  const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
+  switch (parts[0]) {
+    case "chat":
+    case "tasks":
+    case "spend":
+    case "memory":
+    case "more":
+      return { name: parts[0] };
+    case "work":
+      return parts[1] ? { name: "work-detail", id: parts[1] } : { name: "work" };
+    case "settings": {
+      const s = parts[1] as SettingsSection | undefined;
+      return s && SECTIONS.includes(s) ? { name: "settings", section: s } : { name: "settings" };
+    }
+    default:
+      return { name: "home" };
+  }
+}
+
+export function routeHash(r: Route): string {
+  switch (r.name) {
+    case "home":
+      return "#/";
+    case "work-detail":
+      return `#/work/${encodeURIComponent(r.id)}`;
+    case "settings":
+      return r.section ? `#/settings/${r.section}` : "#/settings";
+    default:
+      return `#/${r.name}`;
+  }
+}
+
+/** その画面で、ナビのどれを選んだ形にするか（作業の詳しい画面は「作業」。Vega ではタスク・記憶・設定は「その他」） */
+export function navKey(r: Route, vega: boolean): NavKey {
+  const key: NavKey = r.name === "work-detail" ? "work" : r.name;
+  if (vega && (key === "tasks" || key === "memory" || key === "settings")) return "more";
+  return key;
+}
+
+export function go(r: Route) {
+  const h = routeHash(r);
+  if (location.hash !== h) location.hash = h;
+}
+
+export function useRoute(): Route {
+  const [route, setRoute] = useState(() => parseRoute(location.hash));
+  useEffect(() => {
+    const on = () => {
+      setRoute(parseRoute(location.hash));
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
+  return route;
+}

@@ -27,6 +27,10 @@
   /* 影と、下から出るメニューの後ろ */
   --scrim: rgba(13, 19, 34, 0.55);
 
+  /* PC の窓の帯の「閉じる」に乗ったとき（Windows 11 のタイトルバーと同じ。明るさによらない） */
+  --close-hover: #C42B1C;
+  --on-close-hover: #FFFFFF;
+
   /* 動き */
   --ease-arrive: cubic-bezier(0.2, 0, 0, 1);
   --dur-arrive: 180ms;

@@ -1,0 +1,34 @@
+import { describe, expect, it } from "vitest";
+import { navKey, parseRoute, routeHash, type Route } from "./route";
+
+describe("画面の道", () => {
+  it("行って戻せる", () => {
+    const routes: Route[] = [
+      { name: "home" },
+      { name: "chat" },
+      { name: "work" },
+      { name: "work-detail", id: "01a2-b3" },
+      { name: "tasks" },
+      { name: "spend" },
+      { name: "memory" },
+      { name: "settings" },
+      { name: "settings", section: "devices" },
+      { name: "more" },
+    ];
+    for (const r of routes) expect(parseRoute(routeHash(r))).toEqual(r);
+  });
+
+  it("知らない道と空はホーム", () => {
+    expect(parseRoute("")).toEqual({ name: "home" });
+    expect(parseRoute("#/nope")).toEqual({ name: "home" });
+    expect(parseRoute("#/settings/nope")).toEqual({ name: "settings" });
+  });
+
+  it("作業の詳しい画面は「作業」、Vega ではタスク・記憶・設定は「その他」を選んだ形", () => {
+    expect(navKey({ name: "work-detail", id: "x" }, false)).toBe("work");
+    expect(navKey({ name: "tasks" }, false)).toBe("tasks");
+    expect(navKey({ name: "tasks" }, true)).toBe("more");
+    expect(navKey({ name: "settings", section: "look" }, true)).toBe("more");
+    expect(navKey({ name: "spend" }, true)).toBe("spend");
+  });
+});

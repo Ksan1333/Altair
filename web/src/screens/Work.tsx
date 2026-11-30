@@ -1,0 +1,247 @@
+// 作業：Altair に頼んだ作業の一覧と、新しい作業を頼む。行は右クリック（Vega は長押し）でメニュー、Enter で開く。
+import { useEffect, useState, type FormEvent } from "react";
+import { Icon } from "../components/Icon";
+import { Menu, useMenu, type MenuItem } from "../components/Menu";
+import { Stage } from "../components/Stage";
+import { useToast } from "../components/Toast";
+import { api } from "../lib/api";
+import { duration, yen } from "../lib/format";
+import { RUNNING, useLive } from "../lib/live";
+import { go, routeHash } from "../lib/route";
+import type { Repo, Task } from "../lib/types";
+import { useData } from "../lib/useData";
+
+// Ctrl+N（ほかの画面からも）で新しい作業の欄を開く
+let pendingNew = false;
+export function requestNewWork() {
+  pendingNew = true;
+  go({ name: "work" });
+  window.dispatchEvent(new Event("altair:new-work"));
+}
+
+export const MODELS: { id: string; label: string }[] = [
+  { id: "deepseek/deepseek-flash", label: "DeepSeek（ふだん）" },
+  { id: "deepseek/deepseek-v4-pro", label: "DeepSeek Pro（難しい作業）" },
+  { id: "moonshotai/kimi-k3.1-pro", label: "Kimi" },
+];
+
+export function taskMenu(t: Task, reload: () => void, toast: ReturnType<typeof useToast>): MenuItem[] {
+  const live = RUNNING.includes(t.status);
+  const post = (path: string, ok: string) =>
+    api(path, { method: "POST" })
+      .then(() => toast({ text: ok }))
+      .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
+      .finally(reload);
+  return [
+    { label: "開く", onSelect: () => go({ name: "work-detail", id: t.id }) },
+    { label: "止める", disabled: !live, onSelect: () => void post(`/api/tasks/${t.id}/stop`, "止めました") },
+    {
+      label: "ブランチ名をコピー",
+      disabled: !t.branch,
+      onSelect: () => void navigator.clipboard?.writeText(t.branch ?? "").then(() => toast({ text: "ブランチ名をコピーしました" })),
+    },
+    { label: "捨てる（worktree も消す）", danger: true, disabled: !t.worktree, onSelect: () => void post(`/api/tasks/${t.id}/discard`, "捨てました") },
+  ];
+}
+
+export function WorkRows({ tasks, now }: { tasks: Task[]; now: number }) {
+  const live = useLive();
+  const toast = useToast();
+  const { menu, setMenu, bind } = useMenu();
+  if (tasks.length === 0) return null;
+  return (
+    <>
+      {live.vega ? (
+        <ul className="rows">
+          {tasks.map((t) => (
+            <li key={t.id} {...bind(t.title, () => taskMenu(t, live.reload, toast))}>
+              <a className="work-row" href={routeHash({ name: "work-detail", id: t.id })}>
+                <span className="wr-title strong">{t.title}</span>
+                <span className="wr-yen">{yen(t.yen)}</span>
+                <span className="wr-stage">
+                  <Stage status={t.status} />
+                  {RUNNING.includes(t.status) && <span className="sub">{duration(t.createdMs, now)}</span>}
+                </span>
+                <span className="wr-repo sub">{t.repoName ?? ""}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <table className="table">
+          <thead>
+            <tr>
+              <th>作業（右クリックでメニュー）</th>
+              <th>段階</th>
+              <th className="num">時間</th>
+              <th className="num">金額 / 上限</th>
+            </tr>
+          </thead>
+          <tbody>
+            {tasks.map((t) => (
+              <tr
+                key={t.id}
+                tabIndex={0}
+                {...bind(t.title, () => taskMenu(t, live.reload, toast))}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") go({ name: "work-detail", id: t.id });
+                  if (e.key === "Delete" && t.worktree) setMenu({ x: 0, y: 0, title: t.title, items: taskMenu(t, live.reload, toast).filter((m) => m.danger) });
+                }}
+              >
+                <td>
+                  <a className="strong" href={routeHash({ name: "work-detail", id: t.id })} tabIndex={-1}>
+                    {t.title}
+                  </a>
+                  <div className="sub">{t.repoName ?? ""}</div>
+                </td>
+                <td>
+                  <Stage status={t.status} />
+                </td>
+                <td className="num">{RUNNING.includes(t.status) ? duration(t.createdMs, now) : "—"}</td>
+                <td className="num">
+                  {yen(t.yen)}
+                  {t.limitYen != null && <span className="sub"> / {yen(t.limitYen)}</span>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <Menu menu={menu} onClose={() => setMenu(null)} sheet={live.vega} />
+    </>
+  );
+}
+
+export function Work() {
+  const live = useLive();
+  const [creating, setCreating] = useState(pendingNew);
+  const now = Date.now();
+  useEffect(() => {
+    pendingNew = false;
+    const on = () => {
+      pendingNew = false;
+      setCreating(true);
+    };
+    window.addEventListener("altair:new-work", on);
+    return () => window.removeEventListener("altair:new-work", on);
+  }, []);
+
+  const mine = live.tasks.filter((t) => t.assignee === "altair");
+  const active = mine.filter((t) => RUNNING.includes(t.status));
+  const past = mine.filter((t) => !RUNNING.includes(t.status));
+  return (
+    <div className="page">
+      <header className="page-head">
+        <div>
+          <h1>作業</h1>
+          <p className="sub">Altair に頼んだ作業です。動いているもの {active.length} 件。</p>
+        </div>
+        <div className="head-actions">
+          <button type="button" className="btn primary" onClick={() => setCreating(true)} title="新しい作業（Ctrl+N）">
+            <Icon name="plus" />
+            新しい作業
+          </button>
+        </div>
+      </header>
+      {creating && <NewWork onClose={() => setCreating(false)} />}
+      <section className="section">
+        <h2>動いている作業</h2>
+        {active.length ? <WorkRows tasks={active} now={now} /> : <p className="sub">いま動いている作業はありません。</p>}
+      </section>
+      <section className="section">
+        <h2>終わった作業</h2>
+        {past.length ? <WorkRows tasks={past} now={now} /> : <p className="sub">まだありません。</p>}
+      </section>
+    </div>
+  );
+}
+
+function NewWork({ onClose }: { onClose: () => void }) {
+  const live = useLive();
+  const toast = useToast();
+  const repos = useData<{ repos: Repo[] }>("/api/repos");
+  const list = repos.data?.repos ?? [];
+  const [repoId, setRepoId] = useState("");
+  const [title, setTitle] = useState("");
+  const [goal, setGoal] = useState("");
+  const [model, setModel] = useState(MODELS[0].id);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const repo = list.find((r) => r.id === (repoId || list[0]?.id));
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!repo) return;
+    setBusy(true);
+    setError("");
+    try {
+      const t = await api<Task>("/api/tasks", { method: "POST", body: { kind: "edit", repoId: repo.id, title: title.trim(), goal: goal.trim(), model } });
+      toast({ text: `「${t.title}」を頼みました` });
+      live.reload();
+      onClose();
+      go({ name: "work-detail", id: t.id });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="panel form" onSubmit={submit} onKeyDown={(e) => e.key === "Escape" && onClose()} aria-label="新しい作業">
+      <h2>新しい作業</h2>
+      {repos.data && list.length === 0 ? (
+        <p className="sub">
+          まだリポジトリを登録していません。{live.vega ? "PC の Altair の" : ""}
+          <a href={routeHash({ name: "settings", section: "repos" })}>設定 › リポジトリ</a>
+          で登録してください。
+        </p>
+      ) : (
+        <>
+          <label className="field">
+            <span>リポジトリ</span>
+            <select value={repo?.id ?? ""} onChange={(e) => setRepoId(e.target.value)}>
+              {list.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+            {repo && repo.destination !== "open" && <span className="sub">このリポジトリは送り先が「{repo.destination === "local" ? "ローカルだけ" : "記録を残さない所だけ"}」なので、外部のモデルには頼めません（ローカルのモデルは M2 から）。</span>}
+          </label>
+          <label className="field">
+            <span>作業の名前</span>
+            <input value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} autoFocus placeholder="例：設定画面に書き出しボタンを足す" />
+          </label>
+          <label className="field">
+            <span>頼むこと</span>
+            <textarea value={goal} rows={4} maxLength={4000} onChange={(e) => setGoal(e.target.value)} placeholder="何をしてほしいか、終わりの形（どうなったら終わりか）" />
+          </label>
+          <label className="field">
+            <span>モデル</span>
+            <select value={model} onChange={(e) => setModel(e.target.value)}>
+              {MODELS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+        </>
+      )}
+      <div className="form-actions">
+        <button type="submit" className="btn primary" disabled={busy || !repo || !title.trim() || !goal.trim()}>
+          {busy ? "頼んでいます" : "頼む"}
+        </button>
+        <button type="button" className="btn" onClick={onClose}>
+          やめる
+        </button>
+      </div>
+    </form>
+  );
+}

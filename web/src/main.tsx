@@ -4,6 +4,7 @@ import { App } from "./App";
 import { applyLook, savedLook, watchSystemTheme } from "./lib/look";
 import "./styles/tokens.css";
 import "./styles/base.css";
+import "./styles/app.css";
 
 // 設定を読む前も、前に選んだ見た目で描く
 applyLook(savedLook());

@@ -1,0 +1,503 @@
+// 設定：見た目・端末と Vega・リポジトリ・エージェント。ペアリングの番号・tailscale serve・リポジトリの登録は PC の窓だけ。
+import { useEffect, useState, type FormEvent } from "react";
+import { useToast } from "../components/Toast";
+import { api, type AppIcon, type HomeLook, type Look, type ThemeSetting } from "../lib/api";
+import { ago } from "../lib/format";
+import { useLive } from "../lib/live";
+import { routeHash, type SettingsSection } from "../lib/route";
+import type { Device, Repo, TailscaleInfo } from "../lib/types";
+import { useData } from "../lib/useData";
+
+const SECTIONS: { key: SettingsSection; label: string }[] = [
+  { key: "look", label: "見た目" },
+  { key: "devices", label: "端末と Vega" },
+  { key: "repos", label: "リポジトリ" },
+  { key: "agent", label: "エージェント" },
+];
+
+export function Settings({ section = "look" }: { section?: SettingsSection }) {
+  const label = SECTIONS.find((s) => s.key === section)?.label ?? "";
+  return (
+    <div className="page">
+      <header className="page-head">
+        <div>
+          <p className="sub eyebrow">設定</p>
+          <h1>{label}</h1>
+        </div>
+      </header>
+      <nav className="tabs-inline" aria-label="設定の項目">
+        {SECTIONS.map((s) => (
+          <a key={s.key} href={routeHash({ name: "settings", section: s.key })} className={s.key === section ? "on" : undefined} aria-current={s.key === section ? "page" : undefined}>
+            {s.label}
+          </a>
+        ))}
+      </nav>
+      {section === "look" && <LookSettings />}
+      {section === "devices" && <DeviceSettings />}
+      {section === "repos" && <RepoSettings />}
+      {section === "agent" && <AgentSettings />}
+    </div>
+  );
+}
+
+// ---------- 見た目 ----------
+
+function LookSettings() {
+  const live = useLive();
+  const toast = useToast();
+  const look = live.look;
+  const [dark, setDark] = useState(() => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true);
+  useEffect(() => {
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    const on = () => setDark(mq.matches);
+    mq?.addEventListener("change", on);
+    return () => mq?.removeEventListener("change", on);
+  }, []);
+
+  const save = (next: Look) => {
+    const prev = look;
+    live.setLook(next);
+    api<Look>("/api/settings/look", { method: "PUT", body: next }).catch((e: unknown) => {
+      live.setLook(prev);
+      toast({ text: e instanceof Error ? e.message : String(e) });
+    });
+  };
+
+  const homes: { v: HomeLook; label: string; note: string }[] = [
+    { v: "sky", label: "早見盤", note: "24 時間の円で、いつ何が動くかを見る" },
+    { v: "simple", label: "シンプル", note: "作業と支出を一覧で見る。作業が多い日に向く" },
+  ];
+  const icons: { v: AppIcon; label: string; note: string }[] = [
+    { v: "B", label: "B　A と V", note: "白い A と V に、星の色の点" },
+    { v: "A", label: "A　七夕の二つ星", note: "天の川をはさんで、金の彦星と青の織姫" },
+    { v: "C", label: "C　星図", note: "明るい地に朱の星と星座の線" },
+  ];
+  const themes: { v: ThemeSetting; label: string }[] = [
+    { v: "system", label: `${live.vega ? "端末" : "Windows"}に合わせる（今は${dark ? "暗い" : "明るい"}）` },
+    { v: "dark", label: "暗い" },
+    { v: "light", label: "明るい" },
+  ];
+  return (
+    <>
+      <section className="section" aria-labelledby="h-home">
+        <h2 id="h-home">ホームの見た目</h2>
+        <p className="sub">どちらでも、承認・作業・支出の中身と操作は同じです。</p>
+        <div className="choices two" role="radiogroup" aria-labelledby="h-home">
+          {homes.map((h) => (
+            <label key={h.v} className={`choice${look.home === h.v ? " on" : ""}`}>
+              <input type="radio" name="home" checked={look.home === h.v} onChange={() => save({ ...look, home: h.v })} />
+              <span className="choice-body">
+                <span className="strong">
+                  {h.label}
+                  {h.v === "sky" && <span className="sub"> 既定</span>}
+                </span>
+                <span className="sub">{h.note}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </section>
+      <section className="section" aria-labelledby="h-icon">
+        <h2 id="h-icon">アイコン</h2>
+        <p className="sub">窓・トレイと、Vega の画面とホーム画面のアイコンが変わります。差し色もアイコンの星の色に変わります。</p>
+        <div className="choices three" role="radiogroup" aria-labelledby="h-icon">
+          {icons.map((i) => (
+            <label key={i.v} className={`choice col${look.icon === i.v ? " on" : ""}`}>
+              <span className="choice-top">
+                <input type="radio" name="icon" checked={look.icon === i.v} onChange={() => save({ ...look, icon: i.v })} />
+                <span className="strong">
+                  {i.label}
+                  {i.v === "B" && <span className="sub"> 既定</span>}
+                </span>
+              </span>
+              <span className="icon-pair" aria-hidden="true">
+                <img src={`/icons/altair-${i.v.toLowerCase()}.svg`} width={48} height={48} alt="" />
+                <img src={`/icons/vega-${i.v.toLowerCase()}-192.png`} width={48} height={48} alt="" />
+              </span>
+              <span className="sub">{i.note}</span>
+            </label>
+          ))}
+        </div>
+        <p className="sub">Vega のホーム画面のアイコンは、Chrome が確かめてから入れ替えます（すぐ変えたいときは、ホーム画面から消して足し直します）。</p>
+      </section>
+      <section className="section" aria-labelledby="h-theme">
+        <h2 id="h-theme">明るさ</h2>
+        <div className="radios" role="radiogroup" aria-labelledby="h-theme">
+          {themes.map((t) => (
+            <label key={t.v} className="radio">
+              <input type="radio" name="theme" checked={look.theme === t.v} onChange={() => save({ ...look, theme: t.v })} />
+              {t.label}
+            </label>
+          ))}
+        </div>
+      </section>
+    </>
+  );
+}
+
+// ---------- 端末と Vega ----------
+
+function DeviceSettings() {
+  const live = useLive();
+  const toast = useToast();
+  const devices = useData<{ devices: Device[] }>("/api/devices", 10000);
+  const [confirm, setConfirm] = useState<number | null>(null);
+  const list = devices.data?.devices ?? [];
+
+  const remove = (d: Device) =>
+    api(`/api/devices/${d.id}`, { method: "DELETE" })
+      .then(() => {
+        toast({ text: `「${d.name}」を解除しました` });
+        if (d.current) location.reload();
+      })
+      .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
+      .finally(() => {
+        setConfirm(null);
+        devices.reload();
+      });
+
+  return (
+    <>
+      {!live.vega && <PairingCode onPaired={devices.reload} />}
+      {!live.vega && <TailscaleBox />}
+      <section className="section">
+        <h2>つないでいる端末</h2>
+        {list.length === 0 ? (
+          <p className="sub">まだありません。</p>
+        ) : (
+          <ul className="rows">
+            {list.map((d) => (
+              <li key={d.id} className="device">
+                <span className="row-main">
+                  <span className="strong">
+                    {d.name}
+                    {d.current && <span className="sub">（この端末）</span>}
+                  </span>
+                  <span className="sub">{d.lastUsedMs ? `${ago(d.lastUsedMs)}に使いました` : "まだ使っていません"}</span>
+                </span>
+                {(!live.vega || d.current) &&
+                  (confirm === d.id ? (
+                    <span className="row-actions">
+                      <button type="button" className="btn danger" onClick={() => void remove(d)}>
+                        解除する
+                      </button>
+                      <button type="button" className="btn" onClick={() => setConfirm(null)}>
+                        やめる
+                      </button>
+                    </span>
+                  ) : (
+                    <button type="button" className="btn" onClick={() => setConfirm(d.id)}>
+                      解除
+                    </button>
+                  ))}
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="sub">解除すると、その端末からはすぐ使えなくなります。もう一度使うときはペアリングし直します。</p>
+      </section>
+    </>
+  );
+}
+
+function PairingCode({ onPaired }: { onPaired: () => void }) {
+  const toast = useToast();
+  const [code, setCode] = useState<{ code: string; expiresMs: number } | null>(null);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!code) return;
+    const id = window.setInterval(() => {
+      setNow(Date.now());
+      onPaired();
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [code, onPaired]);
+  const left = code ? Math.max(0, Math.round((code.expiresMs - now) / 1000)) : 0;
+  const start = () =>
+    api<{ code: string; expiresMs: number }>("/api/pairing", { method: "POST" })
+      .then((c) => {
+        setCode(c);
+        setNow(Date.now());
+      })
+      .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }));
+  const cancel = () => {
+    setCode(null);
+    void api("/api/pairing", { method: "DELETE" }).catch(() => {});
+  };
+  return (
+    <section className="section">
+      <h2>スマホとつなぐ（ペアリング）</h2>
+      <p className="sub">スマホの Chrome で Vega を開き、ここに出る 6 桁の番号を入れます。番号は 5 分・1 回だけ使えます。</p>
+      {code && left > 0 ? (
+        <div className="pair-code">
+          <span className="code" aria-label={`番号 ${code.code.split("").join(" ")}`}>
+            {code.code.slice(0, 3)} {code.code.slice(3)}
+          </span>
+          <span className="sub">
+            あと {Math.floor(left / 60)} 分 {left % 60} 秒
+          </span>
+          <button type="button" className="btn" onClick={cancel}>
+            取り消す
+          </button>
+        </div>
+      ) : (
+        <button type="button" className="btn primary" onClick={() => void start()}>
+          番号を出す
+        </button>
+      )}
+    </section>
+  );
+}
+
+function TailscaleBox() {
+  const toast = useToast();
+  const ts = useData<TailscaleInfo>("/api/tailscale");
+  const [busy, setBusy] = useState(false);
+  const t = ts.data;
+  const serve = () => {
+    setBusy(true);
+    api("/api/tailscale/serve", { method: "POST" })
+      .then(() => toast({ text: "8443 を Altair に向けました" }))
+      .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
+      .finally(() => {
+        setBusy(false);
+        ts.reload();
+      });
+  };
+  return (
+    <section className="section">
+      <h2>Vega の入り口（Tailscale）</h2>
+      {!t ? (
+        <p className="sub">{ts.error ? ts.error.message : "Tailscale の様子を読んでいます"}</p>
+      ) : !t.installed ? (
+        <p>Tailscale が入っていません。Vega は Tailscale を通してつなぎます（家の中でも）。</p>
+      ) : !t.running ? (
+        <p>Tailscale が止まっています。Tailscale にログインしてから、もう一度開いてください。</p>
+      ) : (
+        <>
+          <dl className="facts">
+            <dt>Vega の URL</dt>
+            <dd>{t.url ? <code className="select">{t.url}</code> : "—"}</dd>
+            <dt>8443 の転送</dt>
+            <dd>{t.serve?.state === "ours" ? "Altair に向いています" : t.serve?.state === "other" ? `ほか（${t.serve.target}）に向いています` : "まだ設定していません"}</dd>
+          </dl>
+          {t.serve?.state !== "ours" && (
+            <>
+              <p className="sub">
+                「設定する」は次のコマンドを動かします（管理者の権限は要りません）。
+                {t.serve?.state === "other" && "8443 をほかのアプリが使っているので、Altair は変えません。"}
+              </p>
+              <code className="block">{t.command}</code>
+              <button type="button" className="btn primary" disabled={busy || t.serve?.state === "other"} onClick={serve}>
+                {busy ? "設定しています" : "設定する"}
+              </button>
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+// ---------- リポジトリ ----------
+
+const DESTINATIONS: { v: Repo["destination"]; label: string; note: string }[] = [
+  { v: "local", label: "ローカルだけ", note: "外部の AI に送りません（仕事のコードはこれ）" },
+  { v: "no_retention", label: "記録を残さない所だけ", note: "学習に使わず記録を残さない経路だけ（M2 から）" },
+  { v: "open", label: "制限なし", note: "DeepSeek・Kimi にも送ります（自分の公開・個人のアプリ）" },
+];
+
+function RepoSettings() {
+  const live = useLive();
+  const toast = useToast();
+  const repos = useData<{ repos: Repo[] }>("/api/repos");
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const list = repos.data?.repos ?? [];
+  const remove = (r: Repo) =>
+    api(`/api/repos/${r.id}`, { method: "DELETE" })
+      .then(() => toast({ text: `「${r.name}」を外しました（フォルダーはそのままです）` }))
+      .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
+      .finally(() => {
+        setConfirm(null);
+        repos.reload();
+      });
+  return (
+    <>
+      {live.vega && <p className="sub">リポジトリの登録と変更は、PC の Altair の窓から行います。</p>}
+      <section className="section">
+        <h2>登録したリポジトリ</h2>
+        {list.length === 0 ? (
+          <p className="sub">まだありません。</p>
+        ) : (
+          <ul className="rows">
+            {list.map((r) => (
+              <li key={r.id} className="device">
+                <span className="row-main">
+                  <span className="strong">{r.name}</span>
+                  {!live.vega && <span className="sub path">{r.path}</span>}
+                  <span className="sub">
+                    送り先：{DESTINATIONS.find((d) => d.v === r.destination)?.label}　確認：{r.checkCommand ? <code>{r.checkCommand}</code> : "なし"}
+                  </span>
+                </span>
+                {!live.vega &&
+                  (confirm === r.id ? (
+                    <span className="row-actions">
+                      <button type="button" className="btn danger" onClick={() => void remove(r)}>
+                        外す
+                      </button>
+                      <button type="button" className="btn" onClick={() => setConfirm(null)}>
+                        やめる
+                      </button>
+                    </span>
+                  ) : (
+                    <button type="button" className="btn" onClick={() => setConfirm(r.id)}>
+                      外す
+                    </button>
+                  ))}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      {!live.vega && <AddRepo onAdded={repos.reload} />}
+    </>
+  );
+}
+
+interface Inspect {
+  path: string;
+  name: string;
+  defaultBranch: string;
+  checkCandidates: string[];
+  registered: string | null;
+}
+
+function AddRepo({ onAdded }: { onAdded: () => void }) {
+  const toast = useToast();
+  const [path, setPath] = useState("");
+  const [found, setFound] = useState<Inspect | null>(null);
+  const [name, setName] = useState("");
+  const [branch, setBranch] = useState("");
+  const [check, setCheck] = useState("");
+  const [dest, setDest] = useState<Repo["destination"]>("local");
+  const [error, setError] = useState("");
+
+  const look = async (e: FormEvent) => {
+    e.preventDefault();
+    setError("");
+    try {
+      const r = await api<Inspect>("/api/repos/inspect", { method: "POST", body: { path: path.trim() } });
+      if (r.registered) {
+        setError("このリポジトリはもう登録してあります");
+        return;
+      }
+      setFound(r);
+      setName(r.name);
+      setBranch(r.defaultBranch);
+      setCheck(r.checkCandidates[0] ?? "");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const add = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!found) return;
+    setError("");
+    try {
+      await api("/api/repos", { method: "POST", body: { path: found.path, name: name.trim(), defaultBranch: branch.trim(), checkCommand: check.trim(), allowCommands: [], pushMode: "review", destination: dest } });
+      toast({ text: `「${name.trim()}」を登録しました` });
+      setFound(null);
+      setPath("");
+      onAdded();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  return (
+    <section className="section">
+      <h2>リポジトリを登録する</h2>
+      {!found ? (
+        <form className="inline-form" onSubmit={look}>
+          <input aria-label="リポジトリのフォルダー" className="grow" value={path} onChange={(e) => setPath(e.target.value)} placeholder="C:\Users\[名前]\Documents\[リポジトリ]" />
+          <button type="submit" className="btn primary" disabled={!path.trim()}>
+            調べる
+          </button>
+        </form>
+      ) : (
+        <form className="form" onSubmit={add}>
+          <p className="sub path">{found.path}</p>
+          <label className="field">
+            <span>名前</span>
+            <input value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
+          </label>
+          <label className="field">
+            <span>既定のブランチ</span>
+            <input value={branch} onChange={(e) => setBranch(e.target.value)} />
+          </label>
+          <label className="field">
+            <span>確認のコマンド（作業の終わりに通るか確かめる）</span>
+            <input value={check} list="check-candidates" maxLength={200} onChange={(e) => setCheck(e.target.value)} className="mono" />
+            <datalist id="check-candidates">
+              {found.checkCandidates.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+          </label>
+          <fieldset className="field">
+            <legend>コードの送り先</legend>
+            {DESTINATIONS.map((d) => (
+              <label key={d.v} className="radio">
+                <input type="radio" name="dest" checked={dest === d.v} onChange={() => setDest(d.v)} />
+                <span>
+                  {d.label}
+                  <span className="sub">　{d.note}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          <div className="form-actions">
+            <button type="submit" className="btn primary" disabled={!name.trim() || !branch.trim()}>
+              登録する
+            </button>
+            <button type="button" className="btn" onClick={() => setFound(null)}>
+              やめる
+            </button>
+          </div>
+        </form>
+      )}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+// ---------- エージェント ----------
+
+function AgentSettings() {
+  const live = useLive();
+  const a = live.agent;
+  const state = a?.status.state ?? "stopped";
+  return (
+    <section className="section">
+      <h2>OpenCode</h2>
+      <dl className="facts">
+        <dt>版</dt>
+        <dd>{a?.version ?? "—"}</dd>
+        <dt>様子</dt>
+        <dd>{{ stopped: "止めています（作業を頼むと起動します）", starting: "起動しています", running: "動いています", failed: "起動できません" }[state]}</dd>
+        {a?.status.message && (
+          <>
+            <dt>理由</dt>
+            <dd className="error">{a.status.message}</dd>
+          </>
+        )}
+      </dl>
+      <p className="sub">OpenCode には push・タグ・Release・Actions の操作をさせません。push は確認のコマンドが通ったあと Altair が行います（M2）。</p>
+    </section>
+  );
+}

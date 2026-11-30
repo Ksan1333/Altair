@@ -5,3 +5,4 @@ dist/
 tools/m0/out/
 # tauri-build がビルドのたびに作る（Tauri のひな形でも入れない）
 src-tauri/gen/
+tools/out/
