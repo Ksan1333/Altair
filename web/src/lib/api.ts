@@ -9,6 +9,12 @@ export interface Look {
   home: HomeLook;
   icon: AppIcon;
   theme: ThemeSetting;
+  /** 背景の宇宙をゆっくり動かすか */
+  motion: boolean;
+  /** PC の窓が見えている間、宇宙の BGM を小さく流すか（Vega では流さない） */
+  sound: boolean;
+  /** BGM の音量（0〜100） */
+  volume: number;
 }
 
 export interface Me {

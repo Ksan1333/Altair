@@ -38,12 +38,32 @@ pub enum Theme {
 }
 
 /// 見た目の設定。PC と Vega で 1 つ（どちらで変えても両方に効く）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Look {
     pub home: HomeLook,
     pub icon: AppIcon,
     pub theme: Theme,
+    /// 背景の宇宙（ざらつき・星のまたたき・星図の線）をゆっくり動かすか。止めても 1 枚の絵は残る
+    pub motion: bool,
+    /// PC の窓が見えている間、宇宙の BGM を小さく流すか（Vega では流さない）
+    pub sound: bool,
+    /// BGM の音量（0〜100）
+    pub volume: u8,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self { home: HomeLook::default(), icon: AppIcon::default(), theme: Theme::default(), motion: true, sound: true, volume: 30 }
+    }
+}
+
+impl Look {
+    /// 受け取った値を使える範囲にそろえる（音量は 100 まで）
+    pub fn clamped(mut self) -> Self {
+        self.volume = self.volume.min(100);
+        self
+    }
 }
 
 /// 予算（4 章。金額は仮で、設定で変える）
@@ -130,13 +150,15 @@ mod tests {
         assert_eq!(s, Settings::default());
         assert_eq!((s.port, s.budget.monthly_yen, s.budget.task_yen), (8790, 5000, 300));
         assert_eq!((s.look.home, s.look.icon, s.look.theme), (HomeLook::Sky, AppIcon::B, Theme::System));
+        assert_eq!((s.look.motion, s.look.sound, s.look.volume), (true, true, 30), "背景の動きと BGM は既定で入り、音量は小さめ");
+        assert_eq!(Look { volume: 250, ..Default::default() }.clamped().volume, 100);
     }
 
     #[test]
     fn 書いて読み戻せて_足りない項目は既定で読む() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a").join("settings.json");
-        let s = Settings { look: Look { home: HomeLook::Simple, icon: AppIcon::C, theme: Theme::Dark }, ..Default::default() };
+        let s = Settings { look: Look { home: HomeLook::Simple, icon: AppIcon::C, theme: Theme::Dark, ..Default::default() }, ..Default::default() };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), s);
         let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();

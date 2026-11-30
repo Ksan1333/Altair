@@ -89,6 +89,14 @@ pub fn run() {
                 caption::apply(&w, &ctx.state.settings().look);
             }
         }
+        // 最小化したか・戻ったかを画面に知らせる（BGM を止める・流し直す。WebView2 は最小化しても document.hidden に
+        // ならないことがあるため）。最小化すると Windows は大きさ 0 の Resized を送る
+        tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Resized(_), .. } => {
+            if let Some(w) = app.get_webview_window(&label) {
+                let shown = !w.is_minimized().unwrap_or(false) && w.is_visible().unwrap_or(true);
+                let _ = w.eval(format!("window.dispatchEvent(new CustomEvent('altair:shown',{{detail:{shown}}}))"));
+            }
+        }
         tauri::RunEvent::Exit => stop_server(app),
         _ => {}
     });

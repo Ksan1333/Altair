@@ -29,6 +29,9 @@ pub fn create_main(app: &AppHandle, port: u16, owner_key: &str, data_dir: PathBu
         // 画面を読むまでの地の色（白く光らないように）
         .background_color(tauri::window::Color((bg >> 16) as u8, (bg >> 8) as u8, bg as u8, 255))
         .data_directory(data_dir)
+        // 窓を開いたら、触らなくても宇宙の BGM を流せるようにする（設定で切れる）。この引数を渡すと wry の既定の
+        // 引数が消えるので、既定の --disable-features も一緒に渡す
+        .additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required")
         .initialization_script(pc_window::owner_cookie_script(port, owner_key))
         .on_navigation(move |u| pc_window::allowed_navigation(u.scheme(), u.host_str(), u.port(), port))
         .build()

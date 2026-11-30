@@ -52,6 +52,8 @@ for (const s of screens) {
   shots.push({ name: `pc-${s.replace("/", "-")}`, vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: `#/${s}` });
   shots.push({ name: `vega-${s.replace("/", "-")}`, vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "dark" }, hash: `#/${s}`, full: true });
 }
+// 設定の「見た目」のいちばん下（背景と音）
+shots.push({ name: "pc-settings-look-end", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/look", end: true });
 shots.push({ name: "pc-narrow-home-simple", vega: false, size: NARROW, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/" });
 shots.push({ name: "pc-narrow-work-detail", vega: false, size: NARROW, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work-detail" });
 shots.push({ name: "pc-narrow-home-sky", vega: false, size: NARROW, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/" });
@@ -163,6 +165,17 @@ try {
     await sleep(100);
     await send("Page.navigate", { url: `${base}/${hash}` });
     await sleep(1500);
+    if (s.end) {
+      await send("Runtime.evaluate", { expression: "document.querySelector('.main').scrollTop = 1e6" });
+      await sleep(200);
+      // 背景の宇宙が動いているか（0.6 秒あけて canvas の中身を比べる）
+      const sum =
+        "(()=>{const c=document.querySelector('.cosmos');if(!c)return -1;const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let a=0;for(let i=3;i<d.length;i+=4)a+=d[i]*(i%997);return a})()";
+      const a = (await send("Runtime.evaluate", { expression: sum, returnByValue: true })).result.result.value;
+      await sleep(600);
+      const b = (await send("Runtime.evaluate", { expression: sum, returnByValue: true })).result.result.value;
+      console.log(`${a > 0 && a !== b ? "OK " : "NG "} 背景の宇宙が描かれて動いている（${a} → ${b}）`);
+    }
     const m = await send("Runtime.evaluate", { expression: MEASURE, returnByValue: true });
     const res = JSON.parse(m.result.result.value);
     let clip;

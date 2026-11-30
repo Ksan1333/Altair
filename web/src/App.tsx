@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Cosmos, useAmbience } from "./components/Cosmos";
 import { BottomTabs, SideNav } from "./components/Nav";
 import { StatusBar } from "./components/StatusBar";
 import { TitleBar } from "./components/TitleBar";
@@ -89,6 +90,8 @@ const SCREEN_NAMES: Record<Route["name"], string> = {
 function Shell() {
   const live = useLive();
   const route = useRoute();
+  // 宇宙の BGM は PC の窓だけ
+  useAmbience(!live.vega && live.look.sound, live.look.volume);
   const homeName = live.look.home === "sky" ? "今日の空" : "ホーム";
   const name = route.name === "home" ? homeName : SCREEN_NAMES[route.name];
   const waiting = visibleApprovals(live).length;
@@ -142,6 +145,7 @@ function Shell() {
   if (live.vega) {
     return (
       <div className="app vega">
+        <Cosmos motion={live.look.motion} />
         <main className="main">{screen}</main>
         <BottomTabs current={key} home={live.look.home} waiting={waiting} />
       </div>
@@ -149,6 +153,7 @@ function Shell() {
   }
   return (
     <div className="app pc">
+      <Cosmos motion={live.look.motion} />
       <TitleBar icon={live.look.icon} screen={name} approvals={waiting} running={running} onOpenWork={() => go({ name: "work" })} />
       <SideNav current={key} home={live.look.home} waiting={waiting} />
       <main className="main">{screen}</main>

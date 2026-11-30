@@ -1,5 +1,5 @@
 // 設定：見た目・端末と Vega・リポジトリ・エージェント。ペアリングの番号・tailscale serve・リポジトリの登録は PC の窓だけ。
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useToast } from "../components/Toast";
 import { api, type AppIcon, type HomeLook, type Look, type ThemeSetting } from "../lib/api";
 import { ago } from "../lib/format";
@@ -61,6 +61,15 @@ function LookSettings() {
       live.setLook(prev);
       toast({ text: e instanceof Error ? e.message : String(e) });
     });
+  };
+
+  // 音量のつまみ：動かしている間は画面（音）にだけ当て、止まってから 400ms で保存する
+  const timer = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const saveSoon = (next: Look) => {
+    live.setLook(next);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => save(next), 400);
   };
 
   const homes: { v: HomeLook; label: string; note: string }[] = [
@@ -130,6 +139,36 @@ function LookSettings() {
             </label>
           ))}
         </div>
+      </section>
+      <section className="section" aria-labelledby="h-cosmos">
+        <h2 id="h-cosmos">背景と音</h2>
+        <label className="radio">
+          <input type="checkbox" checked={look.motion} onChange={(e) => save({ ...look, motion: e.target.checked })} />
+          背景の宇宙をゆっくり動かす
+        </label>
+        <p className="sub">星のまたたきと星図の線です。切っても止まった絵は残ります。Windows・端末で「アニメーションを減らす」にしているときは動きません。</p>
+        {!live.vega && (
+          <>
+            <label className="radio">
+              <input type="checkbox" checked={look.sound} onChange={(e) => save({ ...look, sound: e.target.checked })} />
+              窓が見えている間、宇宙の BGM を小さく流す
+            </label>
+            <label className="volume">
+              <span>音量</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={look.volume}
+                disabled={!look.sound}
+                onChange={(e) => saveSoon({ ...look, volume: Number(e.target.value) })}
+              />
+              <span className="sub">{look.volume}</span>
+            </label>
+            <p className="sub">この場で作るオリジナルの音です。窓を最小化する・閉じると止まります。</p>
+          </>
+        )}
       </section>
     </>
   );

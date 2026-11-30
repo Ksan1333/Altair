@@ -1547,3 +1547,29 @@ code.select {
 [data-surface="vega"] .dial-sub {
   font-size: 13px;
 }
+
+/* ---------- 背景の宇宙（design-system.md「背景の宇宙」）。全部の後ろに置き、操作は素通りさせる ---------- */
+.cosmos {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  pointer-events: none;
+}
+
+/* 設定の「背景と音」の音量 */
+.volume {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--button-height);
+}
+.volume input[type="range"] {
+  width: 240px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--accent);
+}

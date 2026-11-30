@@ -8,7 +8,7 @@ import type { AppIcon, HomeLook, Look, ThemeSetting } from "./api";
 
 export type Surface = "altair" | "vega";
 
-export const DEFAULT_LOOK: Look = { home: "sky", icon: "B", theme: "system" };
+export const DEFAULT_LOOK: Look = { home: "sky", icon: "B", theme: "system", motion: true, sound: true, volume: 30 };
 const KEY = "altair.look";
 const HOMES: HomeLook[] = ["sky", "simple"];
 const ICONS: AppIcon[] = ["B", "A", "C"];
@@ -21,6 +21,9 @@ export function parseLook(raw: unknown): Look {
     home: HOMES.includes(v.home as HomeLook) ? (v.home as HomeLook) : DEFAULT_LOOK.home,
     icon: ICONS.includes(v.icon as AppIcon) ? (v.icon as AppIcon) : DEFAULT_LOOK.icon,
     theme: THEMES.includes(v.theme as ThemeSetting) ? (v.theme as ThemeSetting) : DEFAULT_LOOK.theme,
+    motion: typeof v.motion === "boolean" ? v.motion : DEFAULT_LOOK.motion,
+    sound: typeof v.sound === "boolean" ? v.sound : DEFAULT_LOOK.sound,
+    volume: typeof v.volume === "number" && Number.isFinite(v.volume) ? Math.round(Math.min(100, Math.max(0, v.volume))) : DEFAULT_LOOK.volume,
   };
 }
 

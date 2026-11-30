@@ -142,7 +142,7 @@ async fn 状態を変える呼び出しは_x_altair_のヘッダーが要る() {
     let (s, _, j) = send(&st, LOOPBACK, put().header(CSRF_HEADER, "1"), Body::from(look)).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(j["home"], "simple");
-    let expected = Look { home: HomeLook::Simple, icon: AppIcon::C, theme: Theme::Dark };
+    let expected = Look { home: HomeLook::Simple, icon: AppIcon::C, theme: Theme::Dark, ..Default::default() };
     assert_eq!(st.settings().look, expected);
     assert_eq!(*seen.lock().unwrap(), vec![expected], "窓にも知らせる");
 

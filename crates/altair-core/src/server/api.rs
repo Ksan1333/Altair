@@ -23,7 +23,7 @@ pub async fn get_look(_caller: Caller, State(st): State<Shared>) -> Json<Look> {
 }
 
 pub async fn put_look(_caller: Caller, State(st): State<Shared>, Json(look): Json<Look>) -> ApiResult<Json<Look>> {
-    let s = st.update_settings(|s| s.look = look)?;
+    let s = st.update_settings(|s| s.look = look.clamped())?;
     st.notify_look(s.look);
     Ok(Json(s.look))
 }
