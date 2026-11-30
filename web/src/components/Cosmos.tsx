@@ -29,15 +29,22 @@ export function useAmbience(enabled: boolean, volume: number) {
   const vol = useRef(volume);
   vol.current = volume;
   const shown = useRef(true);
+  // ブラックホールの向こうでセイレーンの歌が流れている間は止める
+  const siren = useRef(false);
 
   useEffect(() => {
     if (!enabled) return;
     const a = new Ambience();
     amb.current = a;
     const sync = () => {
-      if (shown.current && !document.hidden && vol.current > 0) a.play(vol.current);
+      if (shown.current && !siren.current && !document.hidden && vol.current > 0) a.play(vol.current);
       else a.pause();
     };
+    const onSiren = (e: Event) => {
+      siren.current = (e as CustomEvent<boolean>).detail === true;
+      sync();
+    };
+    window.addEventListener("altair:siren", onSiren);
     // 窓（Tauri）からの「最小化した・戻った」
     const onShown = (e: Event) => {
       shown.current = (e as CustomEvent<boolean>).detail !== false;
@@ -48,6 +55,7 @@ export function useAmbience(enabled: boolean, volume: number) {
     sync();
     return () => {
       window.removeEventListener("altair:shown", onShown);
+      window.removeEventListener("altair:siren", onSiren);
       document.removeEventListener("visibilitychange", sync);
       a.close();
       amb.current = null;
@@ -58,6 +66,6 @@ export function useAmbience(enabled: boolean, volume: number) {
     const a = amb.current;
     if (!a) return;
     if (volume <= 0) a.pause();
-    else if (shown.current && !document.hidden) a.play(volume);
+    else if (shown.current && !siren.current && !document.hidden) a.play(volume);
   }, [volume]);
 }

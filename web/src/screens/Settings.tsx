@@ -1,5 +1,6 @@
 // 設定：見た目・端末と Vega・リポジトリ・エージェント。ペアリングの番号・tailscale serve・リポジトリの登録は PC の窓だけ。
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { BlackHole } from "../components/BlackHole";
 import { useToast } from "../components/Toast";
 import { api, type AppIcon, type HomeLook, type Look, type ThemeSetting } from "../lib/api";
 import { ago } from "../lib/format";
@@ -24,6 +25,7 @@ export function Settings({ section = "look" }: { section?: SettingsSection }) {
           <p className="sub eyebrow">設定</p>
           <h1>{label}</h1>
         </div>
+        <BlackHole />
       </header>
       <nav className="tabs-inline" aria-label="設定の項目">
         {SECTIONS.map((s) => (

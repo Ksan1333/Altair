@@ -35,6 +35,13 @@
   --ease-arrive: cubic-bezier(0.2, 0, 0, 1);
   --dur-arrive: 180ms;
   --dur-toast: 150ms;
+  /* ブラックホールの向こう（design-system.md「ブラックホール」。明るい表示でも暗い宇宙） */
+  --void-base: #02030A;
+  --void-cloud: #1B2A6B;
+  --void-cloud-2: #3B2466;
+  --void-star: #E9EDF5;
+  --void-ring: #F2E4C6;
+  --void-text: #C9D1E4;
 }
 
 /* ---------- PC と Vega で違う大きさ ---------- */

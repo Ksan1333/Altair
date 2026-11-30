@@ -37,7 +37,7 @@ export const CRYSTAL_PARTIALS: [number, number][] = [
 
 type Ctx = AudioContext;
 
-function impulse(ctx: Ctx, seconds: number, decay: number): AudioBuffer {
+export function impulse(ctx: Ctx, seconds: number, decay: number): AudioBuffer {
   const len = Math.floor(ctx.sampleRate * seconds);
   const buf = ctx.createBuffer(2, len, ctx.sampleRate);
   for (let ch = 0; ch < 2; ch++) {

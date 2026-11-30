@@ -1573,3 +1573,102 @@ code.select {
   background: transparent;
   accent-color: var(--accent);
 }
+
+/* ---------- ブラックホール（設定の画面） ---------- */
+.blackhole {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  animation: blackhole-appear 1.2s var(--ease-arrive) both;
+}
+.blackhole canvas {
+  display: block;
+  width: 56px;
+  height: 56px;
+}
+.blackhole:hover canvas {
+  transform: scale(1.06);
+}
+@keyframes blackhole-appear {
+  from {
+    opacity: 0;
+    transform: scale(0.2) rotate(-90deg);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+[data-surface="vega"] .page-head .blackhole {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+}
+[data-surface="vega"] .page-head {
+  position: relative;
+}
+.void {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  background: var(--void-base);
+  animation: void-open 0.9s var(--ease-arrive) both;
+}
+/* PC はタイトルバーの下だけを覆う */
+.app.pc .void {
+  top: 32px;
+  --void-top: 32px;
+}
+@keyframes void-open {
+  from {
+    clip-path: circle(0 at var(--from-x) calc(var(--from-y) - var(--void-top, 0px)));
+  }
+  to {
+    clip-path: circle(150% at var(--from-x) calc(var(--from-y) - var(--void-top, 0px)));
+  }
+}
+.void-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.void-caption {
+  position: absolute;
+  left: var(--space-5);
+  bottom: var(--space-5);
+  margin: 0;
+  max-width: 28em;
+  color: var(--void-text);
+  font-size: var(--text-caption);
+}
+.void-back {
+  position: absolute;
+  top: var(--space-4);
+  right: var(--space-4);
+  min-width: 72px;
+  height: 48px;
+  padding: 0 var(--space-4);
+  font: inherit;
+  color: var(--void-text);
+  background: var(--void-base);
+  border: 1px solid var(--void-text);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.void-back:hover {
+  color: var(--void-base);
+  background: var(--void-text);
+}
+@media (prefers-reduced-motion: reduce) {
+  .blackhole,
+  .void {
+    animation: none;
+  }
+}

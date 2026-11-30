@@ -54,6 +54,10 @@ for (const s of screens) {
 }
 // 設定の「見た目」のいちばん下（背景と音）
 shots.push({ name: "pc-settings-look-end", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/look", end: true });
+// 設定の画面のブラックホールを押して、向こうの宇宙を開いたところ（明るい表示でも暗い宇宙）
+shots.push({ name: "pc-settings-look-light", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/settings/look" });
+shots.push({ name: "pc-settings-void", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/settings/look", click: ".blackhole" });
+shots.push({ name: "vega-settings-void", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/look", click: ".blackhole" });
 shots.push({ name: "pc-narrow-home-simple", vega: false, size: NARROW, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/" });
 shots.push({ name: "pc-narrow-work-detail", vega: false, size: NARROW, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work-detail" });
 shots.push({ name: "pc-narrow-home-sky", vega: false, size: NARROW, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/" });
@@ -165,6 +169,17 @@ try {
     await sleep(100);
     await send("Page.navigate", { url: `${base}/${hash}` });
     await sleep(1500);
+    if (s.click) {
+      await send("Runtime.evaluate", { expression: `document.querySelector(${JSON.stringify(s.click)}).click()` });
+      await sleep(1200);
+      // ブラックホールの向こうが描かれて動いているか
+      const sum =
+        "(()=>{const c=document.querySelector('.void-canvas');if(!c)return -1;const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let a=0;for(let i=0;i<d.length;i++)a+=d[i]*(i%997);return a})()";
+      const a = (await send("Runtime.evaluate", { expression: sum, returnByValue: true })).result.result.value;
+      await sleep(600);
+      const b = (await send("Runtime.evaluate", { expression: sum, returnByValue: true })).result.result.value;
+      console.log(`${a > 0 && a !== b ? "OK " : "NG "} ブラックホールの向こうが描かれて動いている（${a} → ${b}）`);
+    }
     if (s.end) {
       await send("Runtime.evaluate", { expression: "document.querySelector('.main').scrollTop = 1e6" });
       await sleep(200);
