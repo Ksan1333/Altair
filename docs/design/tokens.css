@@ -162,6 +162,7 @@
   /* 背景の宇宙の雲（design-system.md「背景の宇宙」。補助の文字がこの上でも 4.5:1 を保つ明るさまで） */
   --cosmos-base: #0A1233;
   --cosmos-cloud: #18265A;
+  --cosmos-abyss: #02040C;
   color-scheme: dark;
 }
 [data-theme="light"] {
@@ -171,6 +172,7 @@
   --star-vega: var(--star-vega-on-light);
   --cosmos-base: transparent;
   --cosmos-cloud: #DCE4F5;
+  --cosmos-abyss: #0D1322;
   color-scheme: light;
 }
 /* 早見盤の円盤の上（いつも暗い）で使う差し色 */
