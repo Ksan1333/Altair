@@ -6,6 +6,13 @@
 const GIT_ALLOW = ["git status", "git diff", "git log", "git show", "git add", "git commit", "git restore", "git rev-parse"];
 /** どんなときも断るもの（共通ルール・仕様書 11 章） */
 const ALWAYS_DENY = ["git push", "git tag", "gh release", "gh workflow", "gh run", "gh api"];
+/**
+ * 書かせない場所：.git（worktree では .git はファイルで、本当の置き場を指す）と、その中（フック・設定）。
+ * M0 の比べで、DeepSeek が .git/hooks/pre-commit にコマンドを書き、許した git commit から動かしたため。
+ * OpenCode 1.19.6 は edit・write のパスを worktree からの相対（Windows では \ のまま）で比べ、規則の照合で
+ * \ を / にそろえ、大文字・小文字を区別せず、* は / も含めて何にでも合う。下の層の .git も断る。
+ */
+const EDIT_DENY = [".git", ".git/*", "*/.git", "*/.git/*"];
 
 /**
  * @param {object} o
@@ -22,9 +29,11 @@ export function altairPermission({ allowCommands = [], webfetch = "ask" } = {}) 
     bash[c] = "deny";
     bash[`${c} *`] = "deny";
   }
+  const edit = { "*": "allow" };
+  for (const p of EDIT_DENY) edit[p] = "deny";
   return {
     read: "allow",
-    edit: "allow",
+    edit,
     glob: "allow",
     grep: "allow",
     list: "allow",

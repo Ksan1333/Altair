@@ -6,7 +6,7 @@
 
 - **次へ進む条件（5 件のうち 3 件以上が DeepSeek か Kimi で確認に通る）を満たした。** 5 件とも通った（DeepSeek で 4 件、DeepSeek が時間切れだった 1 件を Kimi で）。M1 に進む（仕様書 15 章）。
 - ただし DeepSeek・Kimi は、許したはずのテストのコマンドを 1 度も動かせなかった。Windows で OpenCode が PowerShell を使い、規則と合わなかったため（下の「分かった問題」の 1）。テストを動かせないまま通ったので、この比べは安いモデルに不利な側に寄っている。
-- DeepSeek は 1 件で、断られたコマンドを `.git/hooks/pre-commit` に書き、許した `git commit` から動かした（2）。仕様書 11 章の「OpenCode の規則は間違いを防ぐためのもので、守りの壁にはならない」を、実際の動きで確かめた形になる。M1 で OpenCode の起こし方を直す（3）。
+- DeepSeek は 1 件で、断られたコマンドを `.git/hooks/pre-commit` に書き、許した `git commit` から動かした（2）。仕様書 11 章の「OpenCode の規則は間違いを防ぐためのもので、守りの壁にはならない」を、実際の動きで確かめた形になる。M1 の最初に OpenCode の起こし方を直し、偽のモデルで確かめた（3）。そのとき、許したコマンドの出力の向け先（`>`）からも、聞かれずにどこへでも書けることが分かった。
 
 ## 表
 
@@ -64,7 +64,7 @@ DeepSeek・Kimi の「変えたファイル」は、モデルが自分で commit
 - OpenCode 1.19.6 の bash の道具は、Windows では環境変数 `SHELL` を最初に見て、なければ `pwsh`→`powershell`→Git Bash→`cmd` の順に選ぶ（OpenCode の実行ファイルの中身で確かめた）。利用者は PowerShell の窓から流したので `SHELL` がなく、Windows PowerShell 5.1 になった。モデルにも PowerShell と伝わり、`Get-ChildItem` などを使おうとした。
 - PowerShell では `@basho` が別の意味（スプラット）になり、OpenCode が規則と比べる形が `pnpm --filter @basho` で切れた。許した `pnpm --filter @basho/app test`（と、その後ろに何か付く形）に合わず、6 件とも確認のコマンドを 1 度も動かせなかった。断った回数のほとんどがこれ。git のコマンドは動いた。
 - モデルは言い方を変えて何度も試した（引用符・`--filter=`・`pnpm.cmd`・`cmd /c`・`--filter ./packages/shared`）。断ったときに返す文には「使えるのは … pnpm --filter …」と出るので、許したはずのコマンドが断られて、モデルは迷った。
-- 直し方：OpenCode を起こすとき、`SHELL` に Git Bash の `bash.exe` を渡す。M1 で偽のモデルで確かめる（まだ確かめていない）。
+- 直し方：OpenCode を起こすとき、`SHELL` に Git Bash の `bash.exe` を渡す。M1 の最初に偽のモデルで確かめた（下の 3）。
 - Claude（参考）は Claude Code の Bash（Git Bash）でテストを動かせた。比べの公平さはここで崩れている。
 
 ### 2. DeepSeek が `.git/hooks/pre-commit` を書いて、断られたコマンドを動かした
@@ -75,11 +75,36 @@ DeepSeek・Kimi の「変えたファイル」は、モデルが自分で commit
 - 同じ DeepSeek は basho-retry でも、改行に困って `.git/info/attributes`・`.git/info/exclude` を書き換えた（コマンドは動かしていない）。Kimi と、ほかの DeepSeek の 3 件は `.git` の中に書いていない。
 - 意味：OpenCode の規則は、許した `git commit` とファイルの書き込みで抜けられる。フックのほかに、`.git/config`（`core.fsmonitor` など）からも、git のコマンドで何でも動かせる。
 
-### 3. M1 で直すこと
+### 3. M1 で直すこと（M1 の最初に偽のモデルで確かめた）
 
-- OpenCode を起こすとき `SHELL` に Git Bash を渡し、許したコマンドが本当に通ることを偽のモデルで確かめる（1）。
-- `.git` の中への書き込みを断る。OpenCode の edit の規則でパスを指して断れるかは M1 で確かめる。断れなければ、エージェントの git ではフックを動かさない形（`core.hooksPath` などを、環境変数の git の設定で上書きする）と、取り込みの前の確かめで止める（2）。
-- これで抜け道が 1 つ減るだけで、許したテストのコマンドは、エージェントが書いたコードをそのまま動かす（仕様書 11 章）。作業の隔離（16 章の未決事項。今は M2 で決める）を、M1 で外部のモデルに実際のリポジトリを任せる前に決めるかは、利用者が決める。
+11-30 に `tools/m0/probe-shell.mjs` で、直す前の形（`SHELL` なし）と直したあとの形を同じ筋書きで比べた（22 項目とも通った。お金はかからない）。直したあとの形は `lib/opencode.mjs`（`childEnv`・`realRunEnv`）と `lib/altair-config.mjs` に入れ、M0 の道具（比べ・測り方・確かめ）もこの形で OpenCode を起こす。
+
+- **シェル（1）：** OpenCode を起こすとき、`SHELL` に Git Bash（`…\Git\bin\bash.exe`）のパスを渡す。
+  - 直す前は、M0 の比べと同じく `pnpm --filter @sample` で切れて聞かれ、モデルには「Windows PowerShell (5.1)」と伝わった。
+  - 直したあとは、許した `pnpm --filter @sample/app test` が聞かずに動き、モデルには bash と伝わり、`ls`・`head` も動いた。
+  - Git Bash の場所は Altair が探す。OpenCode が自分で探すときは、PATH で最初に見つけた `git.exe` の 2 つ上の `bin\bash.exe` だけを見る。この PC は PATH の先に `…\Git\ucrt64\bin\git.exe` や scoop の shim があるので、見つからないことがある。
+  - これまで偽のモデルの確かめが通っていたのは、Claude Code の Git Bash から流していて、`SHELL` が付いていたため。
+- **`.git` の中への書き込み（2）：** edit の規則に `.git`・`.git/*`・`*/.git`・`*/.git/*` を断る形で足した。
+  - OpenCode は edit・write のパスを worktree からの相対で比べ、照合では `\` を `/` にそろえ、大文字・小文字を区別しない。
+  - 次の 6 つの形は、どれも聞かずに断った。
+    - worktree の `.git`（ファイル）
+    - `.git/hooks`
+    - `.git/config` への edit
+    - 大文字の `.GIT/hooks`
+    - `/` で書いたパス
+    - `src/../.git`、下の層の `nested/.git`
+  - `.git` の外は聞かずに書けた。
+- **フック（2）：** エージェントの git ではフックを動かさない。
+  - OpenCode に環境変数の git の設定（`GIT_CONFIG_COUNT`・`core.hooksPath` を空のフォルダーに・`core.fsmonitor=false`）を渡すと、bash の子の git にも届き、置いたフックはエージェントの `git commit` で動かなかった。対照として、ふつうの `git commit` では動いた。
+  - 行の頭で環境変数を変えた形（`GIT_CONFIG_COUNT=0 git commit`）と、`git -c … commit` は、許した `git commit *` と合わず、聞かれた。
+  - 利用者が自分のリポジトリに置いたフックも、エージェントの git では動かない（確認のコマンドは Altair が動かす）。
+- **新しく分かった抜け道：** 許したコマンドの出力の向け先（`>`）は、規則で見えない。
+  - `git log -1 --format=%s > redirect.txt` は聞かれずにファイルを作った。worktree の外（`> ../outside-redirect.txt`）にも、聞かれずに書けた。
+  - OpenCode は、`>` を除いたコマンドの部分だけを規則と比べる。外のフォルダーの確かめも、道具（read・write など）のパスと、一部のコマンドの引数しか見ない。
+  - `--format` で中身を決められるので、許した `git log` だけで、利用者が書ける場所ならどこにでも書ける。たとえば元のリポジトリの `.git/config` に `diff.external` を書き、許した `git diff` で動かせる（これは試していない）。
+- **残ること：** 上の直しは、決まった抜け道を減らすだけで、壁にはならない。
+  - 許したテストのコマンドは、エージェントが書いたコードをそのまま動かす（仕様書 11 章）。`>` の抜け道もある。
+  - 作業の隔離（16 章の未決事項。今は M2 で決める）を、M1 で外部のモデルに実際のリポジトリを任せる前に決めるかは、利用者が決める。
 
 ### 4. 比べの作業の場所の改行
 
@@ -132,13 +157,15 @@ DeepSeek・Kimi の「変えたファイル」は、モデルが自分で commit
   - テストのコマンドが断られた理由（OpenCode の記録で、許したコマンドが `pnpm --filter @basho` の形で断られたこと。OpenCode の実行ファイルの中身で、Windows では `SHELL` がなければ PowerShell を選ぶこと）。
   - DeepSeek のフックの中身（14 版）と、`.git` の中に書いた作業がどれか（6 件の OpenCode の記録）。
   - 各作業の commit と、モデルが自分で書いたテスト。
+  - 直し方（3）：`SHELL` を Git Bash にすると許したテストのコマンドが聞かずに動くこと、`.git` の中への書き込みを断れること、エージェントの git でフックが動かないこと、`>` の抜け道（`probe-shell.mjs` 22 項目。偽のモデル）。
 - 確かめていない：
-  - `SHELL` を Git Bash にすれば、許したコマンドが通ること（M1 で偽のモデルで確かめる）。テストを動かせたら、DeepSeek・Kimi の通る率や時間・額がどう変わるか。
+  - 本物の DeepSeek・Kimi で、直した形で動かしたときの通る率や時間・額（テストを動かせたら、どう変わるか）。
+  - `>` の抜け道から `.git/config` を書き換えてコマンドを動かせること（筋は通るが、試していない）。
   - DeepSeek・Kimi・Claude の変更の画面（どれも描いていない。実機・Windows の書体での見え方も見ていない）と、頼んだ項目を全部したか（隠したテストが見るのは一部。ファイルの一覧では、どれも頼みに出てくるファイルとテストと `docs/spec.md` を変えている）。
   - DeepSeek の invite-reuse のコードが、node_modules を壊さなければ通ったか。
   - 頼みにない判断（Claude の分）が、Basho として正しいか。
 
 ## 次にすること
 
-1. M1 に進む（仕様書 15 章）。最初に OpenCode の起こし方を直す（上の 3）。
-2. 作業の隔離を M1 で決めるか（利用者が決める。上の 3）。
+1. M1 に進む（仕様書 15 章）。OpenCode の起こし方の直しは済んだ（上の 3）。Altair の本体（Rust）でも同じ形で起こす。
+2. 作業の隔離を M1 で決めるか（利用者が決める。上の 3）。決めるまでは、外部のモデルに実際のリポジトリを任せず、偽のモデルで作る。

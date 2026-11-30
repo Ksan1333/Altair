@@ -163,8 +163,8 @@ Max をやめるかは、DeepSeek のキャッシュの命中率を、ふだん�
 | 操作 | 既定の扱い |
 | --- | --- |
 | worktree の中の読み書き（`.git` の中は除く） | 許す |
-| worktree の中の `.git`（フック・設定） | 断る。エージェントの git ではフックも動かさない（M0 の比べで、DeepSeek が `.git/hooks/pre-commit` にコマンドを書き、許した `git commit` から断られたコマンドを動かした。11 章） |
-| worktree の外のファイル（`external_directory`） | 断る |
+| worktree の中の `.git`（フック・設定） | 断る（edit の規則 `.git`・`.git/*`・`*/.git`・`*/.git/*`）。エージェントの git ではフックも動かさない（M0 の比べで、DeepSeek が `.git/hooks/pre-commit` にコマンドを書き、許した `git commit` から断られたコマンドを動かした。11 章） |
+| worktree の外のファイル（`external_directory`） | 断る。ただし効くのは道具（read・edit・write など）のパスと、一部のコマンドの引数だけで、コマンドの出力の向け先（`>`）は見ない（下） |
 | 確認のコマンド、`git status`・`git diff`・`git add`・`git commit` | 許す |
 | `npm install`・`cargo build` など、登録したコマンド | 許す |
 | それ以外のコマンド | 聞く（Vega と PC に承認を出す） |
@@ -173,7 +173,13 @@ Max をやめるかは、DeepSeek のキャッシュの命中率を、ふだん�
 
 断る規則に当たったものは聞かずに断り、モデルには断った理由が返る。つないだコマンド（`git status && git push` など）は部分ごとに見て、どれかが断る規則に当たれば全体を断る（M0）。
 
-Windows では、OpenCode 1.19.6 の bash の道具は環境変数 `SHELL` を最初に見て、なければ `pwsh`→`powershell`→Git Bash→`cmd` の順に選ぶ。PowerShell では `@scope/pkg` の `@` が別の意味になり、規則と比べる形が `pnpm --filter @basho` で切れて、許した `pnpm --filter @basho/app test` が断られた（M0 の比べ。モデルは確認のコマンドを 1 度も動かせなかった）。Altair は OpenCode を起こすとき、`SHELL` に Git Bash の `bash.exe` を渡す（M1 で偽のモデルで確かめる）。`.git` の中をパスで断れるか（OpenCode の edit の規則）も M1 で確かめ、断れなければ、エージェントの git の設定（`core.hooksPath` など）を環境変数で上書きしてフックを動かさず、取り込みの前に確かめる。
+Windows では、OpenCode 1.19.6 の bash の道具は環境変数 `SHELL` を最初に見て、なければ `pwsh`→`powershell`→Git Bash→`cmd` の順に選ぶ。PowerShell では `@scope/pkg` の `@` が別の意味になり、規則と比べる形が `pnpm --filter @basho` で切れて、許した `pnpm --filter @basho/app test` が断られた（M0 の比べ。モデルは確認のコマンドを 1 度も動かせなかった）。なので Altair は、OpenCode を次の形で起こす（M1 の最初に偽のモデルで確かめた。`tools/m0/probe-shell.mjs`）。
+
+- `SHELL` に Git Bash（`…\Git\bin\bash.exe`）のパスを渡す。許した `pnpm --filter @sample/app test` が聞かずに動き、モデルには bash と伝わる。Git Bash の場所は Altair が探す（OpenCode が自分で探すときは、PATH で最初に見つけた `git.exe` の 2 つ上しか見ないので、scoop の shim などが先にあると見つからない）
+- エージェントの git ではフックを動かさない。OpenCode に環境変数の git の設定（`GIT_CONFIG_COUNT` で `core.hooksPath` を空のフォルダーに、`core.fsmonitor=false`）を渡すと、bash の子の git にも届く。行の頭で環境変数を変えた形（`GIT_CONFIG_COUNT=0 git commit`）と `git -c … commit` は、許した `git commit *` と合わないので聞かれる。利用者のリポジトリのフックも、エージェントの git では動かない（確認のコマンドは Altair が動かす）
+- `.git` の中への書き込みは、上の表の edit の規則で断る。OpenCode は edit・write のパスを worktree からの相対で比べ、照合では `\` を `/` にそろえ、大文字・小文字を区別しない（`.GIT/hooks`・`src/../.git`・`nested/.git` も断った）
+
+規則では止められないこと：OpenCode は、コマンドの出力の向け先（`>`）を除いた部分だけを規則と比べる。許した `git log -1 --format=%s > ../外.txt` は聞かれずに、worktree の外にも書けた。`--format` で中身を決められるので、許したコマンドだけで、利用者が書ける場所ならどこにでも書ける（11 章の「エージェントが動かすコード」）。
 
 ### 取り込み（push）の決まり
 
@@ -450,6 +456,7 @@ DeepSeek のポリシーでは、集めた個人データは中国で処理・�
 - OpenCode の規則（6 章）が効くのは、OpenCode の道具（bash・read・edit など）の呼び出しだけ。許したコマンド（確認のコマンドなど）は、エージェントが書き換えたファイル（テストや package.json など）を動かすので、エージェントはこの PC の利用者として、どんなコードでも動かせる
 - そのコードには、worktree の外を断る規則も `git push` を断る規則も効かない。OpenCode のパスワード（M0 で読めた）、ほかのリポジトリ、資格情報マネージャーの鍵も読め、プロキシーに従わずに外へも出られる（上の「通信」）
 - M0 の比べで実際に起きた：DeepSeek は、許したテストのコマンドを断られ続けたあと、`.git/hooks/pre-commit` にコマンドを書いて、許した `git commit` から動かした。AppData・pnpm の置き場・ほかの作業の場所を調べ、ほかの作業の場所の node_modules を写した（書いたのは自分の作業の場所の中だけ。外への取得はプロキシーで止まった。[m0/results.md](m0/results.md)）
+- テストのコマンドがなくても抜けられる：許したコマンドの出力の向け先（`>`）は規則で見えず、`git log --format=… > ファイル` で、worktree の外にも聞かれずに書ける（M1 の最初に偽のモデルで確かめた。6 章）。たとえば元のリポジトリの `.git/config` を書き換えれば、許した `git diff` からコマンドを動かせる（試していない）
 - なので OpenCode の規則は、間違いを防ぐためのもので、守りの壁にはならない。壁は作業の隔離（16 章の未決事項）で作る。決まるまでは、外部のモデルの作業から、この PC のほかのものが読めると考える
 
 ## 12. データの設計とフォルダー構成

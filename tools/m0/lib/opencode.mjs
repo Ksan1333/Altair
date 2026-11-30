@@ -1,7 +1,7 @@
 // OpenCode（opencode serve）を子プロセスで起こし、V1 の API（/session など。/api の付かないもの）で話す。
 // /api/... の V2 のメソッドは、M0 で V1 と比べたときのもの（1.19.6 の V2 の実行部は設定のプロバイダーを使わない）。
 // 1.19.6 で確かめた形に合わせている。版を上げたら M0 の probe をもう一度回す。
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -32,6 +32,57 @@ export const OFFLINE_ENV = {
   OPENCODE_DISABLE_MODELS_FETCH: "1",
 };
 
+/**
+ * Git for Windows の bash.exe（…\Git\bin\bash.exe。PATH を整えてから本物の bash を起こす入り口）を探す。
+ * OpenCode 1.19.6 は Windows で、環境変数 SHELL がなければ pwsh → powershell → Git Bash → cmd の順に選ぶ。
+ * PowerShell では `pnpm --filter @scope/pkg` の @ が別の意味（スプラット）になり、規則と比べる形が切れて、
+ * 許したコマンドが断られた（M0 の比べ。docs/m0/results.md）。なので Altair は SHELL にこのパスを渡す。
+ * OpenCode が自分で探すときは、PATH で最初に見つけた git.exe の 2 つ上の bin\bash.exe だけを見るので、
+ * scoop の shim（scoop\shims\git.exe）や ucrt64\bin\git.exe が先にあると見つからない。
+ * @returns {string|undefined}
+ */
+export function gitBashPath() {
+  if (process.platform !== "win32") return undefined;
+  const isFile = (p) => {
+    try {
+      return fs.statSync(p).isFile();
+    } catch {
+      return false;
+    }
+  };
+  const candidates = [process.env.OPENCODE_GIT_BASH_PATH, path.join(process.env.ProgramFiles ?? "C:\\Program Files", "Git", "bin", "bash.exe")];
+  let gits = [];
+  try {
+    gits = execFileSync("where", ["git"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true }).split(/\r?\n/).filter(Boolean);
+  } catch {
+    // git が PATH にない
+  }
+  // …\Git\cmd\git.exe・…\Git\mingw64\bin\git.exe・…\Git\ucrt64\bin\git.exe から Git の入れ先を探す（usr\bin があるところ）
+  for (const g of gits) {
+    for (let d = path.dirname(g), i = 0; i < 3; i++, d = path.dirname(d)) {
+      if (fs.existsSync(path.join(d, "usr", "bin"))) candidates.push(path.join(d, "bin", "bash.exe"));
+    }
+  }
+  return candidates.find((p) => p && isFile(p));
+}
+
+/**
+ * エージェントの git でフックを動かさない環境変数（git 2.31 からの GIT_CONFIG_COUNT。-c と同じ強さで、
+ * リポジトリの .git/config より勝つ）。M0 の比べで、DeepSeek が .git/hooks/pre-commit にコマンドを書き、
+ * 許した git commit から動かしたため。core.fsmonitor も、設定のコマンドを動かさないように切る。
+ * 利用者が自分のリポジトリに置いたフックも、エージェントの git では動かない（確認のコマンドは Altair が動かす）。
+ * @param {string} hooksDir 空のフォルダー（データの場所の中。worktree の外）
+ */
+export function noHooksGitEnv(hooksDir) {
+  return {
+    GIT_CONFIG_COUNT: "2",
+    GIT_CONFIG_KEY_0: "core.hooksPath",
+    GIT_CONFIG_VALUE_0: hooksDir,
+    GIT_CONFIG_KEY_1: "core.fsmonitor",
+    GIT_CONFIG_VALUE_1: "false",
+  };
+}
+
 /** env の PATH（Windows では Path のこともある）の前に dir を足す。名前の違う PATH を 2 つ作らない */
 export function prependPath(env, dir) {
   const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
@@ -46,6 +97,7 @@ export function prependPath(env, dir) {
  * - リポジトリの opencode.json は読ませない（規則を緩められる・MCP を起こされるため。docs/m0/README.md の 1 章）
  */
 export function realRunEnv({ dataRoot, config, rgDir, allowNet = false }) {
+  if (process.platform === "win32" && !gitBashPath()) throw new Error("Git Bash（Git for Windows の bin\\bash.exe）が見つからない。OpenCode が PowerShell を使うと、許したテストのコマンドが断られる");
   const env = childEnv(dataRoot, {
     ...(allowNet ? {} : OFFLINE_ENV),
     OPENCODE_DISABLE_MODELS_FETCH: "1",
@@ -55,17 +107,27 @@ export function realRunEnv({ dataRoot, config, rgDir, allowNet = false }) {
   return rgDir ? prependPath(env, rgDir) : env;
 }
 
-/** 子に渡す環境変数。親の鍵らしい変数は渡さず、渡すものは extra で明示する（渡したものは OpenCode の子のコマンドからも読める） */
+/**
+ * 子に渡す環境変数。親の鍵らしい変数は渡さず、渡すものは extra で明示する（渡したものは OpenCode の子のコマンドからも読める）。
+ * Windows では SHELL に Git Bash を渡し（起こした窓が PowerShell でも Git Bash でも同じになるように）、エージェントの git ではフックを動かさない。
+ * extra に SHELL: undefined を渡すと SHELL を消す（直す前の形を試すとき。probe-shell.mjs）
+ */
 export function childEnv(dataRoot, extra = {}) {
   const env = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (/(_API_KEY|_TOKEN|_SECRET|PASSWORD)$/i.test(k)) continue;
     if (/^(OPENCODE_|XDG_)/.test(k)) continue;
     if (/^(https?_proxy|no_proxy)$/i.test(k)) continue;
+    if (/^(SHELL|GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS))$/i.test(k)) continue;
     env[k] = v;
   }
+  const hooksDir = path.join(dataRoot, "no-hooks");
+  fs.mkdirSync(hooksDir, { recursive: true });
+  const shell = process.platform === "win32" ? gitBashPath() : process.env.SHELL;
   return {
     ...env,
+    ...(shell ? { SHELL: shell } : {}),
+    ...noHooksGitEnv(hooksDir),
     // OpenCode の設定・データ・キャッシュを、この PC の全体の場所から切り離す
     XDG_CONFIG_HOME: path.join(dataRoot, "config"),
     XDG_DATA_HOME: path.join(dataRoot, "data"),
