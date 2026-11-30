@@ -1,0 +1,161 @@
+//! Altair が OpenCode に渡す設定（1.19.6 の V1 の形）。仕様書 6 章の「コード編集の依頼」の権限の表を、そのまま規則にする。
+//! `tools/m0/lib/altair-config.mjs` から移した。1.19.6 の規則は「後に書いたものが勝つ」ので、`*` を先に、断るものを最後に置く
+//! （JSON の項目の順を保つため、serde_json は `preserve_order` で使う）。
+
+use serde_json::{Map, Value, json};
+
+/// git の読み書きのうち、worktree の中で許すもの（push・tag はしない）
+pub const GIT_ALLOW: &[&str] = &["git status", "git diff", "git log", "git show", "git add", "git commit", "git restore", "git rev-parse"];
+/// どんなときも断るもの（共通ルール・仕様書 11 章）
+pub const ALWAYS_DENY: &[&str] = &["git push", "git tag", "gh release", "gh workflow", "gh run", "gh api"];
+/// 書かせない場所：`.git`（worktree では `.git` はファイルで、本当の置き場を指す）と、その中（フック・設定）。
+/// OpenCode 1.19.6 は edit・write のパスを worktree からの相対で比べ、照合では `\` を `/` にそろえ、大文字・小文字を区別せず、
+/// `*` は `/` も含めて何にでも合う。下の層の `.git` も断る（M1 の最初に確かめた。`tools/m0/probe-shell.mjs`）
+pub const EDIT_DENY: &[&str] = &[".git", ".git/*", "*/.git", "*/.git/*"];
+
+/// 普段のモデル（「プロバイダー/モデル」）。作業ごとのモデルは頼むときに渡す
+pub const DEFAULT_MODEL: &str = "deepseek/deepseek-flash";
+
+/// OpenCode のプロバイダー 1 つ。宛先は Altair のモデルへの中継で、鍵の代わりに中継の合言葉を入れる（11 章）
+#[derive(Debug, Clone)]
+pub struct ProviderLink {
+    pub id: String,
+    pub base_url: String,
+    pub api_key: String,
+}
+
+/// エージェントの規則（全体と Altair のエージェントで同じもの）。webfetch は "ask"・"allow"・"deny"
+pub fn permission(webfetch: &str) -> Value {
+    let mut bash = Map::new();
+    bash.insert("*".into(), json!("ask"));
+    for c in GIT_ALLOW {
+        bash.insert((*c).into(), json!("allow"));
+        bash.insert(format!("{c} *"), json!("allow"));
+    }
+    for c in ALWAYS_DENY {
+        bash.insert((*c).into(), json!("deny"));
+        bash.insert(format!("{c} *"), json!("deny"));
+    }
+    let mut edit = Map::new();
+    edit.insert("*".into(), json!("allow"));
+    for p in EDIT_DENY {
+        edit.insert((*p).into(), json!("deny"));
+    }
+    json!({
+        "read": "allow",
+        "edit": edit,
+        "glob": "allow",
+        "grep": "allow",
+        "list": "allow",
+        "todowrite": "allow",
+        // worktree の外のファイルは断る
+        "external_directory": "deny",
+        "webfetch": webfetch,
+        "websearch": "deny",
+        // 子のエージェントは Altair の規則を引き継がないことがあるので、使わせない
+        "task": "deny",
+        "skill": "deny",
+        // 聞き返しの道具は Altair の画面にまだないので使わせない（計画で聞く）
+        "question": "deny",
+        // 同じ呼び出しのくり返しは止めて聞く
+        "doom_loop": "ask",
+        "bash": bash,
+    })
+}
+
+/// 作業（セッション）だけの規則（`POST /session` の `permission`。PermissionRule の配列）。
+/// リポジトリに登録したコマンドを許し、そのあとに断るものをもう一度置く（後の規則が勝つので、
+/// 登録したコマンドが `git *` のように広くても、push などは断ったままにする）
+pub fn session_rules(allow_commands: &[String]) -> Value {
+    let mut rules = Vec::new();
+    let rule = |permission: &str, pattern: String, action: &str| json!({ "permission": permission, "pattern": pattern, "action": action });
+    for c in allow_commands {
+        rules.push(rule("bash", c.clone(), "allow"));
+        rules.push(rule("bash", format!("{c} *"), "allow"));
+    }
+    for c in ALWAYS_DENY {
+        rules.push(rule("bash", (*c).into(), "deny"));
+        rules.push(rule("bash", format!("{c} *"), "deny"));
+    }
+    for p in EDIT_DENY {
+        rules.push(rule("edit", (*p).into(), "deny"));
+    }
+    Value::Array(rules)
+}
+
+/// OpenCode の設定全体（`OPENCODE_CONFIG_CONTENT` で渡す）。鍵は入れない（中継の合言葉だけ）
+pub fn opencode_config(providers: &[ProviderLink], model: &str, instructions: &[String], webfetch: &str) -> Value {
+    let permission = permission(webfetch);
+    let mut provider = Map::new();
+    for p in providers {
+        provider.insert(p.id.clone(), json!({ "options": { "baseURL": p.base_url, "apiKey": p.api_key } }));
+    }
+    json!({
+        "$schema": "https://opencode.ai/config.json",
+        "autoupdate": false,
+        "share": "disabled",
+        // 差分は Altair が git で出すので、OpenCode に写し（snapshot）を作らせない（M0。probe-followup.mjs）
+        "snapshot": false,
+        "model": model,
+        "small_model": model,
+        "default_agent": "altair",
+        "enabled_providers": providers.iter().map(|p| p.id.clone()).collect::<Vec<_>>(),
+        "instructions": instructions,
+        "provider": provider,
+        // 全体の規則も同じにして、既定の build などのエージェントでも緩くならないようにする
+        "permission": permission.clone(),
+        "agent": {
+            "altair": {
+                "description": "Altair から頼まれた作業（作業用の worktree の中だけ）",
+                "mode": "primary",
+                "permission": permission,
+            }
+        },
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 規則は聞くを先に_断るを最後に置く() {
+        let p = permission("ask");
+        let keys: Vec<&String> = p["bash"].as_object().unwrap().keys().collect();
+        assert_eq!(keys[0], "*");
+        let last_allow = keys.iter().rposition(|k| p["bash"][k.as_str()] == "allow").unwrap();
+        let first_deny = keys.iter().position(|k| p["bash"][k.as_str()] == "deny").unwrap();
+        assert!(last_allow < first_deny);
+        assert_eq!(p["bash"]["git push *"], "deny");
+        assert_eq!(p["bash"]["git commit *"], "allow");
+        assert_eq!(p["edit"]["*/.git/*"], "deny");
+        assert_eq!(p["external_directory"], "deny");
+        // 文字にしても順が変わらない（OpenCode は JSON の順で読む）
+        let text = p["bash"].to_string();
+        assert!(text.find("\"*\"").unwrap() < text.find("\"git push\"").unwrap());
+        assert!(text.find("\"git rev-parse *\"").unwrap() < text.find("\"git push\"").unwrap());
+    }
+
+    #[test]
+    fn 作業の規則は登録したコマンドを許したあとで_pushなどを断り直す() {
+        let r = session_rules(&["npm run check".into(), "git *".into()]);
+        let rules = r.as_array().unwrap();
+        assert_eq!(rules[0], json!({ "permission": "bash", "pattern": "npm run check", "action": "allow" }));
+        let git_any = rules.iter().position(|x| x["pattern"] == "git *").unwrap();
+        let push = rules.iter().position(|x| x["pattern"] == "git push *").unwrap();
+        assert!(git_any < push);
+        assert_eq!(rules[push]["action"], "deny");
+        assert!(rules.iter().any(|x| x["permission"] == "edit" && x["pattern"] == ".git/*" && x["action"] == "deny"));
+    }
+
+    #[test]
+    fn 設定にはプロバイダーの宛先と合言葉だけを入れる() {
+        let links = [ProviderLink { id: "deepseek".into(), base_url: "http://127.0.0.1:5000/deepseek".into(), api_key: "token".into() }];
+        let c = opencode_config(&links, DEFAULT_MODEL, &[], "ask");
+        assert_eq!(c["provider"]["deepseek"]["options"]["baseURL"], "http://127.0.0.1:5000/deepseek");
+        assert_eq!(c["enabled_providers"], json!(["deepseek"]));
+        assert_eq!(c["default_agent"], "altair");
+        assert_eq!(c["snapshot"], false);
+        assert_eq!(c["agent"]["altair"]["permission"], c["permission"]);
+    }
+}

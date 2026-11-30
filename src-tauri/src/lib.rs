@@ -9,6 +9,7 @@ mod caption;
 mod webview_data;
 
 use altair_core::db::Store;
+use altair_core::opencode;
 use altair_core::relay::{self, RelayConfig, RunningRelay};
 use altair_core::server::{self, AppState, RunningServer, Shared};
 use altair_core::settings::{Look, Settings};
@@ -104,6 +105,10 @@ fn start_core(data_dir: &Path) -> Result<Ctx, String> {
     })?;
     let relay = tauri::async_runtime::block_on(relay::start(state.clone(), RelayConfig::production()))
         .map_err(|e| format!("モデルへの中継を始められません。\n\n{e}"))?;
+    // OpenCode は使うときに起こす（ここでは起こし方を決めるだけ）
+    let s = state.settings();
+    let plan = opencode::LaunchPlan::production(data_dir, &s.opencode_path, s.opencode_allow_net, &relay);
+    state.set_opencode(Some(opencode::OpenCode::new(&state, plan)));
     Ok(Ctx {
         server: Mutex::new(Some(running)),
         relay: Mutex::new(Some(relay)),
@@ -162,7 +167,11 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 
 fn stop_server(app: &AppHandle) {
     let Some(ctx) = app.try_state::<Ctx>() else { return };
-    // 先に中継を止める（流している途中の答えは少しだけ待つ）
+    // 先に OpenCode（とその子）を止め、次に中継を止める（流している途中の答えは少しだけ待つ）
+    if let Some(oc) = ctx.state.opencode() {
+        tauri::async_runtime::block_on(oc.stop());
+        ctx.state.set_opencode(None);
+    }
     let relay = ctx.relay.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(r) = relay {
         tauri::async_runtime::block_on(r.stop());

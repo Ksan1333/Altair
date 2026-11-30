@@ -2,7 +2,7 @@
 
 自宅の Windows PC に常駐する、自分専用の AI アシスタント。スマホ（Galaxy の Chrome）からはブラウザーの画面 **Vega** で使い、Tailscale を通して外からもつなぐ。
 
-**今は M1（土台）を作っている（0.1.0）。** 土台（DB・内蔵サーバー・窓とトレイ・画面の骨組み）と、モデルへの中継・支出の記録（API まで。画面はまだ）ができた。進み具合は仕様書 15 章の「M1 の進み具合」。M0（下調べ）は 2026-11-30 に次へ進む条件を満たした：Basho の課題 5 件とも DeepSeek か Kimi で確認に通った（[docs/m0/results.md](docs/m0/results.md)）。
+**今は M1（土台）を作っている（0.1.0）。** 土台（DB・内蔵サーバー・窓とトレイ・画面の骨組み）と、モデルへの中継・支出の記録、OpenCode の起動とつなぎ・承認（どれも API まで。画面はまだ）ができた。進み具合は仕様書 15 章の「M1 の進み具合」。M0（下調べ）は 2026-11-30 に次へ進む条件を満たした：Basho の課題 5 件とも DeepSeek か Kimi で確認に通った（[docs/m0/results.md](docs/m0/results.md)）。
 
 - 声で会話する・開発を手伝う（コード編集・タスク・AI の支出）・先回りして知らせる・覚えている・長い作業を任されて自分でやる、の 5 つを作る
 - コードの編集は OpenCode に任せ、普段のモデルは DeepSeek。使った金額を円で見せ、上限で止める
@@ -14,8 +14,8 @@
 
 | 場所 | 中身 |
 |---|---|
-| `crates/altair-core` | Tauri に依存しない本体。今あるのは DB（`altair.db`）・設定（`settings.json`）・記録（`logs`）・内蔵サーバー（`127.0.0.1` だけで待つ。画面と API）・モデルへの中継（`relay`。鍵を付けて DeepSeek・Moonshot へ送り、使った量と金額を記録して、上限で止める）・料金表・資格情報マネージャーの読み出し。これからタスク・作業の進め方・記憶・知らせ・OpenCode との通信を足す |
-| `src-tauri` | 窓とトレイ（内蔵サーバーの画面を開く。閉じてもトレイに残る）。内蔵サーバーと中継を動かす。これから子プロセスの管理・音声の入出力を足す |
+| `crates/altair-core` | Tauri に依存しない本体。今あるのは DB（`altair.db`）・設定（`settings.json`）・記録（`logs`）・内蔵サーバー（`127.0.0.1` だけで待つ。画面と API）・モデルへの中継（`relay`。鍵を付けて DeepSeek・Moonshot へ送り、使った量と金額を記録して、上限で止める）・料金表・資格情報マネージャーの読み出し・OpenCode（1.19.6 を使うときに起こし、出来事を読み、承認を記録して答える）。これからタスク・作業の進め方・記憶・知らせを足す |
+| `src-tauri` | 窓とトレイ（内蔵サーバーの画面を開く。閉じてもトレイに残る）。内蔵サーバーと中継を動かし、終わるときは OpenCode から止める。これから音声の入出力を足す |
 | `web` | 画面（React・Vite・TypeScript。PC の窓と Vega で共通。`web/dist` を exe に埋め込む） |
 | `tools` | `make-icons.mjs`（アイコンの PNG と .ico を作る）。`tools/m0` は M0 の下調べの道具（M1 で本物の OpenCode と確かめる道具も置く） |
 
@@ -42,6 +42,9 @@ npm run dev          # http://localhost:1430/
 ```sh
 cargo build -p altair-core --example relay_probe
 node tools/m0/probe-relay-rs.mjs
+# OpenCode の起こし方・出来事・承認の API も確かめる
+cargo build -p altair-core --example agent_probe
+node tools/m0/probe-agent-rs.mjs
 ```
 
 API の鍵は資格情報マネージャーに置く（PowerShell で `cmdkey /generic:altair.deepseek /user:altair /pass` と打ち、聞かれてから鍵を貼る。Moonshot は `altair.moonshot`）。

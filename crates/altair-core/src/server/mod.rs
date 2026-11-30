@@ -2,6 +2,7 @@
 //! 同じ画面と API を出す。LAN や Tailscale の IP では待たない。
 
 mod api;
+mod approvals;
 pub mod auth;
 mod error;
 mod spend;
@@ -20,7 +21,7 @@ use axum::extract::Request;
 use axum::http::HeaderValue;
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{any, get, put};
+use axum::routing::{any, get, post, put};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
@@ -39,6 +40,8 @@ pub struct AppState {
     tailscale_login: RwLock<Option<String>>,
     /// 見た目が変わったときに呼ぶ（PC の窓のタイトルバーの色をそろえる）
     look_hook: RwLock<Option<LookHook>>,
+    /// OpenCode（窓の側が中継を始めてから入れる。テストでは None）
+    opencode: RwLock<Option<Arc<crate::opencode::OpenCode>>>,
 }
 
 pub type Shared = Arc<AppState>;
@@ -53,6 +56,7 @@ impl AppState {
             owner_key,
             tailscale_login: RwLock::new(None),
             look_hook: RwLock::new(None),
+            opencode: RwLock::new(None),
         })
     }
 
@@ -91,6 +95,14 @@ impl AppState {
 
     pub fn set_tailscale_login(&self, login: Option<String>) {
         *self.tailscale_login.write().unwrap_or_else(|e| e.into_inner()) = login;
+    }
+
+    pub fn set_opencode(&self, oc: Option<Arc<crate::opencode::OpenCode>>) {
+        *self.opencode.write().unwrap_or_else(|e| e.into_inner()) = oc;
+    }
+
+    pub fn opencode(&self) -> Option<Arc<crate::opencode::OpenCode>> {
+        self.opencode.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub(crate) fn owner_key(&self) -> Option<&str> {
@@ -146,6 +158,9 @@ pub fn router(state: Shared) -> Router {
         .route("/api/spend", get(spend::get_spend))
         .route("/api/subscriptions", get(spend::list_subscriptions).post(spend::add_subscription))
         .route("/api/subscriptions/{id}", put(spend::put_subscription).delete(spend::delete_subscription))
+        .route("/api/agent", get(approvals::agent_status))
+        .route("/api/approvals", get(approvals::list))
+        .route("/api/approvals/{id}", post(approvals::answer))
         .route("/api/{*rest}", any(api::not_found))
         .fallback(web::static_handler)
         .layer(middleware::from_fn(auth::csrf_guard))

@@ -73,6 +73,9 @@ pub struct Settings {
     pub yen_per_usd: f64,
     /// OpenCode（1.19.6）の exe の場所。空なら Altair が置いたもの
     pub opencode_path: String,
+    /// OpenCode とエージェントのコマンドを外へ出してよいか。false（既定）なら、プロキシーの環境変数で 127.0.0.1 のほかへ出さない
+    /// （従うもの＝OpenCode・git・curl だけに効く。決めるのは 16 章。決まるまでは出さない）
+    pub opencode_allow_net: bool,
     /// 料金表の上書きと足し（「プロバイダー/モデル」→ 100 万トークンのドル）。書かなかったモデルは既定の表（pricing.rs）
     pub prices: BTreeMap<String, Price>,
     /// 中国の祝日（北京時間の日付。例 "2027-02-09"）。DeepSeek はこの日を一日中空き時間帯にする。既定の表に足す
@@ -87,6 +90,7 @@ impl Default for Settings {
             budget: Budget::default(),
             yen_per_usd: 159.0,
             opencode_path: String::new(),
+            opencode_allow_net: false,
             prices: BTreeMap::new(),
             cn_holidays: Vec::new(),
         }

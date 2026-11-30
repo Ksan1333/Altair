@@ -156,7 +156,7 @@ Max をやめるかは、DeepSeek のキャッシュの命中率を、ふだん�
 
 - リポジトリは先に登録する。登録するのは、場所・既定のブランチ（main か master）・確認のコマンド（例：`npm run check`。README から候補を出し、自分で決める）・push のしかた（自動／見てから）・外部 AI の可否・差分を画面に出すか・Release が要るアプリか
 - 短い依頼は会話からそのまま頼む。長い依頼はタスクにして 7 章の流れで回す
-- OpenCode には Altair 用のエージェントを作って使う。権限はそのエージェントの規則に書く（[OpenCode の権限](https://opencode.ai/docs/permissions/)。エージェントの規則は最後に足され、後の規則が勝つ）
+- OpenCode には Altair 用のエージェントを作って使う。権限はそのエージェントの規則に書く（[OpenCode の権限](https://opencode.ai/docs/permissions/)。エージェントの規則は最後に足され、後の規則が勝つ）。リポジトリに登録したコマンドは、作業ごとの規則（`POST /session` の `permission`）で許し、そのあとに断るもの（下の表の push など）をもう一度置く。登録したコマンドが `git *` のように広くても、`git push` は聞かずに断る（M1-3 で本物の OpenCode で確かめた。`tools/m0/probe-agent-rs.mjs`）
 - 設定は Altair 専用のものを環境変数 `OPENCODE_CONFIG_CONTENT` で渡し、設定とデータの場所（XDG）も Altair 専用にする。この PC の OpenCode の全体の設定には触れない。リポジトリの中の `opencode.json` は読ませない（`OPENCODE_DISABLE_PROJECT_CONFIG=1`）。読ませると、設定をファイル（`OPENCODE_CONFIG`）で渡したときはリポジトリの設定で Altair のエージェントの規則が上書きされ、どちらの渡し方でもリポジトリの MCP が起動する（M0 で確かめた）
 - 共通ルール（AgentRules）は、Altair が設定の `instructions` に絶対パスで書いて読ませる（[指示の読み方](https://opencode.ai/docs/instructions/)。外部のモデルに送るかは 16 章で決める）。各リポジトリの AGENTS.md は、1 つの OpenCode でいくつものリポジトリの作業を回すので、頼むたびに `prompt_async` の `system` で渡す（設定の `instructions` に書くと、どの作業にも全部のリポジトリの AGENTS.md が入る。`system` で効くことは M0 で確かめた）。リポジトリの設定を切ると、OpenCode は AGENTS.md を自分では読まず、`instructions` の相対のパスも効かない（M0）。`~/.claude` の CLAUDE.md は読ませない（`OPENCODE_DISABLE_CLAUDE_CODE=1`）
 
@@ -471,8 +471,9 @@ DeepSeek のポリシーでは、集めた個人データは中国で処理・�
 | 場所 | 中身 |
 | --- | --- |
 | `.ksanhub\Altair\altair.db` | すべての表（下）。WAL。版は `PRAGMA user_version` で持ち、起動時に順に上げる |
-| `.ksanhub\Altair\settings.json` | 料金表の上書き（`prices`。既定の表は `crates/altair-core/src/pricing.rs`）・中国の祝日（`cnHolidays`。既定の表に足す）・予算・レート・通知の時間・ポート・ホットキー・声 |
+| `.ksanhub\Altair\settings.json` | 料金表の上書き（`prices`。既定の表は `crates/altair-core/src/pricing.rs`）・中国の祝日（`cnHolidays`。既定の表に足す）・予算・レート・OpenCode の場所（`opencodePath`。空なら下の `opencode\bin`）・OpenCode を外へ出すか（`opencodeAllowNet`。既定は出さない。16 章）・通知の時間・ポート・ホットキー・声 |
 | `.ksanhub\Altair\webview` | WebView2 のデータ（共通ルールどおり `data_directory` で指定）。窓は内蔵サーバーの画面を開き、ポートは設定で変わるので、`tauri.conf.json` には書かずに MediaRelay と同じくコードで作る（`src-tauri/src/webview_data.rs`） |
+| `.ksanhub\Altair\opencode` | Altair 専用の OpenCode の設定・データ・キャッシュ（XDG）、フックを止める空のフォルダー（`no-hooks`）、OpenCode の記録（`serve.log`。起動ごとに書き直す）。`bin` に OpenCode（1.19.6）と ripgrep を置く（PATH の前に足す） |
 | `.ksanhub\Altair\logs` | 動作の記録 `altair.<日付>.log`（日ごと。日付と時刻は UTC。7 日で消す。鍵やトークンらしい語は `***` に伏せる） |
 | `%USERPROFILE%\.altair-work\<リポジトリ>-<作業 ID>` | 作業ごとの git worktree。使い捨てで大きくなるので、データの場所には置かない（KsanHub の移動やバックアップに入れないため）。Windows のパスの長さに備えて名前は短くする |
 
@@ -581,7 +582,7 @@ M1 は次の順に作り、区切りごとに commit・push する。外部の�
 | M1-0 | OpenCode の起こし方の直し（Git Bash・フックを止める・`.git` を書かせない）を偽のモデルで確かめる | 済み（2026-11-30。6 章） |
 | M1-1 | 土台：workspace、DB（`user_version` で版を上げる・`quick_check`）、設定、記録（`logs`）、内蔵サーバー（`127.0.0.1` だけ・持ち主の鍵・端末の鍵・`Tailscale-User-Login`・`X-Altair`）、窓とトレイ（二重起動しない・`--hidden`・閉じてもトレイに残る・タイトルバーの色）、画面の骨組み（見た目の 4 つの属性）、`npm run check` | 済み（2026-11-30）。ログインしたときに起動する登録（HKCU の Run）と、インストーラーはまだ |
 | M1-2 | モデルへの中継と支出の記録（`tools/m0` の中継と料金表を Rust に移す）：料金表と混む時間帯、中継（合言葉・鍵の付け替え・流し・使った量・作業と月の上限・上流の失敗の見分け）、記録の表（版 2）、支出と月額の契約の API（`/api/spend`・`/api/subscriptions`）、資格情報マネージャーの読み出し | 済み（2026-11-30）。80% の知らせは画面（M1-6）と知らせ（M2）、残高との突き合わせは M2（DEV-08） |
-| M1-3 | OpenCode の起動とつなぎ（V1 の API・SSE・承認） | まだ |
+| M1-3 | OpenCode の起動とつなぎ（V1 の API・SSE・承認）：使うときに起こす（止まっていたら起こし直し、答えを待っていた承認は答えられないものにする）、版を確かめる（1.19.6 だけ）、Windows の Job に入れて Altair が落ちても残さない、窓を出さない、作業のフォルダーごとの出来事の購読、承認の記録と答え（`/api/approvals`。2 つの端末から答えても先の 1 つだけ）、様子（`/api/agent`） | 済み（2026-11-30）。OpenCode と ripgrep を `opencode\bin` に置く仕組み（インストーラーか前提ソフトの入れ方）はまだ |
 | M1-4 | リポジトリの登録と、短い編集の依頼（worktree）・タスクの一覧 | まだ |
 | M1-5 | ペアリングと Vega（manifest・service worker・`tailscale serve`） | まだ |
 | M1-6 | 画面（ホーム・会話・作業・タスク・支出・設定の「見た目」） | まだ |

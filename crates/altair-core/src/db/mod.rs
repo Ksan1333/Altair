@@ -1,10 +1,12 @@
 //! SQLite（`altair.db`）。WAL。版は `PRAGMA user_version` で持ち、起動時に順に上げる（仕様書 12 章）。
 //! 起動時に `PRAGMA quick_check` を行い、だめなら開かない（呼ぶ側が書き込みを止めて知らせる。14 章）。
 
+mod approvals;
 mod devices;
 mod subscriptions;
 mod usage;
 
+pub use approvals::Approval;
 pub use devices::Device;
 pub use subscriptions::Subscription;
 pub use usage::{ModelSpend, SpendRows, TaskBudget, TaskSpend, UsageRecord};
@@ -19,7 +21,11 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 /// 版ごとの DB の作り。足すときは末尾に足し、前のものは変えない
-const MIGRATIONS: &[&str] = &[include_str!("../../migrations/0001_init.sql"), include_str!("../../migrations/0002_usage_detail.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../../migrations/0001_init.sql"),
+    include_str!("../../migrations/0002_usage_detail.sql"),
+    include_str!("../../migrations/0003_approvals.sql"),
+];
 
 /// DB。1 つの接続を Mutex で守って使う（Altair の書き込みは少ないので、これで足りる）
 pub struct Store {

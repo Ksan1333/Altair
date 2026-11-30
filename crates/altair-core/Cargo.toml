@@ -7,7 +7,8 @@ license.workspace = true
 
 [dependencies]
 serde.workspace = true
-serde_json.workspace = true
+# OpenCode の規則は後に書いたものが勝つので、JSON の項目の順を保つ
+serde_json = { workspace = true, features = ["preserve_order"] }
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
@@ -28,9 +29,9 @@ uuid = { version = "1", features = ["v7"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
-# API の鍵を読む（資格情報マネージャー。仕様書 11 章）
+# API の鍵を読む（資格情報マネージャー。仕様書 11 章）。OpenCode とその子を Job でまとめて止める
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [dev-dependencies]
 tempfile = "3"
