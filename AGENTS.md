@@ -5,7 +5,7 @@
 
 - 既定のブランチは `main`。
 - 何を作るかは仕様書 `docs/APP_SPECIFICATION.md`（先頭に対象の版）に従う。元は Claude のドキュメント「Altair 設計書」だが、直すのはこのファイル。
-- 今は設計だけ（0.1.0・未実装）。最初の M0（下調べ）で「安いモデルで仕事になるか」を確かめ、次へ進む条件を満たしてから M1 に進む（仕様書の 15 章）。
+- M0（下調べ）は 2026-11-30 に次へ進む条件を満たした（`docs/m0/results.md`）。今は M1（土台。仕様書の 15 章）。OpenCode を起こすときは、M0 で分かった問題（Windows のシェル・`.git` のフック）を直した形で起こす（results.md の「M1 で直すこと」）。
 - PC の本体が Altair、スマホのブラウザーの画面が Vega。識別子は `com.ksan1333.altair`。
 - 構成は Iori に合わせる。`crates/altair-core` は Tauri に依存しない本体、`src-tauri` は窓・トレイ・内蔵サーバー、`web` は画面（React・Vite・TypeScript。PC の窓と Vega で共通）。
 - データは `%USERPROFILE%\.ksanhub\Altair`（環境変数 `KSANHUB_HOME` があればそちら）。テストでは環境変数を見ない。作業用の git worktree は `%USERPROFILE%\.altair-work` に置き、データの場所には置かない。
