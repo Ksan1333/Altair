@@ -60,6 +60,8 @@ pub struct AppState {
     keys: RwLock<crate::keys::SharedKeys>,
     /// 共通ルール（AgentRules の AGENTS.md）の場所。作業のとき外部のモデルにも渡す（窓の側が入れる。テストでは None）
     common_rules: RwLock<Option<PathBuf>>,
+    /// 作業用ユーザーで動かすとき、リポジトリの写しの置き場（`<作業の場所>\repos`）。None なら元のリポジトリから worktree を作る
+    mirror_root: RwLock<Option<PathBuf>>,
 }
 
 pub type Shared = Arc<AppState>;
@@ -83,6 +85,7 @@ impl AppState {
             chat_link: RwLock::new(None),
             keys: RwLock::new(crate::keys::default_store()),
             common_rules: RwLock::new(None),
+            mirror_root: RwLock::new(None),
         })
     }
 
@@ -167,6 +170,14 @@ impl AppState {
 
     pub fn set_common_rules(&self, path: Option<PathBuf>) {
         *self.common_rules.write().unwrap() = path;
+    }
+
+    pub fn set_mirror_root(&self, path: Option<PathBuf>) {
+        *self.mirror_root.write().unwrap() = path;
+    }
+
+    pub fn mirror_root(&self) -> Option<PathBuf> {
+        self.mirror_root.read().unwrap().clone()
     }
 
     pub fn common_rules(&self) -> Option<PathBuf> {

@@ -53,11 +53,14 @@ pub fn child_env(parent: impl IntoIterator<Item = (OsString, OsString)>, plan: &
     if let Some(shell) = plan.shell {
         set("SHELL", shell.as_os_str());
     }
-    set("GIT_CONFIG_COUNT", "2".as_ref());
+    set("GIT_CONFIG_COUNT", "3".as_ref());
     set("GIT_CONFIG_KEY_0", "core.hooksPath".as_ref());
     set("GIT_CONFIG_VALUE_0", hooks_dir(plan.root).as_os_str());
     set("GIT_CONFIG_KEY_1", "core.fsmonitor".as_ref());
     set("GIT_CONFIG_VALUE_1", "false".as_ref());
+    // 作業用ユーザーで動かすと、worktree の持ち主（持ち主のユーザー）と違うので git が「持ち主の違うリポジトリ」と断る。作業の場所の中だけで動くので許す
+    set("GIT_CONFIG_KEY_2", "safe.directory".as_ref());
+    set("GIT_CONFIG_VALUE_2", "*".as_ref());
     for (k, sub) in [("XDG_CONFIG_HOME", "config"), ("XDG_DATA_HOME", "data"), ("XDG_CACHE_HOME", "cache"), ("XDG_STATE_HOME", "state")] {
         set(k, plan.root.join(sub).as_os_str());
     }
@@ -165,7 +168,8 @@ mod tests {
         }
         assert_eq!(get(&env, "USERNAME"), [&OsString::from("someone")]);
         assert_eq!(get(&env, "SHELL"), [&OsString::from(shell)]);
-        assert_eq!(get(&env, "GIT_CONFIG_COUNT"), [&OsString::from("2")]);
+        assert_eq!(get(&env, "GIT_CONFIG_COUNT"), [&OsString::from("3")]);
+        assert_eq!(get(&env, "GIT_CONFIG_VALUE_2"), [&OsString::from("*")]);
         assert_eq!(get(&env, "GIT_CONFIG_VALUE_0"), [&OsString::from(root.join("no-hooks"))]);
         assert_eq!(get(&env, "XDG_CONFIG_HOME"), [&OsString::from(root.join("config"))]);
         assert_eq!(get(&env, "https_proxy"), [&OsString::from(CLOSED_PROXY)]);

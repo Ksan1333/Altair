@@ -120,9 +120,16 @@ fn start_core(data_dir: &Path, user_home: &Path) -> Result<Ctx, String> {
     state.set_chat_link(Some(relay.chat_link()));
     // OpenCode は使うときに起こす（ここでは起こし方を決めるだけ）
     let s = state.settings();
-    let plan = opencode::LaunchPlan::production(data_dir, &s.opencode_path, s.opencode_allow_net, &relay);
+    // 作業用ユーザーが決まっていれば、そのユーザーで作業の場所の中で起こす（16 章。決まっていなければ持ち主のまま）
+    let work_root_for_user = std::path::PathBuf::from(s.work_root.trim());
+    let work_user = (!s.work_user.trim().is_empty() && work_root_for_user.is_absolute()).then(|| (s.work_user.trim(), work_root_for_user.as_path()));
+    let plan = opencode::LaunchPlan::production(data_dir, &s.opencode_path, s.opencode_allow_net, &relay, work_user);
     state.set_opencode(Some(opencode::OpenCode::new(&state, plan)));
-    state.set_work_root(home::work_root(user_home));
+    state.set_mirror_root(work_user.map(|(_, w)| opencode::work_layout::mirrors(w)));
+    state.set_work_root(match work_user {
+        Some((_, w)) => opencode::work_layout::worktrees(w),
+        None => home::work_root(user_home),
+    });
     // 作業のとき外部のモデルにも共通ルールを渡す（2026-12-01 ユーザー決定。ないときは送らずに続ける）
     state.set_common_rules(Some(home::common_rules(user_home)));
     // Vega からの要求は、Tailscale の自分のログインのときだけ受ける（読めるまでは受けない）

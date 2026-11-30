@@ -100,6 +100,11 @@ pub struct Settings {
     pub prices: BTreeMap<String, Price>,
     /// 中国の祝日（北京時間の日付。例 "2027-02-09"）。DeepSeek はこの日を一日中空き時間帯にする。既定の表に足す
     pub cn_holidays: Vec<String>,
+    /// 作業用の Windows ユーザー（16 章。例 "altair-work"）。空なら持ち主のまま OpenCode を起こす。
+    /// 合言葉は鍵の置き場（資格情報マネージャーの altair.work-user）。作り方は docs/work-user.md
+    pub work_user: String,
+    /// 作業用ユーザーで動かすときの作業の場所（OpenCode の写し・データ・リポジトリの写し・worktree）
+    pub work_root: String,
 }
 
 impl Default for Settings {
@@ -113,6 +118,8 @@ impl Default for Settings {
             opencode_allow_net: false,
             prices: BTreeMap::new(),
             cn_holidays: Vec::new(),
+            work_user: String::new(),
+            work_root: r"C:\AltairWork".into(),
         }
     }
 }

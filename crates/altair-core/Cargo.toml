@@ -31,7 +31,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
 # API の鍵を読む（資格情報マネージャー。仕様書 11 章）。OpenCode とその子を Job でまとめて止める
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_System_Environment", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [dev-dependencies]
 tempfile = "3"

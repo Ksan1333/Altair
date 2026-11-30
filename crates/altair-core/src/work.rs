@@ -63,6 +63,14 @@ fn cut_text(text: &str, max: usize) -> String {
         .collect()
 }
 
+/// worktree を作る元：作業用ユーザーで動かすときは作業の場所の中の写し（`<作業の場所>\repos\<リポジトリの ID>`）、そうでなければ元のリポジトリ
+pub fn source_repo(app: &AppState, repo: &Repo) -> PathBuf {
+    match app.mirror_root() {
+        Some(root) => root.join(&repo.id),
+        None => PathBuf::from(&repo.path),
+    }
+}
+
 /// 頼むときの system（Altair の決まり、Ksan1333 の共通ルール、リポジトリの AGENTS.md）。
 /// 共通ルールは 2026-12-01 にユーザーが「外部のモデルにも送る」と決めた（16 章）。push・タグ・Release は Altair が行うので、
 /// 共通ルールのうちそれらの決まりはエージェントには当てはめない
@@ -171,8 +179,15 @@ async fn prepare_and_prompt(app: &AppState, oc: &crate::opencode::OpenCode, repo
     let wt: PathBuf = work_root.join(format!("{}-{short}", slug(&repo.name)));
     let branch = format!("altair/{short}");
     std::fs::create_dir_all(work_root).map_err(|e| format!("作業の場所を作れません: {e}"))?;
-    let (repo_path, default_branch, wt2, branch2) = (PathBuf::from(&repo.path), repo.default_branch.clone(), wt.clone(), branch.clone());
-    let base = tokio::task::spawn_blocking(move || crate::git::add_worktree(&repo_path, &default_branch, &wt2, &branch2))
+    let (src, mirror) = (PathBuf::from(&repo.path), source_repo(app, repo));
+    let (default_branch, wt2, branch2) = (repo.default_branch.clone(), wt.clone(), branch.clone());
+    let base = tokio::task::spawn_blocking(move || {
+        // 作業用ユーザーで動かすときは、作業の場所の中の写しを新しくしてから、そこから作る
+        if mirror != src {
+            crate::git::ensure_mirror(&src, &mirror)?;
+        }
+        crate::git::add_worktree(&mirror, &default_branch, &wt2, &branch2)
+    })
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("worktree を作れません: {e}"))?;
@@ -250,7 +265,7 @@ pub async fn discard(app: &Shared, task_id: &str) -> Result<Task, WorkError> {
     }
     let repo = t.repo_id.as_deref().and_then(|id| app.store.repo(id).ok().flatten());
     if let (Some(repo), Some(wt), Some(branch)) = (repo, t.worktree.clone(), t.branch.clone()) {
-        let path = PathBuf::from(&repo.path);
+        let path = source_repo(app, &repo);
         tokio::task::spawn_blocking(move || crate::git::remove_worktree(&path, Path::new(&wt), &branch))
             .await
             .map_err(|e| WorkError::Failed(e.to_string()))?

@@ -30,7 +30,8 @@ pub fn run(dir: &Path, args: &[&str]) -> GitResult<String> {
     let mut c = Command::new("git");
     c.arg("-C")
         .arg(dir)
-        .args(["-c", &hooks, "-c", "core.fsmonitor=false", "-c", "core.quotepath=false"])
+        // safe.directory：作業用ユーザーが書いた worktree・写しも、持ち主の Altair から扱えるように
+        .args(["-c", &hooks, "-c", "core.fsmonitor=false", "-c", "core.quotepath=false", "-c", "safe.directory=*"])
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(std::process::Stdio::null());
@@ -86,6 +87,44 @@ pub fn add_worktree(repo: &Path, default_branch: &str, path: &Path, branch: &str
     let p = path.to_string_lossy();
     run(repo, &["worktree", "add", "--quiet", "-b", branch, &p, &base])?;
     Ok(base)
+}
+
+/// 作業用ユーザーのための、リポジトリの写し（bare）を作る・新しくする（仕様書 15 章）。
+/// 持ち主のリポジトリは作業用ユーザーから読めないので、作業の場所の中に写し、worktree はこの写しから作る。
+/// 写しの origin は元のリポジトリの origin（なければ元のリポジトリ）にし、`origin/<ブランチ>` を取れるようにする。
+/// 元のリポジトリのブランチ（手元のコミット）も写しのブランチに取り込む
+pub fn ensure_mirror(src: &Path, mirror: &Path) -> GitResult<()> {
+    let src_s = src.to_string_lossy().into_owned();
+    if !mirror.join("HEAD").is_file() {
+        if let Some(parent) = mirror.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| GitError::Spawn(e.to_string()))?;
+        }
+        let m = mirror.to_string_lossy();
+        run(src, &["clone", "--quiet", "--bare", "--no-local", &src_s, &m])?;
+        let url = run(src, &["remote", "get-url", "origin"]).map(|u| u.trim().to_string()).unwrap_or_default();
+        let origin = if url.is_empty() { src_s.clone() } else { url };
+        run(mirror, &["remote", "set-url", "origin", &origin])?;
+        run(mirror, &["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"])?;
+    }
+    // 元のリポジトリの手元のブランチを取り込む（worktree で使っているブランチは除く）
+    let checked_out: Vec<String> = run(mirror, &["worktree", "list", "--porcelain"])
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.strip_prefix("branch refs/heads/").map(str::to_string))
+        .collect();
+    let branches = run(src, &["for-each-ref", "--format=%(refname:short)", "refs/heads"])?;
+    let specs: Vec<String> = branches
+        .lines()
+        .map(str::trim)
+        .filter(|b| !b.is_empty() && !b.starts_with("altair/") && !checked_out.iter().any(|c| c == b))
+        .map(|b| format!("+refs/heads/{b}:refs/heads/{b}"))
+        .collect();
+    if !specs.is_empty() {
+        let mut args = vec!["fetch", "--quiet", "--no-tags", src_s.as_str()];
+        args.extend(specs.iter().map(String::as_str));
+        run(mirror, &args)?;
+    }
+    Ok(())
 }
 
 /// worktree とそのブランチを消す（作業を捨てる）
@@ -193,6 +232,31 @@ pub(crate) mod tests {
         remove_worktree(&repo, &wt, "altair/t1").unwrap();
         assert!(!wt.exists());
         assert!(run(&repo, &["rev-parse", "--verify", "--quiet", "altair/t1"]).is_err());
+    }
+
+    #[test]
+    fn 写しを作ってworktreeを作り_元の新しいコミットも取り込む() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = sample_repo(dir.path());
+        let mirror = dir.path().join("work").join("repos").join("r1");
+        ensure_mirror(&repo, &mirror).unwrap();
+        assert!(mirror.join("HEAD").is_file());
+        // origin がない元は、元のリポジトリを origin にする
+        let origin = run(&mirror, &["remote", "get-url", "origin"]).unwrap();
+        assert_eq!(Path::new(origin.trim()), repo.as_path());
+        let wt = dir.path().join("work").join("wt").join("r-1");
+        let base = add_worktree(&mirror, "main", &wt, "altair/m1").unwrap();
+        assert!(wt.join("README.md").is_file());
+        // 元に新しいコミットができたら、もう一度呼ぶと写しにも入る（worktree で使っているブランチはそのまま）
+        std::fs::write(repo.join("b.txt"), "b").unwrap();
+        run(&repo, &["add", "."]).unwrap();
+        run(&repo, &["-c", "user.name=altair-test", "-c", "user.email=altair-test@example.invalid", "commit", "--quiet", "-m", "次"]).unwrap();
+        ensure_mirror(&repo, &mirror).unwrap();
+        let head = run(&repo, &["rev-parse", "main"]).unwrap();
+        assert_eq!(run(&mirror, &["rev-parse", "main"]).unwrap(), head);
+        let base2 = add_worktree(&mirror, "main", &dir.path().join("work").join("wt").join("r-2"), "altair/m2").unwrap();
+        assert_ne!(base, base2);
+        assert_eq!(base2, head.trim());
     }
 
     #[test]

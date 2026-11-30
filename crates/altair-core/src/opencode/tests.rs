@@ -69,7 +69,7 @@ async fn exeがなければ起こさず_理由を様子に出す() {
         bin_dir: None,
         providers: vec![],
         allow_net: false,
-        webfetch: "ask".into(),
+        webfetch: "ask".into(), run_as: None, source_bin_dir: None,
     };
     let oc = OpenCode::new(&st, plan);
     assert_eq!(oc.status(), Status::Stopped);
@@ -79,11 +79,51 @@ async fn exeがなければ起こさず_理由を様子に出す() {
     assert_eq!(serde_json::to_value(oc.status()).unwrap()["state"], "failed");
 }
 
+#[test]
+fn 作業用ユーザーで起こすときは作業の場所に写した_exe_とデータを使う() {
+    let data = Path::new(r"C:\data\Altair");
+    let work = Path::new(r"C:\AltairWork");
+    let plan = LaunchPlan {
+        bin: default_bin(data),
+        root: data.join("opencode"),
+        shell: None,
+        bin_dir: default_bin(data).parent().map(Path::to_path_buf),
+        providers: vec![],
+        allow_net: false,
+        webfetch: "ask".into(),
+        run_as: None,
+        source_bin_dir: None,
+    }
+    .as_work_user("altair-work", work);
+    assert_eq!(plan.run_as.as_deref(), Some("altair-work"));
+    assert_eq!(plan.source_bin_dir, default_bin(data).parent().map(Path::to_path_buf));
+    assert_eq!(plan.bin_dir.as_deref(), Some(work.join("bin").as_path()));
+    assert!(plan.bin.starts_with(work.join("bin")));
+    assert_eq!(plan.root, work.join("opencode"));
+    assert_eq!(work_layout::worktrees(work), work.join("wt"));
+    assert_eq!(work_layout::mirrors(work), work.join("repos"));
+}
+
+#[test]
+fn exe_の写しは変わったものだけ写す() {
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+    std::fs::create_dir_all(from.join("sub")).unwrap();
+    std::fs::write(from.join("opencode.exe"), "a").unwrap();
+    std::fs::write(from.join("rg.exe"), "b").unwrap();
+    assert_eq!(sync_bin(&from, &to).unwrap(), 2);
+    assert_eq!(sync_bin(&from, &to).unwrap(), 0);
+    std::fs::write(from.join("rg.exe"), "bb").unwrap();
+    assert_eq!(sync_bin(&from, &to).unwrap(), 1);
+    assert_eq!(std::fs::read_to_string(to.join("rg.exe")).unwrap(), "bb");
+    assert!(!to.join("sub").exists());
+}
+
 #[tokio::test]
 async fn 動いていないときの答えは_もう答えられないとして記録する() {
     let st = app();
     let dir = tempfile::tempdir().unwrap();
-    let plan = LaunchPlan { bin: dir.path().join("x"), root: dir.path().into(), shell: None, bin_dir: None, providers: vec![], allow_net: false, webfetch: "ask".into() };
+    let plan = LaunchPlan { bin: dir.path().join("x"), root: dir.path().into(), shell: None, bin_dir: None, providers: vec![], allow_net: false, webfetch: "ask".into(), run_as: None, source_bin_dir: None };
     let oc = OpenCode::new(&st, plan);
     let id = st.store.add_approval(None, Some("s"), "per_1", "bash", &json!({ "directory": "/w" })).unwrap().unwrap();
     let a = st.store.approval(id).unwrap().unwrap();

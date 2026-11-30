@@ -11,6 +11,8 @@ pub mod config;
 pub mod env;
 #[cfg(windows)]
 mod job;
+#[cfg(windows)]
+pub mod logon;
 
 pub use client::{Client, ClientError, Event};
 
@@ -60,17 +62,43 @@ pub struct LaunchPlan {
     pub allow_net: bool,
     /// Web の取得：ask・allow・deny
     pub webfetch: String,
+    /// 作業用の Windows ユーザーで起こすとき、そのユーザー名（16 章。None なら持ち主のまま）
+    pub run_as: Option<String>,
+    /// 作業用ユーザーで起こすとき、exe と ripgrep を写してくる元のフォルダー（持ち主のフォルダーは作業用ユーザーから読めないため）
+    pub source_bin_dir: Option<PathBuf>,
+}
+
+/// 作業用ユーザーで動かすとき（16 章）の、作業の場所（例 `C:\AltairWork`）の中の置き場
+pub mod work_layout {
+    use std::path::{Path, PathBuf};
+    /// OpenCode の設定・データ・serve.log
+    pub fn opencode_root(work: &Path) -> PathBuf {
+        work.join("opencode")
+    }
+    /// OpenCode と ripgrep の写し
+    pub fn bin_dir(work: &Path) -> PathBuf {
+        work.join("bin")
+    }
+    /// 作業の worktree
+    pub fn worktrees(work: &Path) -> PathBuf {
+        work.join("wt")
+    }
+    /// リポジトリの写し（bare）。worktree はここから作る
+    pub fn mirrors(work: &Path) -> PathBuf {
+        work.join("repos")
+    }
 }
 
 impl LaunchPlan {
-    /// 本番の形：exe は設定の場所か Altair が置いた場所、プロバイダーはモデルへの中継
-    pub fn production(data_dir: &Path, opencode_path: &str, allow_net: bool, relay: &crate::relay::RunningRelay) -> Self {
+    /// 本番の形：exe は設定の場所か Altair が置いた場所、プロバイダーはモデルへの中継。
+    /// work_user があれば、作業用ユーザーで、作業の場所（`work_root`）の中で起こす
+    pub fn production(data_dir: &Path, opencode_path: &str, allow_net: bool, relay: &crate::relay::RunningRelay, work_user: Option<(&str, &Path)>) -> Self {
         let bin = if opencode_path.trim().is_empty() { default_bin(data_dir) } else { PathBuf::from(opencode_path.trim()) };
         let providers = crate::relay::default_routes()
             .into_iter()
             .map(|r| config::ProviderLink { base_url: relay.base_url(&r.provider), api_key: relay.token().to_string(), id: r.provider })
             .collect();
-        Self {
+        let local = Self {
             bin_dir: default_bin(data_dir).parent().map(Path::to_path_buf),
             bin,
             root: data_dir.join("opencode"),
@@ -78,8 +106,51 @@ impl LaunchPlan {
             providers,
             allow_net,
             webfetch: "ask".into(),
+            run_as: None,
+            source_bin_dir: None,
+        };
+        match work_user {
+            Some((user, work)) => local.as_work_user(user, work),
+            None => local,
         }
     }
+
+    /// 作業用ユーザーで起こす形にする：exe は作業の場所に写したもの、データも作業の場所
+    pub fn as_work_user(mut self, user: &str, work: &Path) -> Self {
+        let dir = work_layout::bin_dir(work);
+        let name = self.bin.file_name().map(|n| n.to_os_string()).unwrap_or_else(|| "opencode.exe".into());
+        let mut sources = self.bin_dir.clone();
+        // 設定で exe の場所を指定しているときは、その exe のフォルダーから写す
+        if self.bin.parent() != sources.as_deref() {
+            sources = self.bin.parent().map(Path::to_path_buf);
+        }
+        self.source_bin_dir = sources;
+        self.bin = dir.join(name);
+        self.bin_dir = Some(dir);
+        self.root = work_layout::opencode_root(work);
+        self.run_as = Some(user.to_string());
+        self
+    }
+}
+
+/// 作業用ユーザーのために、exe と ripgrep を作業の場所に写す（大きさか更新日時が違うものだけ）
+pub fn sync_bin(from: &Path, to: &Path) -> std::io::Result<usize> {
+    std::fs::create_dir_all(to)?;
+    let mut copied = 0;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        if !e.file_type()?.is_file() {
+            continue;
+        }
+        let dst = to.join(e.file_name());
+        let src_meta = e.metadata()?;
+        let same = std::fs::metadata(&dst).is_ok_and(|m| m.len() == src_meta.len() && m.modified().ok() >= src_meta.modified().ok());
+        if !same {
+            std::fs::copy(e.path(), &dst)?;
+            copied += 1;
+        }
+    }
+    Ok(copied)
 }
 
 /// 今の様子（設定の画面に出す）
@@ -112,8 +183,44 @@ pub enum ReplyError {
     Failed(String),
 }
 
+/// 動いている OpenCode のプロセス（持ち主のまま起こしたもの・作業用ユーザーで起こしたもの）
+enum Proc {
+    Local(Box<Child>),
+    #[cfg(windows)]
+    Logon(logon::LogonChild),
+}
+
+impl Proc {
+    fn alive(&mut self) -> bool {
+        match self {
+            Proc::Local(c) => matches!(c.try_wait(), Ok(None)),
+            #[cfg(windows)]
+            Proc::Logon(c) => c.alive(),
+        }
+    }
+
+    fn id(&self) -> u32 {
+        match self {
+            Proc::Local(c) => c.id().unwrap_or(0),
+            #[cfg(windows)]
+            Proc::Logon(c) => c.id(),
+        }
+    }
+
+    async fn kill(&mut self) {
+        match self {
+            Proc::Local(c) => {
+                let _ = c.start_kill();
+                let _ = tokio::time::timeout(Duration::from_secs(5), c.wait()).await;
+            }
+            #[cfg(windows)]
+            Proc::Logon(c) => c.kill(),
+        }
+    }
+}
+
 struct Running {
-    child: Child,
+    child: Proc,
     client: Client,
     #[cfg(windows)]
     _job: Option<job::Job>,
@@ -123,7 +230,7 @@ struct Running {
 
 impl Running {
     fn alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        self.child.alive()
     }
 
     async fn shutdown(mut self) {
@@ -133,8 +240,7 @@ impl Running {
         // Job を閉じると、OpenCode の子（bash など）もまとめて止まる
         #[cfg(windows)]
         drop(self._job.take());
-        let _ = self.child.start_kill();
-        let _ = tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await;
+        self.child.kill().await;
     }
 }
 
@@ -182,7 +288,7 @@ impl OpenCode {
         match self.launch().await {
             Ok((r, port)) => {
                 let client = r.client.clone();
-                let pid = r.child.id().unwrap_or(0);
+                let pid = r.child.id();
                 *g = Some(r);
                 self.set_status(Status::Running { port, pid });
                 if let Some(app) = self.app.upgrade() {
@@ -269,6 +375,15 @@ impl OpenCode {
 
     async fn launch(&self) -> Result<(Running, u16), String> {
         let p = &self.plan;
+        if let (Some(from), Some(to)) = (&p.source_bin_dir, &p.bin_dir)
+            && p.run_as.is_some()
+        {
+            match sync_bin(from, to) {
+                Ok(0) => {}
+                Ok(n) => tracing::info!("OpenCode と ripgrep を作業の場所に写しました（{n} 個）"),
+                Err(e) => return Err(format!("OpenCode を作業の場所（{}）に写せません: {e}。作業の場所の作り方は docs/work-user.md", to.display())),
+            }
+        }
         if !p.bin.is_file() {
             return Err(format!("OpenCode（{OPENCODE_VERSION}）が見つかりません。{} に置くか、設定で場所を指定してください", p.bin.display()));
         }
@@ -280,19 +395,17 @@ impl OpenCode {
         }
         let password = crate::server::auth::new_secret();
         let config_json = config::opencode_config(&p.providers, config::DEFAULT_MODEL, &[], &p.webfetch).to_string();
-        let vars = env::child_env(
-            std::env::vars_os(),
-            &env::EnvPlan {
-                root: &p.root,
-                password: &password,
-                config_json: &config_json,
-                shell: p.shell.as_deref(),
-                bin_dir: p.bin_dir.as_deref(),
-                allow_net: p.allow_net,
-            },
-        );
+        let env_plan = env::EnvPlan {
+            root: &p.root,
+            password: &password,
+            config_json: &config_json,
+            shell: p.shell.as_deref(),
+            bin_dir: p.bin_dir.as_deref(),
+            allow_net: p.allow_net,
+        };
+        let vars = env::child_env(std::env::vars_os(), &env_plan);
 
-        // 版を確かめる
+        // 版を確かめる（作業用ユーザーで起こすときも、写した exe を持ち主のまま確かめる）
         let out = tokio::time::timeout(Duration::from_secs(30), command(p, &vars).arg("--version").stdout(Stdio::piped()).stderr(Stdio::null()).output())
             .await
             .map_err(|_| "OpenCode の版を読めません（時間切れ）".to_string())?
@@ -302,7 +415,38 @@ impl OpenCode {
             return Err(format!("OpenCode の版が {version} です。Altair は {OPENCODE_VERSION} だけで動かします（API が版ごとに変わるため）"));
         }
 
-        let mut child = command(p, &vars)
+        let log_path = p.root.join("serve.log");
+        let (child, url) = match &p.run_as {
+            None => self.spawn_local(&vars, &log_path).await?,
+            #[cfg(windows)]
+            Some(user) => self.spawn_as_user(user, &env_plan, &log_path).await?,
+            #[cfg(not(windows))]
+            Some(_) => return Err("作業用ユーザーで起こせるのは Windows だけです".into()),
+        };
+        let (mut child, job) = child;
+        let port = url.rsplit(':').next().and_then(|s| s.parse().ok()).unwrap_or(0);
+        let client = Client::new(&url, &password);
+        if let Err(e) = client.health().await {
+            child.kill().await;
+            return Err(format!("OpenCode が答えません: {e}"));
+        }
+        tracing::info!("OpenCode {OPENCODE_VERSION} を起こしました（127.0.0.1:{port}{}）", if p.run_as.is_some() { "・作業用ユーザー" } else { "" });
+        #[cfg(not(windows))]
+        let _ = job;
+        let running = Running {
+            child,
+            client,
+            #[cfg(windows)]
+            _job: job,
+            watchers: HashMap::new(),
+        };
+        Ok((running, port))
+    }
+
+    /// 持ち主のまま起こし、出力を serve.log に写しながら起動の行を待つ
+    async fn spawn_local(&self, vars: &[(std::ffi::OsString, std::ffi::OsString)], log_path: &Path) -> Result<((Proc, JobSlot), String), String> {
+        let p = &self.plan;
+        let mut child = command(p, vars)
             .args(["serve", "--port", "0", "--hostname", "127.0.0.1", "--print-logs", "--log-level", "INFO"])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -315,9 +459,9 @@ impl OpenCode {
         if job.is_none() {
             tracing::warn!("OpenCode を Job に入れられませんでした（Altair が落ちると、OpenCode が残ることがあります）");
         }
-
-        let log_path = p.root.join("serve.log");
-        let log = tokio::fs::File::create(&log_path).await.map_err(|e| format!("{} を作れません: {e}", log_path.display()))?;
+        #[cfg(not(windows))]
+        let job = ();
+        let log = tokio::fs::File::create(log_path).await.map_err(|e| format!("{} を作れません: {e}", log_path.display()))?;
         let log = Arc::new(Mutex::new(log));
         let (url_tx, mut url_rx) = mpsc::channel::<String>(1);
         if let Some(out) = child.stdout.take() {
@@ -326,27 +470,59 @@ impl OpenCode {
         if let Some(err) = child.stderr.take() {
             tokio::spawn(copy_lines(err, log.clone(), None));
         }
-        let url = match tokio::time::timeout(START_WAIT, url_rx.recv()).await {
-            Ok(Some(url)) => url,
+        match tokio::time::timeout(START_WAIT, url_rx.recv()).await {
+            Ok(Some(url)) => Ok(((Proc::Local(Box::new(child)), job), url)),
             _ => {
                 let _ = child.start_kill();
-                return Err(format!("OpenCode が起動しません（{} を見てください）", log_path.display()));
+                Err(format!("OpenCode が起動しません（{} を見てください）", log_path.display()))
             }
+        }
+    }
+
+    /// 作業用ユーザーで起こす（合言葉は鍵の置き場の altair.work-user）。出力は cmd のリダイレクトで serve.log に書かせ、それを読んで起動の行を待つ
+    #[cfg(windows)]
+    async fn spawn_as_user(&self, user: &str, env_plan: &env::EnvPlan<'_>, log_path: &Path) -> Result<((Proc, JobSlot), String), String> {
+        let p = &self.plan;
+        let app = self.app.upgrade().ok_or("Altair が終わるところです")?;
+        let secret = app
+            .keys()
+            .read(&crate::keys::target("work-user"))
+            .ok_or("作業用ユーザーの合言葉が入っていません（設定の画面のブラックホール＝鍵の置き場で入れてください）")?;
+        let (u, pw) = (user.to_string(), secret.clone());
+        let base = tokio::task::spawn_blocking(move || logon::user_env(&u, &pw))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("作業用ユーザー（{user}）でログオンできません。ユーザー名と合言葉を確かめてください（{e}）"))?;
+        let vars = env::child_env(base, env_plan);
+        let _ = std::fs::remove_file(log_path);
+        let comspec = std::env::var("SystemRoot").map(|r| format!(r"{r}\System32\cmd.exe")).unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
+        let (Some(exe), Some(log), Some(cmd)) = (logon::quote(&p.bin.to_string_lossy()), logon::quote(&log_path.to_string_lossy()), logon::quote(&comspec)) else {
+            return Err("作業の場所のパスに \" が入っています".into());
         };
-        let port = url.rsplit(':').next().and_then(|s| s.parse().ok()).unwrap_or(0);
-        let client = Client::new(&url, &password);
-        client.health().await.map_err(|e| format!("OpenCode が答えません: {e}"))?;
-        tracing::info!("OpenCode {OPENCODE_VERSION} を起こしました（127.0.0.1:{port}）");
-        let running = Running {
-            child,
-            client,
-            #[cfg(windows)]
-            _job: job,
-            watchers: HashMap::new(),
-        };
-        Ok((running, port))
+        let line = format!("{cmd} /d /s /c \"{exe} serve --port 0 --hostname 127.0.0.1 --print-logs --log-level INFO > {log} 2>&1\"");
+        let job = job::Job::kill_on_close();
+        let child = logon::spawn_as(user, &secret, &line, &p.root, &vars, job.as_ref()).map_err(|e| format!("作業用ユーザー（{user}）で OpenCode を起こせません: {e}"))?;
+        let mut child = Proc::Logon(child);
+        let deadline = tokio::time::Instant::now() + START_WAIT;
+        loop {
+            if let Ok(text) = tokio::fs::read_to_string(log_path).await
+                && let Some(url) = text.lines().find_map(listening_url)
+            {
+                return Ok(((child, job), url));
+            }
+            if !child.alive() || tokio::time::Instant::now() > deadline {
+                child.kill().await;
+                return Err(format!("作業用ユーザーの OpenCode が起動しません（{} を見てください）", log_path.display()));
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
     }
 }
+
+#[cfg(windows)]
+type JobSlot = Option<job::Job>;
+#[cfg(not(windows))]
+type JobSlot = ();
 
 fn command(p: &LaunchPlan, vars: &[(std::ffi::OsString, std::ffi::OsString)]) -> Command {
     let mut c = Command::new(&p.bin);

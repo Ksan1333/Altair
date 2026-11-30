@@ -1,0 +1,77 @@
+# 作業用ユーザーで OpenCode を動かす（M2-0）
+
+Altair が動かすエージェント（OpenCode）を、持ち主とは別の Windows ユーザー `altair-work` で動かすための手順。
+こうすると、エージェントは持ち主のフォルダー（`C:\Users\<持ち主>` の下。ドキュメント・鍵・ブラウザーのデータ）を読めず、
+作業の場所 `C:\AltairWork` の中だけで動く（仕様書 16 章「作業の隔離」）。
+
+ユーザーを作るのは管理者の操作なので、持ち主が自分で行う（Altair とエージェントは行わない）。
+やめたいときは「元に戻す」の手順で、いつでも持ち主のまま動かす形に戻せる。
+
+## 1. ユーザーと作業の場所を作る（管理者の PowerShell の窓で。Claude Code の `!` では打たない）
+
+スタートメニューで「PowerShell」を右クリック →「管理者として実行」で開き、1 行ずつ打つ。
+合言葉は 8 文字以上で、ほかで使っていないものにする（あとで鍵の置き場に入れるので、覚えておく必要はない）。
+
+```powershell
+$pw = Read-Host -AsSecureString "作業用ユーザーの合言葉"
+New-LocalUser -Name altair-work -Password $pw -PasswordNeverExpires -UserMayNotChangePassword -Description "Altair の作業用"
+New-Item -ItemType Directory -Force C:\AltairWork
+icacls C:\AltairWork /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F" "altair-work:(OI)(CI)M" "SYSTEM:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+```
+
+- `altair-work` は Users のグループだけに入る（管理者にはしない）。
+- `C:\AltairWork` は、持ち主・`altair-work`・SYSTEM・Administrators だけが使える（ほかのユーザーには見えない）。
+- サインインの画面に `altair-work` を出したくないときは、次の 1 行も打つ（出ていても困ることはない）。
+
+```powershell
+New-Item -Force "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList" | New-ItemProperty -Name altair-work -Value 0 -PropertyType DWord -Force
+```
+
+## 2. 確かめる（同じ窓で）
+
+```powershell
+icacls C:\AltairWork
+icacls "$env:USERPROFILE"
+```
+
+- 1 行目に `altair-work:(OI)(CI)(M)` があること。
+- 2 行目（持ち主のフォルダー）に `altair-work` も `Users` も `Everyone` もないこと。あれば、エージェントが持ち主のファイルを読めてしまうので、Altair では作業用ユーザーを使わずに知らせてほしい。
+- Git for Windows が `C:\Program Files\Git` に入っていること（持ち主だけの場所に入っていると、`altair-work` から Git Bash を使えない）。
+
+## 3. Altair に合言葉と名前を入れる（ふつうの窓で）
+
+1. Altair の設定の画面のブラックホールを押し、鍵の置き場の「作業用ユーザーの合言葉」に 1 の合言葉を入れて「落とす」。
+   合言葉は資格情報マネージャーの `altair.work-user` に入り、二度と画面には出ない。
+2. Altair をトレイから終了する。
+3. `%USERPROFILE%\.ksanhub\Altair\settings.json` に次の 2 行を足す（`workRoot` は書かなければ `C:\AltairWork`）。
+
+   ```json
+   "workUser": "altair-work",
+   "workRoot": "C:\\AltairWork"
+   ```
+
+4. Altair を起動する。次に作業を頼んだとき、Altair が次のものを作業の場所に作る。
+
+| 場所 | 中身 |
+|---|---|
+| `C:\AltairWork\bin` | OpenCode と ripgrep の写し（持ち主の場所の exe は `altair-work` から読めないため。変わったときだけ写し直す） |
+| `C:\AltairWork\opencode` | OpenCode の設定・データ・`serve.log` |
+| `C:\AltairWork\repos\<リポジトリの ID>` | リポジトリの写し（bare）。頼むたびに、元のリポジトリのブランチと origin の最新を取り込む |
+| `C:\AltairWork\wt\<リポジトリ>-<8 文字>` | 作業ごとの worktree（ブランチ `altair/<8 文字>`） |
+
+うまく起きないときは `C:\AltairWork\opencode\serve.log` と Altair の記録（`%USERPROFILE%\.ksanhub\Altair\logs`）を見る。
+ログオンできないときは「作業用ユーザー（altair-work）でログオンできません」と作業の失敗の理由に出る（合言葉の入れ間違いが多い。鍵の置き場で入れ直す）。
+
+## 元に戻す
+
+1. Altair を終了し、`settings.json` の `workUser` を `""` にする（作業は持ち主のまま、`%USERPROFILE%\.altair-work` で動く）。
+2. 要らなければ、鍵の置き場で「作業用ユーザーの合言葉」を消す。
+3. ユーザーと作業の場所も消すなら、管理者の PowerShell の窓で次を打つ（作業の場所の中の worktree に取り込んでいない変更があれば、先に取り込むか捨てる）。
+
+```powershell
+Remove-LocalUser -Name altair-work
+Remove-Item -Recurse -Force C:\AltairWork
+```
+
+`C:\Users\altair-work`（作業用ユーザーのプロフィール）は、設定 →「アカウント」→「その他のユーザー」から消せないときは、
+「システムの詳細設定」→「ユーザー プロファイル」で消す。

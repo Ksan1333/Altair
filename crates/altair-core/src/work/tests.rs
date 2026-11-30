@@ -52,7 +52,7 @@ async fn opencodeを起こせなければ作業は失敗で残り_worktreeは作
         bin_dir: None,
         providers: vec![],
         allow_net: false,
-        webfetch: "ask".into(),
+        webfetch: "ask".into(), run_as: None, source_bin_dir: None,
     };
     st.set_opencode(Some(OpenCode::new(&st, plan)));
     let e = start_edit(&st, req(&repo)).await.unwrap_err();

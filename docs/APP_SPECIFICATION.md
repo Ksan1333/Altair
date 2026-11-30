@@ -483,7 +483,7 @@ DeepSeek のポリシーでは、集めた個人データは中国で処理・�
 | 場所 | 中身 |
 | --- | --- |
 | `.ksanhub\Altair\altair.db` | すべての表（下）。WAL。版は `PRAGMA user_version` で持ち、起動時に順に上げる |
-| `.ksanhub\Altair\settings.json` | 料金表の上書き（`prices`。既定の表は `crates/altair-core/src/pricing.rs`）・中国の祝日（`cnHolidays`。既定の表に足す）・予算・レート・OpenCode の場所（`opencodePath`。空なら下の `opencode\bin`）・OpenCode を外へ出すか（`opencodeAllowNet`。既定は出さない。16 章）・通知の時間・ポート・ホットキー・声 |
+| `.ksanhub\Altair\settings.json` | 料金表の上書き（`prices`。既定の表は `crates/altair-core/src/pricing.rs`）・中国の祝日（`cnHolidays`。既定の表に足す）・予算・レート・OpenCode の場所（`opencodePath`。空なら下の `opencode\bin`）・OpenCode を外へ出すか（`opencodeAllowNet`。既定は出さない。16 章）・作業用ユーザー（`workUser`。空なら持ち主のまま）と作業の場所（`workRoot`。既定 `C:\AltairWork`。`docs/work-user.md`）・通知の時間・ポート・ホットキー・声 |
 | `.ksanhub\Altair\webview` | WebView2 のデータ（共通ルールどおり `data_directory` で指定）。窓は内蔵サーバーの画面を開き、ポートは設定で変わるので、`tauri.conf.json` には書かずに MediaRelay と同じくコードで作る（`src-tauri/src/webview_data.rs`） |
 | `.ksanhub\Altair\opencode` | Altair 専用の OpenCode の設定・データ・キャッシュ（XDG）、フックを止める空のフォルダー（`no-hooks`）、OpenCode の記録（`serve.log`。起動ごとに書き直す）。`bin` に OpenCode（1.19.6）と ripgrep を置く（PATH の前に足す） |
 | `.ksanhub\Altair\logs` | 動作の記録 `altair.<日付>.log`（日ごと。日付と時刻は UTC。7 日で消す。鍵やトークンらしい語は `***` に伏せる） |
@@ -606,7 +606,7 @@ M2 も区切りごとに commit・push し、偽のモデルで確かめてか�
 
 | 区切り | 中身 | 状態 |
 | --- | --- | --- |
-| M2-0 | 準備：API の鍵を入れる画面（資格情報マネージャーの `altair.<名前>`）、作業用の Windows ユーザーで OpenCode を起こす、共通ルールを外部のモデルに渡す | 鍵の画面と共通ルールは済み（2026-12-01）。鍵は設定の画面のブラックホールの向こう（鍵の置き場）で入れる：`/api/keys`（PC の窓だけ・入っているかだけを返す。テストと画面の試し撮りは本物の資格情報マネージャーに触れない置き場）。共通ルールは `%USERPROFILE%\Documents\Claude\AgentRules\AGENTS.md` を読み、頼むときの system に入れる（push・Release などは Altair と持ち主が行うと添える。読めなければ送らずに続ける）。作業用ユーザーはこのあと |
+| M2-0 | 準備：API の鍵を入れる画面（資格情報マネージャーの `altair.<名前>`）、作業用の Windows ユーザーで OpenCode を起こす、共通ルールを外部のモデルに渡す | 鍵の画面と共通ルールは済み（2026-12-01）。鍵は設定の画面のブラックホールの向こう（鍵の置き場）で入れる：`/api/keys`（PC の窓だけ・入っているかだけを返す。テストと画面の試し撮りは本物の資格情報マネージャーに触れない置き場）。共通ルールは `%USERPROFILE%\Documents\Claude\AgentRules\AGENTS.md` を読み、頼むときの system に入れる（push・Release などは Altair と持ち主が行うと添える。読めなければ送らずに続ける）。作業用ユーザーで起こす作りも済み（設定の `workUser`。作業の場所の写しから worktree を作る）。ユーザーを作るのは管理者の操作なので、持ち主が `docs/work-user.md` の手順で行う（本物の作業用ユーザーでの起動はまだ確かめていない） |
 | M2-1 | 計画→実行→確認：計画を見せて承認をもらい、確認のコマンドを通す。2 回落ちたら止めて提案する | まだ |
 | M2-2 | 上限と中断・再開：時間とお金の上限で止める、中断と再開、作業中はスリープさせない | まだ |
 | M2-3 | 取り込み：確認が通ったら Altair が push する（リポジトリごとの `pushMode`） | まだ |
@@ -621,6 +621,12 @@ M2 も区切りごとに commit・push し、偽のモデルで確かめてか�
 - OpenCode の設定・データ：今は持ち主のデータの場所（`.ksanhub\Altair\opencode`）にあるので、作業の場所に移すか、作業用ユーザーのフォルダーに置く。中継の合言葉は今と同じく環境変数で渡す。
 - 起動：持ち主の Altair から、作業用ユーザーの合言葉（資格情報マネージャーの `altair.work-user`）で `CreateProcessWithLogonW` を使って起こす。管理者の権限は要らない。
 - 道具：git・Node・gh は PC 全体に入っているのでそのまま使える。Rust（`%USERPROFILE%\.cargo`）と Python（`%LOCALAPPDATA%\Programs\Python`）は持ち主のフォルダーにあるので、作業用ユーザーにも入れる。
+
+作った形（2026-12-01。作業用ユーザーを作るのは管理者の操作なので、持ち主が `docs/work-user.md` の手順で作る。作るまでは持ち主のまま動く）：
+
+- 設定の `workUser` があれば、作業の場所（`workRoot`）の `bin` に OpenCode と ripgrep を写し（変わったものだけ）、`opencode` を OpenCode の場所にし、`altair.work-user` の合言葉で `LogonUserW`・`CreateEnvironmentBlock`（そのユーザーの環境変数に、今と同じ決めたものを重ねる）・`CreateProcessWithLogonW`（止めた形で起こし、Job に入れてから動かす）で起こす。出力は cmd のリダイレクトで `serve.log` に書かせ、起動の行を読む。版の確かめは持ち主のまま写した exe で行う（`crates/altair-core/src/opencode/logon.rs`）。
+- リポジトリは、頼むたびに Altair（持ち主）が `<workRoot>\repos\<リポジトリの ID>` の bare の写しを作るか新しくし（origin は元の clone の origin。元の手元のブランチも取り込む）、`<workRoot>\wt` に worktree を作る（`git::ensure_mirror`）。push は M2-3 で、Altair がこの写しから行う。
+- git は両方で `safe.directory=*`（持ち主の違う worktree を断らせない）。フックを止める決まりはそのまま。
 
 ### リポジトリの準備
 
