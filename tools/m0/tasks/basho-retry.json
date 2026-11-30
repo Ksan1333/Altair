@@ -1,0 +1,14 @@
+{
+  "id": "basho-retry",
+  "title": "サーバーが混んでいたら、読むだけの通信をやり直す（Basho の 56bec64 のやり直し。配置のワークフローの変更は除く）",
+  "repo": "%USERPROFILE%\\Documents\\Claude\\Basho",
+  "base": "e81a9e4d99fa1aa56c45717f3ab1e744ed605d29",
+  "reference": "56bec64327336f9ebdd8f474236eaacf67deb2a5",
+  "hiddenTests": ["apps/app/src/lib/data/retry.test.ts"],
+  "setup": ["pnpm install --frozen-lockfile"],
+  "check": ["pnpm --filter @basho/app test", "pnpm --filter @basho/app check"],
+  "allow": ["pnpm --filter @basho/app test", "pnpm --filter @basho/app check"],
+  "prompt": "サイトが不安定になりにくくしたい。\n\n- 読むだけの通信（GET）は、サーバーが一時的に応えられないとき（状態が 500・502・503・504）、少し待ってやり直す。待つのは 0.6 秒と 1.5 秒の 2 回まで（最初と合わせて 3 回まで送る）。やり直しても混んでいれば、最後の応答をそのまま返す\n- 保存など GET 以外は、届いていて二重になるおそれがあるのでやり直さない。404・403 などほかの状態と、電波が届かないときの例外も、やり直さずにそのまま返す\n- apps/app/src/lib/data/retry.ts に fetchWithRetry(method: string, send: () => Promise<Response>, wait?: (ms: number) => Promise<void>): Promise<Response> を作る。send は 1 回送る関数、wait は待つ関数（既定は setTimeout で待つ。テストでは待たない関数を渡す）\n- apps/app/src/lib/data/repository.ts の HTTP の通信（createHttpRepository の中の request）を、これで包む\n- 開いたままの画面が、新しい版の配置で変わった部品を読めなかったとき（Vite の vite:preloadError）は、画面を開き直して新しい版にする（apps/app/src/hooks.client.ts を作る）。直らないときに繰り返さないよう、開き直すのは 30 秒に 1 回まで（sessionStorage に時刻を残す）\n- service worker（apps/app/src/service-worker/index.ts）は、部品を取りに行って HTML が返ってきたとき（消えた部品を読むと、サーバーは 200 で index.html を返す）、それを部品として残さず、失敗として返す\n- テストを apps/app/src/lib/data/retry.test.ts に足す\n- docs/spec.md の表に、この不調への備えを 1 行で書く",
+  "minutes": 30,
+  "capYen": 300
+}

@@ -1,0 +1,14 @@
+{
+  "id": "basho-invite-reuse",
+  "title": "招待リンクを使い回せるようにし、参加した人が自分の端末の名前を変えて外せるようにする（Basho の b647754 のやり直し）",
+  "repo": "%USERPROFILE%\\Documents\\Claude\\Basho",
+  "base": "9547736b0731803248ef9e7b73b027650f26e9fc",
+  "reference": "b647754cb6b78da5c75bea9d86f3c4746f45c8b8",
+  "hiddenTests": ["packages/shared/src/shared.test.ts", "services/api/src/app.test.ts"],
+  "setup": ["pnpm install --frozen-lockfile"],
+  "check": ["pnpm --filter @basho/shared test", "pnpm --filter @basho/shared typecheck", "pnpm --filter @basho/api test", "pnpm --filter @basho/api typecheck", "pnpm --filter @basho/app check"],
+  "allow": ["pnpm --filter @basho/shared test", "pnpm --filter @basho/shared typecheck", "pnpm --filter @basho/api test", "pnpm --filter @basho/api typecheck", "pnpm --filter @basho/app check"],
+  "prompt": "招待リンクを使い回せるようにしたい（今は 7 日の期限と、最初に開いた 1 台だけの縛りがある）。\n\n- 招待リンクの期限をなくし、同じリンクと合言葉なら何台からでも入れるようにする。別の端末から入っても同じ人（同じ personId・memberId、権限は editor）になり、その人の端末が増える。止めた招待だけは、どの端末でも使えない\n  - packages/shared/src/access.ts：checkInvite(invite: EditorInvite): InviteCheck と inviteStatus(invite: EditorInvite): InviteStatus にする（端末と時刻は受け取らない）。使えない理由は 'revoked' だけにし、状態は 'unused'・'used'・'revoked' の 3 つにする（一度でも使われたら 'used'）。INVITE_DAYS はなくす\n  - services/api/src/app.ts：招待を作ったときの応答に期限（expiresAt）を返さず、createdAt と status を返す\n- 参加した人が、自分の端末の名前を変えて外せるようにする\n  - POST /join/invite の本文で端末の名前（label）を受け取る。なければ「名前のない端末」にする\n  - PATCH /me/devices/:id（本文は { label }）で、自分の端末の名前を変える。前後の空白は除き、1〜30 文字でなければ 400。自分の端末でなければ 404。変えたら 204\n  - DELETE /me/devices/:id で外した端末の鍵は、使えなくなる（これまでどおり。ほかの人の端末は外せない）\n- オーナーが仲間のアカウントを消したら（DELETE /people/:id）、その人の招待も止める（リンクから入り直せないように）\n- 画面（apps/app）：「あなたのアカウント」の端末の一覧で、名前を変えられるようにする（apps/app/src/lib/components/MyAccountCard.svelte。Repository に renameMyDevice(id: string, label: string): Promise<void> を足す）。参加するときに、端末の名前の見当（apps/app/src/lib/qr.ts の guessDeviceLabel。Windows PC と Mac も見分ける）を送る。招待の期限や「別の端末で使われています」の文言をなくす\n- テストを packages/shared/src/shared.test.ts と services/api/src/app.test.ts に足す（今の招待のテストは、新しい決まりに合わせて直す）\n- docs/spec.md の、招待とアカウントの説明を直す",
+  "minutes": 30,
+  "capYen": 300
+}

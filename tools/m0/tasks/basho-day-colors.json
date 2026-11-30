@@ -1,0 +1,14 @@
+{
+  "id": "basho-day-colors",
+  "title": "地図の線・ピン・地点を日ごとに色分けし、タイムラインのメニューを 2 段にする（Basho の 5153824 のやり直し）",
+  "repo": "%USERPROFILE%\\Documents\\Claude\\Basho",
+  "base": "c49f21d8d77e6ed2a8778261052f807d40540f45",
+  "reference": "515382497b2e3991bddc8dc109f9626dd64c3506",
+  "hiddenTests": ["apps/app/src/lib/map/day-colors.test.ts"],
+  "setup": ["pnpm install --frozen-lockfile"],
+  "check": ["pnpm --filter @basho/app test", "pnpm --filter @basho/app check"],
+  "allow": ["pnpm --filter @basho/app test", "pnpm --filter @basho/app check"],
+  "prompt": "地図を日ごとに色分けして、どの日にどこを回ったかを見やすくしたい。あわせて、タイムラインの上のメニューを整理したい。\n\n- apps/app/src/lib/map/day-colors.ts を作る\n  - DAY_COLORS：8 色の配列（地図の背景に対して見やすく、隣り合う日どうしを見分けやすい順に並べる）\n  - dayColor(dayNumber: number): string … 旅行の何日目か（1 日目 = 1）で色を返す。9 日目からは最初の色に戻る。旅行の期間より前の日（0 以下）でも DAY_COLORS のどれかを返す。隣り合う日が同じ色にならないようにする\n  - dayRuns<P>(items: { date: string; point: P }[]): { date: string; points: P[] }[] … 順に並んだ地点を、日ごとの線に分ける。線がつながるよう、次の日の線は前の日の最後の地点から始める。点が 1 つだけの線は返さない\n  - groupByDay<T>(items: T[], dateOf: (item: T) => string): { date: string; first: number; items: T[] }[] … 順に並んだものを、続いている同じ日ごとにまとめる。first は全体の中で何番目か（0 始まり）\n- 地図（apps/app/src/lib/components/MapView.svelte・RouteMap.svelte と apps/app/src/routes/trips/[id]/map/+page.svelte）の、行った順の線・予定のルート（点線）・ピンの枠・地点の番号を、旅行の何日目かで色分けする（日を絞っても色は変えない）。日のボタン（apps/app/src/lib/components/DayChips.svelte）に色の印を付けて凡例にする。地図の下の地点の一覧は日ごとの見出しの下にまとめ、番号はピンと同じ通し番号にする\n- タイムライン（apps/app/src/routes/trips/[id]/timeline/+page.svelte）の上のメニューを 2 段にする。1 段目は切り替えと、日・人のプルダウン。2 段目は予定の見せ方と追加のボタン\n- テストを apps/app/src/lib/map/day-colors.test.ts に足す\n- docs/spec.md の、地図とタイムラインの説明を直す",
+  "minutes": 30,
+  "capYen": 300
+}

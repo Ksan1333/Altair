@@ -4,7 +4,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { startUsageRelay } from "../lib/usage-relay.mjs";
+import { startUsageRelay, classifyUpstreamError, OPENCODE_RETRY_PATTERNS } from "../lib/usage-relay.mjs";
 import { readJsonl } from "../lib/report.mjs";
 
 const RELAY_KEY = "sk-relay-test-0000";
@@ -24,9 +24,17 @@ async function fakeUpstream() {
         if (!res.writableFinished) rec.closedEarly = true;
       });
       const mode = body.messages?.at(-1)?.content;
-      if (mode === "busy") {
-        res.writeHead(429, { "content-type": "application/json", "retry-after": "3" });
-        res.end(JSON.stringify({ error: { message: "Rate limit reached (fake)" } }));
+      // 失敗の筋書き（本文の形は DeepSeek・Moonshot の説明書の形をまねた架空のもの）
+      const fail = {
+        busy: [429, { message: "Rate limit reached (fake)" }],
+        broke: [402, { message: "Insufficient Balance", type: "unknown_error" }],
+        quota: [429, { message: "Your account is suspended, please check your plan and billing details (fake)", type: "exceeded_current_quota_error" }],
+        tpd: [429, { message: "Your account reached organization max TPD rate limit (fake)", type: "rate_limit_reached_error" }],
+        badkey: [401, { message: "Invalid Authentication", type: "invalid_authentication_error" }],
+      }[mode];
+      if (fail) {
+        res.writeHead(fail[0], { "content-type": "application/json", "retry-after": "3" });
+        res.end(JSON.stringify({ error: fail[1] }));
         return;
       }
       const usage = { prompt_tokens: 1000, completion_tokens: 20, prompt_cache_hit_tokens: 896, prompt_cache_miss_tokens: 104 };
@@ -182,5 +190,101 @@ test("中継：頼んだ側が途中で切ったら、上流も切る（読み�
   } finally {
     await relay.close();
     await up.close();
+  }
+});
+
+test("中継の上限の断り：額が 500 円・502.4 円のような数でも、OpenCode がやり直す文の型に合わない", async () => {
+  const up = await fakeUpstream();
+  const relay = await startUsageRelay({ upstream: up.url, provider: "deepseek", apiKey: RELAY_KEY, logPath: tmpLog(), capYen: 500 });
+  try {
+    relay.state.spentYen = 502.4;
+    const res = await chat(relay, { model: "deepseek-flash", messages: [{ role: "user", content: "x" }] });
+    assert.equal(res.status, 402);
+    const text = await res.text();
+    assert.match(JSON.parse(text).error.message, /上限/);
+    assert.ok(!OPENCODE_RETRY_PATTERNS.some((p) => p.test(text)), text);
+    assert.equal(up.seen.length, 0);
+    // 写した型そのものは働く（前の文の「上限 0.32172314500000004 円」は 500 を含むのでやり直された）
+    assert.ok(OPENCODE_RETRY_PATTERNS[0].test("上限 0.32172314500000004 円"));
+  } finally {
+    await relay.close();
+    await up.close();
+  }
+});
+
+test("上流の失敗の見分け：残高切れ・鍵の誤り・1 日の上限だけを、待っても直らないものとする", () => {
+  const body = (message, type) => JSON.stringify({ error: { message, type } });
+  assert.equal(classifyUpstreamError(402, body("Insufficient Balance", "unknown_error")), "balance");
+  assert.equal(classifyUpstreamError(429, body("Your account is suspended, please check your plan and billing details", "exceeded_current_quota_error")), "balance");
+  assert.equal(classifyUpstreamError(403, body("insufficient balance")), "balance");
+  assert.equal(classifyUpstreamError(401, body("Invalid Authentication")), "auth");
+  assert.equal(classifyUpstreamError(429, body("Your account reached organization max TPD rate limit")), "daily-limit");
+  // 1 分ごとの上限や混雑は、待てば直るので見分けない（OpenCode がやり直す）
+  assert.equal(classifyUpstreamError(429, body("Your account reached max RPM: 3, please try again after 1 seconds", "rate_limit_reached_error")), null);
+  assert.equal(classifyUpstreamError(429, body("The engine is currently overloaded", "engine_overloaded_error")), null);
+  assert.equal(classifyUpstreamError(500, "<html>bad gateway</html>"), null);
+  assert.equal(classifyUpstreamError(400, body("context length exceeded")), null);
+});
+
+test("中継：待っても直らない上流の失敗は覚えて 402 で返す。ほかの 429 はそのまま。つながらないのは数える", async () => {
+  const up = await fakeUpstream();
+  const logPath = tmpLog();
+  const ask = async (relay, content) => {
+    const res = await chat(relay, { model: "deepseek-flash", messages: [{ role: "user", content }] });
+    return { status: res.status, body: await res.json() };
+  };
+  try {
+    for (const [mode, kind, status] of [
+      ["broke", "balance", 402],
+      ["quota", "balance", 429],
+      ["tpd", "daily-limit", 429],
+      ["badkey", "auth", 401],
+    ]) {
+      const relay = await startUsageRelay({ upstream: up.url, provider: "deepseek", apiKey: RELAY_KEY, logPath });
+      try {
+        const r = await ask(relay, mode);
+        assert.equal(r.status, 402, mode);
+        assert.equal(r.body.error.type, "altair_stop");
+        assert.match(r.body.error.message, { balance: /残高切れ/, auth: /鍵が通らない/, "daily-limit": /1 日の上限/ }[kind]);
+        // 上流の状態と文は OpenCode に返さない（429・rate limit で OpenCode がやり直すため）
+        assert.ok(!OPENCODE_RETRY_PATTERNS.some((p) => p.test(JSON.stringify(r.body))), JSON.stringify(r.body));
+        assert.deepEqual({ kind: relay.state.fatal.kind, status: relay.state.fatal.status }, { kind, status });
+        assert.equal(relay.state.lastStatus, status);
+        const last = readJsonl(logPath).at(-1);
+        assert.equal(last.fatal, kind);
+        assert.equal(last.status, status);
+        assert.ok(!JSON.stringify(last).includes(RELAY_KEY));
+      } finally {
+        await relay.close();
+      }
+    }
+    // 1 分ごとの上限（busy）はそのまま 429 で返し、fatal にしない
+    const relay = await startUsageRelay({ upstream: up.url, provider: "deepseek", apiKey: RELAY_KEY, logPath });
+    try {
+      const r = await ask(relay, "busy");
+      assert.equal(r.status, 429);
+      assert.equal(relay.state.fatal, null);
+      assert.equal(relay.state.lastStatus, 429);
+      // 通ったあとは lastStatus が 200 に戻る
+      await ask(relay, "ok");
+      assert.equal(relay.state.lastStatus, 200);
+      assert.equal(relay.state.netErrors, 0);
+    } finally {
+      await relay.close();
+    }
+  } finally {
+    await up.close();
+  }
+  // つながらない上流（閉じた番号）は netErrors に数え、lastStatus は 0
+  const dead = await startUsageRelay({ upstream: "http://127.0.0.1:9", provider: "deepseek", apiKey: RELAY_KEY, logPath });
+  try {
+    const res = await chat(dead, { model: "deepseek-flash", messages: [{ role: "user", content: "x" }] });
+    assert.equal(res.status, 502);
+    await res.text();
+    assert.equal(dead.state.netErrors, 1);
+    assert.equal(dead.state.lastStatus, 0);
+    assert.equal(dead.state.fatal, null);
+  } finally {
+    await dead.close();
   }
 });

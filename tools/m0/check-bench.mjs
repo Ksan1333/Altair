@@ -42,8 +42,8 @@ git(repo, "add", "-A");
 git(repo, "commit", "-q", "-m", "掛け算を足す（答え）");
 const reference = git(repo, "rev-parse", "HEAD").trim();
 
-const task = (id, scenario) => {
-  const file = path.join(out, "tasks", `${id}.json`);
+const task = (id, scenario, dir = path.join(out, "tasks")) => {
+  const file = path.join(dir, `${id}.json`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(
     file,
@@ -66,9 +66,12 @@ const task = (id, scenario) => {
 
 // ---- 偽のモデル：筋書きごとに、最後の利用者の文からあとの道具の結果の数で次を決める ----
 const textOf = (m) => (typeof m?.content === "string" ? m.content : JSON.stringify(m?.content ?? ""));
+// DeepSeek の残高が尽きているか（broke の筋書き。途中で「足した」ことにする）
+const wallet = { deepseekEmpty: true };
 const mock = await startMockModel({
   respond: (body) => {
     if (!body.tools?.length) return { text: "題" };
+    const isKimi = String(body.model ?? "").startsWith("kimi");
     const msgs = body.messages ?? [];
     const firstUser = textOf(msgs.find((m) => m.role === "user"));
     const scenario = firstUser.match(/\[scenario:([a-z0-9-]+)\]/)?.[1];
@@ -79,7 +82,12 @@ const mock = await startMockModel({
     const calc = path.join(dir, "src", "calc.js");
     const edit = (oldString, newString) => ({ toolCalls: [{ name: "edit", args: { filePath: calc, oldString, newString } }] });
     const good = edit("export function add", "export function mul(a, b) {\n  return a * b;\n}\n\nexport function add");
+    const wrong = edit("export function add", "export function mul(a, b) {\n  return a - b; // まちがい\n}\n\nexport function add");
     const seqs = {
+      // DeepSeek は 2 回とも直せず、Kimi は 1 回目で通る
+      "kimi-only": isKimi ? [good, { text: "足しました。" }] : retryRound ? [{ text: "直せませんでした。" }] : [wrong, { text: "足しました。" }],
+      // DeepSeek の残高が尽きている間は、上流が 402 で断る。足したあとは通る
+      broke: !isKimi && wallet.deepseekEmpty ? [{ status: 402, error: "Insufficient Balance" }] : [good, { text: "足しました。" }],
       ok: [good, { text: "足しました。" }],
       retry: retryRound
         ? [edit("return a - b; // まちがい", "return a * b;"), { text: "直しました。" }]
@@ -93,15 +101,16 @@ const mock = await startMockModel({
 
 const data = path.join(out, "data");
 const work = path.join(out, "work");
-const bench = (...args) =>
+const benchWith = (dataDir, ...args) =>
   new Promise((resolve) => {
-    const child = spawn(process.execPath, [path.join(here, "bench.mjs"), ...args, "--data", data, "--work", work], { cwd: here, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    const child = spawn(process.execPath, [path.join(here, "bench.mjs"), ...args, "--data", dataDir, "--work", work], { cwd: here, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     let text = "";
     child.stdout.on("data", (d) => (text += d));
     child.stderr.on("data", (d) => (text += d));
     const t = setTimeout(() => child.kill(), 300000);
     child.on("exit", (code) => (clearTimeout(t), resolve({ code, text })));
   });
+const bench = (...args) => benchWith(data, ...args);
 const common = ["--model", "deepseek", "--upstream", mock.url, "--data-root", path.join(out, "oc")];
 
 try {
@@ -135,8 +144,39 @@ try {
   check("check は 1 回目に落ち、直したあとの 2 回目で通ったと記録する。3 回目は断る", claude.length === 2 && !claude[0].pass && claude[1].pass && claude[1].passOn === 2 && c3.code !== 0, { c1: c1.text.slice(0, 120), c2: c2.text.slice(0, 120), c3: c3.text.slice(0, 120) });
 
   const t = resultTable(readJsonl(path.join(data, "bench.jsonl")));
-  const tb = await bench("table");
+  const tb = await bench("table", "--tasks", path.join(out, "tasks"));
   check("table は課題 × モデルの表と条件を出す（5 件そろうまでは満たさない）", !t.met && t.passedCheap === 3 && /まだ 5 件そろっていない/.test(tb.text), tb.text);
+
+  // all：DeepSeek → 通らなかった課題だけ Kimi。上流の残高切れでは DeepSeek を止め、足したあとにもう一度打つと続きから
+  const allTasks = path.join(out, "all-tasks");
+  const allData = path.join(out, "data-all");
+  task("a-ok", "ok", allTasks);
+  task("b-kimi", "kimi-only", allTasks);
+  task("c-broke", "broke", allTasks);
+  const allArgs = ["all", "--tasks", allTasks, "--upstream", mock.url, "--data-root", path.join(out, "oc")];
+  const a1 = await benchWith(allData, ...allArgs);
+  const res1 = readJsonl(path.join(allData, "bench.jsonl"));
+  const pick = (rs, id, model) => rs.filter((r) => r.task === id && r.model === model);
+  check("all：DeepSeek で通った課題は Kimi に回さない", pick(res1, "a-ok", "deepseek")[0]?.pass && pick(res1, "a-ok", "kimi").length === 0, res1.map((r) => [r.task, r.model, r.pass, r.stoppedBy]));
+  const kimiRows = readJsonl(path.join(allData, "usage-moonshotai.jsonl")).filter((r) => r.label?.startsWith("bench-b-kimi-kimi-") && typeof r.hit === "number");
+  check(
+    "all：DeepSeek で通らなかった課題だけ Kimi に回す（Kimi の使った量は Moonshot の記録に残る）",
+    pick(res1, "b-kimi", "deepseek")[0]?.pass === false && pick(res1, "b-kimi", "deepseek")[0]?.stoppedBy === null && pick(res1, "b-kimi", "kimi")[0]?.pass && kimiRows.length >= 1,
+    { b: [...pick(res1, "b-kimi", "deepseek"), ...pick(res1, "b-kimi", "kimi")].map((r) => [r.model, r.pass, r.stoppedBy, r.attempts?.length]), kimiCalls: kimiRows.length },
+  );
+  check(
+    "all：上流の残高切れは数えずに止め、することを出す（終了コード 1・条件はまだ決まらない）",
+    a1.code === 1 && pick(res1, "c-broke", "deepseek")[0]?.stoppedBy === "balance" && /DeepSeek の残高が尽きた/.test(a1.text) && /残高切れ（数えない）/.test(a1.text) && /まだ 5 件そろっていない/.test(a1.text),
+    { code: a1.code, tail: a1.text.slice(-700) },
+  );
+  wallet.deepseekEmpty = false;
+  const a2 = await benchWith(allData, ...allArgs);
+  const res2 = readJsonl(path.join(allData, "bench.jsonl"));
+  check(
+    "all：もう一度打つと、済んだものは飛ばして続きだけ流す（終了コード 0）",
+    a2.code === 0 && res2.length === res1.length + 1 && pick(res2, "c-broke", "deepseek").at(-1)?.pass && /a-ok × DeepSeek：済み/.test(a2.text) && /b-kimi × Kimi：済み/.test(a2.text),
+    { code: a2.code, added: res2.length - res1.length, tail: a2.text.slice(-500) },
+  );
 } finally {
   await mock.close();
 }

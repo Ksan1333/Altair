@@ -12,6 +12,44 @@ export const MODELS = {
   claude: { manual: true },
 };
 
+/**
+ * モデルの出来とは関係のない止まり方。結果は残すが「通らなかった」とは数えず、all はやり直す。
+ * balance：残高切れ／auth：鍵が通らない／daily-limit：1 日の上限／rate-limit：上流が混んで（429 が続いて）止まった／
+ * network：上流につながらなくなって止まった／setup：準備のコマンド（pnpm install など）に失敗
+ */
+export const NOT_COUNTED = new Set(["balance", "auth", "daily-limit", "rate-limit", "network", "setup"]);
+/** 数えてよい結果か（通った、またはモデルの作業の結果として通らなかった） */
+export const counted = (r) => Boolean(r) && (r.pass || !NOT_COUNTED.has(r.stoppedBy));
+
+/**
+ * 1 回の頼みが終わったあとの止まり方（null なら止まっていないので確認に進む）。
+ * OpenCode は 429・つながらないときに何回かやり直してから session.error で止まる（時間切れとは限らない）ので、
+ * 止まったときの最後の上流の状態（中継の lastStatus。つながらなければ 0）で見分ける。
+ * @param {object} o
+ * @param {boolean} o.timedOut  時間切れで止めたか
+ * @param {object} o.relay      中継の state（fatal・lastStatus・blocked）
+ * @param {object[]} [o.errors] OpenCode の session.error
+ */
+export function stopReason({ timedOut, relay, errors = [] }) {
+  const ended = timedOut || errors.length > 0;
+  if (relay.fatal) return relay.fatal.kind;
+  if (ended && relay.lastStatus === 429) return "rate-limit";
+  if (ended && relay.lastStatus === 0) return "network";
+  if (timedOut) return "timeout";
+  if (relay.blocked) return "cap";
+  if (errors.length && !JSON.stringify(errors).includes("MessageAbortedError")) return "error";
+  return null;
+}
+
+/** 課題のフォルダーの *.json（名前の順） */
+export function taskFiles(dir) {
+  return fs
+    .readdirSync(dir)
+    .filter((f) => f.endsWith(".json"))
+    .sort()
+    .map((f) => path.join(dir, f));
+}
+
 const GIT_READ = ["git status", "git diff", "git log", "git show", "git add", "git commit", "git restore", "git rev-parse"];
 const TEST_FILE = /(^|\/)(tests?|__tests__|spec)\/|\.(test|spec)\.[cm]?[jt]sx?$|_test\.(rs|go|py)$|Tests?\.cs$/i;
 
@@ -140,10 +178,21 @@ export function collectDiff(dir, initial, patchFile, hiddenTests = []) {
   };
 }
 
+export const STOPPED = {
+  timeout: "時間切れ",
+  cap: "上限",
+  error: "失敗",
+  setup: "準備に失敗（数えない）",
+  balance: "残高切れ（数えない）",
+  auth: "鍵が通らない（数えない）",
+  "daily-limit": "1 日の上限（数えない）",
+  "rate-limit": "混んで止まった（数えない）",
+  network: "つながらない（数えない）",
+};
 const mark = (r) => {
   if (!r) return "—";
   if (r.pass) return `○ ${r.passOn} 回目`;
-  return `× ${({ timeout: "時間切れ", cap: "上限", error: "失敗", setup: "準備に失敗" })[r.stoppedBy] ?? "確認に落ちた"}`;
+  return `× ${STOPPED[r.stoppedBy] ?? "確認に落ちた"}`;
 };
 const detail = (r) => {
   if (!r) return "";
@@ -158,16 +207,31 @@ const detail = (r) => {
  * 結果（bench.jsonl）から、課題 × モデルの表と、次へ進む条件（5 件のうち 3 件以上が DeepSeek か Kimi で通る）を出す。
  * 同じ課題とモデルを何度か回したら、最後の結果を使う。
  */
-export function resultTable(results) {
+/**
+ * 課題 × モデルの表と、次へ進む条件（5 件のうち 3 件以上が DeepSeek か Kimi で確認に通る）。
+ * @param {object[]} results bench.jsonl の行（同じ課題とモデルは最後の行を使う）
+ * @param {string[]} [taskIds] 課題の一覧。渡せば、結果のない課題も行にし、一覧にない課題の結果は数えない
+ */
+export function resultTable(results, taskIds) {
   const last = new Map();
   for (const r of results) last.set(`${r.task}\t${r.model}`, r);
-  const tasks = [...new Set(results.map((r) => r.task))];
+  const tasks = taskIds ?? [...new Set(results.map((r) => r.task))];
   const rows = tasks.map((t) => ({ task: t, cells: Object.fromEntries(["deepseek", "kimi", "claude"].map((m) => [m, last.get(`${t}\t${m}`)])) }));
   const passedCheap = rows.filter((r) => r.cells.deepseek?.pass || r.cells.kimi?.pass).length;
+  // まだ決まっていない課題：安いモデルで通っておらず、DeepSeek と Kimi の数える結果がそろっていない
+  const unsettled = rows.filter((r) => !(r.cells.deepseek?.pass || r.cells.kimi?.pass) && !(counted(r.cells.deepseek) && counted(r.cells.kimi))).length;
+  const met = tasks.length >= 5 && passedCheap >= 3;
+  const verdict = met
+    ? "次へ進む条件を満たす"
+    : tasks.length < 5
+      ? "まだ 5 件そろっていない"
+      : passedCheap + unsettled < 3
+        ? "次へ進む条件を満たさない（作らずに Max を続ける）"
+        : `まだ決まらない（結果のそろっていない課題が ${unsettled} 件）`;
   const md = [
     "| 課題 | DeepSeek | Kimi | Claude |",
     "| --- | --- | --- | --- |",
     ...rows.map((r) => `| ${r.task} | ${["deepseek", "kimi", "claude"].map((m) => mark(r.cells[m]) + detail(r.cells[m])).join(" | ")} |`),
   ].join("\n");
-  return { rows, passedCheap, total: tasks.length, met: tasks.length >= 5 && passedCheap >= 3, md };
+  return { rows, passedCheap, unsettled, total: tasks.length, met, verdict, md };
 }

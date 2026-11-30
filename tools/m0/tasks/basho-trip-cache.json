@@ -1,0 +1,14 @@
+{
+  "id": "basho-trip-cache",
+  "title": "旅行に入るとき、端末に残した中身ですぐ出す（Basho の cfb7d6b のやり直し）",
+  "repo": "%USERPROFILE%\\Documents\\Claude\\Basho",
+  "base": "34926a32bb25d84e35352c0d6ca6c787e6d9819f",
+  "reference": "cfb7d6b488f60761ee6a5c0c208c543d50f5010a",
+  "hiddenTests": ["apps/app/src/lib/data/offline.test.ts", "apps/app/src/routes/trips/[id]/trip-load.test.ts"],
+  "setup": ["pnpm install --frozen-lockfile"],
+  "check": ["pnpm --filter @basho/app test", "pnpm --filter @basho/app check"],
+  "allow": ["pnpm --filter @basho/app test", "pnpm --filter @basho/app check"],
+  "prompt": "旅行をタップしてから画面が出るまでを速くしたい（API の返事を待つと 1 秒ほどかかる）。\n\n- 旅行に入るときは、この端末に残した前の中身（apps/app/src/lib/data/offline.svelte.ts の snapshot）ですぐ出す。出してからすぐ旅行の印（rev。repository.tripRev）を確かめ、変わっていれば読み直す。つながらなければ「電波がない」と知らせる。消された・外された旅行（API が 403・404 を返す）はエラーにし、端末に残した中身も消す\n- 旅行の中で読み直すとき（直したあと・仲間の変更を見つけたとき）は、残した中身を使わず、いつも API から読む\n- そのために:\n  - apps/app/src/lib/data/open-trip.ts を作り、いま画面に出している旅行を export const openTrip: { id: string | null } = { id: null } で持つ（旅行の中の画面を開いている間だけ id が入る。apps/app/src/routes/trips/[id]/+layout.svelte で入れて、出るときに消す）\n  - Repository（apps/app/src/lib/data/repository.ts）に、通信しない cachedTrips?(): TripSummary[] | null と cachedTrip?(id: string): TripBundle | null を足す（残したものがない・ログインしていない・その旅行の人でないときは null。サンプルのデータにはない）\n  - apps/app/src/routes/trips/[id]/+layout.ts の load は、openTrip.id が開く旅行と違えば repository.cachedTrip(id) を見て、あれば通信せずに { bundle, cached: true } を返す。openTrip.id が開く旅行と同じ（開いている旅行の読み直し）なら cachedTrip を呼ばない。それ以外は API から読んで { bundle, cached: false } を返す（見つからないときのエラーはこれまでどおり）\n  - getTrip が 403・404 で失敗したら、その旅行の残した中身を消す\n  - snapshot.remove(tripId) は、中身だけでなく、残した旅行の一覧からもその旅行を消す（一覧も残したもので先に出すため）\n- 旅行の一覧（ホーム）も、残したもので先に出す\n- 動きを短くする：旅行の中のタブを切り替えるときのフェード（0.22 秒）をなくし、ページの移動の動きを 0.32 秒から 0.15 秒に、一覧・タイムラインの行が順に出る動きを全体で 0.4 秒ほどまでに短くする\n- テストを apps/app/src/lib/data/offline.test.ts と apps/app/src/routes/trips/[id]/trip-load.test.ts に足す\n- docs/spec.md の説明を直す",
+  "minutes": 30,
+  "capYen": 300
+}
