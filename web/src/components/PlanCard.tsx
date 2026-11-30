@@ -123,6 +123,39 @@ export function MergeCard({ task, onDone, onFiles }: { task: TaskDetail; onDone:
   );
 }
 
+/** 予約した作業（順番待ち）：始める時刻と、今すぐ始める・予約をやめる */
+export function QueuedCard({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const post = (path: string, ok: string) => {
+    setBusy(true);
+    api(path, { method: "POST", body: {} })
+      .then(() => toast({ text: ok }))
+      .catch((e: unknown) => toast({ text: message(e) }))
+      .finally(() => {
+        setBusy(false);
+        onDone();
+      });
+  };
+  return (
+    <section className="approval" aria-label="予約">
+      <div className="approval-head">
+        <span className="approval-tag">予約</span>
+      </div>
+      <p className="approval-q">{task.result || "順番を待っています"}</p>
+      <p className="sub approval-why">時刻になったら Altair が始めます。途中で混む時間帯に入っても止めません。</p>
+      <div className="approval-actions">
+        <button type="button" className="btn primary" disabled={busy} onClick={() => post(`/api/tasks/${task.id}/start`, "今すぐ始めます")}>
+          今すぐ始める
+        </button>
+        <button type="button" className="btn danger" disabled={busy} onClick={() => post(`/api/tasks/${task.id}/stop`, "予約をやめました")}>
+          予約をやめる
+        </button>
+      </div>
+    </section>
+  );
+}
+
 /** 上限で止めた：上限を上げて（延ばして）続けるか、やめる。月の上限は設定の予算を上げるまで続けられない */
 function LimitCard({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
   const toast = useToast();

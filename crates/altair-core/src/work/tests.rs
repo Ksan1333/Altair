@@ -12,7 +12,31 @@ fn app_with(dir: &Path, destination: &str) -> (Shared, Repo) {
 }
 
 fn req(repo: &Repo) -> EditRequest {
-    EditRequest { repo_id: repo.id.clone(), title: "[題名]".into(), goal: "README を直す".into(), model: None, limit_yen: None, limit_min: None }
+    EditRequest { repo_id: repo.id.clone(), title: "[題名]".into(), goal: "README を直す".into(), model: None, limit_yen: None, limit_min: None, start: Start::Now }
+}
+
+#[tokio::test]
+async fn 予約した作業は順番待ちで置き_時刻が来たら始め_止めるとやめる() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    let later = crate::now_ms() + 3_600_000;
+    // OpenCode がなくても予約はできる（worktree はまだ作らない）
+    let t = start_edit(&st, EditRequest { start: Start::At(later), ..req(&repo) }).await.unwrap();
+    assert_eq!((t.status.as_str(), t.start_at_ms, t.worktree.as_deref()), ("queued", Some(later), None));
+    assert!(t.result.contains("に始めます"), "{}", t.result);
+    // 時刻の前は始めない
+    assert_eq!(sched_tick(&st, later - 1).await, 0);
+    // 時刻が来たら始める（ここでは OpenCode がないので失敗になる）
+    assert_eq!(sched_tick(&st, later).await, 1);
+    let got = st.store.task(&t.id).unwrap().unwrap();
+    assert_eq!(got.status, "failed", "{}", got.result);
+    assert!(matches!(start_now(&st, &t.id).await, Err(WorkError::Refused(_))));
+    // 順番待ちを止めるとやめる
+    let t2 = start_edit(&st, EditRequest { start: Start::At(later), ..req(&repo) }).await.unwrap();
+    assert_eq!(interrupt(&st, &t2.id).await.unwrap().status, "canceled");
+    // 8 日先は断る
+    let e = start_edit(&st, EditRequest { start: Start::At(crate::now_ms() + 8 * 86_400_000), ..req(&repo) }).await.unwrap_err();
+    assert!(e.to_string().contains("7 日"));
 }
 
 #[tokio::test]

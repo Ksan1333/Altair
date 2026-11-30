@@ -128,6 +128,13 @@ pub async fn interrupt(app: &Shared, id: &str) -> Result<Task, WorkError> {
     if t.assignee != "altair" {
         return Err(WorkError::Refused("止められるのは Altair の作業だけです".into()));
     }
+    // 順番待ちは、まだ何も始めていないので「やめる」にする
+    if t.status == "queued" {
+        if app.store.set_task_status(id, "canceled", &["queued"], Some("予約をやめました")).map_err(fail)? {
+            let _ = app.store.add_task_event(id, "stopped", &json!({ "queued": true }));
+        }
+        return app.store.task(id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()));
+    }
     if !super::STOPPABLE.contains(&t.status.as_str()) {
         return Err(WorkError::Refused("動いていない作業です".into()));
     }
@@ -253,6 +260,7 @@ pub async fn watch(app: Weak<AppState>, awake: crate::power::KeepAwake) {
         let now = crate::now_ms();
         let busy = tick(&st, now).await;
         crate::notify::scan(&st, now).await;
+        super::sched::tick(&st, now).await;
         awake.set_busy(busy);
         drop(st);
         tokio::time::sleep(TICK).await;

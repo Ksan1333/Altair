@@ -277,6 +277,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/tasks/{id}/retry", post(tasks::retry))
         .route("/api/tasks/{id}/resume", post(tasks::resume))
         .route("/api/tasks/{id}/merge", post(tasks::merge))
+        .route("/api/tasks/{id}/start", post(tasks::start_now))
         .route("/api/notices", get(notices::list))
         .route("/api/notices/read", post(notices::read_all))
         .route("/api/notices/settings", put(notices::put_settings))

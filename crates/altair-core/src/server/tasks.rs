@@ -44,7 +44,17 @@ pub async fn list(_caller: Caller, State(st): State<Shared>, Query(q): Query<Lis
 pub enum NewTask {
     /// Altair に編集を頼む
     #[serde(rename = "edit", rename_all = "camelCase")]
-    Edit { repo_id: String, title: String, goal: String, model: Option<String>, limit_yen: Option<i64>, limit_min: Option<i64> },
+    Edit {
+        repo_id: String,
+        title: String,
+        goal: String,
+        model: Option<String>,
+        limit_yen: Option<i64>,
+        limit_min: Option<i64>,
+        /// now（既定）・offpeak・at（startAtMs と一緒に）
+        start: Option<String>,
+        start_at_ms: Option<i64>,
+    },
     /// 自分の TODO
     #[serde(rename = "todo", rename_all = "camelCase")]
     Todo { title: String, #[serde(default)] priority: i64, due_ms: Option<i64> },
@@ -60,9 +70,15 @@ fn work_error(e: WorkError) -> ApiError {
 
 pub async fn create(caller: Caller, State(st): State<Shared>, Json(n): Json<NewTask>) -> ApiResult<(StatusCode, Json<Value>)> {
     let task = match n {
-        NewTask::Edit { repo_id, title, goal, model, limit_yen, limit_min } => {
+        NewTask::Edit { repo_id, title, goal, model, limit_yen, limit_min, start, start_at_ms } => {
             tracing::info!("{} から編集を頼まれました", caller.name());
-            work::start_edit(&st, EditRequest { repo_id, title, goal, model, limit_yen, limit_min }).await.map_err(work_error)?
+            let start = match (start.as_deref().unwrap_or("now"), start_at_ms) {
+                ("now", _) => work::Start::Now,
+                ("offpeak", _) => work::Start::OffPeak,
+                ("at", Some(t)) => work::Start::At(t),
+                _ => return Err(ApiError::bad_request("始める時刻が正しくありません")),
+            };
+            work::start_edit(&st, EditRequest { repo_id, title, goal, model, limit_yen, limit_min, start }).await.map_err(work_error)?
         }
         NewTask::Todo { title, priority, due_ms } => {
             let title = checked_title(&title)?;
@@ -156,6 +172,13 @@ pub struct PlanAnswer {
 pub async fn answer_plan(caller: Caller, State(st): State<Shared>, Path(id): Path<String>, Json(a): Json<PlanAnswer>) -> ApiResult<Json<Value>> {
     tracing::info!("{} が作業の計画に答えました（{}）", caller.name(), if a.approve { "承認" } else { "直す" });
     let t = work::answer_plan(&st, &id, a.approve, a.note.as_deref()).await.map_err(work_error)?;
+    Ok(Json(view(&st, &t)))
+}
+
+/// 順番待ちの作業を、待たずに今すぐ始める（M2-5）
+pub async fn start_now(caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    tracing::info!("{} が予約した作業を今すぐ始めました", caller.name());
+    let t = work::start_now(&st, &id).await.map_err(work_error)?;
     Ok(Json(view(&st, &t)))
 }
 

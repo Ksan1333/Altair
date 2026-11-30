@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { Icon } from "../components/Icon";
 import { Menu, useMenu } from "../components/Menu";
-import { MergeCard, PlanCard, StuckCard } from "../components/PlanCard";
+import { MergeCard, PlanCard, QueuedCard, StuckCard } from "../components/PlanCard";
 import { Stage, StageNames } from "../components/Stage";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
@@ -109,12 +109,13 @@ export function WorkDetail({ id }: { id: string }) {
         <StageNames status={t.status} why={t.stuckWhy} times={times} />
         <p className={`stage-now${isWaiting(t.status) ? " wait" : t.status === "failed" ? " bad" : ""}`}>
           {statusLabel(t.status)}
-          {t.result && t.status !== "stuck" && t.status !== "review" && <span className="sub">　{t.result}</span>}
+          {t.result && t.status !== "stuck" && t.status !== "review" && t.status !== "queued" && <span className="sub">　{t.result}</span>}
         </p>
       </section>
 
       {t.status === "plan" && <PlanCard task={t} onDone={reload} />}
       {t.status === "stuck" && <StuckCard task={t} onDone={reload} />}
+      {t.status === "queued" && <QueuedCard task={t} onDone={reload} />}
       {t.status === "review" && <MergeCard task={t} onDone={reload} onFiles={() => setTab("files")} />}
       {t.status !== "canceled" &&
         t.approvals.map((a) => <ApprovalCard key={a.id} approval={a} vega={live.vega} hidden={live.hidden.has(a.id)} onHide={live.hide} onDone={reload} openLink={false} />)}
@@ -173,7 +174,10 @@ export function WorkDetail({ id }: { id: string }) {
 /** 段階ごとの始めの時刻（計画を書かせた作業は、計画を承認してから実行。まだの段階は空けておく） */
 export function stageTimes(t: TaskDetail, started: number): (string | undefined)[] {
   const at = (kind: string) => t.events.find((e) => e.kind === kind)?.atMs;
-  const planned = t.plan !== "" || t.status === "planning" || t.status === "plan" || at("plan.ready") != null;
+  // 予約したものは、予約の時刻が来て始めたときから数える
+  if (t.status === "queued") return ["—", undefined, undefined, undefined];
+  started = at("scheduled.start") ?? started;
+  const planned =t.plan !== "" || t.status === "planning" || t.status === "plan" || at("plan.ready") != null;
   const approved = at("plan.approved");
   const run = planned ? approved : started;
   const check = at("check");
@@ -218,6 +222,8 @@ const EVENT_TEXT: Record<string, string> = {
   "plan.approved": "計画を承認しました",
   "plan.revise": "計画を直してもらいました",
   fix: "確認の出力を渡して、直してもらいました",
+  scheduled: "予約しました",
+  "scheduled.start": "予約の時刻になったので始めました",
   "merge.start": "取り込みを始めました",
   "merge.review": "取り込みの承認を待っています",
   "merge.approved": "取り込みを選びました",

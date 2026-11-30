@@ -108,7 +108,14 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     };
     let a = task("設定画面に書き出しボタンを足す", &app, "approval", 18, 300)?;
     let b = task("ログの日付の書式をそろえる", &tool, "running", 41, 300)?;
-    let _c = task("README の手順を直す", &web, "queued", 2, 100)?;
+    let c = task("README の手順を直す", &web, "queued", 2, 100)?;
+    // 空き時間帯の予約（M2-5）：3 時間後に始める
+    let at = now + 3 * 3_600_000;
+    s.add_task_event(&c.id, "scheduled", &json!({ "atMs": at, "offPeak": true }))?;
+    s.conn().execute(
+        "UPDATE tasks SET start_at_ms = ?1, result = ?2 WHERE id = ?3",
+        rusqlite::params![at, format!("空き時間帯（{} 時ごろ）に始めます", (at / 3_600_000 + 9) % 24), c.id],
+    )?;
     let d = task("依存の更新を調べる", &app, "done", 170, 300)?;
     s.conn().execute("UPDATE tasks SET updated_ms = ?2, result = 'モデルが終わりました' WHERE id = ?1", rusqlite::params![d.id, now - 48 * min])?;
     s.add_task_event(&d.id, "session.idle", &json!(null))?;

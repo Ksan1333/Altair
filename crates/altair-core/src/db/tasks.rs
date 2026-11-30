@@ -38,9 +38,11 @@ pub struct Task {
     pub result: String,
     pub created_ms: i64,
     pub updated_ms: i64,
+    /// 予約した開始の時刻（順番待ちのとき。M2-5）
+    pub start_at_ms: Option<i64>,
 }
 
-const COLS: &str = "id, title, assignee, repo_id, goal, status, priority, due_ms, model, limit_yen, worktree, branch, oc_session, base_commit, spent_usd, result, created_ms, updated_ms, plan, check_fails, limit_min";
+const COLS: &str = "id, title, assignee, repo_id, goal, status, priority, due_ms, model, limit_yen, worktree, branch, oc_session, base_commit, spent_usd, result, created_ms, updated_ms, plan, check_fails, limit_min, start_at_ms";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Task> {
     Ok(Task {
@@ -65,6 +67,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Task> {
         plan: r.get(18)?,
         check_fails: r.get(19)?,
         limit_min: r.get(20)?,
+        start_at_ms: r.get(21)?,
     })
 }
 
@@ -85,7 +88,7 @@ impl Store {
         let now = crate::now_ms();
         let task = Task { id: crate::new_id(), created_ms: now, updated_ms: now, ..t.clone() };
         self.conn().execute(
-            &format!("INSERT INTO tasks ({COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)"),
+            &format!("INSERT INTO tasks ({COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)"),
             params![
                 task.id,
                 task.title,
@@ -107,7 +110,8 @@ impl Store {
                 task.updated_ms,
                 task.plan,
                 task.check_fails,
-                task.limit_min
+                task.limit_min,
+                task.start_at_ms
             ],
         )?;
         Ok(task)

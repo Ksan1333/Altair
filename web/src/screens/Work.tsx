@@ -174,6 +174,8 @@ function NewWork({ onClose }: { onClose: () => void }) {
     return g;
   });
   const [model, setModel] = useState(MODELS[0].id);
+  const [start, setStart] = useState<"now" | "offpeak" | "at">("now");
+  const [startAt, setStartAt] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const repo = list.find((r) => r.id === (repoId || list[0]?.id));
@@ -184,8 +186,8 @@ function NewWork({ onClose }: { onClose: () => void }) {
     setBusy(true);
     setError("");
     try {
-      const t = await api<Task>("/api/tasks", { method: "POST", body: { kind: "edit", repoId: repo.id, title: title.trim(), goal: goal.trim(), model } });
-      toast({ text: `「${t.title}」を頼みました` });
+      const t = await api<Task>("/api/tasks", { method: "POST", body: { kind: "edit", repoId: repo.id, title: title.trim(), goal: goal.trim(), model, start, startAtMs: start === "at" ? new Date(startAt).getTime() : undefined } });
+      toast({ text: t.status === "queued" ? `「${t.title}」を予約しました` : `「${t.title}」を頼みました` });
       live.reload();
       onClose();
       go({ name: "work-detail", id: t.id });
@@ -236,6 +238,25 @@ function NewWork({ onClose }: { onClose: () => void }) {
               ))}
             </select>
           </label>
+          <fieldset className="field">
+            <legend>始める時刻</legend>
+            <div className="radios">
+              {(
+                [
+                  ["now", "今すぐ"],
+                  ["offpeak", "空き時間帯"],
+                  ["at", "日時を決める"],
+                ] as const
+              ).map(([v, label]) => (
+                <label key={v} className="radio">
+                  <input type="radio" name="start" value={v} checked={start === v} onChange={() => setStart(v)} />
+                  {label}
+                </label>
+              ))}
+            </div>
+            {start === "offpeak" && <span className="sub">DeepSeek の混む時間帯（平日の 10〜13 時・15〜19 時）を避けて始めます。いま空いていれば、すぐ始めます。</span>}
+            {start === "at" && <input type="datetime-local" aria-label="始める日時" value={startAt} onChange={(e) => setStartAt(e.target.value)} />}
+          </fieldset>
           {error && (
             <p className="error" role="alert">
               {error}
@@ -244,8 +265,8 @@ function NewWork({ onClose }: { onClose: () => void }) {
         </>
       )}
       <div className="form-actions">
-        <button type="submit" className="btn primary" disabled={busy || !repo || !title.trim() || !goal.trim()}>
-          {busy ? "頼んでいます" : "頼む"}
+        <button type="submit" className="btn primary" disabled={busy || !repo || !title.trim() || !goal.trim() || (start === "at" && !startAt)}>
+          {busy ? "頼んでいます" : start === "now" ? "頼む" : "予約する"}
         </button>
         <button type="button" className="btn" onClick={onClose}>
           やめる

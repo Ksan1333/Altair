@@ -252,7 +252,7 @@ function placeOthers(stars: Star[], nowHour: number, d: Dial, vega: boolean, tak
   const rest = stars.filter((s) => s.kind === "queued" || s.kind === "due");
   const groups: { s: Star; n: number }[] = [];
   for (const s of rest) {
-    const at = s.kind === "queued" ? (nowHour - 1.5 + 24) % 24 : s.hour;
+    const at = s.kind === "queued" && s.hour < 0 ? (nowHour - 1.5 + 24) % 24 : s.hour;
     const g = groups.find((x) => x.s.kind === s.kind && Math.abs(x.s.hour - at) < 0.25);
     if (g) g.n++;
     else groups.push({ s: { ...s, hour: at }, n: 1 });
@@ -373,14 +373,18 @@ function SkyHome() {
   const work = live.tasks.filter((t) => t.assignee === "altair" && RUNNING.includes(t.status));
   const due = dueToday(live.tasks, now);
   const stars: Star[] = [
-    ...work.map<Star>((t) => ({
+    ...work.map<Star>((t) => {
+      // 予約は始める時刻に置く（24 時間より先と時刻のない順番待ちは -1 ＝針の少し後ろ）
+      const at = t.status === "queued" && t.startAtMs && t.startAtMs > now && t.startAtMs - now < 86_400_000 ? t.startAtMs : null;
+      return {
       key: t.id,
-      hour: hourOf(now),
+      hour: t.status === "queued" ? (at ? hourOf(at) : -1) : hourOf(now),
       kind: waitIds.has(t.id) ? "wait" : t.status === "queued" ? "queued" : "running",
       name: t.title,
-      note: waitIds.has(t.id) ? "承認待ち" : statusLabel(t.status),
+      note: waitIds.has(t.id) ? "承認待ち" : at ? `予約 ${clock(at)}` : statusLabel(t.status),
       href: routeHash({ name: "work-detail", id: t.id }),
-    })),
+      };
+    }),
     ...due.map<Star>((t) => ({ key: t.id, hour: hourOf(t.dueMs ?? now), kind: "due", name: t.title, note: dueLabel(t.dueMs), href: routeHash({ name: "tasks" }) })),
   ];
   const waiting = visibleApprovals(live).length;
@@ -424,7 +428,7 @@ function SkyHome() {
                 {stars.map((s) => (
                   <li key={s.key} className="sky-row">
                     <span className={`sky-mark ${s.kind}`} aria-hidden="true" />
-                    <span className="sub">{s.kind === "due" ? s.note : "いま"}</span>
+                    <span className="sub">{s.kind === "due" ? s.note : s.kind === "queued" && s.hour >= 0 ? s.note.replace("予約 ", "") : "いま"}</span>
                     <a href={s.href}>
                       <span>{s.name}</span>
                       <span className={`sub${s.kind === "wait" ? " wait" : ""}`}>{s.kind === "due" ? "期限" : s.note}</span>

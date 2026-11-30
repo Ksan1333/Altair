@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 mod flow;
 mod limits;
 mod merge;
+mod sched;
+pub use sched::{Start, next_offpeak, start_now, start_time, tick as sched_tick};
 pub use merge::{Blocked, Prepared, approve as approve_merge, is_workflow, prepare as prepare_merge, push as push_merge};
 pub use flow::{Next, answer_plan, last_assistant_text, next_after_check, plan_request, retry};
 pub use limits::{ACTIVE, Why, interrupt, interrupt_orphans, last_why, limits, resume, run_started, spent_yen, tick, watch};
@@ -31,6 +33,8 @@ pub struct EditRequest {
     pub limit_yen: Option<i64>,
     /// 時間の上限（分）。None なら設定の既定
     pub limit_min: Option<i64>,
+    /// 始める時刻（M2-5）
+    pub start: Start,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -148,24 +152,39 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
     {
         return Err(WorkError::Refused("時間の上限は 1〜1,440 分で入れてください".into()));
     }
-    let oc = app.opencode().ok_or_else(|| WorkError::Refused("OpenCode を使えません（Altair の起動を確かめてください）".into()))?;
-    let work_root = app.work_root().ok_or_else(|| WorkError::Refused("作業の場所が決まっていません".into()))?;
-
+    let _ = (provider, model_id);
+    // 始める時刻（今すぐでなければ順番待ちで置き、見張りが時刻に始める）
+    let at = start_time(req.start, crate::now_ms(), &settings.cn_holidays).map_err(WorkError::Refused)?;
+    if at.is_none() && app.opencode().is_none() {
+        return Err(WorkError::Refused("OpenCode を使えません（Altair の起動を確かめてください）".into()));
+    }
+    let status = match (at, settings.plan_first) {
+        (Some(_), _) => "queued",
+        // 計画を先に書かせる（設定の planFirst。既定は書かせる）
+        (None, true) => "planning",
+        (None, false) => "running",
+    };
     let task = store
         .insert_task(&Task {
             title: title.into(),
             assignee: "altair".into(),
             repo_id: Some(repo.id.clone()),
             goal: goal.into(),
-            // 計画を先に書かせる（設定の planFirst。既定は書かせる）
-            status: if settings.plan_first { "planning" } else { "running" }.into(),
+            status: status.into(),
             model: model.clone(),
             limit_yen: Some(req.limit_yen.unwrap_or(i64::from(settings.budget.task_yen))),
             limit_min: Some(req.limit_min.unwrap_or(i64::from(settings.budget.task_min))),
+            start_at_ms: at,
+            result: at.map(|t| sched::queued_text(t, req.start == Start::OffPeak)).unwrap_or_default(),
             ..Default::default()
         })
         .map_err(fail)?;
-    match prepare_and_prompt(app, &oc, &repo, &task, &work_root, (provider, model_id)).await {
+    if let Some(t) = at {
+        let _ = store.add_task_event(&task.id, "scheduled", &json!({ "atMs": t, "offPeak": req.start == Start::OffPeak }));
+        tracing::info!("作業 {} を予約しました", task.id);
+        return Ok(task);
+    }
+    match launch(app, &task.id).await {
         Ok(()) => Ok(store.task(&task.id).map_err(fail)?.unwrap_or(task)),
         Err(message) => {
             tracing::warn!("作業 {} を始められません: {message}", task.id);
@@ -174,6 +193,17 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
             Err(WorkError::Failed(message))
         }
     }
+}
+
+/// 作業の worktree を作ってモデルに頼む（今すぐ頼んだときと、予約の時刻が来たとき）
+pub(crate) async fn launch(app: &AppState, id: &str) -> Result<(), String> {
+    let task = app.store.task(id).map_err(|e| e.to_string())?.ok_or("作業がありません")?;
+    let repo = task.repo_id.as_deref().and_then(|r| app.store.repo(r).ok().flatten()).ok_or("リポジトリが登録されていません")?;
+    let oc = app.opencode().ok_or("OpenCode を使えません（Altair の起動を確かめてください）")?;
+    let work_root = app.work_root().ok_or("作業の場所が決まっていません")?;
+    let (provider, model_id) = task.model.split_once('/').unwrap_or_default();
+    let (provider, model_id) = (provider.to_string(), model_id.to_string());
+    prepare_and_prompt(app, &oc, &repo, &task, &work_root, (&provider, &model_id)).await
 }
 
 async fn prepare_and_prompt(app: &AppState, oc: &crate::opencode::OpenCode, repo: &Repo, task: &Task, work_root: &Path, model: (&str, &str)) -> Result<(), String> {

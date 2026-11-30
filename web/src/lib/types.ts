@@ -15,6 +15,8 @@ export interface Task {
   limitYen: number | null;
   /** 時間の上限（分。既定を入れて返る） */
   limitMin: number;
+  /** 予約した開始の時刻（順番待ち。M2-5） */
+  startAtMs?: number | null;
   /** 止めて聞いているわけ（check・money・month・time） */
   stuckWhy?: string;
   worktree: string | null;
