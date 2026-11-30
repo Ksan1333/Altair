@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// M0 の準備：OpenCode が使う ripgrep を %USERPROFILE%\.altair-work\m0\bin に置く。
+// M0 の準備：OpenCode が使う ripgrep を %USERPROFILE%\.altair-work\m0\opencode\cache\opencode\bin に置く（lib/paths.mjs の rgDir）。
 // OpenCode 1.19.6 は rg が PATH にないと GitHub から自分で取りに行くが、M0 では OpenCode を中継のほかへ出さないので先に置く。
 // 取るのは OpenCode が取りに行くのと同じ版・同じ場所。GitHub の .sha256 と合うか確かめる。
 // 使い方: node setup.mjs
