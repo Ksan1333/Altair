@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 export type Route =
   | { name: "home" }
-  | { name: "chat" }
+  | { name: "chat"; id?: string }
   | { name: "work" }
   | { name: "work-detail"; id: string }
   | { name: "tasks" }
@@ -22,6 +22,7 @@ export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
   switch (parts[0]) {
     case "chat":
+      return parts[1] ? { name: "chat", id: parts[1] } : { name: "chat" };
     case "tasks":
     case "spend":
     case "memory":
@@ -44,6 +45,8 @@ export function routeHash(r: Route): string {
       return "#/";
     case "work-detail":
       return `#/work/${encodeURIComponent(r.id)}`;
+    case "chat":
+      return r.id ? `#/chat/${encodeURIComponent(r.id)}` : "#/chat";
     case "settings":
       return r.section ? `#/settings/${r.section}` : "#/settings";
     default:

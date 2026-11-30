@@ -408,6 +408,39 @@ async fn 窓の操作はpcの窓からだけ_窓の側に渡す() {
 }
 
 #[tokio::test]
+async fn 会話はvegaからも使え_始まりと終わりを流して記録する() {
+    let st = state();
+    st.set_tailscale_login(Some(LOGIN.into()));
+    let token = auth::new_secret();
+    st.store.add_device("[端末名]", &auth::hash_secret(&token)).unwrap();
+    let vega = |m: &str, uri: &str| json_req(m, uri, &format!("{TOKEN_COOKIE}={token}")).header(TS_LOGIN_HEADER, LOGIN);
+    // 中継のない状態で話す（返事は理由つきの失敗になる）。流れは start → done の順
+    let mut r = vega("POST", "/api/chat").body(Body::from(json!({ "text": "  はじめまして\n二行目" }).to_string())).unwrap();
+    r.extensions_mut().insert(ConnectInfo(SocketAddr::from((LOOPBACK, 50000))));
+    let res = router(st.clone()).oneshot(r).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers().get(header::CONTENT_TYPE).unwrap(), "text/event-stream");
+    let text = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    let events: Vec<Value> = text.lines().filter_map(|l| l.strip_prefix("data: ")).map(|d| serde_json::from_str(d).unwrap()).collect();
+    assert_eq!(events.iter().map(|e| e["type"].as_str().unwrap()).collect::<Vec<_>>(), ["start", "done"]);
+    assert_eq!(events[0]["conversation"]["title"], "はじめまして");
+    assert_eq!(events[0]["conversation"]["origin"], "vega");
+    assert_eq!(events[1]["message"]["status"], "error");
+    let id = events[0]["conversation"]["id"].as_str().unwrap().to_string();
+
+    let (s, _, j) = send(&st, LOOPBACK, vega("GET", "/api/conversations"), Body::empty()).await;
+    assert_eq!((s, j["conversations"][0]["id"].as_str()), (StatusCode::OK, Some(id.as_str())));
+    let (_, _, j) = send(&st, LOOPBACK, vega("GET", &format!("/api/conversations/{id}")), Body::empty()).await;
+    assert_eq!(j["messages"].as_array().unwrap().len(), 2);
+    // 空のひとことは断る
+    let (s, _, _) = send(&st, LOOPBACK, vega("POST", "/api/chat"), Body::from(json!({ "text": "   " }).to_string())).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _, _) = send(&st, LOOPBACK, vega("DELETE", &format!("/api/conversations/{id}")), Body::empty()).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert!(st.store.conversations(10).unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn manifestのアイコンは今の案のurlになる() {
     let st = state();
     st.set_tailscale_login(Some(LOGIN.into()));

@@ -593,3 +593,58 @@ fn 流す答えから最後の使った量を読む() {
     assert_eq!(last_usage_from_sse(b"data: {\"usage\":null}\n\n"), None);
     assert_eq!(last_usage_from_sse(b""), None);
 }
+
+#[tokio::test]
+async fn 会話は中継を通して返事を流し_会話の_id_付きで金額を記録する() {
+    let e = env().await;
+    e.st.set_chat_link(Some(e.relay.chat_link()));
+    let conv = e.st.store.add_conversation("試し", "vega").unwrap();
+    e.st.store.add_message(&conv.id, "user", "こんにちは", None, None, "ok").unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+    let m = crate::chat::reply(&e.st, &conv.id, None, tx).await.unwrap();
+    assert_eq!((m.role.as_str(), m.status.as_str(), m.text.as_str()), ("assistant", "ok", "part0 part1 part2 "));
+    assert_eq!(m.model.as_deref(), Some("deepseek/deepseek-flash"));
+    let mut deltas = String::new();
+    while let Ok(crate::chat::Event::Delta(t)) = rx.try_recv() {
+        deltas.push_str(&t);
+    }
+    assert_eq!(deltas, m.text);
+    // 上流には system と前の会話を送る
+    let sent = e.seen()[0].body["messages"].as_array().unwrap().clone();
+    assert_eq!(sent[0]["role"], "system");
+    assert_eq!(sent.last().unwrap()["content"], "こんにちは");
+    let rows = e.rows();
+    assert_eq!(rows.len(), 1);
+    let cid: Option<String> = e.st.store.conn().query_row("SELECT conversation_id FROM usage", [], |r| r.get(0)).unwrap();
+    assert_eq!(cid.as_deref(), Some(conv.id.as_str()));
+    assert!(rows[0].usd > 0.0 && (m.usd.unwrap() - rows[0].usd).abs() < 1e-12);
+    assert_eq!(e.st.store.messages(&conv.id).unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn 会話で上流が断ったら_中継の文を返事の代わりに残し_次からは送らない() {
+    let e = env().await;
+    e.st.set_chat_link(Some(e.relay.chat_link()));
+    let conv = e.st.store.add_conversation("試し", "pc").unwrap();
+    e.st.store.add_message(&conv.id, "user", "broke", None, None, "ok").unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::channel(64);
+    let m = crate::chat::reply(&e.st, &conv.id, None, tx).await.unwrap();
+    assert_eq!(m.status, "error");
+    assert!(m.text.contains("残高切れ"), "{}", m.text);
+    // 失敗の返事は、次の頼みの前の会話に入れない
+    e.st.store.add_message(&conv.id, "user", "もう一度", None, None, "ok").unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::channel(64);
+    crate::chat::reply(&e.st, &conv.id, None, tx).await.unwrap();
+    let sent = e.seen()[1].body["messages"].as_array().unwrap().clone();
+    assert!(sent.iter().all(|m| m["role"] != "assistant"));
+}
+
+#[tokio::test]
+async fn 中継がなければ会話は理由を残して終わる() {
+    let st = AppState::new(Store::open_in_memory().unwrap(), Settings::default(), None, None);
+    let conv = st.store.add_conversation("試し", "pc").unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::channel(64);
+    let m = crate::chat::reply(&st, &conv.id, Some("deepseek/deepseek-flash"), tx).await.unwrap();
+    assert_eq!(m.status, "error");
+    assert!(m.text.contains("中継"));
+}

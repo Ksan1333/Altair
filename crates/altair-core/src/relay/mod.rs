@@ -44,6 +44,8 @@ use tokio::sync::oneshot;
 
 /// OpenCode 1.19.6 がプロバイダーへの頼みに付ける、セッションの ID
 pub const SESSION_HEADER: &str = "x-opencode-session-id";
+/// Altair の会話（内蔵サーバーの会話の API）が付ける、会話の ID。上流には送らない
+pub const CONVERSATION_HEADER: &str = "x-altair-conversation";
 /// 頼みの本文の上限（長い会話でも収まる大きさ）
 const BODY_LIMIT: usize = 32 * 1024 * 1024;
 /// 流す答えは、使った量のある最後の部分だけを残す
@@ -143,6 +145,11 @@ impl RunningRelay {
         format!("http://127.0.0.1:{}/{provider}", self.port)
     }
 
+    /// 会話（内蔵サーバー）から中継へ頼むための道
+    pub fn chat_link(&self) -> crate::chat::ChatLink {
+        crate::chat::ChatLink { base: format!("http://127.0.0.1:{}", self.port), token: self.token.clone() }
+    }
+
     /// 止める。流している途中の答えは少しだけ待ち、終わらなければ切る
     pub async fn stop(mut self) {
         if let Some(tx) = self.shutdown.take() {
@@ -223,11 +230,13 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
             return refuse(StatusCode::PAYMENT_REQUIRED, "altair_stop", MSG_LEDGER);
         }
     };
+    let conversation = headers.get(CONVERSATION_HEADER).and_then(|v| v.to_str().ok()).map(|s| s.chars().take(64).collect::<String>());
     let mut rec = UsageRecord {
         at_ms,
         provider: route.provider.clone(),
         model: model.clone(),
         task_id: task.as_ref().map(|t| t.id.clone()),
+        conversation_id: conversation,
         oc_session: session,
         status: "ok",
         ..Default::default()

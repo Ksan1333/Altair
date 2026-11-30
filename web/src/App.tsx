@@ -7,6 +7,7 @@ import { api, ApiError, type Look, type Me } from "./lib/api";
 import { LiveProvider, RUNNING, useLive, visibleApprovals } from "./lib/live";
 import { applyLook, savedLook, surfaceFromCookie } from "./lib/look";
 import { go, navKey, useRoute, type Route } from "./lib/route";
+import { Chat } from "./screens/Chat";
 import { Home } from "./screens/Home";
 import { More } from "./screens/More";
 import { Pair } from "./screens/Pair";
@@ -132,7 +133,7 @@ function Shell() {
       case "more":
         return <More />;
       case "chat":
-        return <Placeholder title="会話" text="Altair と話して作業を頼む画面です。次の区切り（M1-7）で作ります。いまは「作業」の画面から頼めます。" />;
+        return <Chat id={route.id} />;
       case "memory":
         return <Placeholder title="記憶" text="Altair が覚えておくこと（決めたこと・好み）の画面です。v1 で作ります。" />;
     }

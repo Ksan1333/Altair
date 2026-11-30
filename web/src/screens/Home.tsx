@@ -46,7 +46,7 @@ function HeadActions({ vega }: { vega: boolean }) {
       <button type="button" className="btn" onClick={() => go({ name: "chat" })}>
         話しかける
       </button>
-      <button type="button" className="btn primary" onClick={requestNewWork} title="新しい作業（Ctrl+N）">
+      <button type="button" className="btn primary" onClick={() => requestNewWork()} title="新しい作業（Ctrl+N）">
         <Icon name="plus" />
         新しい作業
       </button>

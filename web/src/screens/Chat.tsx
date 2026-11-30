@@ -1,0 +1,246 @@
+// 会話（仕様書 10 章「会話」）。文字で話し、返事は流しながら出す。モデルを選べ、話した内容から作業を頼める。
+// PC は左に会話の一覧・右に中身。Vega は一覧と中身を別の画面にする（#/chat と #/chat/<id>）。
+// 声（押して話す）は M3、使った記憶と覚えたことは M4。
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { Icon } from "../components/Icon";
+import { Menu, useMenu } from "../components/Menu";
+import { useToast } from "../components/Toast";
+import { api } from "../lib/api";
+import { say, type ChatMessage, type Conversation } from "../lib/chat";
+import { ago, clock, yen } from "../lib/format";
+import { useLive } from "../lib/live";
+import { go } from "../lib/route";
+import { useData } from "../lib/useData";
+import { MODELS, requestNewWork } from "./Work";
+
+const MODEL_KEY = "altair.chat.model";
+
+function modelLabel(id: string | null): string {
+  return MODELS.find((m) => m.id === id)?.label ?? id ?? "";
+}
+
+export function Chat({ id }: { id?: string }) {
+  const live = useLive();
+  const list = useData<{ conversations: Conversation[] }>("/api/conversations", 15000);
+  const convs = list.data?.conversations ?? [];
+  const { menu, setMenu, bind } = useMenu();
+  const toast = useToast();
+
+  const remove = (c: Conversation) =>
+    api(`/api/conversations/${c.id}`, { method: "DELETE" })
+      .then(() => {
+        toast({ text: `「${c.title}」を消しました` });
+        if (c.id === id) go({ name: "chat" });
+      })
+      .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
+      .finally(list.reload);
+
+  const listView = (
+    <nav className="chat-list" aria-label="会話の一覧">
+      {/* Vega の一覧の画面は、上がそのまま新しい会話の欄なので出さない */}
+      {!(live.vega && !id) && (
+        <button type="button" className="btn" onClick={() => go({ name: "chat" })}>
+          <Icon name="plus" /> 新しい会話
+        </button>
+      )}
+      {convs.length === 0 && <p className="sub">まだ会話はありません。</p>}
+      <ul>
+        {convs.map((c) => (
+          <li key={c.id}>
+            <a
+              href={`#/chat/${encodeURIComponent(c.id)}`}
+              aria-current={c.id === id ? "page" : undefined}
+              {...bind(c.title, () => [
+                { label: "開く", onSelect: () => go({ name: "chat", id: c.id }) },
+                { label: "消す", danger: true, onSelect: () => void remove(c) },
+              ])}
+            >
+              <span className="chat-title">{c.title}</span>
+              <span className="sub">
+                {ago(c.updatedMs)}
+                {c.origin === "vega" ? "・スマホ" : ""}
+              </span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+
+  // Vega：会話を選んでいないときは一覧と、新しく話す欄
+  if (live.vega && !id) {
+    return (
+      <div className="page chat-page">
+        <header className="page-head">
+          <div>
+            <h1>会話</h1>
+            <p className="sub">Altair と文字で話します。コードを直す頼みは「作業にする」で作業にできます。</p>
+          </div>
+        </header>
+        <Thread key="new" onStarted={(c) => go({ name: "chat", id: c.id })} onChanged={list.reload} />
+        <section className="section">
+          <h2>前の会話</h2>
+          {listView}
+        </section>
+        <Menu menu={menu} onClose={() => setMenu(null)} sheet />
+      </div>
+    );
+  }
+
+  const current = convs.find((c) => c.id === id);
+  return (
+    <div className={`page chat-page${live.vega ? "" : " chat-split"}`}>
+      {!live.vega && listView}
+      <div className="chat-main">
+        {live.vega && (
+          <a className="back" href="#/chat">
+            <Icon name="back" /> 会話
+          </a>
+        )}
+        <header className="page-head">
+          <div>
+            <h1>{id ? (current?.title ?? "会話") : "新しい会話"}</h1>
+            <p className="sub">送るのは会話の文字だけです。リポジトリの中身は送りません。</p>
+          </div>
+        </header>
+        <Thread key={id ?? "new"} id={id} onStarted={(c) => go({ name: "chat", id: c.id })} onChanged={list.reload} />
+      </div>
+      <Menu menu={menu} onClose={() => setMenu(null)} sheet={live.vega} />
+    </div>
+  );
+}
+
+function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conversation) => void; onChanged: () => void }) {
+  const live = useLive();
+  const detail = useData<{ conversation: Conversation; messages: ChatMessage[] }>(id ? `/api/conversations/${id}` : null);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [streaming, setStreaming] = useState<string | null>(null);
+  const [text, setText] = useState("");
+  const [model, setModel] = useState(() => localStorage.getItem(MODEL_KEY) ?? MODELS[0].id);
+  const [error, setError] = useState("");
+  const endRef = useRef<HTMLDivElement>(null);
+  const busy = streaming !== null;
+
+  useEffect(() => {
+    if (detail.data && !busy) setMessages(detail.data.messages);
+  }, [detail.data, busy]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "end" });
+  }, [messages.length, streaming]);
+
+  const send = async (e?: FormEvent) => {
+    e?.preventDefault();
+    const t = text.trim();
+    if (!t || busy) return;
+    setError("");
+    setStreaming("");
+    localStorage.setItem(MODEL_KEY, model);
+    let started: Conversation | null = null;
+    try {
+      await say({ conversationId: id, text: t, model }, (ev) => {
+        if (ev.type === "start") {
+          started = ev.conversation;
+          setText("");
+          setMessages((m) => [...m, ev.message]);
+        } else if (ev.type === "delta") {
+          setStreaming((s) => (s ?? "") + ev.text);
+        } else if (ev.type === "done") {
+          setMessages((m) => [...m, ev.message]);
+        } else if (ev.type === "error") {
+          setError(ev.message);
+        }
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStreaming(null);
+      onChanged();
+      if (!id && started) onStarted(started);
+    }
+  };
+
+  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Enter で送る。Shift+Enter は改行（日本語の変換中は送らない）
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      void send();
+    }
+  };
+
+  const toWork = (m: ChatMessage) => {
+    const title = m.text.split("\n")[0].slice(0, 40);
+    requestNewWork({ title, goal: m.text });
+  };
+
+  return (
+    <div className="thread">
+      <ol className="messages" aria-live="polite">
+        {messages.map((m) => (
+          <li key={m.id} className={`msg msg-${m.role}${m.status === "error" ? " msg-error" : ""}`}>
+            <div className="msg-head">
+              <span className="msg-who">{m.role === "user" ? "あなた" : "Altair"}</span>
+              <span className="sub">
+                {clock(m.createdMs)}
+                {m.role === "assistant" && m.model ? `・${modelLabel(m.model)}` : ""}
+                {m.yen != null ? `・${yen(m.yen)}` : ""}
+                {m.status === "stopped" ? "・途中で切れました" : ""}
+              </span>
+            </div>
+            <p className="msg-text">{m.text}</p>
+            {m.role === "user" && (
+              <button type="button" className="link" onClick={() => toWork(m)}>
+                作業にする
+              </button>
+            )}
+          </li>
+        ))}
+        {busy && (
+          <li className="msg msg-assistant">
+            <div className="msg-head">
+              <span className="msg-who">Altair</span>
+              <span className="sub">返事を書いています…</span>
+            </div>
+            <p className="msg-text">{streaming}</p>
+          </li>
+        )}
+      </ol>
+      <div ref={endRef} />
+      {id && !detail.data && !detail.error && <p className="sub">読み込んでいます…</p>}
+      {detail.error && (
+        <p className="error" role="alert">
+          {detail.error.message}
+        </p>
+      )}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      <form className="composer" onSubmit={send}>
+        <textarea
+          aria-label="Altair に話すこと"
+          value={text}
+          rows={live.vega ? 2 : 3}
+          maxLength={8000}
+          placeholder="話しかける（Enter で送る・Shift+Enter で改行）"
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={onKey}
+          disabled={busy}
+        />
+        <div className="composer-row">
+          <select aria-label="モデル" value={model} onChange={(e) => setModel(e.target.value)} disabled={busy}>
+            {MODELS.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+          <button type="submit" className="btn primary" disabled={busy || !text.trim()}>
+            送る
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

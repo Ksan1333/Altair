@@ -4,6 +4,7 @@
 mod api;
 mod approvals;
 pub mod auth;
+mod chat;
 mod error;
 mod pairing;
 mod repos;
@@ -52,6 +53,8 @@ pub struct AppState {
     pairing: std::sync::Mutex<Option<pairing::PairCode>>,
     /// 窓の操作（窓の側が入れる。テストと窓なしの起動では None）
     window_hook: RwLock<Option<WindowHook>>,
+    /// 会話からモデルへの中継への道（窓の側が中継を始めてから入れる）
+    chat_link: RwLock<Option<crate::chat::ChatLink>>,
 }
 
 pub type Shared = Arc<AppState>;
@@ -72,7 +75,16 @@ impl AppState {
             work_root: RwLock::new(None),
             pairing: std::sync::Mutex::new(None),
             window_hook: RwLock::new(None),
+            chat_link: RwLock::new(None),
         })
+    }
+
+    pub fn set_chat_link(&self, link: Option<crate::chat::ChatLink>) {
+        *self.chat_link.write().unwrap_or_else(|e| e.into_inner()) = link;
+    }
+
+    pub fn chat_link(&self) -> Option<crate::chat::ChatLink> {
+        self.chat_link.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// 見た目が変わったら呼んでもらう（PC でも Vega でも、変えたらここに来る）
@@ -194,6 +206,9 @@ pub fn router(state: Shared) -> Router {
         .route("/api/approvals", get(approvals::list))
         .route("/api/approvals/{id}", post(approvals::answer))
         .route("/api/window", post(window::act))
+        .route("/api/chat", post(chat::say))
+        .route("/api/conversations", get(chat::list))
+        .route("/api/conversations/{id}", get(chat::detail).put(chat::rename).delete(chat::remove))
         .route("/api/pairing", post(pairing::start).delete(pairing::cancel))
         .route("/api/pair", post(pairing::pair))
         .route("/api/devices", get(pairing::devices))

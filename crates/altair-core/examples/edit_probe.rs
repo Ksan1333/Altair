@@ -1,10 +1,11 @@
 //! 内蔵サーバー・中継・OpenCode を窓なしでまとめて動かす（本物の OpenCode と偽の上流で、API から編集を頼む流れを
-//! 確かめる用。`tools/m0/probe-edit-rs.mjs` が使う。鍵もお金も使わない）。
+//! 確かめる用。`tools/m0/probe-edit-rs.mjs` と `tools/m0/probe-m1.mjs` が使う。鍵もお金も使わない）。
 //!
 //!   cargo run -p altair-core --example edit_probe -- <データのフォルダー> <偽の上流の URL> <opencode.exe> <作業の場所>
 //!
-//! 偽の上流は `http://127.0.0.1:` のものだけ。始まったら `{"port": …, "ownerKey": "…"}` を 1 行出す（ownerKey は
-//! この起動だけの持ち主の鍵。Cookie の `altair_owner` に入れると PC の窓と同じに扱われる）。止めるときはプロセスを終わらせる。
+//! 偽の上流は `http://127.0.0.1:` のものだけ。始まったら `{"port": …, "ownerKey": "…", "tailscaleLogin": "…"}` を 1 行出す
+//! （ownerKey はこの起動だけの持ち主の鍵。Cookie の `altair_owner` に入れると PC の窓と同じに扱われる。tailscaleLogin は
+//! Vega として頼むときに `Tailscale-User-Login` に付ける架空の名前）。止めるときはプロセスを終わらせる。
 
 use altair_core::db::Store;
 use altair_core::home::DB_FILE;
@@ -32,6 +33,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let routes = ["deepseek", "moonshotai"].map(|p| Route { provider: p.into(), upstream: upstream.clone(), credential: format!("probe.{p}") }).to_vec();
     let keys: KeySource = Arc::new(|_: &str| Some("fake-upstream-key".to_string()));
     let relay = relay::start(state.clone(), RelayConfig { routes, keys }).await?;
+    state.set_chat_link(Some(relay.chat_link()));
     let providers = ["deepseek", "moonshotai"]
         .map(|p| config::ProviderLink { id: p.into(), base_url: relay.base_url(p), api_key: relay.token().into() })
         .to_vec();
@@ -46,7 +48,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     state.set_opencode(Some(OpenCode::new(&state, plan)));
     state.set_work_root(work_root);
-    println!("{}", serde_json::json!({ "port": srv.port(), "ownerKey": owner }));
+    // Vega として頼むときに付ける `Tailscale-User-Login`（架空の名前。本物の Tailscale は読まない）
+    let login = "probe@example.invalid";
+    state.set_tailscale_login(Some(login.into()));
+    println!("{}", serde_json::json!({ "port": srv.port(), "ownerKey": owner, "tailscaleLogin": login }));
     std::future::pending::<()>().await;
     Ok(())
 }

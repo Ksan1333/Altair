@@ -13,8 +13,11 @@ import { useData } from "../lib/useData";
 
 // Ctrl+N（ほかの画面からも）で新しい作業の欄を開く
 let pendingNew = false;
-export function requestNewWork() {
+/** 新しい作業の欄に先に入れておくもの（会話の「作業にする」から） */
+let prefill: { title: string; goal: string } | null = null;
+export function requestNewWork(fill?: { title: string; goal: string }) {
   pendingNew = true;
+  prefill = fill ?? null;
   go({ name: "work" });
   window.dispatchEvent(new Event("altair:new-work"));
 }
@@ -162,8 +165,12 @@ function NewWork({ onClose }: { onClose: () => void }) {
   const repos = useData<{ repos: Repo[] }>("/api/repos");
   const list = repos.data?.repos ?? [];
   const [repoId, setRepoId] = useState("");
-  const [title, setTitle] = useState("");
-  const [goal, setGoal] = useState("");
+  const [title, setTitle] = useState(() => prefill?.title ?? "");
+  const [goal, setGoal] = useState(() => {
+    const g = prefill?.goal ?? "";
+    prefill = null;
+    return g;
+  });
   const [model, setModel] = useState(MODELS[0].id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

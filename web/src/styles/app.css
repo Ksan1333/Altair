@@ -1065,6 +1065,114 @@ a.sb-item:hover {
   min-width: 200px;
 }
 
+/* ---------- 会話 ---------- */
+.chat-split {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+.chat-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.chat-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.chat-list li {
+  border-bottom: 1px solid var(--line);
+}
+.chat-list a {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-2) var(--space-3);
+  color: var(--text);
+  border-radius: var(--radius-control);
+}
+.chat-list a:hover {
+  background: var(--line);
+}
+.chat-list a[aria-current="page"] {
+  background: var(--surface);
+}
+[data-surface="vega"] .chat-list a {
+  min-height: 48px;
+  justify-content: center;
+  padding: var(--space-2) 0;
+}
+.chat-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-main {
+  min-width: 0;
+}
+.messages {
+  list-style: none;
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+.msg {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--line);
+}
+.msg-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+.msg-who {
+  font-weight: 700;
+}
+.msg-assistant .msg-who {
+  color: var(--accent);
+}
+.msg-text {
+  margin: var(--space-1) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.msg-error .msg-text {
+  color: var(--bad);
+}
+button.link {
+  font: inherit;
+  font-size: var(--text-caption);
+  color: var(--accent);
+  background: none;
+  border: 0;
+  padding: 0;
+  margin-top: var(--space-1);
+  cursor: pointer;
+}
+[data-surface="vega"] button.link {
+  min-height: 48px;
+}
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-6);
+}
+.composer textarea {
+  width: 100%;
+  resize: vertical;
+}
+.composer-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+[data-surface="vega"] .composer-row select {
+  flex: 1;
+}
+
 /* ---------- 支出 ---------- */
 .spend-summary p:first-child {
   font-size: var(--text-section);

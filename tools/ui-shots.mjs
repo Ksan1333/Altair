@@ -47,7 +47,7 @@ for (const icon of ["A", "C"]) {
   shots.push({ name: `pc-home-simple-dark-icon${icon}`, vega: false, size: PC, look: { home: "simple", icon, theme: "dark" }, hash: "#/" });
   shots.push({ name: `vega-home-simple-light-icon${icon}`, vega: true, size: PHONE, look: { home: "simple", icon, theme: "light" }, hash: "#/" });
 }
-const screens = ["work", "work-detail", "tasks", "spend", "settings/look", "settings/devices", "settings/repos", "chat"];
+const screens = ["work", "work-detail", "tasks", "spend", "settings/look", "settings/devices", "settings/repos", "chat", "chat-detail"];
 for (const s of screens) {
   shots.push({ name: `pc-${s.replace("/", "-")}`, vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: `#/${s}` });
   shots.push({ name: `vega-${s.replace("/", "-")}`, vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "dark" }, hash: `#/${s}`, full: true });
@@ -58,9 +58,14 @@ shots.push({ name: "pc-narrow-home-sky", vega: false, size: NARROW, look: { home
 shots.push({ name: "vega-more", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/more" });
 shots.push({ name: "vega-pair", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/", unpaired: true });
 
+// Vega を先に撮る（PC の「端末と Vega」の画面は、この PC の本物の Tailscale を読んで、受けるログインを本物に変えるため）
+shots.sort((a, b) => Number(b.vega) - Number(a.vega));
+
 // 作業の詳しい画面は、承認待ちの作業を開く
 const tasks = await (await fetch(`${base}/api/tasks`, { headers: { cookie: `altair_owner=${info.ownerKey}` } })).json();
 const waiting = tasks.tasks.find((t) => t.status === "approval");
+const convs = await (await fetch(`${base}/api/conversations`, { headers: { cookie: `altair_owner=${info.ownerKey}` } })).json();
+const talked = convs.conversations.find((c) => c.last);
 
 // ---- 測る（ページの中で動かす） ----
 const MEASURE = `(() => {
@@ -95,7 +100,8 @@ const MEASURE = `(() => {
     }
   }
   const overflow = document.documentElement.scrollWidth > window.innerWidth + 1;
-  return JSON.stringify({ bad, targets, overflow, font: getComputedStyle(document.body).fontFamily });
+  const drawn = !!document.querySelector("#root > *");
+  return JSON.stringify({ drawn, bad, targets, overflow, font: getComputedStyle(document.body).fontFamily });
 })()`;
 
 // ---- Edge ----
@@ -151,7 +157,7 @@ try {
     }
     await send("Emulation.setDeviceMetricsOverride", { width: s.size.w, height: s.size.h, deviceScaleFactor: 1, mobile: s.vega });
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: s.look.theme === "light" ? "light" : "dark" }] });
-    const hash = s.hash === "#/work-detail" ? `#/work/${waiting.id}` : s.hash;
+    const hash = s.hash === "#/work-detail" ? `#/work/${waiting.id}` : s.hash === "#/chat-detail" ? `#/chat/${talked.id}` : s.hash;
     // # の後ろだけが違うと読み直さないので、いったん空のページへ
     await send("Page.navigate", { url: "about:blank" });
     await sleep(100);
@@ -170,7 +176,7 @@ try {
     const shot = await send("Page.captureScreenshot", { format: "png", ...(clip ? { clip } : {}) });
     fs.writeFileSync(path.join(out, `${s.name}.png`), Buffer.from(shot.result.data, "base64"));
     report[s.name] = res;
-    const notes = [res.bad.length && `コントラスト・大きさ ${res.bad.length}`, res.targets.length && `押せる所 ${res.targets.length}`, res.overflow && "横にはみ出し"].filter(Boolean);
+    const notes = [!res.drawn && "画面が描けていない", res.bad.length && `コントラスト・大きさ ${res.bad.length}`, res.targets.length && `押せる所 ${res.targets.length}`, res.overflow && "横にはみ出し"].filter(Boolean);
     console.log(`${notes.length ? "NG " : "OK "} ${s.name}${notes.length ? "  " + notes.join("・") : ""}`);
   }
   ws.close();

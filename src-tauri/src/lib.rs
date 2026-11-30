@@ -109,6 +109,7 @@ fn start_core(data_dir: &Path, work_root: &Path) -> Result<Ctx, String> {
     })?;
     let relay = tauri::async_runtime::block_on(relay::start(state.clone(), RelayConfig::production()))
         .map_err(|e| format!("モデルへの中継を始められません。\n\n{e}"))?;
+    state.set_chat_link(Some(relay.chat_link()));
     // OpenCode は使うときに起こす（ここでは起こし方を決めるだけ）
     let s = state.settings();
     let plan = opencode::LaunchPlan::production(data_dir, &s.opencode_path, s.opencode_allow_net, &relay);

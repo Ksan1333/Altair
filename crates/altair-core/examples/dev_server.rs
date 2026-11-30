@@ -150,6 +150,20 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     for title in ["sample-app 1.4.0 の Release ノートを書く", "sample-tool の issue #12 に返事をする"] {
         s.insert_task(&Task { title: title.into(), assignee: "me".into(), status: "todo".into(), due_ms: Some(end_of_day), ..Default::default() })?;
     }
+    // 会話（架空）
+    let conv = s.add_conversation("ログの日付の書式について", "vega")?;
+    s.add_message(&conv.id, "user", "ログの日付の書式は ISO 8601 とローカルの書き方のどちらがいい？", None, None, "ok")?;
+    s.add_message(
+        &conv.id,
+        "assistant",
+        "機械が読むなら ISO 8601（2026-11-30T09:00:00+09:00）が向いています。人が読む画面だけ、表示のときにローカルの書き方へ直すのがおすすめです。",
+        Some("deepseek/deepseek-flash"),
+        Some(0.4 / rate),
+        "ok",
+    )?;
+    s.add_message(&conv.id, "user", "sample-tool のログを ISO 8601 にそろえて", None, None, "ok")?;
+    s.add_message(&conv.id, "assistant", "コードを直す頼みなので、「作業にする」から sample-tool の作業として頼んでください。", Some("deepseek/deepseek-flash"), Some(0.2 / rate), "ok")?;
+    s.add_conversation("Release ノートの見出し", "pc")?;
     let dev = s.add_device("[端末名]", &auth::hash_secret(vega_key))?;
     s.touch_device(dev)?;
     Ok(())
