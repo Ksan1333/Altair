@@ -1,0 +1,190 @@
+//! タスクと作業（仕様書 6 章「タスク管理」）。担当が altair のものが作業（OpenCode に頼んだもの）、me は自分の TODO。
+
+use super::Store;
+use crate::Result;
+use rusqlite::{OptionalExtension, params};
+use serde::Serialize;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Task {
+    pub id: String,
+    pub title: String,
+    /// altair・me
+    pub assignee: String,
+    pub repo_id: Option<String>,
+    /// 頼んだこと
+    pub goal: String,
+    /// todo・running・approval・done・failed・canceled など（0001 の表の説明）
+    pub status: String,
+    pub priority: i64,
+    pub due_ms: Option<i64>,
+    /// 「プロバイダー/モデル」
+    pub model: String,
+    pub limit_yen: Option<i64>,
+    pub worktree: Option<String>,
+    pub branch: Option<String>,
+    pub oc_session: Option<String>,
+    /// worktree を作ったときの元のコミット（差分はここから）
+    pub base_commit: Option<String>,
+    pub spent_usd: f64,
+    /// 終わったときの一言・失敗の理由
+    pub result: String,
+    pub created_ms: i64,
+    pub updated_ms: i64,
+}
+
+const COLS: &str = "id, title, assignee, repo_id, goal, status, priority, due_ms, model, limit_yen, worktree, branch, oc_session, base_commit, spent_usd, result, created_ms, updated_ms";
+
+fn row(r: &rusqlite::Row) -> rusqlite::Result<Task> {
+    Ok(Task {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        assignee: r.get(2)?,
+        repo_id: r.get(3)?,
+        goal: r.get(4)?,
+        status: r.get(5)?,
+        priority: r.get(6)?,
+        due_ms: r.get(7)?,
+        model: r.get(8)?,
+        limit_yen: r.get(9)?,
+        worktree: r.get(10)?,
+        branch: r.get(11)?,
+        oc_session: r.get(12)?,
+        base_commit: r.get(13)?,
+        spent_usd: r.get(14)?,
+        result: r.get(15)?,
+        created_ms: r.get(16)?,
+        updated_ms: r.get(17)?,
+    })
+}
+
+/// 作業の使った量の合計（usage から）
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskUsage {
+    pub calls: i64,
+    pub hit: i64,
+    pub miss: i64,
+    pub cache_write: i64,
+    pub output: i64,
+}
+
+impl Store {
+    /// 足す（id・日時はここで決める）
+    pub fn insert_task(&self, t: &Task) -> Result<Task> {
+        let now = crate::now_ms();
+        let task = Task { id: crate::new_id(), created_ms: now, updated_ms: now, ..t.clone() };
+        self.conn().execute(
+            &format!("INSERT INTO tasks ({COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"),
+            params![
+                task.id,
+                task.title,
+                task.assignee,
+                task.repo_id,
+                task.goal,
+                task.status,
+                task.priority,
+                task.due_ms,
+                task.model,
+                task.limit_yen,
+                task.worktree,
+                task.branch,
+                task.oc_session,
+                task.base_commit,
+                task.spent_usd,
+                task.result,
+                task.created_ms,
+                task.updated_ms
+            ],
+        )?;
+        Ok(task)
+    }
+
+    pub fn task(&self, id: &str) -> Result<Option<Task>> {
+        Ok(self.conn().query_row(&format!("SELECT {COLS} FROM tasks WHERE id = ?1"), [id], row).optional()?)
+    }
+
+    /// 一覧（新しい順）。assignee・status で絞れる
+    pub fn tasks(&self, assignee: Option<&str>, status: Option<&str>) -> Result<Vec<Task>> {
+        let c = self.conn();
+        let mut st = c.prepare(&format!(
+            "SELECT {COLS} FROM tasks WHERE (?1 IS NULL OR assignee = ?1) AND (?2 IS NULL OR status = ?2) ORDER BY created_ms DESC, id DESC"
+        ))?;
+        Ok(st.query_map(params![assignee, status], row)?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// 作業の場所を書く（worktree を作り、OpenCode のセッションを作ったあと）
+    pub fn set_task_work(&self, id: &str, worktree: &str, branch: &str, base_commit: &str, oc_session: Option<&str>) -> Result<()> {
+        self.conn().execute(
+            "UPDATE tasks SET worktree = ?2, branch = ?3, base_commit = ?4, oc_session = ?5, updated_ms = ?6 WHERE id = ?1",
+            params![id, worktree, branch, base_commit, oc_session, crate::now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// 状態を変える。from を渡したら、今の状態がそのどれかのときだけ変える。変えたら true
+    pub fn set_task_status(&self, id: &str, status: &str, from: &[&str], result: Option<&str>) -> Result<bool> {
+        let c = self.conn();
+        let now = crate::now_ms();
+        let current: Option<String> = c.query_row("SELECT status FROM tasks WHERE id = ?1", [id], |r| r.get(0)).optional()?;
+        let Some(current) = current else { return Ok(false) };
+        if !from.is_empty() && !from.contains(&current.as_str()) {
+            return Ok(false);
+        }
+        Ok(c.execute(
+            "UPDATE tasks SET status = ?2, result = COALESCE(?3, result), updated_ms = ?4 WHERE id = ?1",
+            params![id, status, result, now],
+        )? > 0)
+    }
+
+    /// 自分のタスクの題名・優先度・期限を変える
+    pub fn edit_task(&self, id: &str, title: &str, priority: i64, due_ms: Option<i64>) -> Result<bool> {
+        Ok(self.conn().execute(
+            "UPDATE tasks SET title = ?2, priority = ?3, due_ms = ?4, updated_ms = ?5 WHERE id = ?1",
+            params![id, title, priority, due_ms, crate::now_ms()],
+        )? > 0)
+    }
+
+    /// worktree を消したので、場所を空にする
+    pub fn clear_task_worktree(&self, id: &str) -> Result<()> {
+        self.conn().execute("UPDATE tasks SET worktree = NULL, updated_ms = ?2 WHERE id = ?1", params![id, crate::now_ms()])?;
+        Ok(())
+    }
+
+    pub fn remove_task(&self, id: &str) -> Result<bool> {
+        Ok(self.conn().execute("DELETE FROM tasks WHERE id = ?1", [id])? > 0)
+    }
+
+    /// 作業の使った量の合計（ok の呼び出しだけ）
+    pub fn task_usage(&self, id: &str) -> Result<TaskUsage> {
+        Ok(self.conn().query_row(
+            "SELECT COUNT(*), COALESCE(SUM(input_hit), 0), COALESCE(SUM(input_miss), 0), COALESCE(SUM(cache_write), 0), COALESCE(SUM(output), 0) \
+             FROM usage WHERE task_id = ?1 AND status = 'ok'",
+            [id],
+            |r| Ok(TaskUsage { calls: r.get(0)?, hit: r.get(1)?, miss: r.get(2)?, cache_write: r.get(3)?, output: r.get(4)? }),
+        )?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 足して状態を決まった順にだけ変える() {
+        let s = Store::open_in_memory().unwrap();
+        let t = s.insert_task(&Task { title: "[作業]".into(), assignee: "altair".into(), status: "running".into(), ..Default::default() }).unwrap();
+        s.insert_task(&Task { title: "[自分の TODO]".into(), assignee: "me".into(), status: "todo".into(), ..Default::default() }).unwrap();
+        assert_eq!(s.tasks(Some("altair"), None).unwrap().len(), 1);
+        assert_eq!(s.tasks(None, Some("todo")).unwrap()[0].assignee, "me");
+        assert!(s.set_task_status(&t.id, "approval", &["running"], None).unwrap());
+        assert!(!s.set_task_status(&t.id, "done", &["running"], None).unwrap());
+        assert!(s.set_task_status(&t.id, "done", &[], Some("終わり")).unwrap());
+        let got = s.task(&t.id).unwrap().unwrap();
+        assert_eq!((got.status.as_str(), got.result.as_str()), ("done", "終わり"));
+        s.set_task_work(&t.id, "C:/w", "altair/x", "abc", Some("ses_1")).unwrap();
+        assert_eq!(s.task_by_session("ses_1").unwrap().unwrap().id, t.id);
+        assert_eq!(s.task_usage(&t.id).unwrap(), TaskUsage::default());
+    }
+}

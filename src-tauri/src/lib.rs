@@ -44,11 +44,12 @@ pub fn run() {
         }))
         .setup(move |app| {
             let started = Instant::now();
-            let data_dir = home::data_dir(&app.path().home_dir()?);
+            let user_home = app.path().home_dir()?;
+            let data_dir = home::data_dir(&user_home);
             if let Err(e) = log::init(&data_dir.join("logs")) {
                 eprintln!("記録を始められません（記録なしで動きます）: {e}");
             }
-            let ctx = match start_core(&data_dir) {
+            let ctx = match start_core(&data_dir, &home::work_root(&user_home)) {
                 Ok(c) => c,
                 Err(message) => {
                     tracing::error!("起動できません: {message}");
@@ -91,7 +92,7 @@ pub fn run() {
 }
 
 /// 設定と DB を開き、内蔵サーバーを始める。だめなら、利用者に見せる理由を返す
-fn start_core(data_dir: &Path) -> Result<Ctx, String> {
+fn start_core(data_dir: &Path, work_root: &Path) -> Result<Ctx, String> {
     std::fs::create_dir_all(data_dir).map_err(|e| format!("データの場所を作れません（{}）: {e}", data_dir.display()))?;
     let settings_path = data_dir.join(home::SETTINGS_FILE);
     let settings = Settings::load(&settings_path).map_err(|e| format!("設定のファイルを読めません（{}）: {e}", settings_path.display()))?;
@@ -109,6 +110,7 @@ fn start_core(data_dir: &Path) -> Result<Ctx, String> {
     let s = state.settings();
     let plan = opencode::LaunchPlan::production(data_dir, &s.opencode_path, s.opencode_allow_net, &relay);
     state.set_opencode(Some(opencode::OpenCode::new(&state, plan)));
+    state.set_work_root(work_root.to_path_buf());
     Ok(Ctx {
         server: Mutex::new(Some(running)),
         relay: Mutex::new(Some(relay)),

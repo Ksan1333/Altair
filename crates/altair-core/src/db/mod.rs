@@ -3,14 +3,20 @@
 
 mod approvals;
 mod devices;
+mod repos;
 mod subscriptions;
+mod tasks;
 mod usage;
 
 pub use approvals::Approval;
 pub use devices::Device;
+pub use repos::Repo;
+pub use tasks::{Task, TaskUsage};
 pub use subscriptions::Subscription;
 pub use usage::{ModelSpend, SpendRows, TaskBudget, TaskSpend, UsageRecord};
 
+#[cfg(test)]
+pub(crate) use repos::sample as sample_repo;
 #[cfg(test)]
 pub(crate) use usage::add_task;
 
@@ -25,6 +31,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0001_init.sql"),
     include_str!("../../migrations/0002_usage_detail.sql"),
     include_str!("../../migrations/0003_approvals.sql"),
+    include_str!("../../migrations/0004_task_base.sql"),
 ];
 
 /// DB。1 つの接続を Mutex で守って使う（Altair の書き込みは少ないので、これで足りる）

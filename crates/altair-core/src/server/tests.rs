@@ -309,3 +309,78 @@ async fn 月額の契約を足して変えて消せる() {
     assert_eq!(send(&st, LOOPBACK, req("DELETE", &format!("/api/subscriptions/{id}")), Body::empty()).await.0, StatusCode::NOT_FOUND);
     assert!(st.store.subscriptions().unwrap().is_empty());
 }
+
+fn json_req(method: &str, uri: &str, cookie: &str) -> axum::http::request::Builder {
+    Request::builder().method(method).uri(uri).header(header::COOKIE, cookie).header(CSRF_HEADER, "1").header(header::CONTENT_TYPE, "application/json")
+}
+
+#[tokio::test]
+async fn リポジトリの登録はpcの窓からだけで_vegaからは見るだけ() {
+    let st = state();
+    st.set_tailscale_login(Some(LOGIN.into()));
+    let dir = tempfile::tempdir().unwrap();
+    let repo = crate::git::tests::sample_repo(dir.path());
+    let token = auth::new_secret();
+    st.store.add_device("[端末名]", &auth::hash_secret(&token)).unwrap();
+    let device = format!("{TOKEN_COOKIE}={token}");
+    let body = json!({
+        "path": repo.join(".").to_string_lossy(), "defaultBranch": "main", "checkCommand": "npm run check",
+        "allowCommands": ["npm install", " npm install "], "pushMode": "auto", "destination": "open",
+    });
+
+    let (s, _, _) = send(&st, LOOPBACK, json_req("POST", "/api/repos", &device).header(TS_LOGIN_HEADER, LOGIN), Body::from(body.to_string())).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let inspect = json!({ "path": repo.to_string_lossy() }).to_string();
+    let (s, _, j) = send(&st, LOOPBACK, json_req("POST", "/api/repos/inspect", &owner_cookie()), Body::from(inspect)).await;
+    assert_eq!((s, j["defaultBranch"].clone(), j["checkCandidates"][0].clone()), (StatusCode::OK, json!("main"), json!("npm run check")));
+
+    let (s, _, j) = send(&st, LOOPBACK, json_req("POST", "/api/repos", &owner_cookie()), Body::from(body.to_string())).await;
+    assert_eq!(s, StatusCode::CREATED, "{j}");
+    assert_eq!((j["name"].clone(), j["allowCommands"].clone()), (json!("repo"), json!(["npm install"])));
+    let (s, _, _) = send(&st, LOOPBACK, json_req("POST", "/api/repos", &owner_cookie()), Body::from(body.to_string())).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "同じ場所は 2 度登録しない");
+
+    let (s, _, j) = send(&st, LOOPBACK, get("/api/repos").header(header::COOKIE, &device).header(TS_LOGIN_HEADER, LOGIN), Body::empty()).await;
+    assert_eq!((s, j["repos"].as_array().unwrap().len()), (StatusCode::OK, 1));
+
+    for (key, value) in [
+        ("allowCommands", json!(["npm run check && git push"])),
+        ("allowCommands", json!(["npm *"])),
+        ("checkCommand", json!("gh release create v1")),
+        ("destination", json!("anywhere")),
+        ("defaultBranch", json!("a..b")),
+        ("path", json!("relative/path")),
+        ("path", json!(dir.path().to_string_lossy())),
+    ] {
+        let mut b = body.clone();
+        b[key] = value.clone();
+        let (s, _, j) = send(&st, LOOPBACK, json_req("POST", "/api/repos", &owner_cookie()), Body::from(b.to_string())).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{key}={value}: {j}");
+    }
+}
+
+#[tokio::test]
+async fn 自分のtodoは足して変えて消せ_作業はローカルだけのリポジトリなら断る() {
+    let st = state();
+    let todo = json!({ "kind": "todo", "title": " [TODO] " }).to_string();
+    let (s, _, j) = send(&st, LOOPBACK, json_req("POST", "/api/tasks", &owner_cookie()), Body::from(todo)).await;
+    assert_eq!((s, j["title"].clone(), j["assignee"].clone(), j["status"].clone()), (StatusCode::CREATED, json!("[TODO]"), json!("me"), json!("todo")));
+    let id = j["id"].as_str().unwrap().to_string();
+    let put = json!({ "title": "[TODO]", "priority": 2, "status": "done" }).to_string();
+    let (s, _, j) = send(&st, LOOPBACK, json_req("PUT", &format!("/api/tasks/{id}"), &owner_cookie()), Body::from(put)).await;
+    assert_eq!((s, j["status"].clone(), j["priority"].clone(), j["yen"].clone()), (StatusCode::OK, json!("done"), json!(2), json!(0.0)));
+    let (s, _, j) = send(&st, LOOPBACK, get(&format!("/api/tasks/{id}")).header(header::COOKIE, owner_cookie()), Body::empty()).await;
+    assert_eq!((s, j["files"].clone(), j["hitRate"].clone()), (StatusCode::OK, Value::Null, Value::Null));
+    let (s, _, _) = send(&st, LOOPBACK, json_req("DELETE", &format!("/api/tasks/{id}"), &owner_cookie()), Body::empty()).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = crate::git::tests::sample_repo(dir.path());
+    let repo = st.store.add_repo(&crate::db::Repo { destination: "local".into(), ..crate::db::sample_repo(&repo_dir.to_string_lossy()) }).unwrap();
+    let edit = json!({ "kind": "edit", "repoId": repo.id, "title": "[題名]", "goal": "直す" }).to_string();
+    let (s, _, j) = send(&st, LOOPBACK, json_req("POST", "/api/tasks", &owner_cookie()), Body::from(edit)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(j["error"]["message"].as_str().unwrap().contains("ローカルだけ"), "{j}");
+    let (_, _, j) = send(&st, LOOPBACK, get("/api/tasks").header(header::COOKIE, owner_cookie()), Body::empty()).await;
+    assert!(j["tasks"].as_array().unwrap().is_empty());
+}

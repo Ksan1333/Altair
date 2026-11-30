@@ -1,0 +1,235 @@
+//! 短い編集の依頼（仕様書 6 章「コード編集の依頼」。M1）。リポジトリから作業用の worktree を作り、OpenCode のセッションで頼む。
+//! 確認・取り込み（push）は M2。ここでは、モデルが終わったら作業を「終わり」にし、変えたファイルと使った金額を見せる。
+//!
+//! 流れ：送り先とモデルを確かめる → 作業を足す → worktree（`<作業の場所>\<リポジトリ>-<8 文字>`、ブランチ `altair/<8 文字>`）
+//! → OpenCode を起こして出来事を読み始める → セッション（その作業だけの規則）→ 頼む（system に Altair の決まりと AGENTS.md）
+
+use crate::db::{Repo, Task};
+use crate::opencode::{AGENT, Event, config};
+use crate::server::{AppState, Shared};
+use serde_json::json;
+use std::path::{Path, PathBuf};
+
+/// AGENTS.md を system に入れる上限
+const AGENTS_MD_MAX: usize = 64 * 1024;
+
+#[derive(Debug, Clone)]
+pub struct EditRequest {
+    pub repo_id: String,
+    pub title: String,
+    pub goal: String,
+    /// 「プロバイダー/モデル」。None なら普段のモデル（DeepSeek）
+    pub model: Option<String>,
+    /// None なら設定の 1 つの作業の上限
+    pub limit_yen: Option<i64>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum WorkError {
+    /// 頼めない（画面にそのまま出す）
+    #[error("{0}")]
+    Refused(String),
+    #[error("{0}")]
+    NotFound(String),
+    /// 途中で失敗した（作業は「失敗」で残る）
+    #[error("{0}")]
+    Failed(String),
+}
+
+/// 作業の場所の名前に使う、リポジトリの短い名前（英数字と - _ だけ。Windows のパスの長さに備えて短く）
+fn slug(name: &str) -> String {
+    let s: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(20).collect();
+    if s.is_empty() { "repo".into() } else { s }
+}
+
+/// 作業の ID の終わりの 8 文字（UUID v7 の終わりはでたらめなので、同じ時刻の作業でも重ならない）
+fn short_id(id: &str) -> String {
+    let hex: String = id.chars().filter(char::is_ascii_hexdigit).collect();
+    hex[hex.len().saturating_sub(8)..].to_string()
+}
+
+/// モデルが外部か（M1 で使えるのは中継を通る DeepSeek・Moonshot だけ）
+fn external_provider(provider: &str) -> bool {
+    crate::relay::default_routes().iter().any(|r| r.provider == provider)
+}
+
+/// 頼むときの system（Altair の決まりと、リポジトリの AGENTS.md）
+pub fn system_text(repo: &Repo, worktree: &Path, branch: &str) -> String {
+    let mut s = format!(
+        "あなたは Altair から頼まれた作業をしています。\n\
+         - 作業の場所は git の worktree「{}」（ブランチ {branch}）の中だけです。その外のファイルは読み書きしないでください。\n\
+         - 変更が終わったら git add と git commit をしてください。push・tag・Release はしません（Altair が確かめてから取り込みます）。\n\
+         - .git の中（フック・設定）は書き換えないでください。\n",
+        worktree.display()
+    );
+    if !repo.check_command.trim().is_empty() {
+        s.push_str(&format!("- 確認のコマンドは `{}` です。終わる前に流して、通ることを確かめてください。\n", repo.check_command.trim()));
+    }
+    if let Ok(text) = std::fs::read_to_string(worktree.join("AGENTS.md")) {
+        let cut: String = text.chars().scan(0usize, |n, c| {
+            *n += c.len_utf8();
+            (*n <= AGENTS_MD_MAX).then_some(c)
+        }).collect();
+        s.push_str("\n# このリポジトリの AGENTS.md\n\n");
+        s.push_str(&cut);
+    }
+    s
+}
+
+/// 編集を頼む。worktree とセッションを作り、頼んだところで返る（終わりは出来事で知る）
+pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkError> {
+    let store = &app.store;
+    let repo = store.repo(&req.repo_id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("そのリポジトリは登録されていません".into()))?;
+    let title = req.title.trim();
+    let goal = req.goal.trim();
+    if title.is_empty() || title.chars().count() > 100 {
+        return Err(WorkError::Refused("題名は 1〜100 文字で入れてください".into()));
+    }
+    if goal.is_empty() || goal.chars().count() > 20_000 {
+        return Err(WorkError::Refused("頼むことは 1〜20,000 文字で入れてください".into()));
+    }
+    let settings = app.settings();
+    let model = req.model.as_deref().map(str::trim).filter(|m| !m.is_empty()).unwrap_or(config::DEFAULT_MODEL).to_string();
+    let Some((provider, model_id)) = model.split_once('/') else {
+        return Err(WorkError::Refused("モデルは「プロバイダー/モデル」の形で選んでください".into()));
+    };
+    if external_provider(provider) && repo.destination != "open" {
+        let why = if repo.destination == "local" { "「ローカルだけ」" } else { "「記録を残さない経路だけ」" };
+        return Err(WorkError::Refused(format!(
+            "このリポジトリの送り先は{why}なので、{provider} には頼めません（送り先は設定のリポジトリで変えられます。ローカルのモデルと記録を残さない経路は M2 以降）"
+        )));
+    }
+    if !external_provider(provider) {
+        return Err(WorkError::Refused(format!("{provider} のモデルはまだ使えません（M1 で使えるのは DeepSeek と Kimi だけ）")));
+    }
+    if !crate::pricing::price_table(&settings.prices).contains_key(&model) {
+        return Err(WorkError::Refused(format!("{model} は料金表にないので、使った額を数えられません。設定の料金表に足すと使えます")));
+    }
+    if let Some(y) = req.limit_yen
+        && !(1..=100_000).contains(&y)
+    {
+        return Err(WorkError::Refused("上限は 1〜100,000 円で入れてください".into()));
+    }
+    let oc = app.opencode().ok_or_else(|| WorkError::Refused("OpenCode を使えません（Altair の起動を確かめてください）".into()))?;
+    let work_root = app.work_root().ok_or_else(|| WorkError::Refused("作業の場所が決まっていません".into()))?;
+
+    let task = store
+        .insert_task(&Task {
+            title: title.into(),
+            assignee: "altair".into(),
+            repo_id: Some(repo.id.clone()),
+            goal: goal.into(),
+            status: "running".into(),
+            model: model.clone(),
+            limit_yen: Some(req.limit_yen.unwrap_or(i64::from(settings.budget.task_yen))),
+            ..Default::default()
+        })
+        .map_err(fail)?;
+    match prepare_and_prompt(app, &oc, &repo, &task, &work_root, (provider, model_id)).await {
+        Ok(()) => Ok(store.task(&task.id).map_err(fail)?.unwrap_or(task)),
+        Err(message) => {
+            tracing::warn!("作業 {} を始められません: {message}", task.id);
+            let _ = store.set_task_status(&task.id, "failed", &[], Some(&message));
+            let _ = store.add_task_event(&task.id, "failed", &json!({ "message": message }));
+            Err(WorkError::Failed(message))
+        }
+    }
+}
+
+async fn prepare_and_prompt(app: &AppState, oc: &crate::opencode::OpenCode, repo: &Repo, task: &Task, work_root: &Path, model: (&str, &str)) -> Result<(), String> {
+    let short = short_id(&task.id);
+    let wt: PathBuf = work_root.join(format!("{}-{short}", slug(&repo.name)));
+    let branch = format!("altair/{short}");
+    std::fs::create_dir_all(work_root).map_err(|e| format!("作業の場所を作れません: {e}"))?;
+    let (repo_path, default_branch, wt2, branch2) = (PathBuf::from(&repo.path), repo.default_branch.clone(), wt.clone(), branch.clone());
+    let base = tokio::task::spawn_blocking(move || crate::git::add_worktree(&repo_path, &default_branch, &wt2, &branch2))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("worktree を作れません: {e}"))?;
+    let dir = wt.to_string_lossy().into_owned();
+    app.store.set_task_work(&task.id, &dir, &branch, &base, None).map_err(|e| e.to_string())?;
+    let client = oc.ensure().await?;
+    oc.watch(&dir).await?;
+    let mut allow = repo.allow_commands.clone();
+    if !repo.check_command.trim().is_empty() {
+        allow.push(repo.check_command.trim().to_string());
+    }
+    let session = client.create_session(&dir, &task.title, AGENT, model, Some(config::session_rules(&allow))).await.map_err(|e| e.to_string())?;
+    // 頼む前にセッションを作業に結びつける（最初の呼び出しから作業の金額に入れる）
+    app.store.set_task_work(&task.id, &dir, &branch, &base, Some(&session)).map_err(|e| e.to_string())?;
+    app.store
+        .add_task_event(&task.id, "started", &json!({ "model": format!("{}/{}", model.0, model.1), "branch": branch, "worktree": dir }))
+        .map_err(|e| e.to_string())?;
+    let system = system_text(repo, &wt, &branch);
+    client.prompt_async(&session, &dir, &task.goal, AGENT, model, Some(&system)).await.map_err(|e| e.to_string())?;
+    tracing::info!("作業 {} を頼みました（{}、{branch}）", task.id, repo.name);
+    Ok(())
+}
+
+fn fail(e: crate::Error) -> WorkError {
+    WorkError::Failed(e.to_string())
+}
+
+/// OpenCode の出来事で作業の状態を進める（承認待ち・終わり・失敗）
+pub(crate) fn on_event(app: &AppState, task_id: &str, ev: &Event) {
+    let s = &app.store;
+    let r = match ev.kind.as_str() {
+        "permission.asked" => s.set_task_status(task_id, "approval", &["running"], None),
+        "permission.replied" => s.set_task_status(task_id, "running", &["approval"], None),
+        "session.error" => {
+            let message: String = ev.props["error"]["data"]["message"].as_str().unwrap_or("OpenCode が止まりました").chars().take(300).collect();
+            s.set_task_status(task_id, "failed", &["running", "approval"], Some(&message))
+        }
+        "session.idle" => s.set_task_status(task_id, "done", &["running", "approval"], Some("モデルが終わりました（確認と取り込みは M2）")),
+        _ => Ok(false),
+    };
+    if let Err(e) = r {
+        tracing::error!("作業 {task_id} の状態を変えられません: {e}");
+    }
+}
+
+/// 止める（OpenCode のセッションを止め、作業を「止めた」にする）
+pub async fn stop(app: &Shared, task_id: &str) -> Result<Task, WorkError> {
+    let t = app.store.task(task_id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
+    if t.assignee != "altair" {
+        return Err(WorkError::Refused("止められるのは Altair の作業だけです".into()));
+    }
+    if !matches!(t.status.as_str(), "running" | "approval") {
+        return Err(WorkError::Refused("動いていない作業です".into()));
+    }
+    if let (Some(oc), Some(session), Some(dir)) = (app.opencode(), &t.oc_session, &t.worktree)
+        && let Ok(client) = oc.ensure().await
+        && let Err(e) = client.abort(session, dir).await
+    {
+        tracing::warn!("作業 {task_id} のセッションを止められません: {e}");
+    }
+    app.store.set_task_status(task_id, "canceled", &["running", "approval"], Some("止めました")).map_err(fail)?;
+    let _ = app.store.add_task_event(task_id, "stopped", &json!({}));
+    app.store.task(task_id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))
+}
+
+/// 捨てる（止めてから worktree とブランチを消す。作業と使った金額の記録は残す）
+pub async fn discard(app: &Shared, task_id: &str) -> Result<Task, WorkError> {
+    let t = app.store.task(task_id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
+    if t.assignee != "altair" {
+        return Err(WorkError::Refused("捨てられるのは Altair の作業だけです".into()));
+    }
+    if matches!(t.status.as_str(), "running" | "approval") {
+        stop(app, task_id).await?;
+    }
+    let repo = t.repo_id.as_deref().and_then(|id| app.store.repo(id).ok().flatten());
+    if let (Some(repo), Some(wt), Some(branch)) = (repo, t.worktree.clone(), t.branch.clone()) {
+        let path = PathBuf::from(&repo.path);
+        tokio::task::spawn_blocking(move || crate::git::remove_worktree(&path, Path::new(&wt), &branch))
+            .await
+            .map_err(|e| WorkError::Failed(e.to_string()))?
+            .map_err(|e| WorkError::Failed(format!("worktree を消せません: {e}")))?;
+        app.store.clear_task_worktree(task_id).map_err(fail)?;
+    }
+    app.store.set_task_status(task_id, "canceled", &[], None).map_err(fail)?;
+    let _ = app.store.add_task_event(task_id, "discarded", &json!({}));
+    app.store.task(task_id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))
+}
+
+#[cfg(test)]
+mod tests;

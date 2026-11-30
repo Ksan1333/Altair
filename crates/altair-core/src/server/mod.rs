@@ -5,7 +5,9 @@ mod api;
 mod approvals;
 pub mod auth;
 mod error;
+mod repos;
 mod spend;
+mod tasks;
 mod web;
 
 #[cfg(test)]
@@ -42,6 +44,8 @@ pub struct AppState {
     look_hook: RwLock<Option<LookHook>>,
     /// OpenCode（窓の側が中継を始めてから入れる。テストでは None）
     opencode: RwLock<Option<Arc<crate::opencode::OpenCode>>>,
+    /// 作業の worktree の置き場（%USERPROFILE%\.altair-work。窓の側が入れる）
+    work_root: RwLock<Option<PathBuf>>,
 }
 
 pub type Shared = Arc<AppState>;
@@ -57,6 +61,7 @@ impl AppState {
             tailscale_login: RwLock::new(None),
             look_hook: RwLock::new(None),
             opencode: RwLock::new(None),
+            work_root: RwLock::new(None),
         })
     }
 
@@ -103,6 +108,14 @@ impl AppState {
 
     pub fn opencode(&self) -> Option<Arc<crate::opencode::OpenCode>> {
         self.opencode.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_work_root(&self, dir: PathBuf) {
+        *self.work_root.write().unwrap_or_else(|e| e.into_inner()) = Some(dir);
+    }
+
+    pub fn work_root(&self) -> Option<PathBuf> {
+        self.work_root.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub(crate) fn owner_key(&self) -> Option<&str> {
@@ -161,6 +174,14 @@ pub fn router(state: Shared) -> Router {
         .route("/api/agent", get(approvals::agent_status))
         .route("/api/approvals", get(approvals::list))
         .route("/api/approvals/{id}", post(approvals::answer))
+        .route("/api/repos", get(repos::list).post(repos::add))
+        .route("/api/repos/inspect", post(repos::inspect))
+        .route("/api/repos/{id}", put(repos::update).delete(repos::remove))
+        .route("/api/tasks", get(tasks::list).post(tasks::create))
+        .route("/api/tasks/{id}", get(tasks::detail).put(tasks::update).delete(tasks::remove))
+        .route("/api/tasks/{id}/diff", get(tasks::diff))
+        .route("/api/tasks/{id}/stop", post(tasks::stop))
+        .route("/api/tasks/{id}/discard", post(tasks::discard))
         .route("/api/{*rest}", any(api::not_found))
         .fallback(web::static_handler)
         .layer(middleware::from_fn(auth::csrf_guard))

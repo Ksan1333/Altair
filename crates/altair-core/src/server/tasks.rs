@@ -1,0 +1,175 @@
+//! タスクと作業（仕様書 6 章「タスク管理」・10 章「作業」）。作業（Altair に頼んだ編集）は PC と Vega から頼める。
+//! 金額は円にして返す（ドル × 今の設定のレート）。
+
+use super::auth::Caller;
+use super::{ApiError, ApiResult, AppState, Shared};
+use crate::db::Task;
+use crate::git;
+use crate::work::{self, EditRequest, WorkError};
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+
+fn view(st: &AppState, t: &Task) -> Value {
+    let rate = st.settings().yen_per_usd;
+    let repo = t.repo_id.as_deref().and_then(|id| st.store.repo(id).ok().flatten());
+    let mut v = serde_json::to_value(t).unwrap_or(Value::Null);
+    v["yen"] = json!((t.spent_usd * rate * 100.0).round() / 100.0);
+    v["repoName"] = json!(repo.map(|r| r.name));
+    v
+}
+
+#[derive(Deserialize)]
+pub struct ListQuery {
+    assignee: Option<String>,
+    status: Option<String>,
+}
+
+pub async fn list(_caller: Caller, State(st): State<Shared>, Query(q): Query<ListQuery>) -> ApiResult<Json<Value>> {
+    let tasks = st.store.tasks(q.assignee.as_deref(), q.status.as_deref())?;
+    Ok(Json(json!({ "tasks": tasks.iter().map(|t| view(&st, t)).collect::<Vec<_>>() })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum NewTask {
+    /// Altair に編集を頼む
+    #[serde(rename = "edit", rename_all = "camelCase")]
+    Edit { repo_id: String, title: String, goal: String, model: Option<String>, limit_yen: Option<i64> },
+    /// 自分の TODO
+    #[serde(rename = "todo", rename_all = "camelCase")]
+    Todo { title: String, #[serde(default)] priority: i64, due_ms: Option<i64> },
+}
+
+fn work_error(e: WorkError) -> ApiError {
+    match e {
+        WorkError::Refused(m) => ApiError::bad_request(m),
+        WorkError::NotFound(m) => ApiError::not_found(m),
+        WorkError::Failed(m) => ApiError::new(StatusCode::BAD_GATEWAY, "work_failed", m),
+    }
+}
+
+pub async fn create(caller: Caller, State(st): State<Shared>, Json(n): Json<NewTask>) -> ApiResult<(StatusCode, Json<Value>)> {
+    let task = match n {
+        NewTask::Edit { repo_id, title, goal, model, limit_yen } => {
+            tracing::info!("{} から編集を頼まれました", caller.name());
+            work::start_edit(&st, EditRequest { repo_id, title, goal, model, limit_yen }).await.map_err(work_error)?
+        }
+        NewTask::Todo { title, priority, due_ms } => {
+            let title = checked_title(&title)?;
+            st.store.insert_task(&Task { title, assignee: "me".into(), status: "todo".into(), priority, due_ms, ..Default::default() })?
+        }
+    };
+    Ok((StatusCode::CREATED, Json(view(&st, &task))))
+}
+
+fn checked_title(title: &str) -> ApiResult<String> {
+    let t = title.trim();
+    if t.is_empty() || t.chars().count() > 100 {
+        return Err(ApiError::bad_request("題名は 1〜100 文字で入れてください"));
+    }
+    Ok(t.to_string())
+}
+
+fn find(st: &AppState, id: &str) -> ApiResult<Task> {
+    st.store.task(id)?.ok_or_else(|| ApiError::not_found("その作業はありません"))
+}
+
+/// 詳しい画面：作業・使った量とキャッシュの命中率・記録・その作業の承認待ち・変えたファイル
+pub async fn detail(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let t = find(&st, &id)?;
+    let usage = st.store.task_usage(&id)?;
+    let events: Vec<Value> = st.store.task_events(&id)?.into_iter().map(|(at, kind, body)| json!({ "atMs": at, "kind": kind, "body": body })).collect();
+    let approvals: Vec<_> = st.store.pending_approvals()?.into_iter().filter(|a| a.task_id.as_deref() == Some(id.as_str())).collect();
+    let files = match (&t.worktree, &t.base_commit) {
+        (Some(wt), Some(base)) if PathBuf::from(wt).is_dir() => {
+            let (wt, base) = (PathBuf::from(wt), base.clone());
+            tokio::task::spawn_blocking(move || git::changed_files(&wt, &base)).await.ok().and_then(Result::ok)
+        }
+        _ => None,
+    };
+    let mut v = view(&st, &t);
+    v["usage"] = json!(usage);
+    v["hitRate"] = json!(crate::pricing::hit_rate(usage.hit, usage.miss, usage.cache_write));
+    v["events"] = json!(events);
+    v["approvals"] = json!(approvals);
+    v["files"] = json!(files);
+    Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+pub struct DiffQuery {
+    path: String,
+}
+
+/// 1 つのファイルの差分
+pub async fn diff(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>, Query(q): Query<DiffQuery>) -> ApiResult<Json<Value>> {
+    let t = find(&st, &id)?;
+    if !git::safe_rel_path(&q.path) {
+        return Err(ApiError::bad_request("ファイルの場所が正しくありません"));
+    }
+    if let Some(repo) = t.repo_id.as_deref().and_then(|r| st.store.repo(r).ok().flatten())
+        && !repo.show_diff
+    {
+        return Err(ApiError::forbidden("このリポジトリは差分を画面に出さない設定です"));
+    }
+    let (Some(wt), Some(base)) = (t.worktree.clone(), t.base_commit.clone()) else {
+        return Err(ApiError::not_found("この作業には worktree がありません"));
+    };
+    let path = q.path.clone();
+    let text = tokio::task::spawn_blocking(move || git::file_diff(&PathBuf::from(wt), &base, &path))
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string()))?
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "git", e.to_string()))?;
+    // 大きすぎる差分は切る（画面とスマホの通信のため）
+    let cut: String = text.chars().take(200_000).collect();
+    Ok(Json(json!({ "path": q.path, "diff": cut, "truncated": cut.len() < text.len() })))
+}
+
+pub async fn stop(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let t = work::stop(&st, &id).await.map_err(work_error)?;
+    Ok(Json(view(&st, &t)))
+}
+
+pub async fn discard(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let t = work::discard(&st, &id).await.map_err(work_error)?;
+    Ok(Json(view(&st, &t)))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditTodo {
+    title: String,
+    #[serde(default)]
+    priority: i64,
+    due_ms: Option<i64>,
+    /// todo・done
+    status: String,
+}
+
+/// 自分のタスクを変える（作業は止める・捨てるで変える）
+pub async fn update(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>, Json(e): Json<EditTodo>) -> ApiResult<Json<Value>> {
+    let t = find(&st, &id)?;
+    if t.assignee != "me" {
+        return Err(ApiError::bad_request("Altair の作業は、止める・捨てるで変えてください"));
+    }
+    if !matches!(e.status.as_str(), "todo" | "done") {
+        return Err(ApiError::bad_request("状態は todo か done にしてください"));
+    }
+    st.store.edit_task(&id, &checked_title(&e.title)?, e.priority, e.due_ms)?;
+    st.store.set_task_status(&id, &e.status, &[], None)?;
+    Ok(Json(view(&st, &find(&st, &id)?)))
+}
+
+/// 自分のタスクを消す（作業は使った金額の記録のために残す）
+pub async fn remove(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    let t = find(&st, &id)?;
+    if t.assignee != "me" {
+        return Err(ApiError::bad_request("Altair の作業は消せません（捨てると worktree だけを消します）"));
+    }
+    st.store.remove_task(&id)?;
+    Ok(StatusCode::NO_CONTENT)
+}

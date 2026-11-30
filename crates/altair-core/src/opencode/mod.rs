@@ -455,6 +455,9 @@ pub(crate) fn handle_event(app: &AppState, ev: &Event) {
     if let Err(e) = result {
         tracing::error!("OpenCode の出来事（{}）を記録できません: {e}", ev.kind);
     }
+    if let Some(t) = &task {
+        crate::work::on_event(app, t, ev);
+    }
 }
 
 fn cut(s: &str, n: usize) -> String {

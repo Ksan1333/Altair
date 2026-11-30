@@ -156,6 +156,9 @@ Max をやめるかは、DeepSeek のキャッシュの命中率を、ふだん�
 
 - リポジトリは先に登録する。登録するのは、場所・既定のブランチ（main か master）・確認のコマンド（例：`npm run check`。README から候補を出し、自分で決める）・push のしかた（自動／見てから）・外部 AI の可否・差分を画面に出すか・Release が要るアプリか
 - 短い依頼は会話からそのまま頼む。長い依頼はタスクにして 7 章の流れで回す
+- リポジトリの登録と変更は PC の窓からだけ行う（送り先の段階を緩める変更を Vega・会話・エージェントからさせないため）。Vega は一覧を見て、登録したリポジトリに頼める。登録では、場所が git のリポジトリか確かめ、既定のブランチと確認のコマンドの候補（package.json・Cargo.toml・README のコードの行から）を出す。聞かずに使わせるコマンドには `*`・`?` と、Altair がしない操作（`git push`・`gh release` など。つないだコマンドの途中も見る）を入れさせない
+- 頼むと、作業（担当は Altair）を足し、`%USERPROFILE%\.altair-work\<リポジトリ>-<8 文字>` に新しいブランチ `altair/<8 文字>` で worktree を作る（origin があれば既定のブランチの最新を取りに行き、その先頭から。8 文字は作業の ID の終わり）。OpenCode のセッションを作業に結びつけてから頼み、system には Altair の決まり（作業の場所・push しない・`.git` を書き換えない・確認のコマンド）とリポジトリの AGENTS.md（64KB まで）を入れる。送り先が「制限なし」でないリポジトリは、外部のモデル（DeepSeek・Kimi）には頼まない（ローカルのモデルと記録を残さない経路は M2 以降）。料金表にないモデルも頼まない
+- 作業の状態は OpenCode の出来事で進める：承認を聞かれたら「承認待ち」、答えたら「実行中」、`session.error` で「失敗」、`session.idle` で「終わり」（M1。確認と取り込みは M2 で足す）。止めるとセッションを止めて「止めた」にし、捨てると worktree とブランチも消す（作業と使った金額の記録は残す）。Altair 自身の git もフックを動かさない（エージェントが `>` で元のリポジトリの `.git` を書き換えていても動かさないため）
 - OpenCode には Altair 用のエージェントを作って使う。権限はそのエージェントの規則に書く（[OpenCode の権限](https://opencode.ai/docs/permissions/)。エージェントの規則は最後に足され、後の規則が勝つ）。リポジトリに登録したコマンドは、作業ごとの規則（`POST /session` の `permission`）で許し、そのあとに断るもの（下の表の push など）をもう一度置く。登録したコマンドが `git *` のように広くても、`git push` は聞かずに断る（M1-3 で本物の OpenCode で確かめた。`tools/m0/probe-agent-rs.mjs`）
 - 設定は Altair 専用のものを環境変数 `OPENCODE_CONFIG_CONTENT` で渡し、設定とデータの場所（XDG）も Altair 専用にする。この PC の OpenCode の全体の設定には触れない。リポジトリの中の `opencode.json` は読ませない（`OPENCODE_DISABLE_PROJECT_CONFIG=1`）。読ませると、設定をファイル（`OPENCODE_CONFIG`）で渡したときはリポジトリの設定で Altair のエージェントの規則が上書きされ、どちらの渡し方でもリポジトリの MCP が起動する（M0 で確かめた）
 - 共通ルール（AgentRules）は、Altair が設定の `instructions` に絶対パスで書いて読ませる（[指示の読み方](https://opencode.ai/docs/instructions/)。外部のモデルに送るかは 16 章で決める）。各リポジトリの AGENTS.md は、1 つの OpenCode でいくつものリポジトリの作業を回すので、頼むたびに `prompt_async` の `system` で渡す（設定の `instructions` に書くと、どの作業にも全部のリポジトリの AGENTS.md が入る。`system` で効くことは M0 で確かめた）。リポジトリの設定を切ると、OpenCode は AGENTS.md を自分では読まず、`instructions` の相対のパスも効かない（M0）。`~/.claude` の CLAUDE.md は読ませない（`OPENCODE_DISABLE_CLAUDE_CODE=1`）
@@ -583,7 +586,7 @@ M1 は次の順に作り、区切りごとに commit・push する。外部の�
 | M1-1 | 土台：workspace、DB（`user_version` で版を上げる・`quick_check`）、設定、記録（`logs`）、内蔵サーバー（`127.0.0.1` だけ・持ち主の鍵・端末の鍵・`Tailscale-User-Login`・`X-Altair`）、窓とトレイ（二重起動しない・`--hidden`・閉じてもトレイに残る・タイトルバーの色）、画面の骨組み（見た目の 4 つの属性）、`npm run check` | 済み（2026-11-30）。ログインしたときに起動する登録（HKCU の Run）と、インストーラーはまだ |
 | M1-2 | モデルへの中継と支出の記録（`tools/m0` の中継と料金表を Rust に移す）：料金表と混む時間帯、中継（合言葉・鍵の付け替え・流し・使った量・作業と月の上限・上流の失敗の見分け）、記録の表（版 2）、支出と月額の契約の API（`/api/spend`・`/api/subscriptions`）、資格情報マネージャーの読み出し | 済み（2026-11-30）。80% の知らせは画面（M1-6）と知らせ（M2）、残高との突き合わせは M2（DEV-08） |
 | M1-3 | OpenCode の起動とつなぎ（V1 の API・SSE・承認）：使うときに起こす（止まっていたら起こし直し、答えを待っていた承認は答えられないものにする）、版を確かめる（1.19.6 だけ）、Windows の Job に入れて Altair が落ちても残さない、窓を出さない、作業のフォルダーごとの出来事の購読、承認の記録と答え（`/api/approvals`。2 つの端末から答えても先の 1 つだけ）、様子（`/api/agent`） | 済み（2026-11-30）。OpenCode と ripgrep を `opencode\bin` に置く仕組み（インストーラーか前提ソフトの入れ方）はまだ |
-| M1-4 | リポジトリの登録と、短い編集の依頼（worktree）・タスクの一覧 | まだ |
+| M1-4 | リポジトリの登録と、短い編集の依頼（worktree）・タスクの一覧：`/api/repos`（登録・変更・外すは PC の窓だけ。`/api/repos/inspect` で候補を出す）、`/api/tasks`（頼む・自分の TODO・一覧・詳しい中身（使った量・命中率・記録・承認待ち・変えたファイル）・差分・止める・捨てる）、記録の表（版 4：元のコミット） | 済み（2026-11-30。本物の OpenCode と偽の上流で、API から頼んで worktree で書かれ、金額が円で出るまで確かめた。`tools/m0/probe-edit-rs.mjs`） |
 | M1-5 | ペアリングと Vega（manifest・service worker・`tailscale serve`） | まだ |
 | M1-6 | 画面（ホーム・会話・作業・タスク・支出・設定の「見た目」） | まだ |
 | M1-7 | 会話と、M1 の条件（Vega から頼んだ編集が worktree で行われ、金額が円で出る）を偽のモデルで通しで確かめる | まだ |

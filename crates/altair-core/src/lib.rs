@@ -9,12 +9,14 @@
 //! - [`relay`]：モデルへの中継（`127.0.0.1` の空いている番号。鍵を付けて送り、使った量を数えて、上限で止める）
 //! - [`pricing`]・[`clock`]：料金表と混む時間帯、日本時間の月と日
 //! - [`credential`]：資格情報マネージャー（API の鍵の置き場）
+//! - [`work`]・[`git`]：短い編集の依頼（worktree を作って OpenCode に頼む）と、Altair 自身の git
 //! - [`opencode`]：OpenCode（1.19.6）を子プロセスで動かし、V1 の API と出来事の流れでつなぐ。承認の記録
 
 pub mod clock;
 pub mod credential;
 pub mod db;
 pub mod error;
+pub mod git;
 pub mod home;
 pub mod log;
 pub mod look;
@@ -24,6 +26,7 @@ pub mod pricing;
 pub mod relay;
 pub mod server;
 pub mod settings;
+pub mod work;
 
 pub use error::{Error, Result};
 
