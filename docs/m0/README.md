@@ -1,14 +1,14 @@
 # M0（下調べ）の記録
 
-対象：OpenCode 1.19.6（npm の `opencode-ai`。`tools/m0/package.json` で固定）。記録の日：2026-11-29（OpenCode の Web 画面と、見直しで出た疑問の確かめ、「比べだけ」への変更は 11-30）。
+対象：OpenCode 1.19.6（npm の `opencode-ai`。`tools/m0/package.json` で固定）。記録の日：2026-11-29（OpenCode の Web 画面と、見直しで出た疑問の確かめ、「比べだけ」への変更と Claude の分は 11-30）。
 
 ## いまの状態
 
-- **次へ進む条件（5 件のうち 3 件以上が DeepSeek か Kimi で確認に通る）は、まだ満たしていない。** 本物のモデルではまだ 1 件も動かしていない（お金のかかる実行は利用者が行う。下の「利用者の手順」）。M1 には進んでいない。
+- **次へ進む条件（5 件のうち 3 件以上が DeepSeek か Kimi で確認に通る）は、まだ決まらない。** DeepSeek・Kimi ではまだ 1 件も動かしていない（お金のかかる実行は利用者が行う。下の「利用者の手順」）。Claude の分（参考。条件には数えない）は、5 件とも 1 回目で確認に通った（[results.md](results.md)）。M1 には進んでいない。
 - **11-30 に M0 を「比べだけ」にした（利用者の決定）。** 命中率を 3 日測るのはやめ、比べの呼び出しの記録で参考に測る。ふだんの使い方での命中率は M1 の支出の記録で測り、Max をやめるかはそこで決める（仕様書 4・13・15・16 章も直した）。比べは `node bench.mjs all` の 1 つで全部流す。Claude の分は、このリポジトリで作業している Claude Code が解く（作業の場所だけを渡した別の Claude に頼み、答えの commit は見せない）。
 - 済んだこと：OpenCode の API を偽のモデルで試した（`probe-opencode.mjs` 31 項目・`check-relay.mjs` 13 項目）。命中率の測り方（中継・`report.mjs`）。5 件の比べ方（`bench.mjs`。`check-bench.mjs` 14 項目）。単体テスト 23 件（`npm test`）。比べの課題 5 件（Basho）を書いて、課題の定義を確かめた（`verify`）。見直しで出た疑問の確かめ（`probe-followup.mjs`：OpenCode の差分の出し方と、サーバーのパスワードがコマンドから読めること。`probe-proxy.mjs`：プロキシーの環境変数に従うか）。OpenCode の Web 画面で足りないものの書き出し（[opencode-web.md](opencode-web.md)。承認と会話は OpenCode の Web にもあるが、予算・閉じていても届く知らせ・タスク・記憶・声・端末ごとの守りはない）。
 - 仕様書（3 章の構成の図と 4・6・7・10・11・12・13・14・16 章）は、ここで分かった形に直した。
-- 残り：本物での比べ（下の「利用者の手順」）と Claude の分、そのあとの結果（`docs/m0/results.md`）。
+- 残り：DeepSeek・Kimi での比べ（下の「利用者の手順」）と、そのあとの結果（[results.md](results.md) に書き足す）。
 
 ## 1. OpenCode の API で分かったこと（偽のモデルで確かめた）
 
@@ -88,10 +88,10 @@ PowerShell の窓で行う（Claude Code の `!` ではなく、外の窓で。1
 ## 6. 確かめたこと・確かめていないこと
 
 - 確かめた（この PC・偽のモデル）：1〜3 の各項目（`probe-opencode.mjs` 31 項目・`check-relay.mjs` 13 項目・`check-bench.mjs` 14 項目・単体テスト 23 件。11-30 に中継と `bench.mjs` を直したあと、全部を流し直して通った）。`check-bench.mjs` では `all` の流れ（DeepSeek で通った課題は Kimi に回さない・通らなかった課題だけ Kimi に回して Moonshot の記録に残る・上流の残高切れでは数えずに止める・もう一度打つと続きの 1 件だけを流す）も確かめた。`probe-followup.mjs`（差分とパスワード）、`probe-proxy.mjs`（Node の fetch・curl・git）、資格情報マネージャーの読み出し（架空の値を作って読み、すぐ消した）。
-- 確かめた（本物）：課題 5 件の `verify`（この PC の Basho の clone で。出発点＋隠したテストは隠したテストのせいで落ち（足していない部品が見つからない・新しい動きの確かめに落ちる）、答えの commit は通った）。利用者が登録した 2 つの鍵が、お金のかからない残高の問い合わせで通ること（HTTP 200）。OpenCode 1.19.6 の同梱のモデルの一覧に `deepseek/deepseek-flash` と `moonshotai/kimi-k3.1-pro`（送り先 `https://api.moonshot.ai/v1`）があること。
+- 確かめた（本物）：課題 5 件の `verify`（この PC の Basho の clone で。出発点＋隠したテストは隠したテストのせいで落ち（足していない部品が見つからない・新しい動きの確かめに落ちる）、答えの commit は通った）。Claude の分 5 件の `check`（5 件とも 1 回目で通った。[results.md](results.md)）。利用者が登録した 2 つの鍵が、お金のかからない残高の問い合わせで通ること（HTTP 200）。OpenCode 1.19.6 の同梱のモデルの一覧に `deepseek/deepseek-flash` と `moonshotai/kimi-k3.1-pro`（送り先 `https://api.moonshot.ai/v1`）があること。
 - 確かめていない：本物の DeepSeek・Kimi の応答（usage の形・キャッシュの命中・Kimi のキャッシュの書き込みの項目名）、本物の残高切れ・1 日の上限の断りの本文（見分け方は説明書の形に合わせた推測。外れると「時間切れ」「混んで時間切れ」になり得る）、Kimi の呼び出しの上限の段階（入金の額で決まる。低いと 1 日の上限に当たる）、OpenCode が置いた ripgrep を使うか、OpenCode の Web 画面を実機のスマホで開くこと（[opencode-web.md](opencode-web.md)）。TUI は、3 日の測定をやめたので確かめない。
 
 ## 7. 残り
 
-- 利用者の `node bench.mjs all`（4 章）と、Claude の分（このリポジトリで作業している Claude Code が解く）
-- そのあとの結果（`docs/m0/results.md`）と、次へ進む条件を満たしたかの報告。満たせば M1 に進む
+- 利用者の `node bench.mjs all`（4 章）。Claude の分は 11-30 に済んだ（[results.md](results.md)）
+- そのあとの結果（[results.md](results.md) に書き足す）と、次へ進む条件を満たしたかの報告。満たせば M1 に進む
