@@ -48,13 +48,13 @@ pub struct Look {
     pub motion: bool,
     /// PC の窓が見えている間、宇宙の BGM を小さく流すか（Vega では流さない）
     pub sound: bool,
-    /// BGM の音量（0〜100）
+    /// BGM の音量（0〜100。既定 80）
     pub volume: u8,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Self { home: HomeLook::default(), icon: AppIcon::default(), theme: Theme::default(), motion: true, sound: true, volume: 30 }
+        Self { home: HomeLook::default(), icon: AppIcon::default(), theme: Theme::Dark, motion: true, sound: true, volume: 80 }
     }
 }
 
@@ -149,8 +149,8 @@ mod tests {
         let s = Settings::load(&dir.path().join("settings.json")).unwrap();
         assert_eq!(s, Settings::default());
         assert_eq!((s.port, s.budget.monthly_yen, s.budget.task_yen), (8790, 5000, 300));
-        assert_eq!((s.look.home, s.look.icon, s.look.theme), (HomeLook::Sky, AppIcon::B, Theme::System));
-        assert_eq!((s.look.motion, s.look.sound, s.look.volume), (true, true, 30), "背景の動きと BGM は既定で入り、音量は小さめ");
+        assert_eq!((s.look.home, s.look.icon, s.look.theme), (HomeLook::Sky, AppIcon::B, Theme::Dark), "明るさの既定は暗い（2026-12-01 ユーザー決定）");
+        assert_eq!((s.look.motion, s.look.sound, s.look.volume), (true, true, 80), "背景の動きと BGM は既定で入り、音量は 80");
         assert_eq!(Look { volume: 250, ..Default::default() }.clamped().volume, 100);
     }
 

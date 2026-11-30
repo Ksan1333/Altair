@@ -38,8 +38,8 @@ export function makeStars(width: number, height: number, seed = 7): Star[] {
     return {
       x: rnd(),
       y: rnd(),
-      r: bright ? 1.1 + rnd() * 0.5 : 0.5 + rnd() * 0.5,
-      base: bright ? 0.6 + rnd() * 0.3 : 0.2 + rnd() * 0.35,
+      r: bright ? 1.2 + rnd() * 0.6 : 0.6 + rnd() * 0.5,
+      base: bright ? 0.85 + rnd() * 0.15 : 0.35 + rnd() * 0.4,
       hz: 0.05 + rnd() * 0.25,
       phase: rnd() * Math.PI * 2,
     };
@@ -71,17 +71,20 @@ interface Colors {
   star: string;
   line: string;
   grain: string;
+  cloud: string;
   dark: boolean;
 }
 
 function readColors(): Colors {
   const cs = getComputedStyle(document.documentElement);
   const v = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
+  const dark = document.documentElement.getAttribute("data-theme") !== "light";
   return {
-    star: v("--sub", "#A2ABBD"),
-    line: v("--border", "#5F6B88"),
+    star: v("--text", "#E9EDF5"),
+    line: v(dark ? "--text" : "--border", "#E9EDF5"),
+    cloud: v("--cosmos-cloud", "#1F3370"),
     grain: v("--text", "#E9EDF5"),
-    dark: document.documentElement.getAttribute("data-theme") !== "light",
+    dark,
   };
 }
 
@@ -102,6 +105,58 @@ function makeGrain(color: string, count = 4, size = 128): HTMLCanvasElement[] {
   });
 }
 
+/** 0〜1 の値のなめらかな雑音（格子の点に乱数を置き、間をなめらかにつなぐ）。毎回同じ形 */
+export function valueNoise(x: number, y: number, seed = 11): number {
+  const hash = (i: number, j: number) => {
+    let n = (i * 374761393 + j * 668265263 + seed * 982451653) | 0;
+    n = Math.imul(n ^ (n >>> 13), 1274126177);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+  };
+  const xi = Math.floor(x);
+  const yi = Math.floor(y);
+  const fx = x - xi;
+  const fy = y - yi;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const a = hash(xi, yi) + (hash(xi + 1, yi) - hash(xi, yi)) * sx;
+  const b = hash(xi, yi + 1) + (hash(xi + 1, yi + 1) - hash(xi, yi + 1)) * sx;
+  return a + (b - a) * sy;
+}
+
+/** 雲の濃さ（0〜1）。大きさの違う雑音を 4 つ重ね、上のほうは少し暗くする（見本の夜空のように） */
+export function cloudDensity(x: number, y: number): number {
+  let v = 0;
+  let amp = 0.5;
+  let f = 1;
+  for (let o = 0; o < 4; o++) {
+    v += valueNoise(x * f, y * f, 11 + o) * amp;
+    amp /= 2;
+    f *= 2.1;
+  }
+  const shaped = Math.min(1, Math.max(0, (v - 0.28) / 0.5));
+  return shaped * (0.55 + 0.45 * Math.min(1, Math.max(0, y / 3)));
+}
+
+/** 雲の絵（低い解像度で作り、描くときになめらかに引き伸ばす）。色は --cosmos-cloud の 1 色で、濃さだけ変える */
+function makeNebula(w: number, h: number, color: string): HTMLCanvasElement {
+  const cell = 8;
+  const c = document.createElement("canvas");
+  c.width = Math.max(2, Math.ceil(w / cell) + 8);
+  c.height = Math.max(2, Math.ceil(h / cell) + 2);
+  const g = c.getContext("2d");
+  if (!g) return c;
+  g.fillStyle = color;
+  // 雲の模様の大きさ：画面のおよそ 1/3 の大きさの塊
+  const scale = 3 / Math.max(c.width, c.height);
+  for (let y = 0; y < c.height; y++) {
+    for (let x = 0; x < c.width; x++) {
+      g.globalAlpha = cloudDensity(x * scale, (y / c.height) * 3);
+      g.fillRect(x, y, 1, 1);
+    }
+  }
+  return c;
+}
+
 export interface CosmosHandle {
   /** 動かすか（false なら止まった 1 枚を描く） */
   setMoving(moving: boolean): void;
@@ -116,6 +171,7 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
   let colors = readColors();
   let grain = makeGrain(colors.grain);
   let stars: Star[] = [];
+  let nebula: HTMLCanvasElement | null = null;
   let w = 0;
   let h = 0;
   let raf = 0;
@@ -132,6 +188,7 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
     canvas.height = Math.round(h * dpr);
     ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
     stars = makeStars(w, h);
+    nebula = makeNebula(w, h, colors.cloud);
   };
 
   const draw = (now: number, still: boolean) => {
@@ -141,18 +198,27 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
     // 明るい表示では、星も線もさらに薄くする（地が明るいので目立ちやすい）
     const k = colors.dark ? 1 : 0.45;
 
+    // 雲：引き伸ばして柔らかくし、90 秒ほどの周期でゆっくり左右に揺れる
+    if (nebula) {
+      const ox = 32 + 32 * Math.sin((t / 90) * Math.PI * 2);
+      ctx.globalAlpha = colors.dark ? 1 : 0.7;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(nebula, -ox, 0, nebula.width * 8, nebula.height * 8);
+    }
+
     // 星図：同じ中心の円と放射状の線。ゆっくり回る
     const g = chartGeometry(w, h);
     const turn = ((t % CHART_PERIOD_S) / CHART_PERIOD_S) * Math.PI * 2;
     ctx.strokeStyle = colors.line;
     ctx.lineWidth = 1;
-    ctx.globalAlpha = 0.22 * k;
+    ctx.globalAlpha = 0.55 * k;
     for (const r of g.rings) {
       ctx.beginPath();
       ctx.arc(g.cx, g.cy, r, 0, Math.PI * 2);
       ctx.stroke();
     }
-    ctx.globalAlpha = 0.13 * k;
+    ctx.globalAlpha = 0.32 * k;
     ctx.beginPath();
     for (let i = 0; i < g.spokes; i++) {
       const a = turn + (i / g.spokes) * Math.PI * 2;
@@ -164,7 +230,7 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
     ctx.stroke();
     // 円の上の小さな点（星図の目盛り）
     ctx.fillStyle = colors.line;
-    ctx.globalAlpha = 0.3 * k;
+    ctx.globalAlpha = 0.7 * k;
     for (let i = 0; i < 12; i++) {
       const a = -turn * 0.5 + (i / 12) * Math.PI * 2;
       const r = g.rings[1];
@@ -193,7 +259,7 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
       const oy = still ? 0 : (frame * 61) % 128;
       ctx.save();
       ctx.translate(-ox, -oy);
-      ctx.globalAlpha = (colors.dark ? 0.06 : 0.035);
+      ctx.globalAlpha = (colors.dark ? 0.1 : 0.04);
       ctx.fillStyle = pat;
       ctx.fillRect(0, 0, w + 128, h + 128);
       ctx.restore();
@@ -202,14 +268,14 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
     // ひっかき傷：ごくまれに、細い線が 0.2 秒だけ
     if (!still) {
       if (!scratch && now > nextScratch) {
-        scratch = { x: Math.random() * w, until: now + 200, tilt: (Math.random() - 0.5) * 0.06 };
-        nextScratch = now + 9000 + Math.random() * 15000;
+        scratch = { x: Math.random() * w, until: now + 350, tilt: (Math.random() - 0.5) * 0.06 };
+        nextScratch = now + 4000 + Math.random() * 8000;
       }
       if (scratch) {
         if (now > scratch.until) scratch = null;
         else {
           ctx.strokeStyle = colors.grain;
-          ctx.globalAlpha = 0.07 * k;
+          ctx.globalAlpha = 0.22 * k;
           ctx.beginPath();
           ctx.moveTo(scratch.x, 0);
           ctx.lineTo(scratch.x + scratch.tilt * h, h);
@@ -242,6 +308,7 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
   const watch = new MutationObserver(() => {
     colors = readColors();
     grain = makeGrain(colors.grain);
+    nebula = makeNebula(w, h, colors.cloud);
     if (still()) draw(performance.now(), true);
   });
   watch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-style", "data-icon"] });

@@ -8,7 +8,7 @@ import type { AppIcon, HomeLook, Look, ThemeSetting } from "./api";
 
 export type Surface = "altair" | "vega";
 
-export const DEFAULT_LOOK: Look = { home: "sky", icon: "B", theme: "system", motion: true, sound: true, volume: 30 };
+export const DEFAULT_LOOK: Look = { home: "sky", icon: "B", theme: "dark", motion: true, sound: true, volume: 80 };
 const KEY = "altair.look";
 const HOMES: HomeLook[] = ["sky", "simple"];
 const ICONS: AppIcon[] = ["B", "A", "C"];

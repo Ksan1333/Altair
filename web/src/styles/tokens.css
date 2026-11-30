@@ -159,6 +159,8 @@
   --accent-inverse: var(--accent-on-light); /* 短い知らせ（地が逆の明るさ）の「元に戻す」 */
   --star-altair: var(--star-altair-on-dark);
   --star-vega: var(--star-vega-on-dark);
+  /* 背景の宇宙の雲（design-system.md「背景の宇宙」。補助の文字がこの上でも 4.5:1 を保つ明るさまで） */
+  --cosmos-cloud: #1F3370;
   color-scheme: dark;
 }
 [data-theme="light"] {
@@ -166,6 +168,7 @@
   --accent-inverse: var(--accent-on-dark);
   --star-altair: var(--star-altair-on-light);
   --star-vega: var(--star-vega-on-light);
+  --cosmos-cloud: #DCE4F5;
   color-scheme: light;
 }
 /* 早見盤の円盤の上（いつも暗い）で使う差し色 */

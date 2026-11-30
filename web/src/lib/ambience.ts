@@ -4,12 +4,13 @@
 //   ・遠い音：暗い音階（A・B♭・C・D・E♭）の柔らかい音が、3〜8 秒ごとにひとつ、長い残響の中で鳴る
 //   ・鈴：12〜30 秒に 1 回、遠くで金属のような音（倍音をずらす）
 //   ・ノイズ：まばらなパチッという小さな音（フィルムの傷の音）
+//   ・きらめき：2〜6.5 秒ごとに、結晶のような高い短い鈴を 1〜4 つ（音の高さを毎回少し揺らす）
 // 鳴らし始めは 4 秒かけて大きくし、止めるときは 0.8 秒で消してから AudioContext を止める。
 
-/** 設定の音量（0〜100）から、いちばん外の大きさ。耳に合わせて 2 乗し、100 でも小さめにする */
+/** 設定の音量（0〜100）から、いちばん外の大きさ。耳に合わせて 1.5 乗し、100 で 0.9 倍 */
 export function masterGain(volume: number): number {
   const v = Math.min(100, Math.max(0, volume)) / 100;
-  return v * v * 0.5;
+  return Math.pow(v, 1.5) * 0.9;
 }
 
 /** 遠い音に使う音階（Hz）。A のマイナーに半音（B♭）と E♭ を混ぜ、落ち着かない響きにする */
@@ -21,6 +22,17 @@ export const BELL_PARTIALS: [number, number][] = [
   [2.76, 0.5],
   [5.4, 0.25],
   [8.93, 0.12],
+];
+
+/** 結晶のきらめきの音の高さ（Hz）。E6 から E7 の明るい五音 */
+export const CRYSTAL_SCALE = [1318.5, 1568, 1760, 2093, 2349.3, 2637];
+
+/** 結晶の倍音（比と大きさ）。2 倍と 3 倍の少し上を混ぜて、ガラスのような響きにする */
+export const CRYSTAL_PARTIALS: [number, number][] = [
+  [1, 1],
+  [2.003, 0.3],
+  [3.01, 0.12],
+  [4.2, 0.06],
 ];
 
 type Ctx = AudioContext;
@@ -190,6 +202,41 @@ export class Ambience {
     this.later(2500, tone);
     this.later(9000, bell);
     this.later(1500, crackle);
+    const crystal = () => {
+      this.crystal();
+      this.later(2000 + Math.random() * 4500, crystal);
+    };
+    this.later(4000, crystal);
+  }
+
+  /** 結晶のきらめき：高い音の短い鈴を 1〜4 つ、少しずつずらして鳴らす（音の高さは毎回少し揺らす） */
+  private crystal() {
+    const ctx = this.ctx;
+    if (!ctx || !this.dry) return;
+    const count = 1 + Math.floor(Math.random() * 4);
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = Math.random() * 1.6 - 0.8;
+    pan.connect(this.dry);
+    let at = ctx.currentTime;
+    for (let n = 0; n < count; n++) {
+      const hz = CRYSTAL_SCALE[Math.floor(Math.random() * CRYSTAL_SCALE.length)] * (0.98 + Math.random() * 0.04);
+      const decay = 0.6 + Math.random() * 0.9;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, at);
+      g.gain.linearRampToValueAtTime(0.035 * (0.6 + Math.random() * 0.4), at + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + decay);
+      g.connect(pan);
+      for (const [ratio, amp] of CRYSTAL_PARTIALS) {
+        const o = ctx.createOscillator();
+        o.frequency.value = hz * ratio;
+        const a = ctx.createGain();
+        a.gain.value = amp;
+        o.connect(a).connect(g);
+        o.start(at);
+        o.stop(at + decay + 0.05);
+      }
+      at += 0.07 + Math.random() * 0.12;
+    }
   }
 
   private tone() {
@@ -199,7 +246,7 @@ export class Ambience {
     const now = ctx.currentTime;
     const g = ctx.createGain();
     g.gain.setValueAtTime(0, now);
-    g.gain.linearRampToValueAtTime(0.05, now + 0.8);
+    g.gain.linearRampToValueAtTime(0.08, now + 0.8);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 5);
     const pan = ctx.createStereoPanner();
     pan.pan.value = Math.random() * 1.2 - 0.6;
@@ -227,7 +274,7 @@ export class Ambience {
     pan.pan.value = Math.random() * 1.6 - 0.8;
     // 遠くで鳴るので、直接の音は小さく、残響を多めに
     const g = ctx.createGain();
-    g.gain.value = 0.018;
+    g.gain.value = 0.03;
     g.connect(pan).connect(this.dry);
     for (const [ratio, amp] of BELL_PARTIALS) {
       const o = ctx.createOscillator();
