@@ -1,0 +1,565 @@
+//! モデルへの中継（仕様書 11 章）。OpenCode → 中継（`127.0.0.1` の空いている番号）→ DeepSeek・Moonshot。
+//! M0 の `tools/m0/lib/usage-relay.mjs` を移したもの。内蔵サーバー（8790）とは別の番号で待つので、`tailscale serve` からは届かない。
+//!
+//! - 道は `/<プロバイダー>/chat/completions` と `/<プロバイダー>/models` だけ。OpenCode の設定では、プロバイダーの
+//!   `baseURL` を [`RunningRelay::base_url`]、`apiKey` を [`RunningRelay::token`]（起動ごとの合言葉）にする
+//! - 本物の鍵は、呼び出しごとに資格情報マネージャー（`altair.deepseek` など）から読んで付ける。OpenCode には渡さない
+//!   （環境変数で渡すと、エージェントが動かすコマンドから読める。M0）
+//! - 合言葉のない頼みは断る（同じ PC のほかのアプリやブラウザーのページに、鍵とお金を使わせない）。合言葉は OpenCode の
+//!   設定に入るので、エージェントが動かすコマンドからは読める。そこから来た呼び出しも、数えて月の上限で止める
+//! - 呼び出しを作業に結びつけるのは、OpenCode 1.19.6 がプロバイダーへの頼みに付けるヘッダー `x-opencode-session-id`
+//!   （作業の `oc_session`）。上流には送らない
+//! - 記録するのは使った量・金額・時刻・モデル・状態だけ。頼みと答えの中身と、上流の失敗の文（アカウントの番号が入る）は書かない
+//! - 作業の上限・月の上限に達していたら 402 で断る（達する 1 回の分は越える）。支出の記録が読めないときも断る
+//! - 料金表にないモデルは、使った額を数えられないので、上流に送らず 400 で断る
+//! - 上流の残高切れ・鍵の誤り・1 日の上限と、鍵が登録されていないときは 402 で返す（429 のままだと OpenCode がやり直し続ける）
+//! - OpenCode 1.19.6 は、402 でも本文に `500` などの数字の並びや `rate limit` などの語があるとやり直す。
+//!   なので中継が作る断りの文には、数字と英字を入れない（テストで確かめる）
+
+#[cfg(test)]
+mod tests;
+
+use crate::clock;
+use crate::db::{TaskBudget, UsageRecord};
+use crate::pricing::{self, Price, Usage};
+use crate::server::auth::{ct_eq, new_secret};
+use crate::server::{AppState, Shared};
+use crate::settings::Settings;
+use axum::body::{Body, Bytes};
+use axum::extract::{DefaultBodyLimit, Path, Request, State};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::any;
+use axum::{Json, Router};
+use futures_util::stream::BoxStream;
+use futures_util::{Stream, StreamExt};
+use serde_json::{Value, json};
+use std::net::Ipv4Addr;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
+use tokio::sync::oneshot;
+
+/// OpenCode 1.19.6 がプロバイダーへの頼みに付ける、セッションの ID
+pub const SESSION_HEADER: &str = "x-opencode-session-id";
+/// 頼みの本文の上限（長い会話でも収まる大きさ）
+const BODY_LIMIT: usize = 32 * 1024 * 1024;
+/// 流す答えは、使った量のある最後の部分だけを残す
+const SSE_TAIL: usize = 64 * 1024;
+/// 流さない答えは、この大きさまで読んで使った量を探す
+const JSON_MAX: usize = 8 * 1024 * 1024;
+/// 上流の失敗の本文を読む上限
+const ERROR_MAX: usize = 64 * 1024;
+/// 止めるときに、流している途中の答えを待つ長さ
+const STOP_WAIT: Duration = Duration::from_secs(3);
+
+// 中継が作る断りの文。数字と英字を入れない（上の説明）
+const MSG_TOKEN: &str = "中継の合言葉が違うので通しません";
+const MSG_PATH: &str = "この道は中継が通しません";
+const MSG_UNREADABLE: &str = "頼みの本文が読めないので通しません";
+const MSG_UNPRICED: &str = "料金表にないモデルなので通しません。使った額を数えられないためです。設定の料金表に足すと使えます";
+const MSG_TASK_CAP: &str = "この作業に使ってよい額の上限に達したので止めました。続けるかは画面で決めてください";
+const MSG_MONTH_CAP: &str = "今月使ってよい額の上限に達したので、外部のモデルへの呼び出しを止めました";
+const MSG_BAD_RATE: &str = "設定の円のレートが正しくないので、使った額を上限と比べられず、呼び出しを止めました";
+const MSG_LEDGER: &str = "支出の記録が読めないので、呼び出しを止めました";
+const MSG_NO_KEY: &str = "このプロバイダーの鍵が登録されていないので送れません。資格情報マネージャーに登録してください";
+const MSG_NETWORK: &str = "上流につながりません";
+
+/// 待っても直らない上流の失敗（と鍵がないとき）の文
+fn fatal_message(kind: &str) -> &'static str {
+    match kind {
+        "balance" => "上流が断りました（残高切れ）。待っても直らないので止めます",
+        "auth" => "上流が断りました（鍵が通らない）。待っても直らないので止めます",
+        "daily_limit" => "上流が断りました（一日の上限）。待っても直らないので止めます",
+        _ => MSG_NO_KEY,
+    }
+}
+
+/// 上流（プロバイダー）への道
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Route {
+    /// OpenCode のプロバイダーの名前で、料金表の名前の前半（"deepseek"・"moonshotai"）
+    pub provider: String,
+    /// 送り先の頭（例 "https://api.deepseek.com"）。これに `/chat/completions` を足す
+    pub upstream: String,
+    /// 鍵の資格情報の名前（例 "altair.deepseek"）
+    pub credential: String,
+}
+
+/// 既定の道（仕様書 13 章）
+pub fn default_routes() -> Vec<Route> {
+    vec![
+        Route { provider: "deepseek".into(), upstream: "https://api.deepseek.com".into(), credential: "altair.deepseek".into() },
+        // 中国本土向けの platform.kimi.com の鍵は、api.moonshot.ai では通らない（M0）
+        Route { provider: "moonshotai".into(), upstream: "https://api.moonshot.ai/v1".into(), credential: "altair.moonshot".into() },
+    ]
+}
+
+/// 資格情報の名前から鍵を読む
+pub type KeySource = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+pub struct RelayConfig {
+    pub routes: Vec<Route>,
+    pub keys: KeySource,
+}
+
+impl RelayConfig {
+    /// 本番：既定の道と、資格情報マネージャーの鍵
+    pub fn production() -> Self {
+        Self { routes: default_routes(), keys: Arc::new(crate::credential::read) }
+    }
+}
+
+struct Ctx {
+    app: Shared,
+    routes: Vec<Route>,
+    keys: KeySource,
+    token: String,
+    client: reqwest::Client,
+}
+
+/// 動いている中継。合言葉を持つので Debug は付けない
+pub struct RunningRelay {
+    port: u16,
+    token: String,
+    shutdown: Option<oneshot::Sender<()>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl RunningRelay {
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// OpenCode のプロバイダーの `apiKey` に入れる合言葉（起動ごとに変わる。記録に書かない）
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    /// OpenCode のプロバイダーの `baseURL`
+    pub fn base_url(&self, provider: &str) -> String {
+        format!("http://127.0.0.1:{}/{provider}", self.port)
+    }
+
+    /// 止める。流している途中の答えは少しだけ待ち、終わらなければ切る
+    pub async fn stop(mut self) {
+        if let Some(tx) = self.shutdown.take() {
+            let _ = tx.send(());
+        }
+        if tokio::time::timeout(STOP_WAIT, &mut self.task).await.is_err() {
+            self.task.abort();
+        }
+    }
+}
+
+/// `127.0.0.1` の空いている番号で待ち始める
+pub async fn start(app: Shared, config: RelayConfig) -> std::io::Result<RunningRelay> {
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let port = listener.local_addr()?.port();
+    let token = new_secret();
+    // 上流へはプロキシーを通さずに出る。答えを流すので全体の時間は区切らず、黙っている長さだけを区切る
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(600))
+        .build()
+        .map_err(std::io::Error::other)?;
+    let ctx = Arc::new(Ctx { app, routes: config.routes, keys: config.keys, token: token.clone(), client });
+    let router = Router::new()
+        .route("/{provider}/{*rest}", any(handle))
+        .fallback(|| async { refuse(StatusCode::NOT_FOUND, "altair_path", MSG_PATH) })
+        .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .layer(middleware::from_fn_with_state(ctx.clone(), token_guard))
+        .with_state(ctx);
+    let (tx, rx) = oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+        let result = axum::serve(listener, router)
+            .with_graceful_shutdown(async {
+                let _ = rx.await;
+            })
+            .await;
+        if let Err(e) = result {
+            tracing::error!("モデルへの中継が止まりました: {e}");
+        }
+    });
+    tracing::info!("モデルへの中継: http://127.0.0.1:{port}/");
+    Ok(RunningRelay { port, token, shutdown: Some(tx), task })
+}
+
+/// 合言葉（`Authorization: Bearer`）がなければ、本文を読む前に断る
+async fn token_guard(State(ctx): State<Arc<Ctx>>, req: Request, next: Next) -> Response {
+    let given = req.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).map(str::trim);
+    if !given.is_some_and(|t| ct_eq(t, &ctx.token)) {
+        tracing::warn!("中継: 合言葉のない頼みを断りました");
+        return refuse(StatusCode::UNAUTHORIZED, "altair_token", MSG_TOKEN);
+    }
+    next.run(req).await
+}
+
+async fn handle(State(ctx): State<Arc<Ctx>>, Path((provider, rest)): Path<(String, String)>, method: Method, headers: HeaderMap, body: Bytes) -> Response {
+    let Some(route) = ctx.routes.iter().find(|r| r.provider == provider).cloned() else {
+        return refuse(StatusCode::NOT_FOUND, "altair_path", MSG_PATH);
+    };
+    match (method, rest.as_str()) {
+        (Method::POST, "chat/completions") => chat(&ctx, &route, &headers, body).await,
+        (Method::GET, "models") => models(&ctx, &route).await,
+        _ => refuse(StatusCode::NOT_FOUND, "altair_path", MSG_PATH),
+    }
+}
+
+async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -> Response {
+    let at_ms = crate::now_ms();
+    let started = Instant::now();
+    let settings = ctx.app.settings();
+    let session = headers.get(SESSION_HEADER).and_then(|v| v.to_str().ok()).map(|s| s.chars().take(128).collect::<String>());
+    let parsed = serde_json::from_slice::<Value>(&body).ok().filter(Value::is_object);
+    let model: String = parsed.as_ref().and_then(|v| v["model"].as_str()).unwrap_or_default().chars().take(100).collect();
+    let task = match session.as_deref().map(|s| ctx.app.store.task_by_session(s)).transpose() {
+        Ok(t) => t.flatten(),
+        Err(e) => {
+            tracing::error!("中継: 作業を探せません: {e}");
+            return refuse(StatusCode::PAYMENT_REQUIRED, "altair_stop", MSG_LEDGER);
+        }
+    };
+    let mut rec = UsageRecord {
+        at_ms,
+        provider: route.provider.clone(),
+        model: model.clone(),
+        task_id: task.as_ref().map(|t| t.id.clone()),
+        oc_session: session,
+        status: "ok",
+        ..Default::default()
+    };
+
+    // 読めない本文と料金表にないモデルは、使った額を数えられないので通さない
+    let Some(mut json) = parsed else {
+        rec.status = "unpriced";
+        rec.note = Some("unreadable".into());
+        record(&ctx.app, &rec);
+        return refuse(StatusCode::BAD_REQUEST, "altair_unreadable", MSG_UNREADABLE);
+    };
+    let Some(price) = pricing::price_table(&settings.prices).get(&format!("{}/{model}", route.provider)).copied() else {
+        rec.status = "unpriced";
+        record(&ctx.app, &rec);
+        return refuse(StatusCode::BAD_REQUEST, "altair_unpriced", MSG_UNPRICED);
+    };
+
+    match over_budget(&ctx.app, &settings, task.as_ref(), at_ms) {
+        Ok(None) => {}
+        Ok(Some(reason)) => {
+            rec.status = "refused";
+            rec.note = Some(reason.into());
+            record(&ctx.app, &rec);
+            tracing::info!("中継: 上限に達したので断りました（{reason}）");
+            let message = match reason {
+                "task_cap" => MSG_TASK_CAP,
+                "month_cap" => MSG_MONTH_CAP,
+                _ => MSG_BAD_RATE,
+            };
+            return refuse(StatusCode::PAYMENT_REQUIRED, "altair_cap", message);
+        }
+        Err(e) => {
+            tracing::error!("中継: 支出の記録を読めません: {e}");
+            return refuse(StatusCode::PAYMENT_REQUIRED, "altair_stop", MSG_LEDGER);
+        }
+    }
+
+    let Some(key) = (ctx.keys)(&route.credential) else {
+        rec.status = "error";
+        rec.note = Some("nokey".into());
+        record(&ctx.app, &rec);
+        tracing::warn!("中継: 資格情報マネージャーに {} がありません", route.credential);
+        return refuse(StatusCode::PAYMENT_REQUIRED, "altair_stop", MSG_NO_KEY);
+    };
+
+    // 流す答えの最後に、使った量を入れてもらう（OpenCode 1.19.6 は自分で付けるので、ふつうは本文を変えない）
+    let stream = json["stream"].as_bool() == Some(true);
+    let body = if stream && json["stream_options"]["include_usage"].as_bool() != Some(true) {
+        if !json["stream_options"].is_object() {
+            json["stream_options"] = json!({});
+        }
+        json["stream_options"]["include_usage"] = Value::Bool(true);
+        serde_json::to_vec(&json).map(Bytes::from).unwrap_or(body)
+    } else {
+        body
+    };
+    rec.peak = route.provider == "deepseek" && pricing::is_deepseek_peak(at_ms, &settings.cn_holidays);
+
+    let accept = headers.get(header::ACCEPT).cloned().unwrap_or_else(|| HeaderValue::from_static("*/*"));
+    let mut req = ctx
+        .client
+        .post(format!("{}/chat/completions", route.upstream.trim_end_matches('/')))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, accept)
+        .bearer_auth(&key)
+        .body(body);
+    if let Some(ua) = headers.get(header::USER_AGENT) {
+        req = req.header(header::USER_AGENT, ua.clone());
+    }
+    // ここから先は、どこで終わっても（頼んだ側が切っても）1 行を記録する
+    let call = Call { app: ctx.app.clone(), rec, price, started, done: false };
+    let resp = match req.send().await {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!("中継: {} につながりません: {e}", route.provider);
+            call.fail("network");
+            return refuse(StatusCode::BAD_GATEWAY, "altair_network", MSG_NETWORK);
+        }
+    };
+    let status = resp.status();
+    let pass = pass_headers(resp.headers());
+    if !status.is_success() {
+        let text = read_capped(resp, ERROR_MAX).await;
+        let kind = classify_upstream_error(status.as_u16(), &text);
+        tracing::warn!("中継: {} が {} を返しました（{}）: {}", route.provider, status.as_u16(), kind.unwrap_or("待てば直る"), error_summary(&text));
+        if let Some(kind) = kind {
+            call.fail(kind);
+            return refuse(StatusCode::PAYMENT_REQUIRED, "altair_stop", fatal_message(kind));
+        }
+        // 待てば直る失敗（1 分ごとの上限・混雑など）と頼みの誤りは、そのまま返す（OpenCode が自分でやり直す）
+        call.fail(&format!("http_{}", status.as_u16()));
+        return (status, pass, Body::from(text)).into_response();
+    }
+    let tap = Tap { inner: resp.bytes_stream().boxed(), buf: Vec::new(), stream, overflow: false, call: Some(call) };
+    (status, pass, Body::from_stream(tap)).into_response()
+}
+
+/// 上限に達しているか。作業の上限（なければ設定の既定）と、月の上限（日本時間の月。API の分だけで、月額の契約は入れない）
+fn over_budget(app: &AppState, s: &Settings, task: Option<&TaskBudget>, at_ms: i64) -> crate::Result<Option<&'static str>> {
+    let rate = s.yen_per_usd;
+    // レートが 0・負・数でないと、円にした額がどの上限にも達しなくなるので、止める側に倒す
+    if !(rate.is_finite() && rate > 0.0) {
+        return Ok(Some("bad_rate"));
+    }
+    if let Some(t) = task {
+        let limit = t.limit_yen.unwrap_or(i64::from(s.budget.task_yen));
+        if t.spent_usd * rate >= limit as f64 {
+            return Ok(Some("task_cap"));
+        }
+    }
+    let (y, m) = clock::month_jst(at_ms);
+    let (from, to) = clock::month_range_jst(y, m);
+    if app.store.api_usd_between(from, to)? * rate >= f64::from(s.budget.monthly_yen) {
+        return Ok(Some("month_cap"));
+    }
+    Ok(None)
+}
+
+async fn models(ctx: &Ctx, route: &Route) -> Response {
+    let Some(key) = (ctx.keys)(&route.credential) else {
+        return refuse(StatusCode::PAYMENT_REQUIRED, "altair_stop", MSG_NO_KEY);
+    };
+    match ctx.client.get(format!("{}/models", route.upstream.trim_end_matches('/'))).bearer_auth(key).send().await {
+        Ok(resp) => {
+            let status = resp.status();
+            let pass = pass_headers(resp.headers());
+            let body = read_capped(resp, JSON_MAX).await;
+            (status, pass, Body::from(body)).into_response()
+        }
+        Err(e) => {
+            tracing::warn!("中継: {} につながりません: {e}", route.provider);
+            refuse(StatusCode::BAD_GATEWAY, "altair_network", MSG_NETWORK)
+        }
+    }
+}
+
+/// 中継が作る断り（OpenAI 形式の `{"error": {"message", "type"}}`）
+fn refuse(status: StatusCode, kind: &'static str, message: &'static str) -> Response {
+    (status, Json(json!({ "error": { "message": message, "type": kind } }))).into_response()
+}
+
+/// 上流の答えのヘッダーのうち、OpenCode に返すもの
+fn pass_headers(from: &HeaderMap) -> HeaderMap {
+    let mut out = HeaderMap::new();
+    for name in [header::CONTENT_TYPE, header::RETRY_AFTER, HeaderName::from_static("retry-after-ms")] {
+        if let Some(v) = from.get(&name) {
+            out.insert(name, v.clone());
+        }
+    }
+    out
+}
+
+async fn read_capped(mut resp: reqwest::Response, max: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    while let Ok(Some(chunk)) = resp.chunk().await {
+        let room = max - out.len();
+        if chunk.len() >= room {
+            out.extend_from_slice(&chunk[..room]);
+            break;
+        }
+        out.extend_from_slice(&chunk);
+    }
+    out
+}
+
+/// 動作の記録に書く、上流の失敗の文（短くする。記録は鍵らしい文字を伏せて書く）
+fn error_summary(body: &[u8]) -> String {
+    let text = String::from_utf8_lossy(body);
+    let message = serde_json::from_str::<Value>(&text).ok().and_then(|v| v["error"]["message"].as_str().map(String::from));
+    message.unwrap_or_else(|| text.into_owned()).chars().take(160).collect()
+}
+
+/// 上流の失敗のうち、待っても直らないもの（作業の出来とは関係ない）を見分ける。
+/// DeepSeek の残高切れは 402。Moonshot の残高切れは 429 などで、type が exceeded_current_quota_error になる
+pub fn classify_upstream_error(status: u16, body: &[u8]) -> Option<&'static str> {
+    let text = String::from_utf8_lossy(body);
+    let (kind, message) = match serde_json::from_str::<Value>(&text) {
+        Ok(v) => {
+            let e = &v["error"];
+            let kind = e["type"].as_str().or_else(|| e["code"].as_str()).unwrap_or_default().to_lowercase();
+            (kind, e["message"].as_str().map_or_else(|| text.to_lowercase(), str::to_lowercase))
+        }
+        Err(_) => (String::new(), text.to_lowercase()),
+    };
+    match status {
+        401 => return Some("auth"),
+        402 => return Some("balance"),
+        _ => {}
+    }
+    const MONEY: [&str; 6] = ["quota", "suspend", "balance", "billing", "insufficient", "recharge"];
+    if (status == 429 || status == 403) && (kind.contains("quota") || MONEY.iter().any(|w| message.contains(w))) {
+        return Some("balance");
+    }
+    let tpd = message.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "tpd");
+    if status == 429 && (tpd || message.contains("per day") || message.contains("daily")) {
+        return Some("daily_limit");
+    }
+    None
+}
+
+/// 流す答え（SSE）から、最後に出てきた使った量を探す。途中で切れた行は読まない
+pub fn last_usage_from_sse(buf: &[u8]) -> Option<Value> {
+    let text = String::from_utf8_lossy(buf);
+    text.lines().rev().find_map(|line| {
+        let data = line.strip_prefix("data:")?.trim();
+        let v = serde_json::from_str::<Value>(data).ok()?;
+        v.get("usage").filter(|u| u.is_object()).cloned()
+    })
+}
+
+fn record(app: &AppState, rec: &UsageRecord) {
+    if let Err(e) = app.store.record_usage(rec) {
+        tracing::error!("中継: 支出の記録を書けません: {e}");
+    }
+}
+
+/// 上流へ送った 1 回の呼び出し。どう終わっても 1 行だけ記録する（落としたら「途中で切れた」）
+struct Call {
+    app: Shared,
+    rec: UsageRecord,
+    price: Price,
+    started: Instant,
+    done: bool,
+}
+
+impl Call {
+    fn finish(mut self, usage: Option<Usage>, aborted: bool) {
+        match usage {
+            Some(u) => {
+                self.rec.usd = pricing::call_cost_usd(&self.price, &u, self.rec.peak);
+                self.rec.usage = u;
+                self.rec.status = "ok";
+            }
+            // 使った量が返らなかった（上流では払っているかもしれない。残高と突き合わせる）
+            None => {
+                self.rec.status = "uncounted";
+                self.rec.note = Some(if aborted { "aborted" } else { "no_usage" }.into());
+            }
+        }
+        self.write();
+    }
+
+    fn fail(mut self, note: &str) {
+        self.rec.status = "error";
+        self.rec.note = Some(note.to_string());
+        self.write();
+    }
+
+    fn write(&mut self) {
+        self.done = true;
+        self.rec.ms = self.started.elapsed().as_millis() as i64;
+        record(&self.app, &self.rec);
+    }
+}
+
+impl Drop for Call {
+    fn drop(&mut self) {
+        if !self.done {
+            self.rec.status = "uncounted";
+            self.rec.note = Some("aborted".into());
+            self.write();
+        }
+    }
+}
+
+/// 上流の答えをそのまま流しながら、使った量を読むために後ろを残す
+struct Tap {
+    inner: BoxStream<'static, reqwest::Result<Bytes>>,
+    buf: Vec<u8>,
+    stream: bool,
+    overflow: bool,
+    call: Option<Call>,
+}
+
+impl Tap {
+    fn keep(&mut self, chunk: &[u8]) {
+        if self.stream {
+            self.buf.extend_from_slice(chunk);
+            if self.buf.len() > 2 * SSE_TAIL {
+                let cut = self.buf.len() - SSE_TAIL;
+                self.buf.drain(..cut);
+            }
+        } else if !self.overflow {
+            if self.buf.len() + chunk.len() > JSON_MAX {
+                self.overflow = true;
+                self.buf = Vec::new();
+            } else {
+                self.buf.extend_from_slice(chunk);
+            }
+        }
+    }
+
+    fn finish(&mut self, aborted: bool) {
+        let Some(call) = self.call.take() else { return };
+        let usage = if self.stream {
+            last_usage_from_sse(&self.buf)
+        } else if self.overflow {
+            None
+        } else {
+            serde_json::from_slice::<Value>(&self.buf).ok().and_then(|v| v.get("usage").filter(|u| u.is_object()).cloned())
+        };
+        call.finish(usage.as_ref().and_then(pricing::split_usage), aborted);
+    }
+}
+
+impl Stream for Tap {
+    type Item = std::io::Result<Bytes>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        match self.inner.poll_next_unpin(cx) {
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(Some(Ok(chunk))) => {
+                self.keep(&chunk);
+                Poll::Ready(Some(Ok(chunk)))
+            }
+            Poll::Ready(Some(Err(e))) => {
+                self.finish(true);
+                Poll::Ready(Some(Err(std::io::Error::other(e))))
+            }
+            // 記録してから終わりを返す（頼んだ側が終わりを受け取る前に、記録は済んでいる）
+            Poll::Ready(None) => {
+                self.finish(false);
+                Poll::Ready(None)
+            }
+        }
+    }
+}
+
+impl Drop for Tap {
+    /// 頼んだ側が途中で切ると、ここに来る。上流への接続も、inner を落とすことで切れる
+    fn drop(&mut self) {
+        self.finish(true);
+    }
+}

@@ -2,7 +2,9 @@
 //! API の鍵はここに書かない（資格情報マネージャー。11 章）。
 
 use crate::Result;
+use crate::pricing::Price;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// ホームの見た目（10 章）。中身と操作は同じで、並べ方だけが変わる
@@ -71,11 +73,23 @@ pub struct Settings {
     pub yen_per_usd: f64,
     /// OpenCode（1.19.6）の exe の場所。空なら Altair が置いたもの
     pub opencode_path: String,
+    /// 料金表の上書きと足し（「プロバイダー/モデル」→ 100 万トークンのドル）。書かなかったモデルは既定の表（pricing.rs）
+    pub prices: BTreeMap<String, Price>,
+    /// 中国の祝日（北京時間の日付。例 "2027-02-09"）。DeepSeek はこの日を一日中空き時間帯にする。既定の表に足す
+    pub cn_holidays: Vec<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { port: 8790, look: Look::default(), budget: Budget::default(), yen_per_usd: 159.0, opencode_path: String::new() }
+        Self {
+            port: 8790,
+            look: Look::default(),
+            budget: Budget::default(),
+            yen_per_usd: 159.0,
+            opencode_path: String::new(),
+            prices: BTreeMap::new(),
+            cn_holidays: Vec::new(),
+        }
     }
 }
 
@@ -129,6 +143,18 @@ mod tests {
         let old = Settings::load(&path).unwrap();
         assert_eq!(old.look, Look { theme: Theme::Light, ..Default::default() });
         assert_eq!(old.port, 8790);
+        assert!(old.prices.is_empty() && old.cn_holidays.is_empty());
+    }
+
+    #[test]
+    fn 料金表と祝日は設定で足せる() {
+        let s: Settings = serde_json::from_str(
+            r#"{"prices":{"deepseek/deepseek-flash":{"hit":0.004,"miss":0.2,"output":0.8,"peakMultiplier":2}},"cnHolidays":["2027-02-09"]}"#,
+        )
+        .unwrap();
+        let p = s.prices["deepseek/deepseek-flash"];
+        assert_eq!((p.hit, p.miss, p.output, p.cache_write, p.peak_multiplier), (0.004, 0.2, 0.8, 0.0, 2.0));
+        assert_eq!(s.cn_holidays, vec!["2027-02-09".to_string()]);
     }
 
     #[test]

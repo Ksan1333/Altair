@@ -106,7 +106,7 @@ DeepSeek の混む時間帯は、平日の 10〜13 時と 15〜19 時（日本�
 
 予算の決まり（金額は仮。設定で変える）
 
-- 月の上限は 5,000 円。80% で知らせ、100% で外部のモデルを使う新しい作業を止める。会話はローカルのモデルに切り替えて続ける
+- 月の上限は 5,000 円。80% で知らせ、100% で外部のモデルを使う新しい作業を止める。会話はローカルのモデルに切り替えて続ける。100% に達したら、モデルへの中継（11 章）が外部のモデルへの呼び出しをすべて断る（実行中の作業も止まって聞く。作業に結びつかない呼び出しも止める）。上限と比べるのは API の分だけで、月額の契約は支出の合計にだけ入れる。月は日本時間で区切る
 - 1 つの作業の上限は 300 円。達したら止めて聞く（上限に達する 1 回の呼び出しの分は越える）
 - 急がない作業は、混む時間帯を避けて回す（7 章）
 - 円は設定のレートで直す（既定は 1 ドル＝159 円。11 月中旬の相場）
@@ -197,6 +197,8 @@ Windows では、OpenCode 1.19.6 の bash の道具は環境変数 `SHELL` を�
 ### 支出管理
 
 - モデルを呼ぶたびに、入力（命中・命中なし）・出力のトークン数と、混む時間帯かどうかを記録し、Altair の料金表で金額を出す。OpenCode が出す金額は、混む時間帯の 2 倍が入らないので使わない（M0）。料金表にないモデルは、数えられないので中継が通さない。途中で切れた呼び出しは使った量が返らないので、数えられなかった回数を出し、残高（`GET /user/balance`）と突き合わせて差を知らせる
+- 呼び出しを作業に結びつけるのは、OpenCode 1.19.6 がプロバイダーへの頼みに付けるヘッダー `x-opencode-session-id`（作業の OpenCode のセッション。exe の中を見て見つけ、M1-2 で本物の OpenCode を Rust の中継と偽の上流で動かして確かめた。`tools/m0/probe-relay-rs.mjs`。上限の 402 でやり直さずに止まることも同じ道具で確かめた）。1 つの OpenCode でいくつもの作業を回すので、中継は作業ごとではなく 1 つにする。結びつかない呼び出し（エージェントが動かすコマンドが中継を直接呼んだものなど）も記録し、月の上限で止める
+- 記録の状態は、`ok`（数えた）・`uncounted`（使った量が返らなかった。途中で切れたなど）・`refused`（上限で断った）・`unpriced`（料金表にない・本文が読めない）・`error`（上流の失敗・つながらない・鍵がない）。頼みと答えの中身と、上流の失敗の文は残さない（11 章）
 - 画面：今月の合計と予算の残り、日ごとの金額、モデルごと・作業ごとの金額、キャッシュの命中率、DeepSeek の残高
 - 月額の契約（Claude・OpenCode Go など）は手で入れ、合計に含める
 - Claude Code の使った量は、ccusage が入っていれば JSON で取り込み、「API ならいくら分か」を出す（Max の元が取れているかの判断に使う）
@@ -431,6 +433,7 @@ Altair は PC でコードを動かせるので、「外からの入り口は 1 
 - 状態を変える呼び出しは、Cookie に加えて独自のヘッダー（`X-Altair`）を求める（他のサイトからのなりすまし対策）
 - API の鍵（DeepSeek・Moonshot・Z.ai・OpenCode Go）と Web Push の秘密鍵は Windows の資格情報マネージャー（`altair.<名前>`）に置き、DB や設定ファイルには書かない
 - モデルの鍵は OpenCode に渡さない。OpenCode の設定ではプロバイダーの `baseURL` を Altair のモデルへの中継（`127.0.0.1`）に向け、中継が鍵を付けて DeepSeek・Moonshot などに送る。OpenCode に環境変数で渡した鍵は、エージェントが動かすコマンドから読めるため（M0 で確かめた）。中継は呼び出しごとに使った量（命中・命中なし・出力）を記録し、上限に達したら断る。頼みと答えの中身は記録しない
+- 中継は内蔵サーバー（8790）とは別に、`127.0.0.1` の空いている番号で待つ（`tailscale serve` からは届かない）。起動ごとに作る合言葉を OpenCode のプロバイダーの `apiKey` に入れ、合言葉のない頼みは本文を読まずに断る（同じ PC のほかのアプリやブラウザーのページに、鍵とお金を使わせないため）。合言葉は OpenCode の設定に入るので、エージェントが動かすコマンドからは読める（そこからの呼び出しも数えて、月の上限で止める）。本物の鍵は呼び出しごとに資格情報マネージャーから読む（登録し直せば、起動し直さずに効く）。上流の失敗の文にはアカウントの番号が入ることがある（M0 の Moonshot の 429）ので、DB には失敗の種類と状態の番号だけを書く（動作の記録には、鍵らしい語を伏せて 160 字まで書く）。設定の円のレートが正しくない（0・負など）ときは、上限と比べられないので断る
 - ログには、鍵やトークンらしい文字列を伏せて書く
 
 ### 送り先の 3 段階（リポジトリごとに登録のとき選ぶ）
@@ -468,7 +471,7 @@ DeepSeek のポリシーでは、集めた個人データは中国で処理・�
 | 場所 | 中身 |
 | --- | --- |
 | `.ksanhub\Altair\altair.db` | すべての表（下）。WAL。版は `PRAGMA user_version` で持ち、起動時に順に上げる |
-| `.ksanhub\Altair\settings.json` | 料金表・予算・レート・通知の時間・ポート・ホットキー・声 |
+| `.ksanhub\Altair\settings.json` | 料金表の上書き（`prices`。既定の表は `crates/altair-core/src/pricing.rs`）・中国の祝日（`cnHolidays`。既定の表に足す）・予算・レート・通知の時間・ポート・ホットキー・声 |
 | `.ksanhub\Altair\webview` | WebView2 のデータ（共通ルールどおり `data_directory` で指定）。窓は内蔵サーバーの画面を開き、ポートは設定で変わるので、`tauri.conf.json` には書かずに MediaRelay と同じくコードで作る（`src-tauri/src/webview_data.rs`） |
 | `.ksanhub\Altair\logs` | 動作の記録 `altair.<日付>.log`（日ごと。日付と時刻は UTC。7 日で消す。鍵やトークンらしい語は `***` に伏せる） |
 | `%USERPROFILE%\.altair-work\<リポジトリ>-<作業 ID>` | 作業ごとの git worktree。使い捨てで大きくなるので、データの場所には置かない（KsanHub の移動やバックアップに入れないため）。Windows のパスの長さに備えて名前は短くする |
@@ -487,7 +490,7 @@ DeepSeek のポリシーでは、集めた個人データは中国で処理・�
 | `tasks` | 題名・担当・リポジトリ・目的・完了の条件・状態・優先度・期限・開始の時刻・モデル・上限（円・分）・worktree・ブランチ・OpenCode のセッション・使った金額・結果 | タスクと作業 |
 | `task_events` | 作業・日時・種類・中身（JSON） | 計画・実行・確認・承認・失敗の記録 |
 | `approvals` | 作業・OpenCode の要求 ID・種類・中身・状態・決めた日時と端末 | 承認待ちとその結果 |
-| `usage` | 日時・会社・モデル・作業か会話・入力（命中／命中なし）・出力・キャッシュの書き込み・混む時間帯か・金額（ドル） | 呼び出しごとの費用 |
+| `usage` | 日時・会社・モデル・作業か会話・OpenCode のセッション・入力（命中／命中なし）・出力・キャッシュの書き込み・混む時間帯か・金額（ドル）・状態（6 章）・理由（上限の種類・失敗の種類）・かかった時間 | 呼び出しごとの費用 |
 | `subscriptions` | 名前・月額（円）・始めた日・やめた日 | 月額の契約 |
 | `balances` | 会社・日時・残高（ドル） | 残高の記録 |
 | `memories` | 種類・文・リポジトリ・固定・どこで覚えたか・最後に使った日時・使った回数 | 記憶（`memories_fts` で全文検索） |
@@ -497,8 +500,8 @@ DeepSeek のポリシーでは、集めた個人データは中国で処理・�
 
 | フォルダー | 中身 |
 | --- | --- |
-| `crates/altair-core` | Tauri に依存しない本体：タスク、作業の進め方、支出、記憶、知らせ、DB、OpenCode と各 API との通信、モデルへの中継（11 章） |
-| `src-tauri` | 窓とトレイ、内蔵サーバー（axum）、子プロセスの管理、資格情報マネージャー、音声の入出力、`webview_data.rs` |
+| `crates/altair-core` | Tauri に依存しない本体：タスク、作業の進め方、支出、記憶、知らせ、DB、内蔵サーバー（axum）、OpenCode と各 API との通信、モデルへの中継（11 章）、資格情報マネージャーの読み出し |
+| `src-tauri` | 窓とトレイ、内蔵サーバーと中継を動かす、子プロセスの管理、音声の入出力、`webview_data.rs` |
 | `web` | 画面（PC の窓と Vega で共通。manifest と service worker を含む。exe に埋め込む） |
 | `tools` | 外の部品（whisper.cpp・モデル・VOICEVOX エンジン・llama.cpp）を取ってくるスクリプト。`make-icons.mjs` はアプリのアイコン（`docs/design/icons` の SVG）から `src-tauri/icons` の PNG と .ico を作る（この PC の Edge をヘッドレスで使う）。`tools/m0` は M0 の下調べの道具（[m0/README.md](m0/README.md)） |
 | `docs` | `APP_SPECIFICATION.md`（先頭に対象の版）と `RELEASE_NOTES.md` |
@@ -513,7 +516,7 @@ push の前に回すコマンドは `npm run check`（`cargo test`・`cargo clip
 | --- | --- | --- | --- |
 | OpenCode（`opencode serve`。1.19.6 に固定） | 子プロセス。`127.0.0.1` の空いているポート（`--port 0`。起動の記録から読む）。Basic 認証（ユーザーは `opencode`、パスワードは起動ごとに作って `OPENCODE_SERVER_PASSWORD` で渡す）。設定は `OPENCODE_CONFIG_CONTENT` で渡し、リポジトリの設定は読ませない（6 章） | V1：`POST /session?directory=`（作る。その作業だけの許可は `permission`）、`POST /session/{id}/prompt_async?directory=`（頼む。すぐ返る）、`GET /event?directory=`（SSE。`permission.asked`・`session.status`（やり直しの `retry` も）・`session.idle`・`session.error`・`message.updated`（使った量の `tokens`））、`POST /permission/{requestID}/reply?directory=`（`once`／`reject`。`reject` には理由を付けられる）、`POST /session/{id}/abort?directory=`（止める）。差分は git で出す。OpenCode の差分（`GET /session/{id}/diff`）は、設定の `snapshot` を入れ、利用者の発言の ID（`messageID`）を付けたときだけ出る（M0）。Altair は `snapshot` を切る（入れると OpenCode がデータの場所に作業のフォルダーの写しを持つ。取り込みも git で行う） | 済み（[m0/README.md](m0/README.md)） |
 | DeepSeek | HTTPS。OpenAI 形式（`https://api.deepseek.com`）と Anthropic 形式（`/anthropic`） | 会話と記憶の整理は直接呼ぶ。作業は OpenCode のプロバイダーとして（宛先は Altair のモデルへの中継）。残高は `GET /user/balance` | 応答に入るキャッシュの命中・命中なしのトークン数（読み方は偽の上流で確かめた。本物の命中率は M0 の比べの呼び出しで参考に測り、ふだんの使い方での率は M1 の支出の記録で測る） |
-| Moonshot（Kimi） | HTTPS。OpenAI 形式（`https://api.moonshot.ai/v1`、[説明](https://platform.kimi.ai/docs/guide/kimi-k3-1-pro-quickstart.md)） | 難しい作業（OpenCode のプロバイダー） | キャッシュの書き込みの料金 |
+| Moonshot（Kimi） | HTTPS。OpenAI 形式（`https://api.moonshot.ai/v1`、[説明](https://platform.kimi.ai/docs/guide/kimi-k3-1-pro-quickstart.md)） | 難しい作業（OpenCode のプロバイダー。宛先は Altair のモデルへの中継） | キャッシュの書き込みの料金。使った量の読み方は、M0 の比べの記録で確かめた（流しの最後の `usage` の `prompt_tokens_details` に、命中の `cached_tokens` と書き込みの `cache_write_tokens` が入る）。書き込みの料金は models.dev と BenchLM の値で、公式の表ではまだ確かめていない |
 | OpenCode Go・Z.ai | OpenCode のプロバイダー | 記録を残さない経路、定額の控え | 残りの枠を読めるか |
 | llama.cpp（`llama-server`） | 子プロセス。`127.0.0.1:8080`、OpenAI 形式 | ローカルだけの作業、記憶の整理 | この PC での速さと、Kiln と GPU を分け合えるか（14 章） |
 | whisper.cpp（`whisper-server`） | 子プロセス。`127.0.0.1`、`POST /inference` | 聞き取り | CPU と GPU での速さ |
@@ -577,7 +580,7 @@ M1 は次の順に作り、区切りごとに commit・push する。外部の�
 | --- | --- | --- |
 | M1-0 | OpenCode の起こし方の直し（Git Bash・フックを止める・`.git` を書かせない）を偽のモデルで確かめる | 済み（2026-11-30。6 章） |
 | M1-1 | 土台：workspace、DB（`user_version` で版を上げる・`quick_check`）、設定、記録（`logs`）、内蔵サーバー（`127.0.0.1` だけ・持ち主の鍵・端末の鍵・`Tailscale-User-Login`・`X-Altair`）、窓とトレイ（二重起動しない・`--hidden`・閉じてもトレイに残る・タイトルバーの色）、画面の骨組み（見た目の 4 つの属性）、`npm run check` | 済み（2026-11-30）。ログインしたときに起動する登録（HKCU の Run）と、インストーラーはまだ |
-| M1-2 | モデルへの中継と支出の記録（`tools/m0` の中継と料金表を Rust に移す） | まだ |
+| M1-2 | モデルへの中継と支出の記録（`tools/m0` の中継と料金表を Rust に移す）：料金表と混む時間帯、中継（合言葉・鍵の付け替え・流し・使った量・作業と月の上限・上流の失敗の見分け）、記録の表（版 2）、支出と月額の契約の API（`/api/spend`・`/api/subscriptions`）、資格情報マネージャーの読み出し | 済み（2026-11-30）。80% の知らせは画面（M1-6）と知らせ（M2）、残高との突き合わせは M2（DEV-08） |
 | M1-3 | OpenCode の起動とつなぎ（V1 の API・SSE・承認） | まだ |
 | M1-4 | リポジトリの登録と、短い編集の依頼（worktree）・タスクの一覧 | まだ |
 | M1-5 | ペアリングと Vega（manifest・service worker・`tailscale serve`） | まだ |
@@ -595,6 +598,7 @@ M1 は次の順に作り、区切りごとに commit・push する。外部の�
 - `src-tauri` はテストを持たない（Windows では、Tauri を含むテストの exe がマニフェストなしで起動しないことがあるため）。窓の決まりのうちテストしたいもの（タイトルバーの色・窓の鍵・窓の中で開ける場所）は `altair-core` に置く（`look`・`pc_window`）
 - 内蔵サーバーと画面は、窓なしで `cargo run -p altair-core --example dev_server -- <データのフォルダー> [ポート]` で動かし、headless Edge で確かめられる（データは渡したフォルダーに置き、本物のデータの場所は使わない）
 - 料金と時間帯：混む時間帯の境目（10・13・15・19 時ちょうど）、土日、中国の祝日（一覧を設定に持つ）、円への換算を、表にした例で試す
+- モデルへの中継：テストの中に立てる偽の上流（`127.0.0.1`）で、鍵の付け替え・流し・使った量・作業と月の上限・上流の失敗・途中で切れたときを試す。断りの文が OpenCode のやり直しの型（exe の中の一覧を写したもの）に合わないことも試す。資格情報マネージャーの読み出しは、使い捨ての名前で書いて読んで消すテストで確かめる（`cargo test -p altair-core -- --ignored credential`。ふだんは動かさない）
 - 上限と知らせ：80%・100% の境目、同じ知らせを 24 時間に 1 回にする間引き、夜の時間帯
 - push の決まり：既定のブランチが master の場合、`.github/workflows/` が増えた場合、rebase が衝突した場合を、テスト用の一時リポジトリで試す
 - データの場所：テストでは `KSANHUB_HOME` を見ない（共通ルール）

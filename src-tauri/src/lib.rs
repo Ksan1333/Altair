@@ -1,4 +1,4 @@
-//! Altair の PC アプリ。本体（altair-core）の内蔵サーバーを動かし、窓（WebView2）とタスクトレイを出す（仕様書 10・14 章）。
+//! Altair の PC アプリ。本体（altair-core）の内蔵サーバーとモデルへの中継を動かし、窓（WebView2）とタスクトレイを出す（仕様書 10・14 章）。
 //!
 //! - 窓は `http://127.0.0.1:<ポート>/` を開くだけ（Vega と同じ画面）。起動ごとに作る鍵を Cookie（`altair_owner`）で窓にだけ渡す
 //! - 窓を閉じてもトレイに残る。終わるのはトレイの「終了」だけ
@@ -9,6 +9,7 @@ mod caption;
 mod webview_data;
 
 use altair_core::db::Store;
+use altair_core::relay::{self, RelayConfig, RunningRelay};
 use altair_core::server::{self, AppState, RunningServer, Shared};
 use altair_core::settings::{Look, Settings};
 use altair_core::{home, log};
@@ -23,6 +24,8 @@ const TRAY: &str = "main";
 
 struct Ctx {
     server: Mutex<Option<RunningServer>>,
+    /// モデルへの中継（`127.0.0.1` の空いている番号。OpenCode のプロバイダーの宛先）
+    relay: Mutex<Option<RunningRelay>>,
     state: Shared,
     owner_key: String,
     port: u16,
@@ -99,7 +102,16 @@ fn start_core(data_dir: &Path) -> Result<Ctx, String> {
     let running = tauri::async_runtime::block_on(server::start(state.clone(), port)).map_err(|e| {
         format!("内蔵サーバーを 127.0.0.1:{port} で始められません。ほかのアプリがこの番号を使っているかもしれません（設定の port で変えられます）。\n\n{e}")
     })?;
-    Ok(Ctx { server: Mutex::new(Some(running)), state, owner_key, port, webview_dir: webview_data::dir(data_dir) })
+    let relay = tauri::async_runtime::block_on(relay::start(state.clone(), RelayConfig::production()))
+        .map_err(|e| format!("モデルへの中継を始められません。\n\n{e}"))?;
+    Ok(Ctx {
+        server: Mutex::new(Some(running)),
+        relay: Mutex::new(Some(relay)),
+        state,
+        owner_key,
+        port,
+        webview_dir: webview_data::dir(data_dir),
+    })
 }
 
 /// 窓を出す。出せなかったら記録に書く（トレイ・二重起動から呼ぶとき用）
@@ -150,6 +162,11 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 
 fn stop_server(app: &AppHandle) {
     let Some(ctx) = app.try_state::<Ctx>() else { return };
+    // 先に中継を止める（流している途中の答えは少しだけ待つ）
+    let relay = ctx.relay.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(r) = relay {
+        tauri::async_runtime::block_on(r.stop());
+    }
     let server = ctx.server.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(s) = server {
         tauri::async_runtime::block_on(s.stop());

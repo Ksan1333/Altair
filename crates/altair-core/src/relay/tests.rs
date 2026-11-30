@@ -1,0 +1,595 @@
+//! 中継のテスト。偽の上流（DeepSeek・Moonshot の形をまねた架空のもの）を 127.0.0.1 に立てて、本物のソケットで確かめる
+
+use super::*;
+use crate::db::{Store, add_task};
+use crate::settings::Budget;
+use axum::extract::State as UpState;
+use axum::http::Uri;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// 偽の上流に付ける鍵（本物の鍵ではない）
+const UPSTREAM_KEY: &str = "fake-upstream-key-for-relay-tests";
+const MARKER: &str = "PROMPT_CONTENT_MARKER";
+
+/// OpenCode 1.19.6 が「やり直す」と決める文の型（exe の中の一覧を写したもの。`tools/m0/lib/usage-relay.mjs` と同じ）。
+/// 状態が 402 でも、本文がこれに合うとやり直す。OpenCode の版を上げたら写し直す
+const OPENCODE_RETRY_PATTERNS: &[&str] = &[
+    r"(?i)429|500|502|503|504|524",
+    r"(?i)rate increased too quickly|rate limit|rate-limit|rate_limit|too many requests",
+    r"(?i)overloaded|service unavailable|service_unavailable|service-unavailable|internal error|internal_error|internal server error|server error|server_error|server-error|provider returned error|provider_returned_error|provider-returned-error",
+    r"(?i)terminated|fetch failed|failed to fetch|network[-_\s]error|upstream connect|connection error|connection refused|connection lost|socket connection was closed|socket hang up|reset before headers|getaddrinfo|enotfound|eai_again|econnrefused|econnreset|etimedout",
+    r"(?i)^timeout$|\b(?:request|response|connection|network|stream|read) (?:timeout|timed out|time out)\b",
+    r"(?i)try your request again|retry your request|resource exhausted|resource_exhausted",
+    r"(?i)\btry again (?:later|in\b)|\b(?:currently|temporarily) at capacity\b",
+];
+
+fn retried_by_opencode(text: &str) -> bool {
+    OPENCODE_RETRY_PATTERNS.iter().any(|p| regex::Regex::new(p).unwrap().is_match(text))
+}
+
+/// 偽の上流が受けた頼み
+#[derive(Debug, Clone)]
+struct Seen {
+    path: String,
+    authorization: String,
+    user_agent: String,
+    session: Option<String>,
+    body: Value,
+    /// 答えを流し終える前に、頼んだ側（中継）が切った
+    closed_early: Arc<AtomicBool>,
+}
+
+type SeenLog = Arc<Mutex<Vec<Seen>>>;
+
+async fn fake_upstream() -> (String, SeenLog) {
+    let seen = SeenLog::default();
+    let app = Router::new().fallback(fake_handler).with_state(seen.clone());
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (url, seen)
+}
+
+fn header_text(h: &HeaderMap, name: &str) -> Option<String> {
+    h.get(name).and_then(|v| v.to_str().ok()).map(String::from)
+}
+
+/// 最後の発言で筋書きを選ぶ：busy・broke・quota・tpd・badkey・toolong は失敗、slow はゆっくり流す、nousage は使った量を返さない
+async fn fake_handler(UpState(seen): UpState<SeenLog>, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
+    let req: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let closed = Arc::new(AtomicBool::new(false));
+    seen.lock().unwrap().push(Seen {
+        path: uri.path().to_string(),
+        authorization: header_text(&headers, "authorization").unwrap_or_default(),
+        user_agent: header_text(&headers, "user-agent").unwrap_or_default(),
+        session: header_text(&headers, SESSION_HEADER),
+        body: req.clone(),
+        closed_early: closed.clone(),
+    });
+    if uri.path().ends_with("/models") {
+        return Json(json!({ "data": [{ "id": "deepseek-flash" }] })).into_response();
+    }
+    let mode = req["messages"].as_array().and_then(|m| m.last()).and_then(|m| m["content"].as_str()).unwrap_or_default().to_string();
+    let fail = match mode.as_str() {
+        "busy" => Some((429, json!({ "message": "Rate limit reached (fake)" }))),
+        "broke" => Some((402, json!({ "message": "Insufficient Balance", "type": "unknown_error" }))),
+        "quota" => Some((
+            429,
+            json!({ "message": "Your account is suspended, please check your plan and billing details (fake)", "type": "exceeded_current_quota_error" }),
+        )),
+        "tpd" => Some((429, json!({ "message": "Your account reached organization max TPD rate limit (fake)", "type": "rate_limit_reached_error" }))),
+        "badkey" => Some((401, json!({ "message": "Invalid Authentication", "type": "invalid_authentication_error" }))),
+        "toolong" => Some((400, json!({ "message": "context length exceeded (fake)", "type": "invalid_request_error" }))),
+        _ => None,
+    };
+    if let Some((status, error)) = fail {
+        return (StatusCode::from_u16(status).unwrap(), [(header::RETRY_AFTER, "3")], Json(json!({ "error": error }))).into_response();
+    }
+    let usage = json!({ "prompt_tokens": 1000, "completion_tokens": 20, "prompt_cache_hit_tokens": 896, "prompt_cache_miss_tokens": 104 });
+    if req["stream"].as_bool() != Some(true) {
+        return Json(json!({ "choices": [{ "message": { "role": "assistant", "content": "ok" } }], "usage": usage })).into_response();
+    }
+    let with_usage = req["stream_options"]["include_usage"].as_bool() == Some(true) && mode != "nousage";
+    let (n, delay) = if mode == "slow" { (20, 100) } else { (3, 5) };
+    let (tx, rx) = tokio::sync::mpsc::channel::<Bytes>(1);
+    tokio::spawn(async move {
+        let mut lines: Vec<String> = (0..n).map(|i| format!("data: {}\n\n", json!({ "choices": [{ "delta": { "content": format!("part{i} ") } }] }))).collect();
+        if with_usage {
+            lines.push(format!("data: {}\n\n", json!({ "choices": [], "usage": usage })));
+        }
+        lines.push("data: [DONE]\n\n".into());
+        for line in lines {
+            if tx.send(Bytes::from(line)).await.is_err() {
+                closed.store(true, Ordering::SeqCst);
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+        }
+    });
+    let body = Body::from_stream(futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|b| (Ok::<_, std::convert::Infallible>(b), rx)) }));
+    ([(header::CONTENT_TYPE, "text/event-stream")], body).into_response()
+}
+
+/// 記録の 1 行
+#[derive(Debug, Clone, PartialEq)]
+struct Row {
+    at_ms: i64,
+    provider: String,
+    model: String,
+    task_id: Option<String>,
+    oc_session: Option<String>,
+    hit: i64,
+    miss: i64,
+    output: i64,
+    cache_write: i64,
+    peak: bool,
+    usd: f64,
+    status: String,
+    note: Option<String>,
+}
+
+struct Env {
+    st: Shared,
+    relay: RunningRelay,
+    seen: SeenLog,
+    http: reqwest::Client,
+}
+
+/// 偽の上流と、鍵が deepseek だけにある中継
+async fn env() -> Env {
+    env_full(Settings::default(), None, &["altair.deepseek"]).await
+}
+
+/// upstream が None なら偽の上流を立てる。with_keys は鍵がある資格情報の名前
+async fn env_full(settings: Settings, upstream: Option<&str>, with_keys: &'static [&'static str]) -> Env {
+    let (url, seen) = match upstream {
+        Some(u) => (u.to_string(), SeenLog::default()),
+        None => fake_upstream().await,
+    };
+    let st = AppState::new(Store::open_in_memory().unwrap(), settings, None, None);
+    let routes = vec![
+        Route { provider: "deepseek".into(), upstream: url.clone(), credential: "altair.deepseek".into() },
+        Route { provider: "moonshotai".into(), upstream: format!("{url}/v1"), credential: "altair.moonshot".into() },
+    ];
+    let keys: KeySource = Arc::new(move |name: &str| with_keys.contains(&name).then(|| UPSTREAM_KEY.to_string()));
+    let relay = start(st.clone(), RelayConfig { routes, keys }).await.unwrap();
+    Env { st, relay, seen, http: reqwest::Client::builder().no_proxy().build().unwrap() }
+}
+
+fn ask(content: &str) -> Value {
+    json!({ "model": "deepseek-flash", "messages": [{ "role": "user", "content": content }] })
+}
+
+fn ask_stream(content: &str) -> Value {
+    json!({ "model": "deepseek-flash", "stream": true, "stream_options": { "include_usage": true }, "messages": [{ "role": "user", "content": content }] })
+}
+
+async fn json_of(res: reqwest::Response) -> Value {
+    serde_json::from_slice(&res.bytes().await.unwrap()).unwrap_or(Value::Null)
+}
+
+impl Env {
+    fn url(&self, path: &str) -> String {
+        format!("http://127.0.0.1:{}{path}", self.relay.port())
+    }
+
+    async fn post(&self, provider: &str, body: &Value, session: Option<&str>) -> reqwest::Response {
+        let mut req = self
+            .http
+            .post(format!("{}/chat/completions", self.relay.base_url(provider)))
+            .bearer_auth(self.relay.token())
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(serde_json::to_vec(body).unwrap());
+        if let Some(s) = session {
+            req = req.header(SESSION_HEADER, s);
+        }
+        req.send().await.unwrap()
+    }
+
+    /// deepseek に送り、状態と本文（JSON）を返す
+    async fn call(&self, body: &Value, session: Option<&str>) -> (StatusCode, Value) {
+        let res = self.post("deepseek", body, session).await;
+        (res.status(), json_of(res).await)
+    }
+
+    fn seen(&self) -> Vec<Seen> {
+        self.seen.lock().unwrap().clone()
+    }
+
+    fn rows(&self) -> Vec<Row> {
+        let c = self.st.store.conn();
+        let mut st = c
+            .prepare("SELECT at_ms, provider, model, task_id, oc_session, input_hit, input_miss, output, cache_write, peak, usd, status, note FROM usage ORDER BY id")
+            .unwrap();
+        st.query_map([], |r| {
+            Ok(Row {
+                at_ms: r.get(0)?,
+                provider: r.get(1)?,
+                model: r.get(2)?,
+                task_id: r.get(3)?,
+                oc_session: r.get(4)?,
+                hit: r.get(5)?,
+                miss: r.get(6)?,
+                output: r.get(7)?,
+                cache_write: r.get(8)?,
+                peak: r.get(9)?,
+                usd: r.get(10)?,
+                status: r.get(11)?,
+                note: r.get(12)?,
+            })
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+    }
+
+    /// 記録が n 行になるまで待つ（頼んだ側が切ったときは、中継が気づいてから書く）
+    async fn wait_rows(&self, n: usize) -> Vec<Row> {
+        for _ in 0..150 {
+            let rows = self.rows();
+            if rows.len() >= n {
+                return rows;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("記録が {n} 行にならない: {:?}", self.rows());
+    }
+}
+
+fn flash_cost(peak: bool) -> f64 {
+    let price = pricing::default_prices()["deepseek/deepseek-flash"];
+    pricing::call_cost_usd(&price, &Usage { prompt: 1000, hit: 896, miss: 104, output: 20, ..Default::default() }, peak)
+}
+
+#[tokio::test]
+async fn 鍵を付け替えて流し_使った量と金額を記録する_中身と鍵は残さない() {
+    let e = env().await;
+    add_task(&e.st.store, "t1", "[作業の名前]", Some("ses_a"), None);
+    let body = json!({
+        "model": "deepseek-flash",
+        "stream": true,
+        "stream_options": { "include_usage": true },
+        "messages": [{ "role": "system", "content": MARKER }, { "role": "user", "content": MARKER }],
+        "tools": [{ "type": "function", "function": { "name": "bash" } }],
+    });
+    let res = e
+        .http
+        .post(format!("{}/chat/completions", e.relay.base_url("deepseek")))
+        .bearer_auth(e.relay.token())
+        .header(SESSION_HEADER, "ses_a")
+        .header(header::USER_AGENT, "opencode/test")
+        .body(serde_json::to_vec(&body).unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()["content-type"], "text/event-stream");
+    let text = res.text().await.unwrap();
+    assert!(text.contains("part0 ") && text.ends_with("data: [DONE]\n\n"), "{text}");
+
+    let seen = e.seen();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].path, "/chat/completions");
+    assert_eq!(seen[0].authorization, format!("Bearer {UPSTREAM_KEY}"), "本物の鍵に付け替える");
+    assert_eq!(seen[0].user_agent, "opencode/test");
+    assert_eq!(seen[0].session, None, "セッションの ID は上流に送らない");
+    assert_eq!(seen[0].body, body, "本文は変えない");
+
+    let rows = e.wait_rows(1).await;
+    let r = &rows[0];
+    assert_eq!((r.status.as_str(), r.hit, r.miss, r.output, r.cache_write), ("ok", 896, 104, 20, 0));
+    assert_eq!((r.provider.as_str(), r.model.as_str()), ("deepseek", "deepseek-flash"));
+    assert_eq!((r.task_id.as_deref(), r.oc_session.as_deref()), (Some("t1"), Some("ses_a")));
+    assert_eq!(r.peak, pricing::is_deepseek_peak(r.at_ms, &[]));
+    assert!((r.usd - flash_cost(r.peak)).abs() < 1e-15);
+    let spent = e.st.store.task_by_session("ses_a").unwrap().unwrap().spent_usd;
+    assert!((spent - r.usd).abs() < 1e-15, "作業の使った額にも足す");
+
+    // 記録に、頼みの中身・鍵・合言葉を残さない
+    let dump = format!("{rows:?}");
+    for secret in [MARKER, UPSTREAM_KEY, e.relay.token()] {
+        assert!(!dump.contains(secret), "{secret}");
+    }
+}
+
+#[tokio::test]
+async fn 流す頼みに_include_usage_がなければ足し_流さない頼みも数える() {
+    let e = env().await;
+    let mut no_options = ask("a");
+    no_options["stream"] = json!(true);
+    let mut off = ask_stream("b");
+    off["stream_options"]["include_usage"] = json!(false);
+    for body in [no_options, off] {
+        let res = e.post("deepseek", &body, None).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        res.text().await.unwrap();
+    }
+    let (s, j) = e.call(&ask("c"), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["choices"][0]["message"]["content"], "ok");
+    // 上流が使った量を返さない流し
+    let res = e.post("deepseek", &ask_stream("nousage"), None).await;
+    res.text().await.unwrap();
+
+    let seen = e.seen();
+    assert_eq!(seen[0].body["stream_options"]["include_usage"], true);
+    assert_eq!(seen[1].body["stream_options"]["include_usage"], true);
+    assert!(seen[2].body.get("stream_options").is_none(), "流さない頼みは変えない");
+    let rows = e.wait_rows(4).await;
+    let got: Vec<_> = rows.iter().map(|r| (r.status.as_str(), r.note.as_deref(), r.hit)).collect();
+    assert_eq!(got, vec![("ok", None, 896), ("ok", None, 896), ("ok", None, 896), ("uncounted", Some("no_usage"), 0)]);
+    assert!(rows[3].usd.abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn 合言葉のない頼みと_ない道は_上流に送らずに断る() {
+    let e = env().await;
+    let url = format!("{}/chat/completions", e.relay.base_url("deepseek"));
+    let body = serde_json::to_vec(&ask("x")).unwrap();
+    for res in [
+        e.http.post(&url).body(body.clone()).send().await.unwrap(),
+        e.http.post(&url).bearer_auth("wrong").body(body.clone()).send().await.unwrap(),
+        e.http.post(&url).header(header::AUTHORIZATION, e.relay.token()).body(body.clone()).send().await.unwrap(),
+        e.http.get(e.url("/")).send().await.unwrap(),
+    ] {
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(json_of(res).await["error"], json!({ "message": MSG_TOKEN, "type": "altair_token" }));
+    }
+    for (method, path) in [
+        (Method::POST, "/deepseek/user/balance"),
+        (Method::GET, "/deepseek/chat/completions"),
+        (Method::POST, "/zai/chat/completions"),
+        (Method::POST, "/chat/completions"),
+        (Method::GET, "/"),
+    ] {
+        let res = e.http.request(method.clone(), e.url(path)).bearer_auth(e.relay.token()).body(body.clone()).send().await.unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND, "{method} {path}");
+        assert_eq!(json_of(res).await["error"]["type"], "altair_path");
+    }
+    assert!(e.seen().is_empty());
+    assert!(e.rows().is_empty());
+
+    // モデルの一覧は、鍵を付けて通す（記録しない）
+    let res = e.http.get(format!("{}/models", e.relay.base_url("deepseek"))).bearer_auth(e.relay.token()).send().await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(json_of(res).await["data"][0]["id"], "deepseek-flash");
+    let seen = e.seen();
+    assert_eq!((seen[0].path.as_str(), seen[0].authorization.clone()), ("/models", format!("Bearer {UPSTREAM_KEY}")));
+    assert!(e.rows().is_empty());
+}
+
+#[tokio::test]
+async fn 料金表にないモデルと読めない本文は_上流に送らずに_400() {
+    let e = env().await;
+    let unknown = json!({ "model": "deepseek-unknown", "messages": [{ "role": "user", "content": "x" }] });
+    let (s, j) = e.call(&unknown, Some("ses_x")).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(j["error"], json!({ "message": MSG_UNPRICED, "type": "altair_unpriced" }));
+    let res = e.http.post(format!("{}/chat/completions", e.relay.base_url("deepseek"))).bearer_auth(e.relay.token()).body("{").send().await.unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(json_of(res).await["error"]["type"], "altair_unreadable");
+    assert!(e.seen().is_empty());
+    let got: Vec<_> = e.rows().iter().map(|r| (r.status.clone(), r.model.clone(), r.note.clone(), r.oc_session.clone())).collect();
+    assert_eq!(
+        got,
+        vec![
+            ("unpriced".into(), "deepseek-unknown".into(), None, Some("ses_x".into())),
+            ("unpriced".into(), String::new(), Some("unreadable".into()), None),
+        ]
+    );
+
+    // 設定の料金表に足せば通り、その値で数える（混む時間帯の倍率は 1）
+    e.st.update_settings(|s| {
+        s.prices.insert("deepseek/deepseek-unknown".into(), Price { hit: 0.01, miss: 0.1, output: 0.2, cache_write: 0.0, peak_multiplier: 1.0 });
+    })
+    .unwrap();
+    assert_eq!(e.call(&unknown, None).await.0, StatusCode::OK);
+    assert_eq!(e.seen().len(), 1);
+    let rows = e.wait_rows(3).await;
+    assert!((rows[2].usd - (896.0 * 0.01 + 104.0 * 0.1 + 20.0 * 0.2) / 1e6).abs() < 1e-15);
+}
+
+#[tokio::test]
+async fn 作業の上限_達する_1_回の分は越え_それからは断る() {
+    let e = env().await;
+    add_task(&e.st.store, "t1", "[作業 1]", Some("ses_a"), Some(1));
+    add_task(&e.st.store, "t2", "[作業 2]", Some("ses_b"), None);
+    assert_eq!(e.call(&ask("one"), Some("ses_a")).await.0, StatusCode::OK, "上限の前は通す");
+    // 使った額を、上限（1 円 = 1/159 ドル）を少し越えたところにする
+    e.st.store.conn().execute("UPDATE tasks SET spent_usd = ?1 WHERE id = 't1'", [1.0 / 159.0 + 1e-9]).unwrap();
+    let (s, j) = e.call(&ask("two"), Some("ses_a")).await;
+    assert_eq!(s, StatusCode::PAYMENT_REQUIRED);
+    assert_eq!(j["error"], json!({ "message": MSG_TASK_CAP, "type": "altair_cap" }));
+    assert_eq!(e.seen().len(), 1, "断った呼び出しは上流に送らない");
+    // 上限のない作業は設定の既定（300 円）で見る。作業に結びつかない呼び出しは月の上限だけで見る
+    assert_eq!(e.call(&ask("three"), Some("ses_b")).await.0, StatusCode::OK);
+    assert_eq!(e.call(&ask("four"), Some("ses_unknown")).await.0, StatusCode::OK);
+    assert_eq!(e.call(&ask("five"), None).await.0, StatusCode::OK);
+    let rows = e.wait_rows(5).await;
+    let got: Vec<_> = rows.iter().map(|r| (r.status.as_str(), r.note.as_deref(), r.task_id.as_deref(), r.oc_session.as_deref())).collect();
+    assert_eq!(
+        got,
+        vec![
+            ("ok", None, Some("t1"), Some("ses_a")),
+            ("refused", Some("task_cap"), Some("t1"), Some("ses_a")),
+            ("ok", None, Some("t2"), Some("ses_b")),
+            ("ok", None, None, Some("ses_unknown")),
+            ("ok", None, None, None),
+        ]
+    );
+    // 設定の既定の上限も効く
+    e.st.update_settings(|s| s.budget.task_yen = 0).unwrap();
+    assert_eq!(e.call(&ask("six"), Some("ses_b")).await.0, StatusCode::PAYMENT_REQUIRED);
+}
+
+#[tokio::test]
+async fn 月の上限は日本時間の今月の_api_の額で見て_どの呼び出しも断る() {
+    let e = env_full(Settings { budget: Budget { monthly_yen: 1, task_yen: 300 }, ..Default::default() }, None, &["altair.deepseek"]).await;
+    add_task(&e.st.store, "t1", "[作業]", Some("ses_a"), Some(1000));
+    let (y, m) = clock::month_jst(crate::now_ms());
+    let (from, _) = clock::month_range_jst(y, m);
+    let past = |at_ms: i64, usd: f64| UsageRecord { at_ms, provider: "deepseek".into(), model: "deepseek-flash".into(), usd, status: "ok", ..Default::default() };
+    // 先月の分は数えない
+    record(&e.st, &past(from - 1, 1.0));
+    assert_eq!(e.call(&ask("one"), Some("ses_a")).await.0, StatusCode::OK);
+    // 今月の分で 1 円（1/159 ドル）に達したら、作業に結びつくかどうかに関わらず断る
+    record(&e.st, &past(from, 1.0 / 159.0));
+    for session in [Some("ses_a"), None] {
+        let (s, j) = e.call(&ask("two"), session).await;
+        assert_eq!(s, StatusCode::PAYMENT_REQUIRED);
+        assert_eq!(j["error"], json!({ "message": MSG_MONTH_CAP, "type": "altair_cap" }));
+    }
+    assert_eq!(e.seen().len(), 1);
+    let notes: Vec<_> = e.rows().into_iter().filter(|r| r.status == "refused").map(|r| r.note).collect();
+    assert_eq!(notes, vec![Some("month_cap".to_string()); 2]);
+}
+
+#[tokio::test]
+async fn 円のレートが正しくなければ_上限と比べられないので断る() {
+    for rate in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        let e = env_full(Settings { yen_per_usd: rate, ..Default::default() }, None, &["altair.deepseek"]).await;
+        let (s, j) = e.call(&ask("x"), None).await;
+        assert_eq!(s, StatusCode::PAYMENT_REQUIRED, "{rate}");
+        assert_eq!(j["error"], json!({ "message": MSG_BAD_RATE, "type": "altair_cap" }), "{rate}");
+        assert!(e.seen().is_empty());
+        assert_eq!(e.rows()[0].note.as_deref(), Some("bad_rate"));
+    }
+}
+
+#[test]
+fn 断りの文は数字も英字も入れず_opencode_がやり直す型に合わない() {
+    let mut all = vec![MSG_TOKEN, MSG_PATH, MSG_UNREADABLE, MSG_UNPRICED, MSG_TASK_CAP, MSG_MONTH_CAP, MSG_BAD_RATE, MSG_LEDGER, MSG_NO_KEY, MSG_NETWORK];
+    all.extend(["balance", "auth", "daily_limit", "nokey"].map(fatal_message));
+    for m in &all {
+        assert!(!m.chars().any(|c| c.is_ascii_alphanumeric()), "{m}");
+        assert!(!retried_by_opencode(m), "{m}");
+    }
+    // 本文全体（type も入る）でも合わない
+    for kind in ["altair_token", "altair_path", "altair_unreadable", "altair_unpriced", "altair_cap", "altair_stop", "altair_network"] {
+        for m in &all {
+            let body = json!({ "error": { "message": m, "type": kind } }).to_string();
+            assert!(!retried_by_opencode(&body), "{body}");
+        }
+    }
+    // 写した型そのものは働く（M0 の前の文「上限 0.32172314500000004 円」は 500 を含むので、やり直された）
+    assert!(retried_by_opencode("上限 0.32172314500000004 円"));
+    assert!(retried_by_opencode("Rate limit reached"));
+    assert!(retried_by_opencode("The engine is currently overloaded"));
+}
+
+#[test]
+fn 上流の失敗の見分け_残高切れ_鍵の誤り_一日の上限だけを待っても直らないものとする() {
+    let body = |message: &str, kind: &str| json!({ "error": { "message": message, "type": kind } }).to_string().into_bytes();
+    assert_eq!(classify_upstream_error(402, &body("Insufficient Balance", "unknown_error")), Some("balance"));
+    assert_eq!(
+        classify_upstream_error(429, &body("Your account is suspended, please check your plan and billing details", "exceeded_current_quota_error")),
+        Some("balance")
+    );
+    assert_eq!(classify_upstream_error(403, br#"{"error":{"message":"insufficient balance"}}"#), Some("balance"));
+    assert_eq!(classify_upstream_error(401, &body("Invalid Authentication", "invalid_authentication_error")), Some("auth"));
+    assert_eq!(classify_upstream_error(429, &body("Your account reached organization max TPD rate limit", "rate_limit_reached_error")), Some("daily_limit"));
+    // 1 分ごとの上限や混雑は、待てば直るので見分けない（OpenCode がやり直す）
+    assert_eq!(classify_upstream_error(429, &body("Your account reached max RPM: 3, please try again after 1 seconds", "rate_limit_reached_error")), None);
+    assert_eq!(classify_upstream_error(429, &body("The engine is currently overloaded", "engine_overloaded_error")), None);
+    assert_eq!(classify_upstream_error(500, b"<html>bad gateway</html>"), None);
+    assert_eq!(classify_upstream_error(400, &body("context length exceeded", "invalid_request_error")), None);
+    // 語の一部に TPD があるだけなら、一日の上限としない
+    assert_eq!(classify_upstream_error(429, &body("max stpd reached", "")), None);
+}
+
+#[tokio::test]
+async fn 待っても直らない上流の失敗は_402_で返し_ほかの失敗はそのまま返す() {
+    let e = env().await;
+    for (mode, kind) in [("broke", "balance"), ("quota", "balance"), ("tpd", "daily_limit"), ("badkey", "auth")] {
+        let (s, j) = e.call(&ask(mode), None).await;
+        assert_eq!(s, StatusCode::PAYMENT_REQUIRED, "{mode}");
+        // 上流の状態と文は返さない（429・rate limit などで OpenCode がやり直すため）
+        assert_eq!(j, json!({ "error": { "message": fatal_message(kind), "type": "altair_stop" } }), "{mode}");
+    }
+    // 1 分ごとの上限はそのまま 429 で返し、retry-after も渡す
+    let res = e.post("deepseek", &ask("busy"), None).await;
+    assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(res.headers()["retry-after"], "3");
+    assert!(res.text().await.unwrap().contains("Rate limit reached (fake)"));
+    let (s, j) = e.call(&ask("toolong"), None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(j["error"]["type"], "invalid_request_error");
+
+    let rows = e.rows();
+    let got: Vec<_> = rows.iter().map(|r| (r.status.as_str(), r.note.as_deref().unwrap_or_default())).collect();
+    assert_eq!(got, vec![("error", "balance"), ("error", "balance"), ("error", "daily_limit"), ("error", "auth"), ("error", "http_429"), ("error", "http_400")]);
+    // 上流の文（アカウントの番号などが入る）は記録に残さない
+    assert!(!format!("{rows:?}").contains("fake"));
+}
+
+#[tokio::test]
+async fn つながらない上流は_502_で返して記録する() {
+    let e = env_full(Settings::default(), Some("http://127.0.0.1:0"), &["altair.deepseek"]).await;
+    let (s, j) = e.call(&ask("x"), None).await;
+    assert_eq!(s, StatusCode::BAD_GATEWAY);
+    assert_eq!(j["error"], json!({ "message": MSG_NETWORK, "type": "altair_network" }));
+    let rows = e.rows();
+    assert_eq!((rows[0].status.as_str(), rows[0].note.as_deref()), ("error", Some("network")));
+}
+
+#[tokio::test]
+async fn 鍵が登録されていなければ_上流に送らずに_402() {
+    let e = env().await;
+    let res = e.post("moonshotai", &json!({ "model": "kimi-k3.1-pro", "messages": [{ "role": "user", "content": "x" }] }), None).await;
+    assert_eq!(res.status(), StatusCode::PAYMENT_REQUIRED);
+    assert_eq!(json_of(res).await["error"], json!({ "message": MSG_NO_KEY, "type": "altair_stop" }));
+    assert!(e.seen().is_empty());
+    let rows = e.rows();
+    assert_eq!((rows[0].provider.as_str(), rows[0].status.as_str(), rows[0].note.as_deref()), ("moonshotai", "error", Some("nokey")));
+}
+
+#[tokio::test]
+async fn moonshot_は_v1_の下に送り_混む時間帯の倍率をかけない() {
+    let e = env_full(Settings::default(), None, &["altair.deepseek", "altair.moonshot"]).await;
+    let res = e.post("moonshotai", &json!({ "model": "kimi-k3.1-pro", "messages": [{ "role": "user", "content": "x" }] }), None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    res.bytes().await.unwrap();
+    assert_eq!(e.seen()[0].path, "/v1/chat/completions");
+    let rows = e.wait_rows(1).await;
+    assert!(!rows[0].peak);
+    // 偽の上流は DeepSeek の形で使った量を返す：896×0.2＋104×2＋20×10（100 万トークンあたりのドル）
+    assert!((rows[0].usd - 587.2e-6).abs() < 1e-12, "{}", rows[0].usd);
+}
+
+#[tokio::test]
+async fn 頼んだ側が途中で切ったら上流も切り_数えられなかったと記録する() {
+    let e = env().await;
+    let mut res = e.post("deepseek", &ask_stream("slow"), Some("ses_a")).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let first = res.chunk().await.unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&first).contains("part0"));
+    drop(res);
+    let rows = e.wait_rows(1).await;
+    assert_eq!((rows[0].status.as_str(), rows[0].note.as_deref(), rows[0].oc_session.as_deref()), ("uncounted", Some("aborted"), Some("ses_a")));
+    let closed = e.seen()[0].closed_early.clone();
+    for _ in 0..150 {
+        if closed.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(closed.load(Ordering::SeqCst), "上流への接続が切れていない");
+}
+
+#[tokio::test]
+async fn 止めたら閉じる() {
+    let e = env().await;
+    let port = e.relay.port();
+    e.relay.stop().await;
+    assert!(tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.is_err());
+}
+
+#[test]
+fn 流す答えから最後の使った量を読む() {
+    // 先頭は途中で切れた行、途中の塊の usage は null、改行は CRLF のこともある
+    let sse = "\": 1}\n\ndata: {\"choices\":[],\"usage\":null}\r\n\r\ndata: {\"usage\":{\"prompt_tokens\":5}}\n\ndata: {\"choices\":[{}],\"usage\":{\"prompt_tokens\":7}}\r\n\r\ndata: [DONE]\n\n";
+    assert_eq!(last_usage_from_sse(sse.as_bytes()), Some(json!({ "prompt_tokens": 7 })));
+    assert_eq!(last_usage_from_sse(b"data: {\"usage\":null}\n\n"), None);
+    assert_eq!(last_usage_from_sse(b""), None);
+}

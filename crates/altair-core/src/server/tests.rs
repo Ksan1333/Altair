@@ -213,3 +213,99 @@ async fn 本物のソケットで_127_0_0_1_で待ち_止めたら閉じる() {
     srv.stop().await;
     assert!(tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.is_err());
 }
+
+#[tokio::test]
+async fn 支出は日本時間の月で集計して円にし_月額の契約は合計にだけ入れる() {
+    use crate::clock::jst;
+    use crate::db::UsageRecord;
+    use crate::pricing::Usage;
+    let st = state();
+    crate::db::add_task(&st.store, "t1", "[作業の名前]", Some("ses_a"), None);
+    let rec = |at_ms: i64, model: &str, task: Option<&str>, usd: f64, hit: i64, miss: i64, status: &'static str| UsageRecord {
+        at_ms,
+        provider: "deepseek".into(),
+        model: model.into(),
+        task_id: task.map(Into::into),
+        usage: Usage { hit, miss, output: 10, ..Default::default() },
+        usd,
+        status,
+        ..Default::default()
+    };
+    // 11 月の分：2 回と、上限で断った 1 回。12 月 1 日 0 時半（日本時間）は UTC では 11 月だが、12 月に入れる
+    st.store.record_usage(&rec(jst(2026, 11, 30, 23, 0), "deepseek-flash", Some("t1"), 0.01, 900, 100, "ok")).unwrap();
+    st.store.record_usage(&rec(jst(2026, 11, 2, 10, 0), "deepseek-v4-pro", None, 0.02, 0, 1000, "ok")).unwrap();
+    st.store.record_usage(&rec(jst(2026, 11, 30, 23, 30), "deepseek-flash", Some("t1"), 0.0, 0, 0, "refused")).unwrap();
+    st.store.record_usage(&rec(jst(2026, 12, 1, 0, 30), "deepseek-flash", None, 1.0, 0, 0, "ok")).unwrap();
+    st.store.add_subscription("[契約]", 3000, jst(2026, 10, 1, 0, 0), None).unwrap();
+
+    let (s, _, j) = send(&st, LOOPBACK, get("/api/spend?month=2026-11").header(header::COOKIE, owner_cookie()), Body::empty()).await;
+    assert_eq!(s, StatusCode::OK);
+    let num = |v: &Value| v.as_f64().unwrap();
+    assert_eq!(j["month"], "2026-11");
+    assert!((num(&j["apiYen"]) - 0.03 * 159.0).abs() < 1e-9);
+    assert_eq!(j["subscriptionsYen"], 3000);
+    assert!((num(&j["totalYen"]) - (3000.0 + 0.03 * 159.0)).abs() < 1e-9);
+    assert!((num(&j["remainingYen"]) - (5000.0 - 0.03 * 159.0)).abs() < 1e-9, "月の上限の残りは API の分だけで見る");
+    assert_eq!((j["calls"].clone(), j["refused"].clone(), j["uncounted"].clone()), (json!(2), json!(1), json!(0)));
+    assert!((num(&j["hitRate"]) - 900.0 / 2000.0).abs() < 1e-12);
+    let days: Vec<_> = j["byDay"].as_array().unwrap().iter().map(|d| d["day"].as_str().unwrap()).collect();
+    assert_eq!(days, vec!["2026-11-02", "2026-11-30"]);
+    assert_eq!(j["byModel"][0]["model"], "deepseek-v4-pro");
+    assert_eq!(j["byModel"][0]["hitRate"], 0.0);
+    assert_eq!((j["byTask"][0]["title"].clone(), j["byTask"][0]["calls"].clone()), (json!("[作業の名前]"), json!(1)));
+    assert_eq!(j["subscriptions"][0]["name"], "[契約]");
+    assert_eq!(j["budget"], json!({ "monthlyYen": 5000, "taskYen": 300 }));
+
+    // 形の違う月は断る。鍵がなければ見せない
+    let (s, _, _) = send(&st, LOOPBACK, get("/api/spend?month=2026-13").header(header::COOKIE, owner_cookie()), Body::empty()).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _, _) = send(&st, LOOPBACK, get("/api/spend"), Body::empty()).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    // 月を指定しなければ今月（記録がなくても形はそろう）
+    let (s, _, j) = send(&st, LOOPBACK, get("/api/spend").header(header::COOKIE, owner_cookie()), Body::empty()).await;
+    assert_eq!(s, StatusCode::OK);
+    let (y, m) = crate::clock::month_jst(crate::now_ms());
+    assert_eq!(j["month"], format!("{y:04}-{m:02}"));
+    assert!(j["byDay"].is_array() && j["usedRatio"].is_number());
+}
+
+#[tokio::test]
+async fn 月額の契約を足して変えて消せる() {
+    let st = state();
+    let req = |method: &str, uri: &str| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::COOKIE, owner_cookie())
+            .header(CSRF_HEADER, "1")
+            .header(header::CONTENT_TYPE, "application/json")
+    };
+    let body = json!({ "name": " [契約] ", "monthlyYen": 3000, "startedMs": 1 }).to_string();
+    let no_csrf = Request::builder().method("POST").uri("/api/subscriptions").header(header::COOKIE, owner_cookie()).header(header::CONTENT_TYPE, "application/json");
+    assert_eq!(send(&st, LOOPBACK, no_csrf, Body::from(body.clone())).await.0, StatusCode::FORBIDDEN);
+
+    let (s, _, j) = send(&st, LOOPBACK, req("POST", "/api/subscriptions"), Body::from(body)).await;
+    assert_eq!(s, StatusCode::CREATED);
+    assert_eq!(j["name"], "[契約]", "前後の空白は取る");
+    let id = j["id"].as_i64().unwrap();
+    let changed = json!({ "name": "[契約]", "monthlyYen": 1600, "startedMs": 1, "endedMs": 2 }).to_string();
+    let (s, _, j) = send(&st, LOOPBACK, req("PUT", &format!("/api/subscriptions/{id}")), Body::from(changed.clone())).await;
+    assert_eq!((s, j["monthlyYen"].clone()), (StatusCode::OK, json!(1600)));
+    let (s, _, j) = send(&st, LOOPBACK, get("/api/subscriptions").header(header::COOKIE, owner_cookie()), Body::empty()).await;
+    assert_eq!((s, j.as_array().unwrap().len(), j[0]["endedMs"].clone()), (StatusCode::OK, 1, json!(2)));
+
+    for bad in [
+        json!({ "name": "", "monthlyYen": 1, "startedMs": 1 }),
+        json!({ "name": "x".repeat(61), "monthlyYen": 1, "startedMs": 1 }),
+        json!({ "name": "x", "monthlyYen": -1, "startedMs": 1 }),
+        json!({ "name": "x", "monthlyYen": 1, "startedMs": 0 }),
+        json!({ "name": "x", "monthlyYen": 1, "startedMs": 5, "endedMs": 4 }),
+    ] {
+        let (s, _, j) = send(&st, LOOPBACK, req("POST", "/api/subscriptions"), Body::from(bad.to_string())).await;
+        assert_eq!((s, j["error"]["code"].clone()), (StatusCode::BAD_REQUEST, json!("bad_request")), "{bad}");
+    }
+    assert_eq!(send(&st, LOOPBACK, req("PUT", "/api/subscriptions/999"), Body::from(changed)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(send(&st, LOOPBACK, req("DELETE", &format!("/api/subscriptions/{id}")), Body::empty()).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(send(&st, LOOPBACK, req("DELETE", &format!("/api/subscriptions/{id}")), Body::empty()).await.0, StatusCode::NOT_FOUND);
+    assert!(st.store.subscriptions().unwrap().is_empty());
+}

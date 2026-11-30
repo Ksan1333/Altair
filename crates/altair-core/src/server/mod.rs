@@ -4,6 +4,7 @@
 mod api;
 pub mod auth;
 mod error;
+mod spend;
 mod web;
 
 #[cfg(test)]
@@ -19,7 +20,7 @@ use axum::extract::Request;
 use axum::http::HeaderValue;
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{any, get};
+use axum::routing::{any, get, put};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
@@ -142,6 +143,9 @@ pub fn router(state: Shared) -> Router {
         .route("/api/ping", get(api::ping))
         .route("/api/me", get(api::me))
         .route("/api/settings/look", get(api::get_look).put(api::put_look))
+        .route("/api/spend", get(spend::get_spend))
+        .route("/api/subscriptions", get(spend::list_subscriptions).post(spend::add_subscription))
+        .route("/api/subscriptions/{id}", put(spend::put_subscription).delete(spend::delete_subscription))
         .route("/api/{*rest}", any(api::not_found))
         .fallback(web::static_handler)
         .layer(middleware::from_fn(auth::csrf_guard))

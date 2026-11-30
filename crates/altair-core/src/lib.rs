@@ -6,13 +6,20 @@
 //! - [`home`]：データの置き場（`%USERPROFILE%\.ksanhub\Altair`）と作業用の worktree の置き場
 //! - [`log`]：動作の記録（`logs`。鍵は伏せる）
 //! - [`look`]・[`pc_window`]：PC の窓の決まりのうち、Tauri に依存しない部分
+//! - [`relay`]：モデルへの中継（`127.0.0.1` の空いている番号。鍵を付けて送り、使った量を数えて、上限で止める）
+//! - [`pricing`]・[`clock`]：料金表と混む時間帯、日本時間の月と日
+//! - [`credential`]：資格情報マネージャー（API の鍵の置き場）
 
+pub mod clock;
+pub mod credential;
 pub mod db;
 pub mod error;
 pub mod home;
 pub mod log;
 pub mod look;
 pub mod pc_window;
+pub mod pricing;
+pub mod relay;
 pub mod server;
 pub mod settings;
 

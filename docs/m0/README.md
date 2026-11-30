@@ -8,7 +8,7 @@
 - **11-30 に M0 を「比べだけ」にした（利用者の決定）。** 命中率を 3 日測るのはやめ、比べの呼び出しの記録で参考に測る。ふだんの使い方での命中率は M1 の支出の記録で測り、Max をやめるかはそこで決める（仕様書 4・13・15・16 章も直した）。比べは `node bench.mjs all` の 1 つで全部流す。Claude の分は、このリポジトリで作業している Claude Code が解く（作業の場所だけを渡した別の Claude に頼み、答えの commit は見せない）。
 - 済んだこと：OpenCode の API を偽のモデルで試した（`probe-opencode.mjs` 31 項目・`check-relay.mjs` 13 項目）。命中率の測り方（中継・`report.mjs`）。5 件の比べ方（`bench.mjs`。`check-bench.mjs` 14 項目）。単体テスト 23 件（`npm test`）。比べの課題 5 件（Basho）を書いて、課題の定義を確かめた（`verify`）。見直しで出た疑問の確かめ（`probe-followup.mjs`：OpenCode の差分の出し方と、サーバーのパスワードがコマンドから読めること。`probe-proxy.mjs`：プロキシーの環境変数に従うか）。OpenCode の Web 画面で足りないものの書き出し（[opencode-web.md](opencode-web.md)。承認と会話は OpenCode の Web にもあるが、予算・閉じていても届く知らせ・タスク・記憶・声・端末ごとの守りはない）。
 - 仕様書（3 章の構成の図と 4・6・7・10・11・12・13・14・16 章）は、ここで分かった形に直した。
-- 残り：なし（M0 は終わり）。M1 の最初に、OpenCode の起こし方を直して偽のモデルで確かめた（`probe-shell.mjs` 22 項目。[results.md](results.md) の「M1 で直すこと」）。M0 の道具も直した形で OpenCode を起こす（`SHELL` に Git Bash・エージェントの git ではフックを動かさない・`.git` の中への書き込みを断る）。
+- 残り：なし（M0 は終わり）。M1 の最初に、OpenCode の起こし方を直して偽のモデルで確かめた（`probe-shell.mjs` 22 項目。[results.md](results.md) の「M1 で直すこと」）。M0 の道具も直した形で OpenCode を起こす（`SHELL` に Git Bash・エージェントの git ではフックを動かさない・`.git` の中への書き込みを断る）。M1-2 では、Rust に移した中継を本物の OpenCode と偽の上流で確かめた（`probe-relay-rs.mjs` 11 項目。OpenCode が付ける `x-opencode-session-id` で呼び出しを作業に結びつけられること、上限の 402 でやり直さずに止まること）。
 - 仕様書は、比べで分かったこと（6 章の権限の表と Windows のシェル・11 章・15 章・16 章）も直した。
 
 ## 1. OpenCode の API で分かったこと（偽のモデルで確かめた）

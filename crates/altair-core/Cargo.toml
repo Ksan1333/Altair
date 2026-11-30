@@ -24,8 +24,17 @@ hex = "0.4"
 base64 = "0.22"
 rand = "0.9"
 uuid = { version = "1", features = ["v7"] }
+# モデルへの中継（relay）が上流（DeepSeek・Moonshot）へ送る
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+
+# API の鍵を読む（資格情報マネージャー。仕様書 11 章）
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
 
 [dev-dependencies]
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+# OpenCode がやり直す文の型（中継の断りの文が合わないことを確かめる）
+regex = "1"
