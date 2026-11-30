@@ -34,7 +34,7 @@ dependencies = [
 
 [[package]]
 name = "altair"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "altair-core",
  "tauri",
@@ -46,7 +46,7 @@ dependencies = [
 
 [[package]]
 name = "altair-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
