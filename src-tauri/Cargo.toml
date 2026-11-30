@@ -1,0 +1,35 @@
+[package]
+name = "altair"
+description = "Altair の PC アプリ（窓とタスクトレイ）"
+authors = ["Ksan1333"]
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+# `_lib` を付けるのは、bin と名前がぶつからないようにするため（Windows で起きる。cargo#8519）
+name = "altair_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+# テストは altair-core に置く（Windows では、Tauri を含むテストの exe がマニフェストなしで起動しないことがあるため）
+test = false
+doctest = false
+
+[[bin]]
+# exe の名前（altair.exe）
+name = "altair"
+path = "src/main.rs"
+test = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# image-png：トレイのアイコンを PNG から作るため
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-single-instance = "2"
+altair-core = { path = "../crates/altair-core" }
+tracing.workspace = true
+
+# タイトルバーの色（DWMWA_CAPTION_COLOR。Windows 11）と、起動できないときの知らせ（MessageBoxW）
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging"] }

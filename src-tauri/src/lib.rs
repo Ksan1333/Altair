@@ -1,0 +1,173 @@
+//! Altair の PC アプリ。本体（altair-core）の内蔵サーバーを動かし、窓（WebView2）とタスクトレイを出す（仕様書 10・14 章）。
+//!
+//! - 窓は `http://127.0.0.1:<ポート>/` を開くだけ（Vega と同じ画面）。起動ごとに作る鍵を Cookie（`altair_owner`）で窓にだけ渡す
+//! - 窓を閉じてもトレイに残る。終わるのはトレイの「終了」だけ
+//! - `--hidden` で起動すると窓を出さない（ログインしたときの起動）。二重には起動しない（2 つ目は、動いている方の窓を出して終わる）
+//! - 起動できないとき（DB が壊れている・ポートが使われているなど）は、理由を出して終わる。DB には何も書かない
+
+mod caption;
+mod webview_data;
+
+use altair_core::db::Store;
+use altair_core::server::{self, AppState, RunningServer, Shared};
+use altair_core::settings::{Look, Settings};
+use altair_core::{home, log};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Instant;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager};
+
+const TRAY: &str = "main";
+
+struct Ctx {
+    server: Mutex<Option<RunningServer>>,
+    state: Shared,
+    owner_key: String,
+    port: u16,
+    webview_dir: PathBuf,
+}
+
+pub fn run() {
+    let hidden = std::env::args().any(|a| a == "--hidden");
+    let app = tauri::Builder::default()
+        // 2 つ目を起動したら、動いている方の窓を出す。この呼び出しは 2 つ目のプロセスから同期で届いた知らせの
+        // 処理の中で来て、そこでは WebView2 の窓を作れない（MediaRelay で分かった）。いったん返してから出す
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            let h = app.clone();
+            let _ = app.run_on_main_thread(move || open_main(&h));
+        }))
+        .setup(move |app| {
+            let started = Instant::now();
+            let data_dir = home::data_dir(&app.path().home_dir()?);
+            if let Err(e) = log::init(&data_dir.join("logs")) {
+                eprintln!("記録を始められません（記録なしで動きます）: {e}");
+            }
+            let ctx = match start_core(&data_dir) {
+                Ok(c) => c,
+                Err(message) => {
+                    tracing::error!("起動できません: {message}");
+                    fatal(&format!("Altair を起動できません。\n\n{message}"));
+                    std::process::exit(1);
+                }
+            };
+            let handle = app.handle().clone();
+            ctx.state.on_look_changed(move |look| {
+                let h = handle.clone();
+                let _ = handle.run_on_main_thread(move || {
+                    if let Some(w) = h.get_webview_window(webview_data::MAIN) {
+                        caption::apply(&w, &look);
+                    }
+                });
+            });
+            app.manage(ctx);
+            build_tray(app.handle())?;
+            tracing::info!("Altair {} を起動しました（トレイまで {} ms）", altair_core::VERSION, started.elapsed().as_millis());
+            if !hidden {
+                show_main(app.handle())?;
+            }
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("Altair を起動できません");
+
+    app.run(|app, event| match event {
+        // 窓を閉じただけなら終わらない（トレイに残る）。トレイの「終了」は code が Some で来る
+        tauri::RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
+        // 「Windows に合わせる」の間に Windows の明るさが変わったら、タイトルバーの色をそろえ直す
+        tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::ThemeChanged(_), .. } => {
+            if let (Some(w), Some(ctx)) = (app.get_webview_window(&label), app.try_state::<Ctx>()) {
+                caption::apply(&w, &ctx.state.settings().look);
+            }
+        }
+        tauri::RunEvent::Exit => stop_server(app),
+        _ => {}
+    });
+}
+
+/// 設定と DB を開き、内蔵サーバーを始める。だめなら、利用者に見せる理由を返す
+fn start_core(data_dir: &Path) -> Result<Ctx, String> {
+    std::fs::create_dir_all(data_dir).map_err(|e| format!("データの場所を作れません（{}）: {e}", data_dir.display()))?;
+    let settings_path = data_dir.join(home::SETTINGS_FILE);
+    let settings = Settings::load(&settings_path).map_err(|e| format!("設定のファイルを読めません（{}）: {e}", settings_path.display()))?;
+    let db_path = data_dir.join(home::DB_FILE);
+    let store = Store::open(&db_path).map_err(|e| format!("{e}\n\n{}", db_path.display()))?;
+    let owner_key = server::auth::new_secret();
+    let port = settings.port;
+    let state = AppState::new(store, settings, Some(settings_path), Some(owner_key.clone()));
+    let running = tauri::async_runtime::block_on(server::start(state.clone(), port)).map_err(|e| {
+        format!("内蔵サーバーを 127.0.0.1:{port} で始められません。ほかのアプリがこの番号を使っているかもしれません（設定の port で変えられます）。\n\n{e}")
+    })?;
+    Ok(Ctx { server: Mutex::new(Some(running)), state, owner_key, port, webview_dir: webview_data::dir(data_dir) })
+}
+
+/// 窓を出す。出せなかったら記録に書く（トレイ・二重起動から呼ぶとき用）
+fn open_main(app: &AppHandle) {
+    if let Err(e) = show_main(app) {
+        tracing::error!("窓を出せません: {e}");
+    }
+}
+
+/// 窓を出す（なければ作る）
+fn show_main(app: &AppHandle) -> tauri::Result<()> {
+    if let Some(w) = app.get_webview_window(webview_data::MAIN) {
+        w.show()?;
+        w.unminimize()?;
+        w.set_focus()?;
+        return Ok(());
+    }
+    let ctx = app.state::<Ctx>();
+    let look: Look = ctx.state.settings().look;
+    let w = webview_data::create_main(app, ctx.port, &ctx.owner_key, ctx.webview_dir.clone(), &look)?;
+    caption::apply(&w, &look);
+    Ok(())
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Altair を開く", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "終了", true, None::<&str>)?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&open, &sep, &quit])?;
+    TrayIconBuilder::with_id(TRAY)
+        .icon(tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?)
+        .tooltip("Altair")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "open" => open_main(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                open_main(tray.app_handle());
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+
+fn stop_server(app: &AppHandle) {
+    let Some(ctx) = app.try_state::<Ctx>() else { return };
+    let server = ctx.server.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(s) = server {
+        tauri::async_runtime::block_on(s.stop());
+    }
+    tracing::info!("Altair を終了しました");
+}
+
+/// 起動できないときの知らせ（窓もトレイもまだない）
+fn fatal(message: &str) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+        let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+        let (text, title) = (wide(message), wide("Altair"));
+        unsafe {
+            MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR);
+        }
+    }
+    #[cfg(not(windows))]
+    eprintln!("{message}");
+}

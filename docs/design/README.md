@@ -7,7 +7,7 @@ Altair（PC の窓）と Vega（スマホの画面）の見た目の決まりと
 | [design-system.md](design-system.md) | 色・書体・余白・角の丸み・ボタン・動き・早見盤・作業の詳しい画面の決まりを数字で | 画面を作る前に読む。ここにない値は足さない |
 | [avoid-list.md](avoid-list.md) | 避ける見た目（AI っぽい型と、最初の案で出てしまったもの） | 作ったあとに当たっていないか見る |
 | [tokens.css](tokens.css) | 上の値を CSS 変数にしたもの | `web/src` に写し、色は変数だけで使う |
-| [icons/](icons/) | アプリのアイコン 6 つ（Altair・Vega × B・A・C）の SVG。`*-small.svg` は 16〜32px 用の簡単な形 | .ico と PWA の manifest の画像はここから作る |
+| [icons/](icons/) | アプリのアイコン 6 つ（Altair・Vega × B・A・C）の SVG。`*-small.svg` は 16〜32px 用の簡単な形 | .ico と PWA の manifest の画像はここから作る（`npm run icons`。今は窓とトレイの B だけ） |
 | [screens/](screens/) | 試作品を撮った画像 | 見た目の答え合わせ |
 | [prototype/](prototype/) | 触れる試作品（デザインの台の写し）。Edge で開ける | 操作と状態の答え合わせ。コードは写さない |
 

@@ -1,6 +1,6 @@
 # Altair 仕様書
 
-対象の版：**0.1.0**（設計のみ。アプリはまだ作っていない。M0 の下調べで確かめたことは [m0/README.md](m0/README.md) にある）
+対象の版：**0.1.0**（M1 の土台を作っている途中。できたところは 15 章の「M1 の進み具合」。M0 の下調べで確かめたことは [m0/README.md](m0/README.md) にある）
 
 この文書は、何を作るか（設計）を書く。元は Claude のドキュメント「Altair 設計書」（2026-11-29）で、以後はこのファイルを直す。作り始めたら、今の版が実際にどう動くかを書く文書に変えていく。
 
@@ -469,8 +469,8 @@ DeepSeek のポリシーでは、集めた個人データは中国で処理・�
 | --- | --- |
 | `.ksanhub\Altair\altair.db` | すべての表（下）。WAL。版は `PRAGMA user_version` で持ち、起動時に順に上げる |
 | `.ksanhub\Altair\settings.json` | 料金表・予算・レート・通知の時間・ポート・ホットキー・声 |
-| `.ksanhub\Altair\webview` | WebView2 のデータ（共通ルールどおり `create_windows` で指定） |
-| `.ksanhub\Altair\logs` | 動作の記録（7 日で消す。鍵は伏せる） |
+| `.ksanhub\Altair\webview` | WebView2 のデータ（共通ルールどおり `data_directory` で指定）。窓は内蔵サーバーの画面を開き、ポートは設定で変わるので、`tauri.conf.json` には書かずに MediaRelay と同じくコードで作る（`src-tauri/src/webview_data.rs`） |
+| `.ksanhub\Altair\logs` | 動作の記録 `altair.<日付>.log`（日ごと。日付と時刻は UTC。7 日で消す。鍵やトークンらしい語は `***` に伏せる） |
 | `%USERPROFILE%\.altair-work\<リポジトリ>-<作業 ID>` | 作業ごとの git worktree。使い捨てで大きくなるので、データの場所には置かない（KsanHub の移動やバックアップに入れないため）。Windows のパスの長さに備えて名前は短くする |
 
 バックアップは自動では取らない。「バックアップを作成」を押したときだけ、KsanHub の保存先の `<カタログの id>\app-backups` に DB を複製する。
@@ -500,10 +500,10 @@ DeepSeek のポリシーでは、集めた個人データは中国で処理・�
 | `crates/altair-core` | Tauri に依存しない本体：タスク、作業の進め方、支出、記憶、知らせ、DB、OpenCode と各 API との通信、モデルへの中継（11 章） |
 | `src-tauri` | 窓とトレイ、内蔵サーバー（axum）、子プロセスの管理、資格情報マネージャー、音声の入出力、`webview_data.rs` |
 | `web` | 画面（PC の窓と Vega で共通。manifest と service worker を含む。exe に埋め込む） |
-| `tools` | 外の部品（whisper.cpp・モデル・VOICEVOX エンジン・llama.cpp）を取ってくるスクリプト。`tools/m0` は M0 の下調べの道具（[m0/README.md](m0/README.md)） |
+| `tools` | 外の部品（whisper.cpp・モデル・VOICEVOX エンジン・llama.cpp）を取ってくるスクリプト。`make-icons.mjs` はアプリのアイコン（`docs/design/icons` の SVG）から `src-tauri/icons` の PNG と .ico を作る（この PC の Edge をヘッドレスで使う）。`tools/m0` は M0 の下調べの道具（[m0/README.md](m0/README.md)） |
 | `docs` | `APP_SPECIFICATION.md`（先頭に対象の版）と `RELEASE_NOTES.md` |
 
-push の前に回すコマンドは `npm run check`（`cargo test`・`cargo clippy --all-targets`・vitest・tsc・vite build）にする。
+push の前に回すコマンドは `npm run check`（`cargo test`・`cargo clippy --all-targets -- -D warnings`・vitest・tsc・vite build）。clippy の警告も止める。
 
 ## 13. 外部とのつなぎ
 
@@ -553,7 +553,7 @@ Remote Control は Pro・Max などの契約でログインしているときだ
 | 作業中に OpenCode、Altair、PC が止まった | 作業を「中断」にして残す。立ち上がったら知らせ、「再開」で続きから動かす（自動では再開しない） |
 | API が混雑・障害（429・5xx） | Altair が直接呼ぶ会話と記憶の整理は、間を広げながら 3 回までやり直す。OpenCode の作業は OpenCode がやり直す（429 で確かめた。7 章）ので、Altair は重ねない。どちらも、だめなら別のモデルを提案する（自動では変えない） |
 | インターネットにつながらない | 会話はローカルのモデルで続け、外部のモデルを使う作業は止めて待たせる |
-| DB の不具合 | 起動時に `PRAGMA quick_check` を行い、だめなら書き込みを止めて知らせる |
+| DB の不具合 | 起動時に `PRAGMA quick_check` を行い、だめなら書き込みを止めて知らせる。M1 では、DB に何も書かずに（WAL への切り替えもしない）理由と DB の場所を出して、起動をやめる。設定のファイルが読めないとき、ポートがほかに使われているときも同じ |
 
 ## 15. 開発の段階とテスト
 
@@ -569,6 +569,21 @@ M0〜M4 の 5 段で 1.0 にする。最初の M0 は作る前の確かめで、
 
 各章の表の「段階」は、M0〜M4 のどこで作るかを表す。v1 は 1.1、v2 は 1.2 以降に回すもの。
 
+### M1 の進み具合
+
+M1 は次の順に作り、区切りごとに commit・push する。外部のモデルに実際のリポジトリを任せるのは、作業の隔離（16 章）を利用者が決めてから。それまでは偽のモデルで確かめる。
+
+| 区切り | 中身 | 状態 |
+| --- | --- | --- |
+| M1-0 | OpenCode の起こし方の直し（Git Bash・フックを止める・`.git` を書かせない）を偽のモデルで確かめる | 済み（2026-11-30。6 章） |
+| M1-1 | 土台：workspace、DB（`user_version` で版を上げる・`quick_check`）、設定、記録（`logs`）、内蔵サーバー（`127.0.0.1` だけ・持ち主の鍵・端末の鍵・`Tailscale-User-Login`・`X-Altair`）、窓とトレイ（二重起動しない・`--hidden`・閉じてもトレイに残る・タイトルバーの色）、画面の骨組み（見た目の 4 つの属性）、`npm run check` | 済み（2026-11-30）。ログインしたときに起動する登録（HKCU の Run）と、インストーラーはまだ |
+| M1-2 | モデルへの中継と支出の記録（`tools/m0` の中継と料金表を Rust に移す） | まだ |
+| M1-3 | OpenCode の起動とつなぎ（V1 の API・SSE・承認） | まだ |
+| M1-4 | リポジトリの登録と、短い編集の依頼（worktree）・タスクの一覧 | まだ |
+| M1-5 | ペアリングと Vega（manifest・service worker・`tailscale serve`） | まだ |
+| M1-6 | 画面（ホーム・会話・作業・タスク・支出・設定の「見た目」） | まだ |
+| M1-7 | 会話と、M1 の条件（Vega から頼んだ編集が worktree で行われ、金額が円で出る）を偽のモデルで通しで確かめる | まだ |
+
 ### リポジトリの準備
 
 - 非公開の `Ksan1333/Altair`（2026-11-29 に作成。既定のブランチは main）。GitHub Actions は無効にしておく（新しいリポジトリは有効で始まる）
@@ -577,6 +592,8 @@ M0〜M4 の 5 段で 1.0 にする。最初の M0 は作る前の確かめで、
 ### テストの方針
 
 - `altair-core` は `cargo test`。OpenCode・DeepSeek・VOICEVOX・whisper は、テストの中に立てる偽のサーバーで試す。本物とのつなぎは M0 と手での確かめだけ
+- `src-tauri` はテストを持たない（Windows では、Tauri を含むテストの exe がマニフェストなしで起動しないことがあるため）。窓の決まりのうちテストしたいもの（タイトルバーの色・窓の鍵・窓の中で開ける場所）は `altair-core` に置く（`look`・`pc_window`）
+- 内蔵サーバーと画面は、窓なしで `cargo run -p altair-core --example dev_server -- <データのフォルダー> [ポート]` で動かし、headless Edge で確かめられる（データは渡したフォルダーに置き、本物のデータの場所は使わない）
 - 料金と時間帯：混む時間帯の境目（10・13・15・19 時ちょうど）、土日、中国の祝日（一覧を設定に持つ）、円への換算を、表にした例で試す
 - 上限と知らせ：80%・100% の境目、同じ知らせを 24 時間に 1 回にする間引き、夜の時間帯
 - push の決まり：既定のブランチが master の場合、`.github/workflows/` が増えた場合、rebase が衝突した場合を、テスト用の一時リポジトリで試す

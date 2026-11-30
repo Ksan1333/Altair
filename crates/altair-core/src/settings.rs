@@ -1,0 +1,141 @@
+//! 設定（`settings.json`。仕様書 12 章）。足りない項目は既定の値で読む（前の版の設定もそのまま読める）。
+//! API の鍵はここに書かない（資格情報マネージャー。11 章）。
+
+use crate::Result;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+/// ホームの見た目（10 章）。中身と操作は同じで、並べ方だけが変わる
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HomeLook {
+    /// 星座早見盤（既定。ナビの名前は「今日の空」）
+    #[default]
+    Sky,
+    /// シンプル（行で並べる。ナビの名前は「ホーム」）
+    Simple,
+}
+
+/// アプリのアイコン（B が既定）。差し色もこれで変わる。値は画面の `data-icon`（tokens.css）と同じ大文字
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum AppIcon {
+    #[default]
+    B,
+    A,
+    C,
+}
+
+/// 明るさ。system は「Windows に合わせる」（Vega は「端末に合わせる」）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Theme {
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+/// 見た目の設定。PC と Vega で 1 つ（どちらで変えても両方に効く）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Look {
+    pub home: HomeLook,
+    pub icon: AppIcon,
+    pub theme: Theme,
+}
+
+/// 予算（4 章。金額は仮で、設定で変える）
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Budget {
+    /// 月の上限（円）。80% で知らせ、100% で外部のモデルを使う新しい作業を止める
+    pub monthly_yen: u32,
+    /// 1 つの作業の上限（円）
+    pub task_yen: u32,
+}
+
+impl Default for Budget {
+    fn default() -> Self {
+        Self { monthly_yen: 5000, task_yen: 300 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Settings {
+    /// 内蔵サーバーのポート（`127.0.0.1` だけで待つ。`tailscale serve` の転送先）
+    pub port: u16,
+    pub look: Look,
+    pub budget: Budget,
+    /// 1 ドルの円（既定は 159 円。11 月中旬の相場）
+    pub yen_per_usd: f64,
+    /// OpenCode（1.19.6）の exe の場所。空なら Altair が置いたもの
+    pub opencode_path: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { port: 8790, look: Look::default(), budget: Budget::default(), yen_per_usd: 159.0, opencode_path: String::new() }
+    }
+}
+
+impl Settings {
+    /// 読む。ファイルがなければ既定の値
+    pub fn load(path: &Path) -> Result<Self> {
+        match std::fs::read(path) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// 書く。途中で落ちても前のファイルが残るように、別の名前で書いてから置き換える
+    pub fn save(&self, path: &Path) -> Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ないときは既定の値() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Settings::load(&dir.path().join("settings.json")).unwrap();
+        assert_eq!(s, Settings::default());
+        assert_eq!((s.port, s.budget.monthly_yen, s.budget.task_yen), (8790, 5000, 300));
+        assert_eq!((s.look.home, s.look.icon, s.look.theme), (HomeLook::Sky, AppIcon::B, Theme::System));
+    }
+
+    #[test]
+    fn 書いて読み戻せて_足りない項目は既定で読む() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a").join("settings.json");
+        let s = Settings { look: Look { home: HomeLook::Simple, icon: AppIcon::C, theme: Theme::Dark }, ..Default::default() };
+        s.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).unwrap(), s);
+        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(json["look"]["home"], "simple");
+        assert_eq!(json["look"]["icon"], "C");
+
+        std::fs::write(&path, r#"{"look":{"theme":"light"}}"#).unwrap();
+        let old = Settings::load(&path).unwrap();
+        assert_eq!(old.look, Look { theme: Theme::Light, ..Default::default() });
+        assert_eq!(old.port, 8790);
+    }
+
+    #[test]
+    fn 壊れたファイルは読まずに知らせる() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, "{ こわれている").unwrap();
+        assert!(Settings::load(&path).is_err());
+    }
+}

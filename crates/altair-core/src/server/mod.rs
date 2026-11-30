@@ -1,0 +1,161 @@
+//! 内蔵サーバー（仕様書 10・11 章）。`127.0.0.1` だけで待ち、PC の窓と Vega（`tailscale serve` から）に
+//! 同じ画面と API を出す。LAN や Tailscale の IP では待たない。
+
+mod api;
+pub mod auth;
+mod error;
+mod web;
+
+#[cfg(test)]
+mod tests;
+
+pub use error::{ApiError, ApiResult};
+
+use crate::Result;
+use crate::db::Store;
+use crate::settings::{Look, Settings};
+use axum::Router;
+use axum::extract::Request;
+use axum::http::HeaderValue;
+use axum::middleware::{self, Next};
+use axum::response::Response;
+use axum::routing::{any, get};
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+use tokio::sync::oneshot;
+use tower_http::compression::CompressionLayer;
+
+/// サーバーが持つ状態。窓（src-tauri）とサーバーで分け合う
+pub struct AppState {
+    pub store: Store,
+    settings: RwLock<Settings>,
+    /// 設定のファイル。None なら書かない（テスト）
+    settings_path: Option<PathBuf>,
+    /// PC の窓だけに渡す、起動ごとの鍵（None なら持ち主の操作はできない）
+    owner_key: Option<String>,
+    /// `tailscale serve` から来た要求を受けるログイン名（`tailscale status` の自分）。分からないうちは受けない
+    tailscale_login: RwLock<Option<String>>,
+    /// 見た目が変わったときに呼ぶ（PC の窓のタイトルバーの色をそろえる）
+    look_hook: RwLock<Option<LookHook>>,
+}
+
+pub type Shared = Arc<AppState>;
+type LookHook = Arc<dyn Fn(Look) + Send + Sync>;
+
+impl AppState {
+    pub fn new(store: Store, settings: Settings, settings_path: Option<PathBuf>, owner_key: Option<String>) -> Shared {
+        Arc::new(Self {
+            store,
+            settings: RwLock::new(settings),
+            settings_path,
+            owner_key,
+            tailscale_login: RwLock::new(None),
+            look_hook: RwLock::new(None),
+        })
+    }
+
+    /// 見た目が変わったら呼んでもらう（PC でも Vega でも、変えたらここに来る）
+    pub fn on_look_changed(&self, f: impl Fn(Look) + Send + Sync + 'static) {
+        *self.look_hook.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
+    }
+
+    pub(crate) fn notify_look(&self, look: Look) {
+        let hook = self.look_hook.read().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(f) = hook {
+            f(look);
+        }
+    }
+
+    /// 今の設定（写し）
+    pub fn settings(&self) -> Settings {
+        self.settings.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// 設定を変えて書く。書けなければ変えない
+    pub fn update_settings(&self, f: impl FnOnce(&mut Settings)) -> Result<Settings> {
+        let mut guard = self.settings.write().unwrap_or_else(|e| e.into_inner());
+        let mut next = guard.clone();
+        f(&mut next);
+        if let Some(path) = &self.settings_path {
+            next.save(path)?;
+        }
+        *guard = next.clone();
+        Ok(next)
+    }
+
+    pub fn tailscale_login(&self) -> Option<String> {
+        self.tailscale_login.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_tailscale_login(&self, login: Option<String>) {
+        *self.tailscale_login.write().unwrap_or_else(|e| e.into_inner()) = login;
+    }
+
+    pub(crate) fn owner_key(&self) -> Option<&str> {
+        self.owner_key.as_deref()
+    }
+}
+
+/// 動いているサーバー。[`RunningServer::stop`] で止める
+pub struct RunningServer {
+    port: u16,
+    shutdown: Option<oneshot::Sender<()>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl RunningServer {
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    pub async fn stop(mut self) {
+        if let Some(tx) = self.shutdown.take() {
+            let _ = tx.send(());
+        }
+        let _ = (&mut self.task).await;
+    }
+}
+
+/// `127.0.0.1:<port>` で待ち始める（port が 0 なら空いている番号）。番号が使われていればエラー
+pub async fn start(state: Shared, port: u16) -> std::io::Result<RunningServer> {
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+    let port = listener.local_addr()?.port();
+    let app = router(state).into_make_service_with_connect_info::<SocketAddr>();
+    let (tx, rx) = oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+        let result = axum::serve(listener, app)
+            .with_graceful_shutdown(async {
+                let _ = rx.await;
+            })
+            .await;
+        if let Err(e) = result {
+            tracing::error!("内蔵サーバーが止まりました: {e}");
+        }
+    });
+    tracing::info!("内蔵サーバー: http://127.0.0.1:{port}/");
+    Ok(RunningServer { port, shutdown: Some(tx), task })
+}
+
+pub fn router(state: Shared) -> Router {
+    Router::new()
+        .route("/api/ping", get(api::ping))
+        .route("/api/me", get(api::me))
+        .route("/api/settings/look", get(api::get_look).put(api::put_look))
+        .route("/api/{*rest}", any(api::not_found))
+        .fallback(web::static_handler)
+        .layer(middleware::from_fn(auth::csrf_guard))
+        .layer(middleware::from_fn_with_state(state.clone(), auth::peer_guard))
+        .layer(middleware::from_fn(security_headers))
+        .layer(CompressionLayer::new())
+        .with_state(state)
+}
+
+async fn security_headers(req: Request, next: Next) -> Response {
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+    h.insert("x-frame-options", HeaderValue::from_static("DENY"));
+    res
+}

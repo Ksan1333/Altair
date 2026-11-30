@@ -1,0 +1,47 @@
+/* 画面全体の土台。色・書体・大きさは tokens.css の変数だけで使う（docs/design/design-system.md） */
+
+html,
+body {
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
+  line-height: 1.5;
+}
+
+code,
+kbd,
+pre {
+  font-family: var(--font-code);
+}
+
+/* 起動したての画面（M1 の土台。中身は M1 で作る） */
+.boot {
+  padding: var(--space-8);
+}
+
+.boot h1 {
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-title);
+  font-weight: 600;
+}
+
+[data-surface="vega"] .boot h1 {
+  font-weight: 700;
+}
+
+.boot p {
+  margin: 0 0 var(--space-2);
+}
+
+.boot .sub {
+  color: var(--sub);
+}
+
+.boot .error {
+  color: var(--bad);
+}

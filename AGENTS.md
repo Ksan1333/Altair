@@ -19,4 +19,5 @@
 
 ## push の前に回すコマンド
 
-- まだない。M1 で `npm run check`（`cargo test`・`cargo clippy --all-targets`・vitest・tsc・vite build）を作る。
+- `npm run check`（`cargo test`・`cargo clippy --all-targets -- -D warnings`・vitest・tsc・vite build）。clippy の警告でも止まる。
+- `src-tauri` にはテストを置かない（Windows でテストの exe が起動しないことがある）。テストしたい窓の決まりは `altair-core` に置く。
