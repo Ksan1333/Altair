@@ -102,12 +102,15 @@ export function statusLabel(status: string): string {
       failed: "失敗",
       canceled: "止めました",
       stuck: "止めて聞いています",
+      interrupted: "中断しています",
     } as Record<string, string>
   )[status] ?? status;
 }
 
 /** 作業の段階（計画・実行・確認・取り込み）のどこまで来たか。0〜3 が今の段階、4 は全部済み */
-export function stageOf(status: string): number {
+export function stageOf(status: string, why?: string): number {
+  // 上限で止めたものは実行の途中（確認に落ちたものだけが確認の段階）
+  if (status === "stuck" && why && why !== "check") return 1;
   switch (status) {
     case "todo":
     case "queued":

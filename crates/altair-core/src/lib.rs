@@ -21,6 +21,7 @@ pub mod error;
 pub mod git;
 pub mod home;
 pub mod keys;
+pub mod power;
 pub mod log;
 pub mod look;
 pub mod opencode;

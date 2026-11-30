@@ -11,7 +11,9 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 
 mod flow;
+mod limits;
 pub use flow::{Next, answer_plan, last_assistant_text, next_after_check, plan_request, retry};
+pub use limits::{ACTIVE, Why, interrupt, interrupt_orphans, last_why, resume, run_started, tick, watch};
 
 /// AGENTS.md を system に入れる上限
 const AGENTS_MD_MAX: usize = 64 * 1024;
@@ -25,6 +27,8 @@ pub struct EditRequest {
     pub model: Option<String>,
     /// None なら設定の 1 つの作業の上限
     pub limit_yen: Option<i64>,
+    /// 時間の上限（分）。None なら設定の既定
+    pub limit_min: Option<i64>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -137,6 +141,11 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
     {
         return Err(WorkError::Refused("上限は 1〜100,000 円で入れてください".into()));
     }
+    if let Some(m) = req.limit_min
+        && !(1..=24 * 60).contains(&m)
+    {
+        return Err(WorkError::Refused("時間の上限は 1〜1,440 分で入れてください".into()));
+    }
     let oc = app.opencode().ok_or_else(|| WorkError::Refused("OpenCode を使えません（Altair の起動を確かめてください）".into()))?;
     let work_root = app.work_root().ok_or_else(|| WorkError::Refused("作業の場所が決まっていません".into()))?;
 
@@ -150,6 +159,7 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
             status: if settings.plan_first { "planning" } else { "running" }.into(),
             model: model.clone(),
             limit_yen: Some(req.limit_yen.unwrap_or(i64::from(settings.budget.task_yen))),
+            limit_min: Some(req.limit_min.unwrap_or(i64::from(settings.budget.task_min))),
             ..Default::default()
         })
         .map_err(fail)?;
@@ -238,8 +248,14 @@ pub(crate) fn on_event(app: &Shared, task_id: &str, ev: &Event) {
         "permission.asked" => s.set_task_status(task_id, "approval", &["running"], None),
         "permission.replied" => s.set_task_status(task_id, "running", &["approval"], None),
         "session.error" => {
-            let message: String = ev.props["error"]["data"]["message"].as_str().unwrap_or("OpenCode が止まりました").chars().take(300).collect();
-            s.set_task_status(task_id, "failed", &["planning", "running", "approval"], Some(&message))
+            // お金の上限で中継が断ったのなら、失敗ではなく止めて聞く
+            let why = s.task(task_id).ok().flatten().and_then(|t| limits::money_why(app, &t, crate::now_ms()));
+            if let Some(why) = why {
+                Ok(limits::to_stuck(app, task_id, why, &["planning", "running", "approval"]))
+            } else {
+                let message: String = ev.props["error"]["data"]["message"].as_str().unwrap_or("OpenCode が止まりました").chars().take(300).collect();
+                s.set_task_status(task_id, "failed", &["planning", "running", "approval"], Some(&message))
+            }
         }
         "session.idle" => on_idle(app, task_id),
         _ => Ok(false),
@@ -276,6 +292,8 @@ fn on_idle(app: &Shared, task_id: &str) -> crate::Result<bool> {
 
 /// 止められる状態（計画中・計画の承認待ち・実行中・承認待ち・確認中・止めて聞いている）
 pub const STOPPABLE: &[&str] = &["planning", "plan", "running", "approval", "checking", "stuck"];
+/// 捨てる前に止める状態（中断も含む）
+const LIVE_OR_PAUSED: &[&str] = &["planning", "plan", "running", "approval", "checking", "stuck", "interrupted"];
 
 /// 止める（OpenCode のセッションを止め、作業を「止めた」にする）
 pub async fn stop(app: &Shared, task_id: &str) -> Result<Task, WorkError> {
@@ -283,7 +301,7 @@ pub async fn stop(app: &Shared, task_id: &str) -> Result<Task, WorkError> {
     if t.assignee != "altair" {
         return Err(WorkError::Refused("止められるのは Altair の作業だけです".into()));
     }
-    if !STOPPABLE.contains(&t.status.as_str()) {
+    if !LIVE_OR_PAUSED.contains(&t.status.as_str()) {
         return Err(WorkError::Refused("動いていない作業です".into()));
     }
     if let (Some(oc), Some(session), Some(dir)) = (app.opencode(), &t.oc_session, &t.worktree)
@@ -292,7 +310,7 @@ pub async fn stop(app: &Shared, task_id: &str) -> Result<Task, WorkError> {
     {
         tracing::warn!("作業 {task_id} のセッションを止められません: {e}");
     }
-    app.store.set_task_status(task_id, "canceled", STOPPABLE, Some("止めました")).map_err(fail)?;
+    app.store.set_task_status(task_id, "canceled", LIVE_OR_PAUSED, Some("止めました")).map_err(fail)?;
     let _ = app.store.add_task_event(task_id, "stopped", &json!({}));
     app.store.task(task_id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))
 }
@@ -303,7 +321,7 @@ pub async fn discard(app: &Shared, task_id: &str) -> Result<Task, WorkError> {
     if t.assignee != "altair" {
         return Err(WorkError::Refused("捨てられるのは Altair の作業だけです".into()));
     }
-    if STOPPABLE.contains(&t.status.as_str()) {
+    if LIVE_OR_PAUSED.contains(&t.status.as_str()) {
         stop(app, task_id).await?;
     }
     let repo = t.repo_id.as_deref().and_then(|id| app.store.repo(id).ok().flatten());

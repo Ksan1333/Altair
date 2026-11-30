@@ -67,8 +67,63 @@ export function PlanCard({ task, onDone }: { task: TaskDetail; onDone: () => voi
   );
 }
 
-/** 確認に続けて 2 回落ちた：上のモデルでやり直すか、やめる（捨てる）かを選ぶ。勝手にモデルを上げない */
+/** 止めて聞いている作業。わけ（確認に落ちた・お金・月・時間）で選べることを変える */
 export function StuckCard({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
+  if (task.stuckWhy && task.stuckWhy !== "check") return <LimitCard task={task} onDone={onDone} />;
+  return <CheckStuckCard task={task} onDone={onDone} />;
+}
+
+/** 上限で止めた：上限を上げて（延ばして）続けるか、やめる。月の上限は設定の予算を上げるまで続けられない */
+function LimitCard({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const post = (path: string, body: unknown, ok: string) => {
+    setBusy(true);
+    api(path, { method: "POST", body })
+      .then(() => toast({ text: ok }))
+      .catch((e: unknown) => toast({ text: message(e) }))
+      .finally(() => {
+        setBusy(false);
+        onDone();
+      });
+  };
+  const why = task.stuckWhy;
+  const nextYen = Math.min(100000, Math.max((task.limitYen ?? 0) * 2, Math.ceil(task.yen) + 100));
+  const nextMin = Math.min(1440, task.limitMin + 60);
+  const q = why === "money" ? "1 つの作業の上限に達しました。続けますか？" : why === "time" ? "時間の上限に達しました。続けますか？" : "月の上限に達しました";
+  return (
+    <section className="approval" aria-label="止めて聞いています">
+      <div className="approval-head">
+        <span className="approval-tag">止めて聞いています</span>
+      </div>
+      <p className="approval-q">{q}</p>
+      <p className="sub approval-why">{task.result}</p>
+      <div className="approval-actions">
+        {why === "money" && (
+          <button type="button" className="btn primary" disabled={busy} onClick={() => post(`/api/tasks/${task.id}/resume`, { limitYen: nextYen }, `上限を ${nextYen} 円にして続けます`)}>
+            上限を {nextYen.toLocaleString("ja-JP")} 円にして続ける
+          </button>
+        )}
+        {why === "time" && (
+          <button type="button" className="btn primary" disabled={busy} onClick={() => post(`/api/tasks/${task.id}/resume`, { limitMin: nextMin }, `上限を ${nextMin} 分にして続けます`)}>
+            上限を {nextMin} 分にして続ける
+          </button>
+        )}
+        {why === "month" && (
+          <button type="button" className="btn primary" disabled={busy} onClick={() => post(`/api/tasks/${task.id}/resume`, {}, "続けます")}>
+            予算を上げたので続ける
+          </button>
+        )}
+        <button type="button" className="btn danger" disabled={busy || !task.worktree} onClick={() => post(`/api/tasks/${task.id}/discard`, undefined, "捨てました")}>
+          やめる（捨てる）
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** 確認に続けて 2 回落ちた：上のモデルでやり直すか、やめる（捨てる）かを選ぶ。勝手にモデルを上げない */
+function CheckStuckCard({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const last = [...task.events].reverse().find((e: TaskEvent) => e.kind === "check");

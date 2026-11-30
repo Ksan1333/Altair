@@ -70,3 +70,5 @@ export function visibleApprovals(l: Live): Approval[] {
 }
 
 export const RUNNING = ["planning", "plan", "running", "approval", "checking", "stuck", "queued"];
+/** 止められる状態（止めると中断。再開で続ける） */
+export const STOPPABLE = ["planning", "plan", "running", "approval", "checking", "stuck"];

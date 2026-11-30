@@ -12,7 +12,7 @@ fn app_with(dir: &Path, destination: &str) -> (Shared, Repo) {
 }
 
 fn req(repo: &Repo) -> EditRequest {
-    EditRequest { repo_id: repo.id.clone(), title: "[題名]".into(), goal: "README を直す".into(), model: None, limit_yen: None }
+    EditRequest { repo_id: repo.id.clone(), title: "[題名]".into(), goal: "README を直す".into(), model: None, limit_yen: None, limit_min: None }
 }
 
 #[tokio::test]
@@ -210,4 +210,103 @@ async fn 作業用ユーザーで動かすときは写しからworktreeを作る
     let gitfile = std::fs::read_to_string(PathBuf::from(t.worktree.as_deref().unwrap()).join(".git")).unwrap();
     assert!(gitfile.replace('\\', "/").contains("work-root/repos"), "{gitfile}");
     discard(&st, &t.id).await.unwrap();
+}
+
+/// 上限と中断の試験の作業（worktree とセッションがあるふり）
+fn active_task(st: &Shared, repo: &Repo, status: &str) -> Task {
+    st.store
+        .insert_task(&Task {
+            title: "t".into(),
+            assignee: "altair".into(),
+            repo_id: Some(repo.id.clone()),
+            status: status.into(),
+            model: "deepseek/deepseek-flash".into(),
+            limit_yen: Some(100),
+            limit_min: Some(60),
+            worktree: Some("/w".into()),
+            oc_session: Some("s".into()),
+            ..Default::default()
+        })
+        .unwrap()
+}
+
+#[test]
+fn 時間はモデルが最後に動き出した時刻から数える() {
+    let ev = |at: i64, k: &str| (at, k.to_string(), json!(null));
+    let events = [ev(10, "started"), ev(20, "plan.ready"), ev(50, "plan.approved"), ev(70, "check")];
+    assert_eq!(run_started(&events, 0), 50);
+    assert_eq!(run_started(&[], 7), 7);
+}
+
+#[tokio::test]
+async fn 時間の上限を超えたら止めて聞き_作業がなければスリープを許す() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    let now = crate::now_ms();
+    let old = active_task(&st, &repo, "running");
+    st.store.add_task_event(&old.id, "started", &json!({})).unwrap();
+    st.store.conn().execute("UPDATE task_events SET at_ms = ?2 WHERE task_id = ?1", rusqlite::params![old.id, now - 61 * 60_000]).unwrap();
+    let fresh = active_task(&st, &repo, "running");
+    st.store.add_task_event(&fresh.id, "started", &json!({})).unwrap();
+    assert!(tick(&st, now).await, "まだ動いている作業がある");
+    let got = st.store.task(&old.id).unwrap().unwrap();
+    assert_eq!(got.status, "stuck");
+    assert!(got.result.contains("60 分"));
+    assert_eq!(last_why(&st, &old.id).as_deref(), Some("time"));
+    assert_eq!(st.store.task(&fresh.id).unwrap().unwrap().status, "running");
+    // 時間で止めたものは「やり直す」ではなく「続ける」。上限を延ばさないと…は時間なので続けられる（OpenCode がない試験では頼めずに中断へ戻る）
+    assert!(matches!(retry(&st, &old.id, None).await, Err(WorkError::Refused(_))));
+    let e = resume(&st, &old.id, None, Some(120)).await.unwrap_err();
+    assert!(matches!(e, WorkError::Failed(_)), "{e}");
+    let got = st.store.task(&old.id).unwrap().unwrap();
+    assert_eq!((got.status.as_str(), got.limit_min), ("interrupted", Some(120)));
+    st.store.set_task_status(&fresh.id, "done", &[], None).unwrap();
+    assert!(!tick(&st, now).await, "動いている作業がない");
+}
+
+#[tokio::test]
+async fn お金の上限で止まったら失敗ではなく止めて聞き_上げないと続けられない() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    let t = active_task(&st, &repo, "running");
+    // 100 円の上限に対して 1 ドル（159 円）使った
+    st.store.conn().execute("UPDATE tasks SET spent_usd = 1.0 WHERE id = ?1", [&t.id]).unwrap();
+    let ev = Event { directory: "/w".into(), kind: "session.error".into(), props: json!({ "error": { "data": { "message": "x" } } }) };
+    on_event(&st, &t.id, &ev);
+    let got = st.store.task(&t.id).unwrap().unwrap();
+    assert_eq!(got.status, "stuck");
+    assert!(got.result.contains("100 円"));
+    assert_eq!(last_why(&st, &t.id).as_deref(), Some("money"));
+    let e = resume(&st, &t.id, None, None).await.unwrap_err();
+    assert!(e.to_string().contains("上限を上げて"), "{e}");
+    let e = resume(&st, &t.id, Some(0), None).await.unwrap_err();
+    assert!(e.to_string().contains("1〜100,000"));
+    // 上げれば頼みに行く（OpenCode がない試験では頼めず、中断で残る）
+    assert!(matches!(resume(&st, &t.id, Some(500), None).await, Err(WorkError::Failed(_))));
+    assert_eq!(st.store.task(&t.id).unwrap().unwrap().limit_yen, Some(500));
+}
+
+#[tokio::test]
+async fn 止めると中断になり_起動したら動いていた作業も中断にする() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    let a = active_task(&st, &repo, "running");
+    let got = interrupt(&st, &a.id).await.unwrap();
+    assert_eq!(got.status, "interrupted");
+    let last = st.store.task_events(&a.id).unwrap().pop().unwrap();
+    assert_eq!((last.1.as_str(), last.2["from"].as_str()), ("interrupted", Some("running")));
+    assert!(matches!(interrupt(&st, &a.id).await, Err(WorkError::Refused(_))));
+
+    let b = active_task(&st, &repo, "checking");
+    let c = active_task(&st, &repo, "plan");
+    assert_eq!(interrupt_orphans(&st), 1);
+    assert_eq!(st.store.task(&b.id).unwrap().unwrap().status, "interrupted");
+    // 持ち主の答えを待っている作業は、そのまま待つ
+    assert_eq!(st.store.task(&c.id).unwrap().unwrap().status, "plan");
+    // 中断した計画の承認待ちは、頼まずに承認待ちに戻る
+    interrupt(&st, &c.id).await.unwrap();
+    assert_eq!(resume(&st, &c.id, None, None).await.unwrap().status, "plan");
+    // 捨てると止めました
+    let d = discard(&st, &a.id).await.unwrap();
+    assert_eq!(d.status, "canceled");
 }

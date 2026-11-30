@@ -19,6 +19,12 @@ fn view(st: &AppState, t: &Task) -> Value {
     let mut v = serde_json::to_value(t).unwrap_or(Value::Null);
     v["yen"] = json!((t.spent_usd * rate * 100.0).round() / 100.0);
     v["repoName"] = json!(repo.map(|r| r.name));
+    // 止めて聞いているわけ（check・money・month・time）と、既定を入れた上限
+    if t.status == "stuck" {
+        v["stuckWhy"] = json!(work::last_why(st, &t.id).unwrap_or_else(|| "check".into()));
+    }
+    let b = st.settings().budget;
+    v["limitMin"] = json!(t.limit_min.unwrap_or(i64::from(b.task_min)));
     v
 }
 
@@ -38,7 +44,7 @@ pub async fn list(_caller: Caller, State(st): State<Shared>, Query(q): Query<Lis
 pub enum NewTask {
     /// Altair に編集を頼む
     #[serde(rename = "edit", rename_all = "camelCase")]
-    Edit { repo_id: String, title: String, goal: String, model: Option<String>, limit_yen: Option<i64> },
+    Edit { repo_id: String, title: String, goal: String, model: Option<String>, limit_yen: Option<i64>, limit_min: Option<i64> },
     /// 自分の TODO
     #[serde(rename = "todo", rename_all = "camelCase")]
     Todo { title: String, #[serde(default)] priority: i64, due_ms: Option<i64> },
@@ -54,9 +60,9 @@ fn work_error(e: WorkError) -> ApiError {
 
 pub async fn create(caller: Caller, State(st): State<Shared>, Json(n): Json<NewTask>) -> ApiResult<(StatusCode, Json<Value>)> {
     let task = match n {
-        NewTask::Edit { repo_id, title, goal, model, limit_yen } => {
+        NewTask::Edit { repo_id, title, goal, model, limit_yen, limit_min } => {
             tracing::info!("{} から編集を頼まれました", caller.name());
-            work::start_edit(&st, EditRequest { repo_id, title, goal, model, limit_yen }).await.map_err(work_error)?
+            work::start_edit(&st, EditRequest { repo_id, title, goal, model, limit_yen, limit_min }).await.map_err(work_error)?
         }
         NewTask::Todo { title, priority, due_ms } => {
             let title = checked_title(&title)?;
@@ -130,7 +136,7 @@ pub async fn diff(_caller: Caller, State(st): State<Shared>, Path(id): Path<Stri
 }
 
 pub async fn stop(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let t = work::stop(&st, &id).await.map_err(work_error)?;
+    let t = work::interrupt(&st, &id).await.map_err(work_error)?;
     Ok(Json(view(&st, &t)))
 }
 
@@ -150,6 +156,20 @@ pub struct PlanAnswer {
 pub async fn answer_plan(caller: Caller, State(st): State<Shared>, Path(id): Path<String>, Json(a): Json<PlanAnswer>) -> ApiResult<Json<Value>> {
     tracing::info!("{} が作業の計画に答えました（{}）", caller.name(), if a.approve { "承認" } else { "直す" });
     let t = work::answer_plan(&st, &id, a.approve, a.note.as_deref()).await.map_err(work_error)?;
+    Ok(Json(view(&st, &t)))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumeBody {
+    limit_yen: Option<i64>,
+    limit_min: Option<i64>,
+}
+
+/// 中断した作業か、上限で止めた作業を続ける（上限を上げるときは新しい上限）
+pub async fn resume(caller: Caller, State(st): State<Shared>, Path(id): Path<String>, Json(b): Json<ResumeBody>) -> ApiResult<Json<Value>> {
+    tracing::info!("{} が作業を再開しました", caller.name());
+    let t = work::resume(&st, &id, b.limit_yen, b.limit_min).await.map_err(work_error)?;
     Ok(Json(view(&st, &t)))
 }
 

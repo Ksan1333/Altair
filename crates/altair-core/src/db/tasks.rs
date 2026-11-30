@@ -22,6 +22,8 @@ pub struct Task {
     /// 「プロバイダー/モデル」
     pub model: String,
     pub limit_yen: Option<i64>,
+    /// 時間の上限（分。M2-2）。None なら設定の既定
+    pub limit_min: Option<i64>,
     pub worktree: Option<String>,
     pub branch: Option<String>,
     pub oc_session: Option<String>,
@@ -38,7 +40,7 @@ pub struct Task {
     pub updated_ms: i64,
 }
 
-const COLS: &str = "id, title, assignee, repo_id, goal, status, priority, due_ms, model, limit_yen, worktree, branch, oc_session, base_commit, spent_usd, result, created_ms, updated_ms, plan, check_fails";
+const COLS: &str = "id, title, assignee, repo_id, goal, status, priority, due_ms, model, limit_yen, worktree, branch, oc_session, base_commit, spent_usd, result, created_ms, updated_ms, plan, check_fails, limit_min";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Task> {
     Ok(Task {
@@ -62,6 +64,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Task> {
         updated_ms: r.get(17)?,
         plan: r.get(18)?,
         check_fails: r.get(19)?,
+        limit_min: r.get(20)?,
     })
 }
 
@@ -82,7 +85,7 @@ impl Store {
         let now = crate::now_ms();
         let task = Task { id: crate::new_id(), created_ms: now, updated_ms: now, ..t.clone() };
         self.conn().execute(
-            &format!("INSERT INTO tasks ({COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)"),
+            &format!("INSERT INTO tasks ({COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)"),
             params![
                 task.id,
                 task.title,
@@ -103,7 +106,8 @@ impl Store {
                 task.created_ms,
                 task.updated_ms,
                 task.plan,
-                task.check_fails
+                task.check_fails,
+                task.limit_min
             ],
         )?;
         Ok(task)
@@ -155,6 +159,15 @@ impl Store {
     /// 続けて確認に落ちた回数を入れる
     pub fn set_check_fails(&self, id: &str, n: i64) -> Result<()> {
         self.conn().execute("UPDATE tasks SET check_fails = ?2, updated_ms = ?3 WHERE id = ?1", params![id, n, crate::now_ms()])?;
+        Ok(())
+    }
+
+    /// 金額と時間の上限を変える（上限で止めた作業を続けるとき）
+    pub fn set_task_limits(&self, id: &str, limit_yen: Option<i64>, limit_min: Option<i64>) -> Result<()> {
+        self.conn().execute(
+            "UPDATE tasks SET limit_yen = ?2, limit_min = ?3, updated_ms = ?4 WHERE id = ?1",
+            params![id, limit_yen, limit_min, crate::now_ms()],
+        )?;
         Ok(())
     }
 

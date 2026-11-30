@@ -132,6 +132,9 @@ fn start_core(data_dir: &Path, user_home: &Path) -> Result<Ctx, String> {
     });
     // 作業のとき外部のモデルにも共通ルールを渡す（2026-12-01 ユーザー決定。ないときは送らずに続ける）
     state.set_common_rules(Some(home::common_rules(user_home)));
+    // 前に動いていた作業は、OpenCode も止まっているので中断にする。見張り（時間の上限・作業中はスリープさせない）を始める
+    altair_core::work::interrupt_orphans(&state);
+    tauri::async_runtime::spawn(altair_core::work::watch(std::sync::Arc::downgrade(&state), altair_core::power::KeepAwake::start()));
     // Vega からの要求は、Tailscale の自分のログインのときだけ受ける（読めるまでは受けない）
     tauri::async_runtime::spawn(altair_core::tailscale::watch_login(std::sync::Arc::downgrade(&state)));
     Ok(Ctx {

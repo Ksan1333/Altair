@@ -74,11 +74,13 @@ pub struct Budget {
     pub monthly_yen: u32,
     /// 1 つの作業の上限（円）
     pub task_yen: u32,
+    /// 1 つの作業の時間の上限（分。M2-2）
+    pub task_min: u32,
 }
 
 impl Default for Budget {
     fn default() -> Self {
-        Self { monthly_yen: 5000, task_yen: 300 }
+        Self { monthly_yen: 5000, task_yen: 300, task_min: 120 }
     }
 }
 

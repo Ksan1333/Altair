@@ -13,6 +13,10 @@ export interface Task {
   dueMs: number | null;
   model: string;
   limitYen: number | null;
+  /** 時間の上限（分。既定を入れて返る） */
+  limitMin: number;
+  /** 止めて聞いているわけ（check・money・month・time） */
+  stuckWhy?: string;
   worktree: string | null;
   branch: string | null;
   baseCommit: string | null;

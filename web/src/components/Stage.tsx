@@ -3,15 +3,15 @@ import { isWaiting, stageOf, statusLabel } from "../lib/format";
 
 const NAMES = ["計画", "実行", "確認", "取り込み"];
 
-export function Stage({ status, big = false, showLabel = true }: { status: string; big?: boolean; showLabel?: boolean }) {
-  const at = stageOf(status);
+export function Stage({ status, why, big = false, showLabel = true }: { status: string; why?: string; big?: boolean; showLabel?: boolean }) {
+  const at = stageOf(status, why);
   const gap = big ? 160 : 24;
   const r = big ? 6 : 4;
   const ring = big ? 12 : 7;
   const pad = ring + 2;
   const width = gap * 3 + pad * 2;
   const height = pad * 2;
-  const stopped = status === "canceled" || status === "failed";
+  const stopped = status === "canceled" || status === "failed" || status === "interrupted";
   const label = statusLabel(status);
   const desc = `段階：${at >= 4 ? "すべて済み" : at < 0 ? "まだ始まっていません" : `${NAMES[at]}（${label}）`}`;
   return (
@@ -46,8 +46,8 @@ export function Stage({ status, big = false, showLabel = true }: { status: strin
   );
 }
 
-export function StageNames({ status, times }: { status: string; times: (string | undefined)[] }) {
-  const at = stageOf(status);
+export function StageNames({ status, why, times }: { status: string; why?: string; times: (string | undefined)[] }) {
+  const at = stageOf(status, why);
   return (
     <div className="stage-names">
       {NAMES.map((n, i) => (

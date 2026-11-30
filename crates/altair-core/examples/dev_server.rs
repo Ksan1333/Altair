@@ -135,6 +135,14 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
         "UPDATE tasks SET result = '確認のコマンドが続けて 2 回落ちました。上のモデルでやり直すか、やめる（捨てる）かを選んでください', worktree = 'C:/sample/wt' WHERE id = ?1",
         rusqlite::params![k.id],
     )?;
+    // 金額の上限で止めて聞いている作業（M2-2）
+    let mny = task("依存を新しくする", &app, "stuck", 95, 300)?;
+    s.add_task_event(&mny.id, "stuck", &json!({ "why": "money" }))?;
+    s.conn().execute(
+        "UPDATE tasks SET spent_usd = 1.95, worktree = 'C:/sample/wt2', \
+         result = '1 つの作業の上限（300 円）に達したので止めました。上限を上げて続けるか、やめるかを選んでください' WHERE id = ?1",
+        rusqlite::params![mny.id],
+    )?;
     s.add_approval(Some(&a.id), None, "sample-request-1", "bash", &json!({ "command": "npm install date-fns", "patterns": ["npm install date-fns"] }))?;
     s.conn().execute("UPDATE approvals SET created_ms = ?1", rusqlite::params![now - 2 * min])?;
     s.add_task_event(&a.id, "approval.asked", &json!({ "kind": "bash" }))?;

@@ -8,7 +8,7 @@ import { Stage, StageNames } from "../components/Stage";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
 import { clock, duration, isWaiting, percent, statusLabel, yen } from "../lib/format";
-import { RUNNING, useLive } from "../lib/live";
+import { RUNNING, STOPPABLE, useLive } from "../lib/live";
 import { routeHash } from "../lib/route";
 import type { ChangedFile, TaskDetail, TaskEvent } from "../lib/types";
 import { useData } from "../lib/useData";
@@ -44,9 +44,9 @@ export function WorkDetail({ id }: { id: string }) {
   const running = RUNNING.includes(t.status);
   const now = Date.now();
   const end = running ? now : t.updatedMs;
-  const stop = () =>
-    api(`/api/tasks/${t.id}/stop`, { method: "POST" })
-      .then(() => toast({ text: "止めました" }))
+  const act = (path: string, ok: string) =>
+    api(`/api/tasks/${t.id}/${path}`, { method: "POST", body: {} })
+      .then(() => toast({ text: ok }))
       .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
       .finally(reload);
   const started = t.events.find((e) => e.kind === "started")?.atMs ?? t.createdMs;
@@ -79,9 +79,14 @@ export function WorkDetail({ id }: { id: string }) {
           </p>
         </div>
         <div className="head-actions">
-          {running && (
-            <button type="button" className="btn" onClick={() => void stop()}>
+          {STOPPABLE.includes(t.status) && (
+            <button type="button" className="btn" onClick={() => void act("stop", "止めました（再開で続けられます）")}>
               止める
+            </button>
+          )}
+          {t.status === "interrupted" && (
+            <button type="button" className="btn primary" onClick={() => void act("resume", "再開しました")}>
+              再開
             </button>
           )}
           <button
@@ -100,8 +105,8 @@ export function WorkDetail({ id }: { id: string }) {
       </header>
 
       <section className="section stage-box" aria-label="段階">
-        <Stage status={t.status} big showLabel={false} />
-        <StageNames status={t.status} times={times} />
+        <Stage status={t.status} why={t.stuckWhy} big showLabel={false} />
+        <StageNames status={t.status} why={t.stuckWhy} times={times} />
         <p className={`stage-now${isWaiting(t.status) ? " wait" : t.status === "failed" ? " bad" : ""}`}>
           {statusLabel(t.status)}
           {t.result && t.status !== "stuck" && <span className="sub">　{t.result}</span>}
@@ -129,7 +134,7 @@ export function WorkDetail({ id }: { id: string }) {
           <section className="section">
             <h2>お金と時間</h2>
             <Meter label="金額" value={`${yen(t.yen)}${t.limitYen != null ? ` / ${yen(t.limitYen)}` : ""}`} ratio={t.limitYen ? t.yen / t.limitYen : null} />
-            <Meter label="時間" value={duration(started, end)} ratio={null} />
+            <Meter label="時間" value={`${duration(started, end)} / ${t.limitMin} 分`} ratio={running ? (end - started) / (t.limitMin * 60000) : null} />
           </section>
           <section className="section">
             <h2>この作業</h2>
@@ -200,6 +205,9 @@ const EVENT_TEXT: Record<string, string> = {
   stopped: "止めました",
   discarded: "捨てました（worktree を消しました）",
   "plan.ready": "計画ができました",
+  interrupted: "中断しました",
+  resumed: "再開しました",
+  stuck: "止めて聞きました",
   "plan.approved": "計画を承認しました",
   "plan.revise": "計画を直してもらいました",
   fix: "確認の出力を渡して、直してもらいました",

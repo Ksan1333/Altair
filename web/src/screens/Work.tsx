@@ -6,7 +6,7 @@ import { Stage } from "../components/Stage";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
 import { duration, yen } from "../lib/format";
-import { RUNNING, useLive } from "../lib/live";
+import { RUNNING, STOPPABLE, useLive } from "../lib/live";
 import { go, routeHash } from "../lib/route";
 import type { Repo, Task } from "../lib/types";
 import { useData } from "../lib/useData";
@@ -29,15 +29,17 @@ export const MODELS: { id: string; label: string }[] = [
 ];
 
 export function taskMenu(t: Task, reload: () => void, toast: ReturnType<typeof useToast>): MenuItem[] {
-  const live = RUNNING.includes(t.status);
+  const live = STOPPABLE.includes(t.status);
   const post = (path: string, ok: string) =>
-    api(path, { method: "POST" })
+    api(path, { method: "POST", body: {} })
       .then(() => toast({ text: ok }))
       .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
       .finally(reload);
   return [
     { label: "開く", onSelect: () => go({ name: "work-detail", id: t.id }) },
-    { label: "止める", disabled: !live, onSelect: () => void post(`/api/tasks/${t.id}/stop`, "止めました") },
+    t.status === "interrupted"
+      ? { label: "再開", onSelect: () => void post(`/api/tasks/${t.id}/resume`, "再開しました") }
+      : { label: "止める", disabled: !live, onSelect: () => void post(`/api/tasks/${t.id}/stop`, "止めました（再開で続けられます）") },
     {
       label: "ブランチ名をコピー",
       disabled: !t.branch,
@@ -62,7 +64,7 @@ export function WorkRows({ tasks, now }: { tasks: Task[]; now: number }) {
                 <span className="wr-title strong">{t.title}</span>
                 <span className="wr-yen">{yen(t.yen)}</span>
                 <span className="wr-stage">
-                  <Stage status={t.status} />
+                  <Stage status={t.status} why={t.stuckWhy} />
                   {RUNNING.includes(t.status) && <span className="sub">{duration(t.createdMs, now)}</span>}
                 </span>
                 <span className="wr-repo sub">{t.repoName ?? ""}</span>
@@ -98,7 +100,7 @@ export function WorkRows({ tasks, now }: { tasks: Task[]; now: number }) {
                   <div className="sub">{t.repoName ?? ""}</div>
                 </td>
                 <td>
-                  <Stage status={t.status} />
+                  <Stage status={t.status} why={t.stuckWhy} />
                 </td>
                 <td className="num">{RUNNING.includes(t.status) ? duration(t.createdMs, now) : "—"}</td>
                 <td className="num">

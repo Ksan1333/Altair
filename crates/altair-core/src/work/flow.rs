@@ -200,13 +200,7 @@ pub(super) async fn check_and_next(app: Shared, id: String) {
             super::after_done(&app, &id).await;
         }
         Next::Stuck => {
-            let _ = app.store.set_task_status(
-                &id,
-                "stuck",
-                &["checking"],
-                Some("確認のコマンドが続けて 2 回落ちました。上のモデルでやり直すか、やめる（捨てる）かを選んでください"),
-            );
-            tracing::info!("作業 {id} は確認に続けて 2 回落ちたので、止めて聞きます");
+            super::limits::to_stuck(&app, &id, super::limits::Why::Check, &["checking"]);
         }
         Next::Fix => {
             if app.store.set_task_status(&id, "running", &["checking"], None).unwrap_or(false) {
@@ -222,8 +216,8 @@ pub(super) async fn check_and_next(app: Shared, id: String) {
 /// 止めて聞いた作業を、上のモデル（か同じモデル）でやり直す
 pub async fn retry(app: &Shared, id: &str, model: Option<&str>) -> Result<Task, WorkError> {
     let t = app.store.task(id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
-    if t.status != "stuck" {
-        return Err(WorkError::Refused("やり直せるのは、止めて聞いている作業だけです".into()));
+    if t.status != "stuck" || super::limits::last_why(app, id).is_some_and(|w| w != "check") {
+        return Err(WorkError::Refused("やり直せるのは、確認に落ちて止めて聞いている作業だけです（上限で止めたものは「続ける」）".into()));
     }
     let repo = t.repo_id.as_deref().and_then(|r| app.store.repo(r).ok().flatten()).ok_or_else(|| WorkError::NotFound("リポジトリが見つかりません".into()))?;
     let model = check_model(app, &repo, model.map(str::trim).filter(|m| !m.is_empty()).unwrap_or(&t.model))?;

@@ -262,6 +262,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/tasks/{id}/discard", post(tasks::discard))
         .route("/api/tasks/{id}/plan", post(tasks::answer_plan))
         .route("/api/tasks/{id}/retry", post(tasks::retry))
+        .route("/api/tasks/{id}/resume", post(tasks::resume))
         .route("/manifest.webmanifest", get(web::manifest))
         .route("/api/{*rest}", any(api::not_found))
         .fallback(web::static_handler)

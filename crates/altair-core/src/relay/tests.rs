@@ -425,7 +425,7 @@ async fn 作業の上限_達する_1_回の分は越え_それからは断る() 
 
 #[tokio::test]
 async fn 月の上限は日本時間の今月の_api_の額で見て_どの呼び出しも断る() {
-    let e = env_full(Settings { budget: Budget { monthly_yen: 1, task_yen: 300 }, ..Default::default() }, None, &["altair.deepseek"]).await;
+    let e = env_full(Settings { budget: Budget { monthly_yen: 1, task_yen: 300, task_min: 120 }, ..Default::default() }, None, &["altair.deepseek"]).await;
     add_task(&e.st.store, "t1", "[作業]", Some("ses_a"), Some(1000));
     let (y, m) = clock::month_jst(crate::now_ms());
     let (from, _) = clock::month_range_jst(y, m);
