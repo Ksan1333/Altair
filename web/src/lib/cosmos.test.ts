@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BELL_PARTIALS, CRYSTAL_PARTIALS, CRYSTAL_SCALE, DARK_SCALE, masterGain } from "./ambience";
-import { abyssParticle, chartGeometry, cloudDensity, floaterAt, makeFloaters, makeNeedles, makeStars, makeStreaks, needleAngle, sceneOf, twinkle, valueNoise } from "./cosmos";
+import { CRATERS, SPIN_EVERY_S, SPIN_TAKES_S, chartGeometry, cloudDensity, floaterAt, makeFloaters, makeNeedles, makeStars, makeStreaks, moonGeometry, needleAngle, spinProgress, twinkle, valueNoise } from "./cosmos";
 
 describe("背景の宇宙", () => {
   it("星は画面の広さに合わせて増え、400 で止まり、毎回同じ並びになる", () => {
@@ -40,76 +40,74 @@ describe("背景の宇宙", () => {
     expect(valueNoise(1.3, 2.7)).toBe(valueNoise(1.3, 2.7));
   });
 
-  it("針はゆっくり揺れる 6 本と素早く震える 3 本で、揺れ幅を越えず、とびはねない", () => {
+  it("針はゆっくり揺れる 6 本と回る 1 本。ゆっくりの針は揺れ幅を越えず、とびはねない", () => {
     const ns = makeNeedles();
-    expect(ns.filter((n) => !n.fast).length).toBe(6);
-    expect(ns.filter((n) => n.fast).length).toBe(3);
-    const totals: { fast: boolean; moved: number }[] = [];
-    for (const n of ns) {
+    const slow = ns.filter((n) => !n.spin);
+    expect(slow.length).toBe(6);
+    expect(ns.filter((n) => n.spin).length).toBe(1);
+    for (const n of slow) {
       expect(Math.abs(n.base)).toBeLessThan(0.7);
       let lo = Infinity;
       let hi = -Infinity;
-      let moved = 0;
       for (let t = 0; t < 120; t += 0.05) {
         const a = needleAngle(n, t);
         lo = Math.min(lo, a);
         hi = Math.max(hi, a);
-        expect(Math.abs(a - n.base)).toBeLessThanOrEqual(n.swing + 0.013);
+        expect(Math.abs(a - n.base)).toBeLessThanOrEqual(n.swing + 0.005);
         // 1/30 秒（1 こま）でとびはねない
-        const step = Math.abs(needleAngle(n, t + 1 / 30) - a);
-        expect(step).toBeLessThan(0.05);
-        moved += step;
+        expect(Math.abs(needleAngle(n, t + 1 / 30) - a)).toBeLessThan(0.05);
       }
       expect(hi - lo).toBeGreaterThan(n.swing * 0.3);
-      totals.push({ fast: n.fast, moved });
     }
-    // 速い針は、同じ時間にゆっくりの針の 3 倍より多く動く
-    const avg = (fast: boolean) => {
-      const xs = totals.filter((x) => x.fast === fast).map((x) => x.moved);
-      return xs.reduce((a, b) => a + b, 0) / xs.length;
-    };
-    expect(avg(true)).toBeGreaterThan(avg(false) * 3);
   });
 
-  it("画面ごとに違う場所と深さを見る。ホームがいちばん浅く、ホームのほかには深淵の穴がある", () => {
-    const home = sceneOf("home");
-    expect(home.depth).toBe(0);
-    expect(home.abyss).toBeNull();
-    const names = ["chat", "work", "tasks", "spend", "settings"];
-    const scenes = names.map(sceneOf);
-    for (let i = 1; i < scenes.length; i++) expect(scenes[i].depth).toBeGreaterThan(scenes[i - 1].depth);
-    expect(scenes.at(-1)?.depth).toBe(1);
-    expect(new Set(scenes.map((s) => s.seed)).size).toBe(names.length);
-    for (const s of scenes) {
-      expect(s.abyss).not.toBeNull();
-      expect(s.cx).toBeGreaterThanOrEqual(0.2);
-      expect(s.cx).toBeLessThanOrEqual(0.8);
+  it("回る針は 9 秒ごとに 1.4 秒で 1 回転し、止まった絵の時刻では回っていない", () => {
+    const n = makeNeedles().find((x) => x.spin)!;
+    expect(spinProgress(37)).toBe(-1);
+    // 回り始めを探し、そこから 1 回転するまでを見る
+    const start = 4.5;
+    expect(spinProgress(start)).toBeCloseTo(0, 6);
+    expect(spinProgress(start - 0.01)).toBe(-1);
+    expect(spinProgress(start + SPIN_EVERY_S)).toBeCloseTo(0, 6);
+    const before = needleAngle(n, start - 0.01);
+    const after = needleAngle(n, start + SPIN_TAKES_S + 0.01);
+    // 回り終えると、向きは 1 回転ぶん進んでから元に戻り、揺れの範囲に収まる
+    expect(Math.abs(after - before)).toBeLessThan(0.1);
+    let max = 0;
+    for (let t = start; t < start + SPIN_TAKES_S; t += 1 / 30) {
+      max = Math.max(max, needleAngle(n, t) - n.base);
+      // 1 こまで回るのは 1 回転の 1/12 まで（コマ送りに見えない）
+      // （回り終えて 0 に戻るのは 2π と同じ向きなので、1 回転ぶんの差は見ない）
+      const d = needleAngle(n, t + 1 / 30) - needleAngle(n, t);
+      const wrapped = Math.abs(((d + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI);
+      expect(wrapped).toBeLessThan(Math.PI / 6);
     }
-    expect(sceneOf("work")).toEqual(sceneOf("work"));
-    // 奥ほど穴は大きく、星図は小さい
-    expect(scenes[4].abyss!.r).toBeGreaterThan(scenes[0].abyss!.r);
-    expect(chartGeometry(1280, 800, 0.5, 1).unit).toBeLessThan(chartGeometry(1280, 800, 0.5, 0).unit);
+    expect(max).toBeGreaterThan(Math.PI * 1.8);
   });
 
-  it("かすれた線は 5 本で、画面ごとに違う形になる", () => {
-    const a = makeStreaks(sceneOf("home").seed);
-    const b = makeStreaks(sceneOf("work").seed);
+  it("かすれた線は 5 本で、毎回同じ形になる", () => {
+    const a = makeStreaks();
     expect(a.length).toBe(5);
-    expect(a).toEqual(makeStreaks(sceneOf("home").seed));
-    expect(a[0].x0).not.toBe(b[0].x0);
+    expect(a).toEqual(makeStreaks());
     for (const s of a) expect(s.alpha).toBeLessThanOrEqual(0.4);
   });
 
-  it("深淵の粒は外から中心へ渦を巻いて近づく", () => {
-    const r = 100;
-    const outer = abyssParticle(0, 48, 0, 0, 0, r);
-    const later = abyssParticle(0, 48, 3, 0, 0, r);
-    expect(later.frac).toBeGreaterThan(outer.frac);
-    expect(Math.hypot(later.x, later.y)).toBeLessThan(Math.hypot(outer.x, outer.y));
-    for (let t = 0; t < 60; t += 0.7) {
-      const p = abyssParticle(5, 48, t, 0, 0, r);
-      expect(Math.hypot(p.x, p.y)).toBeLessThanOrEqual(r * 2.2 + 1e-6);
+  it("昼の月は左下の画面の中にあり、わずかにしか動かない", () => {
+    for (const [w, h] of [
+      [1280, 800],
+      [390, 844],
+    ]) {
+      for (let t = 0; t < 240; t += 5) {
+        const m = moonGeometry(w, h, t);
+        expect(m.x - m.r).toBeGreaterThan(0);
+        expect(m.x + m.r).toBeLessThan(w);
+        expect(m.y - m.r).toBeGreaterThan(0);
+        expect(m.y + m.r).toBeLessThan(h);
+        expect(m.x).toBeLessThan(w * 0.25);
+        expect(Math.abs(m.y - h * 0.64)).toBeLessThanOrEqual(6);
+      }
     }
+    for (const [x, y, r] of CRATERS) expect(Math.hypot(x, y) + r).toBeLessThan(1);
   });
 
   it("近くの星は上へ浮かび、上で消えたら下から出る", () => {

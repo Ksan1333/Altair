@@ -1,18 +1,17 @@
 // 背景の宇宙と BGM（設定の「見た目」の「背景の動き」「BGM」「音量」）。
 // 背景は PC の窓と Vega の両方、BGM は PC の窓だけ。窓が隠れる・最小化すると BGM を止め、戻ると流し直す。
-// 背景は今の画面（scene）ごとに宇宙の違う場所・深さを見せ、画面を移るとそこへ移る。
 import { useEffect, useRef } from "react";
 import { Ambience } from "../lib/ambience";
 import { startCosmos, type CosmosHandle } from "../lib/cosmos";
 
-export function Cosmos({ motion, scene }: { motion: boolean; scene: string }) {
+export function Cosmos({ motion }: { motion: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const handle = useRef<CosmosHandle | null>(null);
-  const first = useRef({ motion, scene });
+  const first = useRef(motion);
 
   useEffect(() => {
     if (!canvas.current) return;
-    const h = startCosmos(canvas.current, first.current.motion, first.current.scene);
+    const h = startCosmos(canvas.current, first.current);
     handle.current = h;
     return () => {
       h.stop();
@@ -20,7 +19,6 @@ export function Cosmos({ motion, scene }: { motion: boolean; scene: string }) {
     };
   }, []);
   useEffect(() => handle.current?.setMoving(motion), [motion]);
-  useEffect(() => handle.current?.setScene(scene), [scene]);
 
   return <canvas ref={canvas} className="cosmos" aria-hidden="true" />;
 }

@@ -162,7 +162,6 @@
   /* 背景の宇宙の雲（design-system.md「背景の宇宙」。補助の文字がこの上でも 4.5:1 を保つ明るさまで） */
   --cosmos-base: #0A1233;
   --cosmos-cloud: #18265A;
-  --cosmos-abyss: #02040C;
   color-scheme: dark;
 }
 [data-theme="light"] {
@@ -170,9 +169,11 @@
   --accent-inverse: var(--accent-on-dark);
   --star-altair: var(--star-altair-on-light);
   --star-vega: var(--star-vega-on-light);
-  --cosmos-base: transparent;
-  --cosmos-cloud: #DCE4F5;
-  --cosmos-abyss: #0D1322;
+  --cosmos-base: #E3EEF9;
+  --cosmos-cloud: #F6F9FD;
+  --cosmos-ink: #A3B8D2;
+  --cosmos-moon: #FBFCFE;
+  --cosmos-crater: #B9CBE0;
   color-scheme: light;
 }
 /* 早見盤の円盤の上（いつも暗い）で使う差し色 */

@@ -145,7 +145,7 @@ function Shell() {
   if (live.vega) {
     return (
       <div className="app vega">
-        <Cosmos motion={live.look.motion} scene={key} />
+        <Cosmos motion={live.look.motion} />
         <main className="main">{screen}</main>
         <BottomTabs current={key} home={live.look.home} waiting={waiting} />
       </div>
@@ -153,7 +153,7 @@ function Shell() {
   }
   return (
     <div className="app pc">
-      <Cosmos motion={live.look.motion} scene={key} />
+      <Cosmos motion={live.look.motion} />
       <TitleBar icon={live.look.icon} screen={name} approvals={waiting} running={running} onOpenWork={() => go({ name: "work" })} />
       <SideNav current={key} home={live.look.home} waiting={waiting} />
       <main className="main">{screen}</main>
