@@ -286,6 +286,15 @@ async fn 時間の上限を超えたら止めて聞き_作業がなければス�
     assert_eq!((got.status.as_str(), got.limit_min), ("interrupted", Some(120)));
     st.store.set_task_status(&fresh.id, "done", &[], None).unwrap();
     assert!(!tick(&st, now).await, "動いている作業がない");
+    // 確認と取り込み（Altair の仕事）は時間に数えない。スリープはさせない
+    for status in ["checking", "merging"] {
+        let t = active_task(&st, &repo, status);
+        st.store.conn().execute("UPDATE tasks SET created_ms = ?2 WHERE id = ?1", rusqlite::params![t.id, now - 300 * 60_000]).unwrap();
+        assert!(tick(&st, now).await);
+        assert_eq!(st.store.task(&t.id).unwrap().unwrap().status, status);
+        assert!(matches!(interrupt(&st, &t.id).await, Err(WorkError::Refused(_))) == (status == "merging"), "取り込み中は止めない");
+        st.store.set_task_status(&t.id, "done", &[], None).unwrap();
+    }
 }
 
 #[tokio::test]

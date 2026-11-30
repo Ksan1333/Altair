@@ -324,9 +324,9 @@ fn on_idle(app: &Shared, task_id: &str) -> crate::Result<bool> {
 }
 
 /// 止められる状態（計画中・計画の承認待ち・実行中・承認待ち・確認中・止めて聞いている）
-pub const STOPPABLE: &[&str] = &["planning", "plan", "running", "approval", "checking", "stuck", "merging", "review"];
+pub const STOPPABLE: &[&str] = &["planning", "plan", "running", "approval", "checking", "stuck", "review"];
 /// 捨てる前に止める状態（中断も含む）
-const LIVE_OR_PAUSED: &[&str] = &["planning", "plan", "running", "approval", "checking", "stuck", "merging", "review", "interrupted"];
+const LIVE_OR_PAUSED: &[&str] = &["planning", "plan", "running", "approval", "checking", "stuck", "review", "interrupted"];
 
 /// 止める（OpenCode のセッションを止め、作業を「止めた」にする）
 pub async fn stop(app: &Shared, task_id: &str) -> Result<Task, WorkError> {

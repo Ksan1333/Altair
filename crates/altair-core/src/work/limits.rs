@@ -18,6 +18,8 @@ use std::time::Duration;
 
 /// モデルか Altair が動いている状態（時間を数え、スリープさせない）
 pub const ACTIVE: &[&str] = &["planning", "running", "approval", "checking", "merging"];
+/// 時間の上限を数える状態（モデルが動いている段階。確認・取り込みは Altair の仕事なので数えない）
+const TIMED: &[&str] = &["planning", "running", "approval"];
 /// 見張りの間隔
 const TICK: Duration = Duration::from_secs(30);
 
@@ -78,7 +80,7 @@ pub fn spent_yen(app: &AppState, t: &Task) -> f64 {
 
 /// モデルが動き出した時刻（時間の上限はここから数える）
 pub fn run_started(events: &[(i64, String, serde_json::Value)], fallback: i64) -> i64 {
-    events.iter().filter(|(_, k, _)| matches!(k.as_str(), "started" | "plan.approved" | "plan.revise" | "retry" | "resumed")).map(|(at, _, _)| *at).max().unwrap_or(fallback)
+    events.iter().filter(|(_, k, _)| matches!(k.as_str(), "started" | "scheduled.start" | "plan.approved" | "plan.revise" | "retry" | "resumed")).map(|(at, _, _)| *at).max().unwrap_or(fallback)
 }
 
 /// お金の上限に達して止まったか（OpenCode が止まったときに見る）
@@ -134,6 +136,9 @@ pub async fn interrupt(app: &Shared, id: &str) -> Result<Task, WorkError> {
             let _ = app.store.add_task_event(id, "stopped", &json!({ "queued": true }));
         }
         return app.store.task(id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()));
+    }
+    if t.status == "merging" {
+        return Err(WorkError::Refused("取り込みの途中なので止められません。終わるまで待ってください".into()));
     }
     if !super::STOPPABLE.contains(&t.status.as_str()) {
         return Err(WorkError::Refused("動いていない作業です".into()));
@@ -240,14 +245,18 @@ pub async fn tick(app: &Shared, now_ms: i64) -> bool {
     let Ok(tasks) = app.store.tasks(Some("altair"), None) else { return false };
     let mut busy = false;
     for t in tasks.iter().filter(|t| ACTIVE.contains(&t.status.as_str())) {
+        busy = true;
+        if !TIMED.contains(&t.status.as_str()) {
+            continue;
+        }
         let (_, min_limit) = limits(app, t);
         let events = app.store.task_events(&t.id).unwrap_or_default();
         let started = run_started(&events, t.created_ms);
         if now_ms - started >= min_limit * 60_000 {
-            abort(app, t).await;
-            to_stuck(app, &t.id, Why::Time, ACTIVE);
-        } else {
-            busy = true;
+            // 先に状態を変えてから止める（変えられなかった＝ほかが先に動かしたなら止めない）
+            if to_stuck(app, &t.id, Why::Time, TIMED) {
+                abort(app, t).await;
+            }
         }
     }
     busy

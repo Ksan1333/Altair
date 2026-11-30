@@ -90,7 +90,7 @@ async fn begin(app: &Shared, id: &str) -> bool {
     tracing::info!("予約した作業 {id} を始めます");
     if let Err(message) = super::launch(app, id).await {
         tracing::warn!("予約した作業 {id} を始められません: {message}");
-        let _ = app.store.set_task_status(id, "failed", &[], Some(&message));
+        let _ = app.store.set_task_status(id, "failed", &["planning", "running"], Some(&message));
         let _ = app.store.add_task_event(id, "failed", &json!({ "message": message }));
     }
     true

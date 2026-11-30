@@ -221,8 +221,9 @@ pub async fn scan(app: &Shared, now: i64) {
     let last = app.notifier().watch.lock().unwrap_or_else(|e| e.into_inner()).last_event;
     let Some(last) = last else {
         // 起動したときは、それまでの記録を知らせない
-        let max = app.store.last_task_event_id().unwrap_or(0);
-        app.notifier().watch.lock().unwrap_or_else(|e| e.into_inner()).last_event = Some(max);
+        if let Ok(max) = app.store.last_task_event_id() {
+            app.notifier().watch.lock().unwrap_or_else(|e| e.into_inner()).last_event = Some(max);
+        }
         return;
     };
     let events = app.store.task_events_after(last).unwrap_or_default();

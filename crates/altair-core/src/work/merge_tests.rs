@@ -140,6 +140,52 @@ async fn 見てからのリポジトリは承認を待ち_承認したらpushし
 }
 
 #[test]
+fn ワークフローを名前を変えて外へ出しても拾う() {
+    let r = repos();
+    std::fs::create_dir_all(r.wt.join(".github").join("workflows")).unwrap();
+    std::fs::write(r.wt.join(".github/workflows/ci.yml"), "on: push\njobs: {}\n").unwrap();
+    commit(&r.wt, "ワークフロー");
+    git::run(&r.wt, &["push", "--quiet", "origin", "HEAD:main"]).unwrap();
+    let base = git::run(&r.wt, &["rev-parse", "HEAD"]).unwrap().trim().to_string();
+    git::run(&r.wt, &["mv", ".github/workflows/ci.yml", "old-ci.yml"]).unwrap();
+    commit(&r.wt, "外へ出す");
+    assert!(matches!(prepare(&r.wt, "main", &base, "t", "t1", false).unwrap(), Prepared::Blocked(Blocked::Workflow(_))));
+}
+
+#[tokio::test]
+async fn 見てからのリポジトリで止めて聞いた取り込みのやり直しは_承認待ちを通る() {
+    use crate::db::Store;
+    use crate::settings::Settings;
+    let r = repos();
+    let st = AppState::new(Store::open_in_memory().unwrap(), Settings::default(), None, None);
+    let repo_path = r.wt.parent().unwrap().join("repo");
+    let repo = st.store.add_repo(&Repo { push_mode: "review".into(), check_command: String::new(), ..crate::db::sample_repo(&repo_path.to_string_lossy()) }).unwrap();
+    std::fs::write(r.wt.join("new.txt"), "a\n").unwrap();
+    let t = st
+        .store
+        .insert_task(&Task {
+            title: "[題名]".into(),
+            assignee: "altair".into(),
+            repo_id: Some(repo.id.clone()),
+            status: "stuck".into(),
+            worktree: Some(r.wt.to_string_lossy().into_owned()),
+            branch: Some("altair/m1".into()),
+            base_commit: Some(r.base.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+    st.store.add_task_event(&t.id, "stuck", &json!({ "why": "push" })).unwrap();
+    let before = origin_head(&r);
+    let got = approve(&st, &t.id).await.unwrap();
+    assert_eq!(got.status, "review", "{}", got.result);
+    assert_eq!(origin_head(&r), before, "差分を見る段を飛ばして push しない");
+    // 確認から来たものでなければ、取り込みに進めない
+    st.store.set_task_status(&t.id, "stuck", &[], None).unwrap();
+    start(&st, &t.id).await;
+    assert_eq!(st.store.task(&t.id).unwrap().unwrap().status, "stuck");
+}
+
+#[test]
 fn originがなければ止める() {
     let dir = tempfile::tempdir().unwrap();
     let repo = sample_repo(dir.path());

@@ -76,7 +76,7 @@ pub fn prepare(wt: &Path, default_branch: &str, base: &str, title: &str, task_id
         return Ok(Prepared::Blocked(Blocked::Conflict(files)));
     }
     // 4. ワークフロー（足した・変えた・消したもの全部）
-    let changed = g(wt, &["diff", "--name-only", &format!("{target}..HEAD")])?;
+    let changed = g(wt, &["diff", "--name-only", "--no-renames", &format!("{target}..HEAD")])?;
     let wf: Vec<String> = changed.lines().filter(|p| is_workflow(p)).map(str::to_string).collect();
     if !wf.is_empty() && !allow_workflow {
         return Ok(Prepared::Blocked(Blocked::Workflow(wf)));
@@ -137,7 +137,7 @@ fn repo_of(app: &AppState, t: &Task) -> Option<Repo> {
 
 /// 確認が通った作業を取り込む（確認中から呼ぶ）。「見てから」なら承認待ちで止まる
 pub(crate) async fn start(app: &Shared, id: &str) {
-    if !app.store.set_task_status(id, "merging", &["checking", "stuck"], None).unwrap_or(false) {
+    if !app.store.set_task_status(id, "merging", &["checking"], None).unwrap_or(false) {
         return;
     }
     let _ = app.store.add_task_event(id, "merge.start", &json!({}));
@@ -154,6 +154,7 @@ async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Re
     let (Some(wt), Some(base)) = (t.worktree.clone(), t.base_commit.clone()) else { return Err("worktree がありません".into()) };
     let (wt, branch, title, tid) = (PathBuf::from(wt), repo.default_branch.clone(), t.title.clone(), t.id.clone());
     let (wt2, branch2) = (wt.clone(), branch.clone());
+    let allow_workflow = allow_workflow || app.store.task_events(id).unwrap_or_default().iter().any(|(_, k, _)| k == "merge.workflow_ok");
     let prepared = tokio::task::spawn_blocking(move || prepare(&wt2, &branch2, &base, &title, &tid, allow_workflow)).await.map_err(|e| e.to_string())??;
     let rebased = match prepared {
         Prepared::Nothing => {
@@ -180,6 +181,10 @@ async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Re
     if repo.push_mode == "review" && !approved {
         let _ = app.store.set_task_status(id, "review", &["merging"], Some("確認が通りました。差分を見て、取り込むか決めてください"));
         let _ = app.store.add_task_event(id, "merge.review", &json!({}));
+        return Ok(());
+    }
+    if app.store.task(id).ok().flatten().is_none_or(|t| t.status != "merging") {
+        tracing::info!("作業 {id} は取り込みの途中で状態が変わったので push しません");
         return Ok(());
     }
     let (wt2, branch2) = (wt.clone(), branch.clone());
@@ -231,7 +236,12 @@ pub async fn approve(app: &Shared, id: &str) -> Result<Task, WorkError> {
     }
     let _ = app.store.add_task_event(id, "merge.approved", &json!({}));
     // ワークフローは、持ち主に伝えて、持ち主が取り込むと決めたら push する（共通ルール）
-    if let Err(e) = run(app, id, true, why.as_deref() == Some("workflow")).await {
+    let workflow_ok = t.status == "stuck" && why.as_deref() == Some("workflow");
+    if workflow_ok {
+        let _ = app.store.add_task_event(id, "merge.workflow_ok", &json!({}));
+    }
+    // 承認待ち（review）から来たときだけ承認済み。止めて聞いたもののやり直しは、見てからのリポジトリなら承認待ちに戻る
+    if let Err(e) = run(app, id, t.status == "review", workflow_ok).await {
         stuck(app, id, &Blocked::Push(e));
     }
     app.store.task(id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))

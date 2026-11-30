@@ -21,6 +21,9 @@ fn b64(s: &str) -> Result<Vec<u8>, String> {
 
 /// VAPID の鍵（なければ作って置く）
 pub fn vapid(app: &AppState) -> Result<ES256KeyPair, String> {
+    // 同時に呼ばれても鍵を 2 つ作らない
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let keys = app.keys();
     let target = crate::keys::target(VAPID);
     if let Some(s) = keys.read(&target) {
@@ -31,7 +34,7 @@ pub fn vapid(app: &AppState) -> Result<ES256KeyPair, String> {
     }
     let kp = ES256KeyPair::generate();
     keys.write(&target, &URL_SAFE_NO_PAD.encode(kp.to_bytes())).map_err(|e| format!("VAPID の鍵を置けません: {e}"))?;
-    let _ = app.store.conn().execute("DELETE FROM push_subscriptions", []);
+    // 前の鍵で登録した宛先は、送ったときに配達サービスが断る（401・403）ので、そこで消す
     Ok(kp)
 }
 
@@ -100,8 +103,8 @@ pub async fn to_all(app: &Shared, n: &Notice) -> usize {
         };
         match client.execute(req).await {
             Ok(r) if r.status().is_success() => ok += 1,
-            Ok(r) if matches!(r.status().as_u16(), 404 | 410) => {
-                tracing::info!("端末 {} の通知の宛先が無くなったので消します", t.device_id);
+            Ok(r) if matches!(r.status().as_u16(), 401 | 403 | 404 | 410) => {
+                tracing::info!("端末 {} の通知の宛先が無くなったか鍵が合わないので消します（{}。届けるには端末で登録し直す）", t.device_id, r.status());
                 let _ = app.store.remove_push_target(&t.endpoint);
             }
             Ok(r) => tracing::warn!("端末 {} への通知が {} で断られました", t.device_id, r.status()),
