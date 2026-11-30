@@ -81,4 +81,5 @@ await relay.close();
 const rows = readJsonl(logPath).filter((r) => r.label === label);
 console.log("\n" + formatSummary(summarize(rows)));
 if (relay.state.blocked) console.log(`\n上限 ${capYen} 円に達して、${relay.state.blocked} 回断った。続けるなら --cap を上げて開き直す。`);
+if (relay.state.unpriced) console.log(`\n料金表にないモデルへの呼び出しを ${relay.state.unpriced} 回断った（使った額を数えられないため）。モデルは --model で料金表にあるものを選ぶ。`);
 process.exitCode = code ?? 0;

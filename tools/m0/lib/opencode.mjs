@@ -1,4 +1,5 @@
-// OpenCode（opencode serve）を子プロセスで起こし、V2 の API（/api/...）で話す。
+// OpenCode（opencode serve）を子プロセスで起こし、V1 の API（/session など。/api の付かないもの）で話す。
+// /api/... の V2 のメソッドは、M0 で V1 と比べたときのもの（1.19.6 の V2 の実行部は設定のプロバイダーを使わない）。
 // 1.19.6 で確かめた形に合わせている。版を上げたら M0 の probe をもう一度回す。
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -19,6 +20,7 @@ export function opencodeBin() {
 /**
  * 外への通信を止める環境変数（偽のモデルで試すとき用）。127.0.0.1 だけに届き、ほかは閉じた番号の
  * 中継に向くので失敗する。models.dev の取得も止まるので、同梱の一覧を使わせる。
+ * 効くのはプロキシーの環境変数に従うもの（OpenCode・git・curl）だけで、Node の fetch などは止まらない（probe-proxy.mjs）。
  */
 export const OFFLINE_ENV = {
   HTTPS_PROXY: "http://127.0.0.1:9",
@@ -30,7 +32,6 @@ export const OFFLINE_ENV = {
   OPENCODE_DISABLE_MODELS_FETCH: "1",
 };
 
-/** 子に渡す環境変数。親の鍵らしい変数は渡さず、渡すものは extra で明示する */
 /** env の PATH（Windows では Path のこともある）の前に dir を足す。名前の違う PATH を 2 つ作らない */
 export function prependPath(env, dir) {
   const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
@@ -39,9 +40,10 @@ export function prependPath(env, dir) {
 
 /**
  * 本物の DeepSeek・Kimi で動かすときの OpenCode の env。
- * - allowNet が false（既定）なら、OpenCode と子のコマンドは 127.0.0.1（中継）のほかへ出られない
+ * - allowNet が false（既定）なら、プロキシーの環境変数で 127.0.0.1（中継）のほかへ出さない
+ *   （OpenCode と、従う子のコマンドだけ。Node の fetch のように従わないものは止まらない）
  * - ripgrep は先に置いたもの（setup.mjs）を使わせる（OpenCode が GitHub へ取りに行かないように）
- * - リポジトリの opencode.json は読ませない（規則を緩められる・MCP を起こされるため。docs/m0/opencode-api.md）
+ * - リポジトリの opencode.json は読ませない（規則を緩められる・MCP を起こされるため。docs/m0/README.md の 1 章）
  */
 export function realRunEnv({ dataRoot, config, rgDir, allowNet = false }) {
   const env = childEnv(dataRoot, {
@@ -53,6 +55,7 @@ export function realRunEnv({ dataRoot, config, rgDir, allowNet = false }) {
   return rgDir ? prependPath(env, rgDir) : env;
 }
 
+/** 子に渡す環境変数。親の鍵らしい変数は渡さず、渡すものは extra で明示する（渡したものは OpenCode の子のコマンドからも読める） */
 export function childEnv(dataRoot, extra = {}) {
   const env = {};
   for (const [k, v] of Object.entries(process.env)) {
@@ -128,11 +131,11 @@ export async function startOpenCode({ dataRoot, cwd, env = {}, port = 0, logPath
 }
 
 /**
- * /api/event を 1 本だけ読み、出来事をためて、条件で待てるようにする。
- * 1.19.6 では POST /api/session/{id}/wait が 503（未実装）なので、終わりは session.idle で待つ。
+ * 出来事（V1 の GET /event?directory=…）を 1 本だけ読み、ためて、条件で待てるようにする。
+ * V2 の POST /api/session/{id}/wait は 1.19.6 では 503（未実装）なので、終わりは session.idle で待つ。
  */
 export class EventHub {
-  constructor(client, path = "/api/event") {
+  constructor(client, path = "/event") {
     this.events = [];
     this.waiters = new Set();
     this.listeners = new Set();

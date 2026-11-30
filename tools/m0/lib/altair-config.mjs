@@ -59,7 +59,8 @@ export function altairOpenCodeConfig({ providers, model, smallModel, instruction
     $schema: "https://opencode.ai/config.json",
     autoupdate: false,
     share: "disabled",
-    // OpenCode の diff は 1.19.6 の Windows では空なので使わない（差分は Altair が git で出す）。写しも作らせない
+    // 差分は Altair が git で出すので、OpenCode に写し（snapshot）を作らせない。OpenCode の差分は、snapshot を入れて
+    // 利用者の発言の ID（messageID）を付けたときだけ出る（M0。probe-followup.mjs）
     snapshot: false,
     model,
     small_model: smallModel ?? model,

@@ -10,7 +10,7 @@ import { readJsonl } from "../lib/report.mjs";
 const RELAY_KEY = "sk-relay-test-0000";
 const MARKER = "PROMPT_CONTENT_MARKER";
 
-/** 偽の DeepSeek。頼みを記録し、流しの最後に usage を入れて答える */
+/** 偽の DeepSeek。頼みを記録し、流しの最後に usage を入れて答える。最後の発言が "busy" なら 429、"slow" ならゆっくり流す */
 async function fakeUpstream() {
   const seen = [];
   const server = http.createServer((req, res) => {
@@ -23,7 +23,8 @@ async function fakeUpstream() {
       res.on("close", () => {
         if (!res.writableFinished) rec.closedEarly = true;
       });
-      if (body.model === "busy") {
+      const mode = body.messages?.at(-1)?.content;
+      if (mode === "busy") {
         res.writeHead(429, { "content-type": "application/json", "retry-after": "3" });
         res.end(JSON.stringify({ error: { message: "Rate limit reached (fake)" } }));
         return;
@@ -35,10 +36,10 @@ async function fakeUpstream() {
         return;
       }
       res.writeHead(200, { "content-type": "text/event-stream" });
-      const n = body.model === "slow" ? 20 : 3;
+      const n = mode === "slow" ? 20 : 3;
       for (let i = 0; i < n && !res.destroyed; i++) {
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: `part${i} ` } }] })}\n\n`);
-        await new Promise((r) => setTimeout(r, body.model === "slow" ? 100 : 5));
+        await new Promise((r) => setTimeout(r, mode === "slow" ? 100 : 5));
       }
       if (res.destroyed) return;
       if (body.stream_options?.include_usage) res.write(`data: ${JSON.stringify({ choices: [], usage })}\n\n`);
@@ -123,7 +124,7 @@ test("中継：include_usage がない流しには足す。止める道・失敗
   // 4. 上流の失敗はそのまま返し、retry-after も渡す
   const relay2 = await startUsageRelay({ upstream: up.url, provider: "deepseek", apiKey: RELAY_KEY, logPath });
   try {
-    const busy = await chat(relay2, { model: "busy", messages: [] });
+    const busy = await chat(relay2, { model: "deepseek-flash", messages: [{ role: "user", content: "busy" }] });
     assert.equal(busy.status, 429);
     assert.equal(busy.headers.get("retry-after"), "3");
     await busy.text();
@@ -136,13 +137,41 @@ test("中継：include_usage がない流しには足す。止める道・失敗
   }
 });
 
+test("中継：料金表にないモデルと読めない本文は、上流に送らず 400 で断る", async () => {
+  const up = await fakeUpstream();
+  const logPath = tmpLog();
+  const relay = await startUsageRelay({ upstream: up.url, provider: "deepseek", apiKey: RELAY_KEY, logPath });
+  try {
+    const res = await chat(relay, { model: "deepseek-unknown", messages: [{ role: "user", content: "d" }] });
+    assert.equal(res.status, 400);
+    const err = (await res.json()).error;
+    assert.equal(err.type, "altair_unpriced");
+    assert.match(err.message, /deepseek\/deepseek-flash/);
+    const broken = await fetch(`${relay.url}/chat/completions`, { method: "POST", headers: { "content-type": "application/json" }, body: "{" });
+    assert.equal(broken.status, 400);
+    await broken.text();
+    assert.equal(up.seen.length, 0);
+    assert.equal(relay.state.unpriced, 2);
+    assert.equal(relay.state.blocked, 0); // 上限で止めた数とは分ける
+    assert.deepEqual(readJsonl(logPath).map((r) => r.event), ["unpriced", "unpriced"]);
+    // 料金表にあるモデルは通す
+    const okRes = await chat(relay, { model: "deepseek-flash", messages: [{ role: "user", content: "e" }] });
+    assert.equal(okRes.status, 200);
+    await okRes.text();
+    assert.equal(up.seen.length, 1);
+  } finally {
+    await relay.close();
+    await up.close();
+  }
+});
+
 test("中継：頼んだ側が途中で切ったら、上流も切る（読み終えただけでは切らない）", async () => {
   const up = await fakeUpstream();
   const logPath = tmpLog();
   const relay = await startUsageRelay({ upstream: up.url, provider: "deepseek", apiKey: RELAY_KEY, logPath });
   try {
     const ac = new AbortController();
-    const res = await chat(relay, { model: "slow", stream: true, stream_options: { include_usage: true }, messages: [{ role: "user", content: "c" }] }, { signal: ac.signal });
+    const res = await chat(relay, { model: "deepseek-flash", stream: true, stream_options: { include_usage: true }, messages: [{ role: "user", content: "slow" }] }, { signal: ac.signal });
     const reader = res.body.getReader();
     await reader.read();
     ac.abort();

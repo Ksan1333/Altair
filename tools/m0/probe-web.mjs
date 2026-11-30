@@ -93,6 +93,9 @@ async function scanAssets() {
   const queue = [...html.matchAll(/(?:src|href)="(\/[^"#?]+)"/g)].map((m) => m[1]);
   const seen = new Set();
   const found = Object.fromEntries(Object.keys(PUSH_WORDS).map((k) => [k, []]));
+  // index.html の中に直接書かれた script も見る
+  for (const [k, re] of Object.entries(PUSH_WORDS)) if (re.test(html)) found[k].push("/（index.html の中）");
+  const inlineScripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].filter((m) => m[1].trim()).length;
   const notServed = [];
   const notServedKinds = {};
   let scripts = 0;
@@ -123,7 +126,7 @@ async function scanAssets() {
       if (!seen.has(next)) queue.push(next);
     }
   }
-  return { requested: seen.size, scripts, bytes, found, notServedKinds, notServed: notServed.slice(0, 30), notServedCount: notServed.length };
+  return { requested: seen.size, scripts, inlineScripts, bytes, found, notServedKinds, notServed: notServed.slice(0, 30), notServedCount: notServed.length };
 }
 
 const result = { url: oc.url, pages: {} };

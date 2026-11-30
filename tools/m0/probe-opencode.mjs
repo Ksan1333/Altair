@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // M0：OpenCode の API を偽のモデルで試す（鍵もお金も使わない。外への通信は止める）。
 // 使い方: node probe-opencode.mjs [出力先]   （既定は tools/m0/out/probe）
-// 結果は <出力先>/summary.json。docs/m0/opencode-api.md はこれを元に書いた。
+// 結果は <出力先>/summary.json。docs/m0/README.md の 1 章はこれを元に書いた。
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -232,7 +232,7 @@ try {
 
     // ---- diff ----
     const diff = await client.diffV1(s1.id, wt).catch((e) => ({ error: String(e) }));
-    finding("GET /session/{id}/diff（OpenCode の diff）", Array.isArray(diff) ? diff.map((d) => ({ file: d.file, additions: d.additions, deletions: d.deletions })) : diff);
+    finding("GET /session/{id}/diff（snapshot なし・messageID なし。出し方は probe-followup.mjs）",Array.isArray(diff) ? diff.map((d) => ({ file: d.file, additions: d.additions, deletions: d.deletions })) : diff);
     const gitDiff = git(wt, "status", "--porcelain");
     check("Altair が自分で出す git status で変えたファイルが分かる", /hello\.txt/.test(gitDiff) && /greet\.js/.test(gitDiff), gitDiff.split("\n"));
 

@@ -28,11 +28,13 @@ test("全体・時間帯・会話の間・基準との比べをまとめる", ()
     { time: jst("2026-12-01T21:00:00"), provider: "deepseek", status: 429, error: "rate limited" },
     { time: jst("2026-12-01T21:00:01"), provider: "deepseek", event: "cap", spentYen: 1, capYen: 1 },
     { time: jst("2026-12-01T21:00:02"), provider: "deepseek", status: 200, usage: null, aborted: true },
+    { time: jst("2026-12-01T21:00:03"), provider: "deepseek", event: "unpriced", model: "deepseek-unknown" },
   ];
   const s = summarize(rows);
   assert.equal(s.total.calls, 4);
   assert.equal(s.errors, 1);
   assert.equal(s.capped, 1);
+  assert.equal(s.unpriced, 1);
   assert.equal(s.unknownUsage, 1);
   assert.equal(s.band.offPeak.calls, 3);
   assert.equal(s.band.offPeak.hitRate, 1700 / 3000);

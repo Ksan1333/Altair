@@ -52,6 +52,7 @@ export function summarize(rows) {
     rows: rows.length,
     errors: rows.filter((r) => (r.status ?? 0) >= 400 || r.status === 0).length,
     capped: rows.filter((r) => r.event === "cap").length,
+    unpriced: rows.filter((r) => r.event === "unpriced").length,
     unknownUsage: rows.filter((r) => r.status && r.status < 400 && r.usage === null).length,
     first: null,
     last: null,
@@ -122,7 +123,7 @@ const line = (name, a) =>
 
 export function formatSummary(s) {
   const out = [];
-  out.push(`使った量（日本時間 ${fmtTime(s.first)} 〜 ${fmtTime(s.last)}。記録 ${s.rows} 行、数の取れた呼び出し ${s.total.calls} 回、失敗 ${s.errors} 回、上限で止めた ${s.capped} 回、数の分からない呼び出し ${s.unknownUsage} 回）`);
+  out.push(`使った量（日本時間 ${fmtTime(s.first)} 〜 ${fmtTime(s.last)}。記録 ${s.rows} 行、数の取れた呼び出し ${s.total.calls} 回、失敗 ${s.errors} 回、上限で止めた ${s.capped} 回、料金表にないので断った ${s.unpriced} 回、数の分からない呼び出し ${s.unknownUsage} 回）`);
   out.push("命中率は、入力のトークンのうちキャッシュに当たった割合");
   out.push(line("全体", s.total));
   out.push(line("空き時間帯", s.band.offPeak));

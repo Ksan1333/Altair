@@ -1,7 +1,8 @@
 // 使った量を記録する中継。OpenCode → 中継（127.0.0.1）→ DeepSeek・Moonshot。
 // - 鍵は中継が付ける（OpenCode には渡さない。OpenCode の bash の子から環境変数で読めるため）
 // - 記録するのは usage の数・時刻・モデル・状態と、会話を見分けるハッシュだけ。頼みと答えの中身・ヘッダーは書かない
-// - capYen に達したら、それからの呼び出しを 402 で断る（OpenCode はやり直さずに止まる）
+// - capYen に達したら、それからの呼び出しを 402 で断る（OpenCode はやり直さずに止まる）。達する 1 回の分は越える
+// - 料金表（pricing.mjs）にないモデルは数えられないので、上流に送らず 400 で断る
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -57,7 +58,7 @@ export function conversationKey(messages) {
 export function startUsageRelay({ upstream, provider, apiKey, logPath, capYen, label, rate = DEFAULT_YEN_PER_USD, port = 0, holidays }) {
   fs.mkdirSync(path.dirname(logPath), { recursive: true });
   // label と capYen は動かしている間に変えてよい（課題ごとに名前と上限を変える）
-  const state = { spentYen: 0, calls: 0, blocked: 0, label, capYen };
+  const state = { spentYen: 0, calls: 0, blocked: 0, unpriced: 0, label, capYen };
   const write = (rec) => fs.appendFileSync(logPath, JSON.stringify({ time: new Date().toISOString(), label: state.label, provider, ...rec }) + "\n");
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://relay");
@@ -91,8 +92,17 @@ export function startUsageRelay({ upstream, provider, apiKey, logPath, capYen, l
           meta.addedIncludeUsage = true;
         }
       } catch {
-        // そのまま流す
+        // 読めない本文は、下の料金表の確かめで断る
       }
+    }
+    // 料金表にないモデル（と、本文の読めない頼み）は、使った額を数えられず上限を守れないので通さない
+    if (url.pathname === "/chat/completions" && !PRICES[`${provider}/${meta.model}`]) {
+      state.unpriced++;
+      write({ event: "unpriced", model: meta.model ?? null });
+      const usable = Object.keys(PRICES).filter((k) => k.startsWith(`${provider}/`)).join("・");
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: `Altair M0: 料金表にないモデル（${provider}/${meta.model ?? "?"}）は通さない。使えるのは ${usable}`, type: "altair_unpriced" } }));
+      return;
     }
     const controller = new AbortController();
     // 頼んだ側が先に切ったら上流も切る（req の close は本文を読み終えたときにも来るので res で見る）
