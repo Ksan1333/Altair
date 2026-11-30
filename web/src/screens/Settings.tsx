@@ -8,9 +8,11 @@ import { useLive } from "../lib/live";
 import { routeHash, type SettingsSection } from "../lib/route";
 import type { Device, Repo, TailscaleInfo } from "../lib/types";
 import { useData } from "../lib/useData";
+import { NoticeSettings } from "./Notices";
 
 const SECTIONS: { key: SettingsSection; label: string }[] = [
   { key: "look", label: "見た目" },
+  { key: "notify", label: "知らせ" },
   { key: "devices", label: "端末と Vega" },
   { key: "repos", label: "リポジトリ" },
   { key: "agent", label: "エージェント" },
@@ -35,6 +37,7 @@ export function Settings({ section = "look" }: { section?: SettingsSection }) {
         ))}
       </nav>
       {section === "look" && <LookSettings />}
+      {section === "notify" && <NoticeSettings />}
       {section === "devices" && <DeviceSettings />}
       {section === "repos" && <RepoSettings />}
       {section === "agent" && <AgentSettings />}

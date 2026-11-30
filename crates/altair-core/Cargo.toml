@@ -28,10 +28,12 @@ uuid = { version = "1", features = ["v7"] }
 # モデルへの中継（relay）が上流（DeepSeek・Moonshot）へ送る
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+# Vega への Web Push（RFC 8291 の暗号化・RFC 8292 の VAPID。M2-4）
+web-push-native = "0.5"
 
 # API の鍵を読む（資格情報マネージャー。仕様書 11 章）。OpenCode とその子を Job でまとめて止める
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_System_Environment", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_System_Environment", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse"] }
 
 [dev-dependencies]
 tempfile = "3"

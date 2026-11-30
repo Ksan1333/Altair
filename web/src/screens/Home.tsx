@@ -9,6 +9,7 @@ import { RUNNING, useLive, visibleApprovals, type Live } from "../lib/live";
 import { go, routeHash } from "../lib/route";
 import type { Spend, Task } from "../lib/types";
 import { useData } from "../lib/useData";
+import { RecentNotices } from "./Notices";
 
 function summary(waiting: number, running: number): string {
   const parts = [waiting ? `承認待ちが ${waiting} 件` : "", running ? `動いている作業が ${running} 件` : ""].filter(Boolean);
@@ -112,6 +113,7 @@ function SimpleHome() {
           )}
         </div>
         <aside className="side">
+          <RecentNotices max={3} />
           <section className="section">
             <div className="section-head">
               <h2>今日の期限</h2>
@@ -412,6 +414,7 @@ function SkyHome() {
         </div>
         <aside className="side">
           <Approvals live={live} max={1} />
+          <RecentNotices max={3} />
           <section className="section">
             <h2>いまから明日の朝まで</h2>
             {stars.length === 0 ? (

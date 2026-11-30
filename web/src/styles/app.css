@@ -1786,3 +1786,35 @@ code.select {
     animation: none;
   }
 }
+
+/* 知らせ（M2-4） */
+.field-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+}
+.field-inline input[type="number"] {
+  width: 5.5em;
+}
+.notices .row-main .strong {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.notices li.unread .strong::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  align-self: center;
+}
+.notices .tag.urgent {
+  flex: none;
+  color: var(--bad);
+  font-size: var(--text-caption);
+  font-weight: 700;
+}

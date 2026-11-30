@@ -52,3 +52,27 @@ fn set(on: bool) {
 
 #[cfg(not(windows))]
 fn set(_on: bool) {}
+
+/// 最後に PC を操作して（キー・マウス）からの時間（ミリ秒）。分からなければ None（テストでは常に None）
+pub fn idle_ms() -> Option<u64> {
+    if cfg!(test) {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::SystemInformation::GetTickCount;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+        let mut info = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        // SAFETY: 大きさを入れた LASTINPUTINFO を渡すだけ
+        if unsafe { GetLastInputInfo(&mut info) } == 0 {
+            return None;
+        }
+        // SAFETY: 引数なし
+        let now = unsafe { GetTickCount() };
+        Some(u64::from(now.wrapping_sub(info.dwTime)))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}

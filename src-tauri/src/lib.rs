@@ -43,6 +43,7 @@ pub fn run() {
             let h = app.clone();
             let _ = app.run_on_main_thread(move || open_main(&h));
         }))
+        .plugin(tauri_plugin_notification::init())
         .setup(move |app| {
             let started = Instant::now();
             let user_home = app.path().home_dir()?;
@@ -66,6 +67,14 @@ pub fn run() {
                         caption::apply(&w, &look);
                     }
                 });
+            });
+            // 知らせ（M2-4）：PC には Windows の通知で出す。中身は題名と 1 行だけ
+            let handle = app.handle().clone();
+            ctx.state.on_toast(move |n| {
+                use tauri_plugin_notification::NotificationExt;
+                if let Err(e) = handle.notification().builder().title(&n.title).body(&n.body).show() {
+                    tracing::warn!("Windows の通知を出せません: {e}");
+                }
             });
             let handle = app.handle().clone();
             ctx.state.on_window(move |action| window_action(&handle, action));

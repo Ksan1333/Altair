@@ -250,7 +250,9 @@ pub async fn tick(app: &Shared, now_ms: i64) -> bool {
 pub async fn watch(app: Weak<AppState>, awake: crate::power::KeepAwake) {
     loop {
         let Some(st) = app.upgrade() else { break };
-        let busy = tick(&st, crate::now_ms()).await;
+        let now = crate::now_ms();
+        let busy = tick(&st, now).await;
+        crate::notify::scan(&st, now).await;
         awake.set_busy(busy);
         drop(st);
         tokio::time::sleep(TICK).await;

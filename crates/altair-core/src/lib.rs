@@ -23,6 +23,7 @@ pub mod home;
 pub mod keys;
 pub mod power;
 pub mod log;
+pub mod notify;
 pub mod look;
 pub mod opencode;
 pub mod pc_window;

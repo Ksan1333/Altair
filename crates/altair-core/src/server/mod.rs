@@ -7,6 +7,7 @@ pub mod auth;
 mod chat;
 mod error;
 mod keys;
+mod notices;
 mod pairing;
 mod repos;
 mod spend;
@@ -62,6 +63,8 @@ pub struct AppState {
     common_rules: RwLock<Option<PathBuf>>,
     /// 作業用ユーザーで動かすとき、リポジトリの写しの置き場（`<作業の場所>\repos`）。None なら元のリポジトリから worktree を作る
     mirror_root: RwLock<Option<PathBuf>>,
+    /// 知らせ（PC の通知の入れ口と見張りの覚え。M2-4）
+    notifier: crate::notify::Notifier,
 }
 
 pub type Shared = Arc<AppState>;
@@ -86,7 +89,17 @@ impl AppState {
             keys: RwLock::new(crate::keys::default_store()),
             common_rules: RwLock::new(None),
             mirror_root: RwLock::new(None),
+            notifier: crate::notify::Notifier::default(),
         })
+    }
+
+pub fn notifier(&self) -> &crate::notify::Notifier {
+        &self.notifier
+    }
+
+    /// PC の通知を出す関数を入れる（窓の側）
+    pub fn on_toast(&self, f: impl Fn(&crate::notify::Notice) + Send + Sync + 'static) {
+        *self.notifier.toast.write().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(f));
     }
 
     pub fn set_chat_link(&self, link: Option<crate::chat::ChatLink>) {
@@ -264,6 +277,12 @@ pub fn router(state: Shared) -> Router {
         .route("/api/tasks/{id}/retry", post(tasks::retry))
         .route("/api/tasks/{id}/resume", post(tasks::resume))
         .route("/api/tasks/{id}/merge", post(tasks::merge))
+        .route("/api/notices", get(notices::list))
+        .route("/api/notices/read", post(notices::read_all))
+        .route("/api/notices/settings", put(notices::put_settings))
+        .route("/api/notices/test", post(notices::test))
+        .route("/api/push/key", get(notices::key))
+        .route("/api/push/subscription", post(notices::subscribe).delete(notices::unsubscribe))
         .route("/manifest.webmanifest", get(web::manifest))
         .route("/api/{*rest}", any(api::not_found))
         .fallback(web::static_handler)

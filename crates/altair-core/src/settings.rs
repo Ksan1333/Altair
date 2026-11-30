@@ -84,6 +84,27 @@ impl Default for Budget {
     }
 }
 
+/// 知らせ（8 章。M2-4）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Notify {
+    /// もう知らせない種類（approval・result・budget・balance）
+    pub muted: Vec<String>,
+    /// 1 日に出す数（急ぎは数えない）
+    pub daily_max: u32,
+    /// 夜（急ぎ以外を朝にまとめる）の始めと終わり（日本時間の時）
+    pub night_from: u8,
+    pub night_to: u8,
+    /// DeepSeek の残高がこれ（ドル）を下回ったら知らせる
+    pub balance_floor_usd: f64,
+}
+
+impl Default for Notify {
+    fn default() -> Self {
+        Self { muted: Vec::new(), daily_max: 10, night_from: 23, night_to: 7, balance_floor_usd: 5.0 }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -109,6 +130,7 @@ pub struct Settings {
     pub work_root: String,
     /// 作業を頼んだら、先に計画を書かせて承認を待つか（7 章。慣れたら false で省ける）
     pub plan_first: bool,
+    pub notify: Notify,
 }
 
 impl Default for Settings {
@@ -125,6 +147,7 @@ impl Default for Settings {
             work_user: String::new(),
             work_root: r"C:\AltairWork".into(),
             plan_first: true,
+            notify: Notify::default(),
         }
     }
 }

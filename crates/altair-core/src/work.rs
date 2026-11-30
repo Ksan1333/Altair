@@ -15,7 +15,7 @@ mod limits;
 mod merge;
 pub use merge::{Blocked, Prepared, approve as approve_merge, is_workflow, prepare as prepare_merge, push as push_merge};
 pub use flow::{Next, answer_plan, last_assistant_text, next_after_check, plan_request, retry};
-pub use limits::{ACTIVE, Why, interrupt, interrupt_orphans, last_why, resume, run_started, tick, watch};
+pub use limits::{ACTIVE, Why, interrupt, interrupt_orphans, last_why, limits, resume, run_started, spent_yen, tick, watch};
 
 /// AGENTS.md を system に入れる上限
 const AGENTS_MD_MAX: usize = 64 * 1024;
@@ -277,7 +277,11 @@ fn on_idle(app: &Shared, task_id: &str) -> crate::Result<bool> {
             let has_check = t.repo_id.as_deref().and_then(|r| s.repo(r).ok().flatten()).is_some_and(|r| !r.check_command.trim().is_empty());
             if !has_check {
                 // 確認のコマンドがないリポジトリは、モデルが終わったら終わり（Altair は確かめていないと書く）
-                return s.set_task_status(task_id, "done", &["running", "approval"], Some("モデルが終わりました（確認のコマンドが登録されていないので、Altair は確かめていません）"));
+                let done = s.set_task_status(task_id, "done", &["running", "approval"], Some("モデルが終わりました（確認のコマンドが登録されていないので、Altair は確かめていません）"))?;
+                if done {
+                    let _ = s.add_task_event(task_id, "done", &serde_json::json!({ "checked": false }));
+                }
+                return Ok(done);
             }
             let moved = s.set_task_status(task_id, "checking", &["running", "approval"], None)?;
             if moved {

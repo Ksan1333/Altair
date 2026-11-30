@@ -157,6 +157,14 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
          result = 'GitHub Actions のワークフロー（.github/workflows/test.yml）が変わっているので push しません（共通ルール）。中身を見て決めてください' WHERE id = ?1",
         rusqlite::params![wf.id],
     )?;
+    // 知らせの履歴（M2-4）
+    let min = 60_000;
+    s.add_notice(now - 300 * min, "result", "終わりました：ボタンの色をそろえる", "push しました（3f2a9c1）", "s1", false, "", "summarized")?;
+    s.add_notice(now - 200 * min, "budget", "月の予算の 80% を超えました", "今月 4012 円 / 5000 円", "s2", false, "#/spend", "sent")?;
+    s.add_notice(now - 40 * min, "result", "止めて聞いています：テストを毎回流す", "GitHub Actions のワークフローが変わっています", "s3", true, &format!("#/work/{}", wf.id), "sent")?;
+    s.add_notice(now - 3 * min, "approval", "取り込みの承認待ち：ボタンの文言をそろえる", "確認が通りました。取り込むか決めてください", "s4", true, &format!("#/work/{}", rv.id), "sent")?;
+    s.read_all_notices(now - 100 * min)?;
+    s.conn().execute("UPDATE notifications SET read_ms = NULL WHERE key IN ('s3', 's4')", [])?;
     s.add_approval(Some(&a.id), None, "sample-request-1", "bash", &json!({ "command": "npm install date-fns", "patterns": ["npm install date-fns"] }))?;
     s.conn().execute("UPDATE approvals SET created_ms = ?1", rusqlite::params![now - 2 * min])?;
     s.add_task_event(&a.id, "approval.asked", &json!({ "kind": "bash" }))?;

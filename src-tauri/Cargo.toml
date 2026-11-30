@@ -27,6 +27,8 @@ tauri-build = { version = "2", features = [] }
 # image-png：トレイのアイコンを PNG から作るため
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-single-instance = "2"
+# Windows の通知（トースト。仕様書 8 章。M2-4）
+tauri-plugin-notification = "2"
 altair-core = { path = "../crates/altair-core" }
 tracing.workspace = true
 

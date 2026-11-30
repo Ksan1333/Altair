@@ -4,6 +4,7 @@
 mod approvals;
 mod conversations;
 mod devices;
+mod notices;
 mod repos;
 mod subscriptions;
 mod tasks;
@@ -12,6 +13,7 @@ mod usage;
 pub use approvals::Approval;
 pub use conversations::{Conversation, Message};
 pub use devices::Device;
+pub use notices::{Notice, PushTarget};
 pub use repos::Repo;
 pub use tasks::{Task, TaskUsage};
 pub use subscriptions::Subscription;
@@ -36,6 +38,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0004_task_base.sql"),
     include_str!("../../migrations/0005_message_detail.sql"),
     include_str!("../../migrations/0006_plan_check.sql"),
+    include_str!("../../migrations/0007_notifications.sql"),
 ];
 
 /// DB。1 つの接続を Mutex で守って使う（Altair の書き込みは少ないので、これで足りる）
