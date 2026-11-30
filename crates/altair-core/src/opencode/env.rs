@@ -101,6 +101,32 @@ fn prepend_path(env: &mut Vec<(OsString, OsString)>, dir: &Path) {
     }
 }
 
+/// 持ち主の git の名前とメール（作業用ユーザーには git の設定がないので、コミットの作者として環境変数で渡す）
+pub fn owner_identity() -> Vec<(OsString, OsString)> {
+    let get = |key: &str| -> Option<String> {
+        let mut c = std::process::Command::new("git");
+        c.args(["config", "--global", "--get", key]).stdin(std::process::Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x0800_0000);
+        }
+        let out = c.output().ok()?;
+        let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (out.status.success() && !v.is_empty()).then_some(v)
+    };
+    let mut vars = Vec::new();
+    if let Some(name) = get("user.name") {
+        vars.push(("GIT_AUTHOR_NAME".into(), name.clone().into()));
+        vars.push(("GIT_COMMITTER_NAME".into(), name.into()));
+    }
+    if let Some(mail) = get("user.email") {
+        vars.push(("GIT_AUTHOR_EMAIL".into(), mail.clone().into()));
+        vars.push(("GIT_COMMITTER_EMAIL".into(), mail.into()));
+    }
+    vars
+}
+
 /// Git for Windows の bash.exe（`…\Git\bin\bash.exe`。PATH を整えてから本物の bash を起こす入り口）を探す。
 /// OpenCode が自分で探すときは、PATH で最初に見つけた git.exe の 2 つ上しか見ないので、scoop の shim などが先にあると見つからない
 pub fn git_bash_path() -> Option<PathBuf> {

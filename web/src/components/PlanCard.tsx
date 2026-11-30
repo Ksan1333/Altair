@@ -69,8 +69,58 @@ export function PlanCard({ task, onDone }: { task: TaskDetail; onDone: () => voi
 
 /** 止めて聞いている作業。わけ（確認に落ちた・お金・月・時間）で選べることを変える */
 export function StuckCard({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
+  if (task.stuckWhy === "conflict" || task.stuckWhy === "workflow" || task.stuckWhy === "push") return <MergeCard task={task} onDone={onDone} />;
   if (task.stuckWhy && task.stuckWhy !== "check") return <LimitCard task={task} onDone={onDone} />;
   return <CheckStuckCard task={task} onDone={onDone} />;
+}
+
+/** 取り込みの承認待ち（見てから）と、取り込みで止めて聞いている作業（衝突・ワークフロー・push できない） */
+export function MergeCard({ task, onDone, onFiles }: { task: TaskDetail; onDone: () => void; onFiles?: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const post = (path: string, ok: string) => {
+    setBusy(true);
+    api(path, { method: "POST", body: {} })
+      .then(() => toast({ text: ok }))
+      .catch((e: unknown) => toast({ text: message(e) }))
+      .finally(() => {
+        setBusy(false);
+        onDone();
+      });
+  };
+  const review = task.status === "review";
+  const why = task.stuckWhy;
+  const tag = review ? "取り込みの承認待ち" : "止めて聞いています";
+  const q = review
+    ? "確認が通りました。取り込んで（push して）よいですか？"
+    : why === "conflict"
+      ? "最新に rebase すると衝突します"
+      : why === "workflow"
+        ? "GitHub Actions のワークフローが変わっています"
+        : "取り込めませんでした";
+  const go = review ? "取り込む" : why === "workflow" ? "ワークフローも含めて取り込む" : "もう一度取り込む";
+  return (
+    <section className="approval" aria-label={tag}>
+      <div className="approval-head">
+        <span className="approval-tag">{tag}</span>
+      </div>
+      <p className="approval-q">{q}</p>
+      <p className="sub approval-why">{review ? `${task.files?.length ? `${task.files.length} 個のファイルを変えています。` : ""}差分を見てから決めてください。` : task.result}</p>
+      <div className="approval-actions">
+        <button type="button" className={why === "workflow" ? "btn danger" : "btn primary"} disabled={busy} onClick={() => post(`/api/tasks/${task.id}/merge`, review ? "取り込みます" : "もう一度取り込みます")}>
+          {go}
+        </button>
+        {onFiles && (
+          <button type="button" className="btn" onClick={onFiles}>
+            差分を見る
+          </button>
+        )}
+        <button type="button" className="btn danger" disabled={busy || !task.worktree} onClick={() => post(`/api/tasks/${task.id}/discard`, "捨てました")}>
+          やめる（捨てる）
+        </button>
+      </div>
+    </section>
+  );
 }
 
 /** 上限で止めた：上限を上げて（延ばして）続けるか、やめる。月の上限は設定の予算を上げるまで続けられない */

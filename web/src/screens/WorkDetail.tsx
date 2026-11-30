@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { Icon } from "../components/Icon";
 import { Menu, useMenu } from "../components/Menu";
-import { PlanCard, StuckCard } from "../components/PlanCard";
+import { MergeCard, PlanCard, StuckCard } from "../components/PlanCard";
 import { Stage, StageNames } from "../components/Stage";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
@@ -109,12 +109,13 @@ export function WorkDetail({ id }: { id: string }) {
         <StageNames status={t.status} why={t.stuckWhy} times={times} />
         <p className={`stage-now${isWaiting(t.status) ? " wait" : t.status === "failed" ? " bad" : ""}`}>
           {statusLabel(t.status)}
-          {t.result && t.status !== "stuck" && <span className="sub">　{t.result}</span>}
+          {t.result && t.status !== "stuck" && t.status !== "review" && <span className="sub">　{t.result}</span>}
         </p>
       </section>
 
       {t.status === "plan" && <PlanCard task={t} onDone={reload} />}
       {t.status === "stuck" && <StuckCard task={t} onDone={reload} />}
+      {t.status === "review" && <MergeCard task={t} onDone={reload} onFiles={() => setTab("files")} />}
       {t.status !== "canceled" &&
         t.approvals.map((a) => <ApprovalCard key={a.id} approval={a} vega={live.vega} hidden={live.hidden.has(a.id)} onHide={live.hide} onDone={reload} openLink={false} />)}
 
@@ -176,7 +177,13 @@ export function stageTimes(t: TaskDetail, started: number): (string | undefined)
   const approved = at("plan.approved");
   const run = planned ? approved : started;
   const check = at("check");
-  return [planned ? `${clock(started)}〜` : "—", run != null ? `${clock(run)}〜` : undefined, check != null ? `${clock(check)}〜` : undefined];
+  const merge = at("merge.start");
+  return [
+    planned ? `${clock(started)}〜` : "—",
+    run != null ? `${clock(run)}〜` : undefined,
+    check != null ? `${clock(check)}〜` : undefined,
+    merge != null ? `${clock(merge)}〜` : undefined,
+  ];
 }
 
 function Meter({ label, value, ratio }: { label: string; value: string; ratio: number | null }) {
@@ -211,6 +218,12 @@ const EVENT_TEXT: Record<string, string> = {
   "plan.approved": "計画を承認しました",
   "plan.revise": "計画を直してもらいました",
   fix: "確認の出力を渡して、直してもらいました",
+  "merge.start": "取り込みを始めました",
+  "merge.review": "取り込みの承認を待っています",
+  "merge.approved": "取り込みを選びました",
+  "merge.blocked": "取り込めませんでした",
+  "merge.nothing": "取り込むものはありませんでした",
+  merged: "push しました",
   retry: "やり直しました",
 };
 
@@ -218,10 +231,11 @@ export function eventText(e: TaskEvent): string {
   if (e.kind === "check") {
     const c = e.body as { passed?: boolean; code?: number | null; timedOut?: boolean; secs?: number } | null;
     const how = c?.passed ? "通りました" : c?.timedOut ? "時間切れで止めました" : `落ちました（終了コード ${c?.code ?? "不明"}）`;
-    return `確認のコマンドが${how}${c?.secs != null ? `（${c.secs} 秒）` : ""}`;
+    const after = (e.body as { afterRebase?: boolean } | null)?.afterRebase ? "（最新に rebase したあと）" : "";
+    return `確認のコマンドが${how}${c?.secs != null ? `（${c.secs} 秒）` : ""}${after}`;
   }
-  const b = e.body as { message?: string; error?: { message?: string }; model?: string } | null;
-  const extra = b?.message ?? b?.error?.message ?? (e.kind === "retry" ? b?.model : undefined);
+  const b = e.body as { message?: string; error?: { message?: string }; model?: string; commit?: string } | null;
+  const extra = b?.message ?? b?.error?.message ?? (e.kind === "retry" ? b?.model : e.kind === "merged" ? b?.commit?.slice(0, 7) : undefined);
   return `${EVENT_TEXT[e.kind] ?? e.kind}${extra ? `：${extra}` : ""}`;
 }
 

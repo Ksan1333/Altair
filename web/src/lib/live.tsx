@@ -69,6 +69,6 @@ export function visibleApprovals(l: Live): Approval[] {
   return l.approvals.filter((a) => !l.hidden.has(a.id));
 }
 
-export const RUNNING = ["planning", "plan", "running", "approval", "checking", "stuck", "queued"];
+export const RUNNING = ["planning", "plan", "running", "approval", "checking", "stuck", "merging", "review", "queued"];
 /** 止められる状態（止めると中断。再開で続ける） */
-export const STOPPABLE = ["planning", "plan", "running", "approval", "checking", "stuck"];
+export const STOPPABLE = ["planning", "plan", "running", "approval", "checking", "stuck", "merging", "review"];

@@ -76,7 +76,9 @@ impl OpenCode {
     #[cfg(windows)]
     async fn run_as_user(&self, user: &str, shell: &Path, script_path: &Path, log: &Path, dir: &Path, env_plan: &env::EnvPlan<'_>) -> Result<(Option<i32>, bool, String), String> {
         let (secret, base) = self.logon_env(user).await?;
-        let vars = env::child_env(base, env_plan);
+        let mut vars = env::child_env(base, env_plan);
+        // 作業用ユーザーには git の名前とメールがないので、持ち主のものをコミットの作者として渡す
+        vars.extend(env::owner_identity());
         let comspec = std::env::var("SystemRoot").map(|r| format!(r"{r}\System32\cmd.exe")).unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
         let q = |p: &Path| super::logon::quote(&p.to_string_lossy());
         let (Some(cmd), Some(sh), Some(sc), Some(lg)) = (super::logon::quote(&comspec), q(shell), q(script_path), q(log)) else {

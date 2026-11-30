@@ -17,7 +17,7 @@ use std::sync::Weak;
 use std::time::Duration;
 
 /// モデルか Altair が動いている状態（時間を数え、スリープさせない）
-pub const ACTIVE: &[&str] = &["planning", "running", "approval", "checking"];
+pub const ACTIVE: &[&str] = &["planning", "running", "approval", "checking", "merging"];
 /// 見張りの間隔
 const TICK: Duration = Duration::from_secs(30);
 
@@ -32,6 +32,12 @@ pub enum Why {
     Month,
     /// 時間の上限
     Time,
+    /// 取り込み：rebase で衝突した
+    Conflict,
+    /// 取り込み：ワークフローが変わっている
+    Workflow,
+    /// 取り込み：push できない
+    Push,
 }
 
 impl Why {
@@ -41,6 +47,9 @@ impl Why {
             Why::Money => "money",
             Why::Month => "month",
             Why::Time => "time",
+            Why::Conflict => "conflict",
+            Why::Workflow => "workflow",
+            Why::Push => "push",
         }
     }
 
@@ -51,6 +60,7 @@ impl Why {
             Why::Money => format!("1 つの作業の上限（{yen_limit} 円）に達したので止めました。上限を上げて続けるか、やめるかを選んでください"),
             Why::Month => "月の上限に達したので止めました。設定の予算を上げると続けられます".into(),
             Why::Time => format!("時間の上限（{min_limit} 分）に達したので止めました。上限を延ばして続けるか、やめるかを選んでください"),
+            Why::Conflict | Why::Workflow | Why::Push => "取り込めませんでした".into(),
         }
     }
 }
@@ -150,9 +160,9 @@ pub fn interrupt_orphans(app: &AppState) -> usize {
 pub async fn resume(app: &Shared, id: &str, limit_yen: Option<i64>, limit_min: Option<i64>) -> Result<Task, WorkError> {
     let t = app.store.task(id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
     let why = last_why(app, id);
-    let resumable = t.status == "interrupted" || (t.status == "stuck" && why.as_deref() != Some("check"));
+    let resumable = t.status == "interrupted" || (t.status == "stuck" && matches!(why.as_deref(), Some("money" | "month" | "time")));
     if !resumable {
-        return Err(WorkError::Refused(if t.status == "stuck" { "確認に落ちた作業は「やり直す」で続けてください".into() } else { "再開できるのは、中断した作業と上限で止めた作業だけです".into() }));
+        return Err(WorkError::Refused(if t.status == "stuck" { "確認に落ちた作業は「やり直す」、取り込みで止めた作業は「もう一度取り込む」で続けてください".into() } else { "再開できるのは、中断した作業と上限で止めた作業だけです".into() }));
     }
     if t.worktree.is_none() || t.oc_session.is_none() {
         return Err(WorkError::Refused("この作業には worktree とセッションがないので、続けられません".into()));
@@ -192,6 +202,8 @@ pub async fn resume(app: &Shared, id: &str, limit_yen: Option<i64>, limit_min: O
         "planning" => ("planning", Some(PLAN_AGENT), "中断していたので、計画の続きを書いてください。まだファイルは変えません。"),
         "plan" => ("plan", None, ""),
         "checking" => ("checking", None, ""),
+        "merging" => ("merging", None, ""),
+        "review" => ("review", None, ""),
         "stuck" => ("stuck", None, ""),
         _ => ("running", Some(AGENT), "中断していた作業を、続きから進めてください。worktree の今の状態を見て、終わったら確認のコマンドを流し、git commit までしてください。"),
     };
@@ -206,6 +218,11 @@ pub async fn resume(app: &Shared, id: &str, limit_yen: Option<i64>, limit_min: O
         return Err(WorkError::Failed(e));
     }
     if to == "checking" {
+        tokio::spawn(check_and_next(app.clone(), id.to_string()));
+    }
+    if to == "merging" {
+        // 取り込みの途中で止まったものは、確かめからやり直す（rebase・push は何度しても同じ結果になる）
+        let _ = app.store.set_task_status(id, "checking", &["merging"], None);
         tokio::spawn(check_and_next(app.clone(), id.to_string()));
     }
     app.store.task(id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))

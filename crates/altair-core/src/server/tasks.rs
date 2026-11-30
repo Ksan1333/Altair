@@ -159,6 +159,13 @@ pub async fn answer_plan(caller: Caller, State(st): State<Shared>, Path(id): Pat
     Ok(Json(view(&st, &t)))
 }
 
+/// 取り込む（「見てから」の承認・取り込みで止めて聞いている作業のやり直し）
+pub async fn merge(caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    tracing::info!("{} が作業の取り込みを選びました", caller.name());
+    let t = work::approve_merge(&st, &id).await.map_err(work_error)?;
+    Ok(Json(view(&st, &t)))
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResumeBody {

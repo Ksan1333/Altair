@@ -1,0 +1,150 @@
+//! 取り込みの試験。手元に bare の origin を作り、本物の git で rebase・push する
+
+use super::*;
+use crate::git::tests::sample_repo;
+
+const WHO: [&str; 4] = ["-c", "user.name=altair-test", "-c", "user.email=altair-test@example.invalid"];
+
+fn commit(dir: &Path, msg: &str) {
+    let mut a: Vec<&str> = WHO.to_vec();
+    a.extend(["commit", "--quiet", "-am", msg]);
+    git::run(dir, &["add", "-A"]).unwrap();
+    git::run(dir, &a).unwrap();
+}
+
+/// origin（bare）・元の clone・作業の worktree・ほかの人の clone を作る
+struct Repos {
+    _dir: tempfile::TempDir,
+    origin: PathBuf,
+    wt: PathBuf,
+    other: PathBuf,
+    base: String,
+}
+
+fn repos() -> Repos {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = sample_repo(dir.path());
+    let origin = dir.path().join("origin.git");
+    git::run(dir.path(), &["clone", "--quiet", "--bare", &repo.to_string_lossy(), &origin.to_string_lossy()]).unwrap();
+    git::run(&repo, &["remote", "add", "origin", &origin.to_string_lossy()]).unwrap();
+    git::run(&repo, &["fetch", "--quiet", "origin"]).unwrap();
+    let wt = dir.path().join("wt");
+    let base = git::add_worktree(&repo, "main", &wt, "altair/m1").unwrap();
+    let other = dir.path().join("other");
+    git::run(dir.path(), &["clone", "--quiet", &origin.to_string_lossy(), &other.to_string_lossy()]).unwrap();
+    Repos { _dir: dir, origin, wt, other, base }
+}
+
+fn origin_head(r: &Repos) -> String {
+    git::run(&r.origin, &["rev-parse", "refs/heads/main"]).unwrap().trim().to_string()
+}
+
+#[test]
+fn コミットしてpushし_originとそろう() {
+    let r = repos();
+    // モデルがコミットしなかった変更は Altair がコミットする
+    std::fs::write(r.wt.join("new.txt"), "a\n").unwrap();
+    assert_eq!(prepare(&r.wt, "main", &r.base, "[題名]", "t1", false).unwrap(), Prepared::Ready { rebased: false });
+    assert!(git::run(&r.wt, &["status", "--porcelain"]).unwrap().trim().is_empty());
+    let head = push(&r.wt, "main").unwrap();
+    assert_eq!(origin_head(&r), head);
+}
+
+#[test]
+fn 変更がなければ取り込まない() {
+    let r = repos();
+    assert_eq!(prepare(&r.wt, "main", &r.base, "t", "t1", false).unwrap(), Prepared::Nothing);
+}
+
+#[test]
+fn originが進んでいたらrebaseしてからpushする() {
+    let r = repos();
+    std::fs::write(r.other.join("other.txt"), "o\n").unwrap();
+    commit(&r.other, "ほかの人の変更");
+    git::run(&r.other, &["push", "--quiet", "origin", "main"]).unwrap();
+    std::fs::write(r.wt.join("mine.txt"), "m\n").unwrap();
+    commit(&r.wt, "作業の変更");
+    assert_eq!(prepare(&r.wt, "main", &r.base, "t", "t1", false).unwrap(), Prepared::Ready { rebased: true });
+    let head = push(&r.wt, "main").unwrap();
+    assert_eq!(origin_head(&r), head);
+    assert!(r.wt.join("other.txt").is_file() && r.wt.join("mine.txt").is_file());
+}
+
+#[test]
+fn 衝突したらrebaseをやめて止める() {
+    let r = repos();
+    std::fs::write(r.other.join("README.md"), "# ほかの人\n").unwrap();
+    commit(&r.other, "ほかの人の変更");
+    git::run(&r.other, &["push", "--quiet", "origin", "main"]).unwrap();
+    let before = origin_head(&r);
+    std::fs::write(r.wt.join("README.md"), "# 作業\n").unwrap();
+    commit(&r.wt, "作業の変更");
+    assert_eq!(prepare(&r.wt, "main", &r.base, "t", "t1", false).unwrap(), Prepared::Blocked(Blocked::Conflict(vec!["README.md".into()])));
+    // rebase の途中で残さない
+    assert!(git::run(&r.wt, &["status", "--porcelain"]).unwrap().trim().is_empty());
+    assert_eq!(origin_head(&r), before);
+}
+
+#[test]
+fn ワークフローが変わっていたらpushしない() {
+    let r = repos();
+    std::fs::create_dir_all(r.wt.join(".github").join("workflows")).unwrap();
+    std::fs::write(r.wt.join(".github/workflows/ci.yml"), "on: push\n").unwrap();
+    commit(&r.wt, "ワークフロー");
+    assert_eq!(
+        prepare(&r.wt, "main", &r.base, "t", "t1", false).unwrap(),
+        Prepared::Blocked(Blocked::Workflow(vec![".github/workflows/ci.yml".into()]))
+    );
+    // 持ち主が見て取り込むと決めたら通す
+    assert_eq!(prepare(&r.wt, "main", &r.base, "t", "t1", true).unwrap(), Prepared::Ready { rebased: false });
+    assert!(is_workflow(".GitHub/Workflows/x.yml") && !is_workflow("docs/.github/workflows/x.yml"));
+}
+
+#[tokio::test]
+async fn 見てからのリポジトリは承認を待ち_承認したらpushしてworktreeを消す() {
+    use crate::db::Store;
+    use crate::settings::Settings;
+    let r = repos();
+    let st = AppState::new(Store::open_in_memory().unwrap(), Settings::default(), None, None);
+    let repo_path = r.wt.parent().unwrap().join("repo");
+    let repo = st
+        .store
+        .add_repo(&Repo { push_mode: "review".into(), needs_release: true, check_command: String::new(), ..crate::db::sample_repo(&repo_path.to_string_lossy()) })
+        .unwrap();
+    std::fs::write(r.wt.join("new.txt"), "a\n").unwrap();
+    let t = st
+        .store
+        .insert_task(&Task {
+            title: "[題名]".into(),
+            assignee: "altair".into(),
+            repo_id: Some(repo.id.clone()),
+            status: "checking".into(),
+            worktree: Some(r.wt.to_string_lossy().into_owned()),
+            branch: Some("altair/m1".into()),
+            base_commit: Some(r.base.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+    let before = origin_head(&r);
+    start(&st, &t.id).await;
+    assert_eq!(st.store.task(&t.id).unwrap().unwrap().status, "review");
+    assert_eq!(origin_head(&r), before, "見てからなので、まだ push しない");
+    let done = approve(&st, &t.id).await.unwrap();
+    assert_eq!(done.status, "done", "{}", done.result);
+    assert!(done.result.contains("push しました") && done.result.contains("Release はまだ") && done.result.contains("古くなっています"), "{}", done.result);
+    assert_eq!(done.worktree, None);
+    assert!(!r.wt.exists());
+    assert_ne!(origin_head(&r), before);
+    // もう一度は取り込めない
+    assert!(matches!(approve(&st, &t.id).await, Err(WorkError::Refused(_))));
+}
+
+#[test]
+fn originがなければ止める() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = sample_repo(dir.path());
+    let wt = dir.path().join("wt");
+    let base = git::add_worktree(&repo, "main", &wt, "altair/m1").unwrap();
+    std::fs::write(wt.join("x.txt"), "x").unwrap();
+    assert!(matches!(prepare(&wt, "main", &base, "t", "t1", false).unwrap(), Prepared::Blocked(Blocked::Push(_))));
+}

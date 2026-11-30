@@ -68,6 +68,8 @@ shots.push({ name: "pc-work-stuck", vega: false, size: PC, look: { home: "sky", 
 shots.push({ name: "vega-work-stuck", vega: true, size: PHONE, look: { home: "sky", icon: "C", theme: "light" }, hash: "#/work-stuck" });
 shots.push({ name: "pc-work-money", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work-money" });
 shots.push({ name: "vega-work-money", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work-money" });
+shots.push({ name: "pc-work-review", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/work-review" });
+shots.push({ name: "vega-work-workflow", vega: true, size: PHONE, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/work-workflow" });
 shots.push({ name: "vega-more", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/more" });
 shots.push({ name: "vega-pair", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/", unpaired: true });
 
@@ -80,6 +82,8 @@ const waiting = tasks.tasks.find((t) => t.status === "approval");
 const planned = tasks.tasks.find((t) => t.status === "plan");
 const stuck = tasks.tasks.find((t) => t.status === "stuck" && t.stuckWhy === "check");
 const money = tasks.tasks.find((t) => t.stuckWhy === "money");
+const review = tasks.tasks.find((t) => t.status === "review");
+const workflow = tasks.tasks.find((t) => t.stuckWhy === "workflow");
 const convs = await (await fetch(`${base}/api/conversations`, { headers: { cookie: `altair_owner=${info.ownerKey}` } })).json();
 const talked = convs.conversations.find((c) => c.last);
 
@@ -173,7 +177,7 @@ try {
     }
     await send("Emulation.setDeviceMetricsOverride", { width: s.size.w, height: s.size.h, deviceScaleFactor: 1, mobile: s.vega });
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: s.look.theme === "light" ? "light" : "dark" }] });
-    const hash = { "#/work-detail": `#/work/${waiting.id}`, "#/work-plan": `#/work/${planned.id}`, "#/work-stuck": `#/work/${stuck.id}`, "#/work-money": `#/work/${money.id}`, "#/chat-detail": `#/chat/${talked.id}` }[s.hash] ?? s.hash;
+    const hash = { "#/work-detail": `#/work/${waiting.id}`, "#/work-plan": `#/work/${planned.id}`, "#/work-stuck": `#/work/${stuck.id}`, "#/work-money": `#/work/${money.id}`, "#/work-review": `#/work/${review.id}`, "#/work-workflow": `#/work/${workflow.id}`, "#/chat-detail": `#/chat/${talked.id}` }[s.hash] ?? s.hash;
     // # の後ろだけが違うと読み直さないので、いったん空のページへ
     await send("Page.navigate", { url: "about:blank" });
     await sleep(100);

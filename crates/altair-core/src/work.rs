@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 
 mod flow;
 mod limits;
+mod merge;
+pub use merge::{Blocked, Prepared, approve as approve_merge, is_workflow, prepare as prepare_merge, push as push_merge};
 pub use flow::{Next, answer_plan, last_assistant_text, next_after_check, plan_request, retry};
 pub use limits::{ACTIVE, Why, interrupt, interrupt_orphans, last_why, resume, run_started, tick, watch};
 
@@ -234,9 +236,6 @@ pub(crate) fn check_model(app: &AppState, repo: &Repo, model: &str) -> Result<St
     Ok(model.to_string())
 }
 
-/// 確認が通って「終わり」になったあと（取り込みは M2-3 でここから）
-pub(crate) async fn after_done(_app: &Shared, _id: &str) {}
-
 fn fail(e: crate::Error) -> WorkError {
     WorkError::Failed(e.to_string())
 }
@@ -291,9 +290,9 @@ fn on_idle(app: &Shared, task_id: &str) -> crate::Result<bool> {
 }
 
 /// 止められる状態（計画中・計画の承認待ち・実行中・承認待ち・確認中・止めて聞いている）
-pub const STOPPABLE: &[&str] = &["planning", "plan", "running", "approval", "checking", "stuck"];
+pub const STOPPABLE: &[&str] = &["planning", "plan", "running", "approval", "checking", "stuck", "merging", "review"];
 /// 捨てる前に止める状態（中断も含む）
-const LIVE_OR_PAUSED: &[&str] = &["planning", "plan", "running", "approval", "checking", "stuck", "interrupted"];
+const LIVE_OR_PAUSED: &[&str] = &["planning", "plan", "running", "approval", "checking", "stuck", "merging", "review", "interrupted"];
 
 /// 止める（OpenCode のセッションを止め、作業を「止めた」にする）
 pub async fn stop(app: &Shared, task_id: &str) -> Result<Task, WorkError> {

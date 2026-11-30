@@ -195,9 +195,8 @@ pub(super) async fn check_and_next(app: Shared, id: String) {
     let _ = app.store.set_check_fails(&id, fails);
     match next {
         Next::Done => {
-            let _ = app.store.set_task_status(&id, "done", &["checking"], Some("確認のコマンドが通りました"));
-            tracing::info!("作業 {id} の確認が通りました");
-            super::after_done(&app, &id).await;
+            tracing::info!("作業 {id} の確認が通りました。取り込みます");
+            super::merge::start(&app, &id).await;
         }
         Next::Stuck => {
             super::limits::to_stuck(&app, &id, super::limits::Why::Check, &["checking"]);

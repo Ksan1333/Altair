@@ -143,6 +143,20 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
          result = '1 つの作業の上限（300 円）に達したので止めました。上限を上げて続けるか、やめるかを選んでください' WHERE id = ?1",
         rusqlite::params![mny.id],
     )?;
+    // 取り込みの承認待ち（見てから）と、ワークフローが変わっていて止めて聞いている作業（M2-3）
+    let rv = task("ボタンの文言をそろえる", &web, "review", 30, 300)?;
+    s.add_task_event(&rv.id, "check", &json!({ "command": "npm run check", "passed": true, "code": 0, "timedOut": false, "secs": 41, "tail": "" }))?;
+    s.add_task_event(&rv.id, "merge.start", &json!({}))?;
+    s.add_task_event(&rv.id, "merge.review", &json!({}))?;
+    s.conn().execute("UPDATE tasks SET result = '確認が通りました。差分を見て、取り込むか決めてください' WHERE id = ?1", rusqlite::params![rv.id])?;
+    let wf = task("テストを毎回流す", &tool, "stuck", 50, 300)?;
+    s.add_task_event(&wf.id, "merge.start", &json!({}))?;
+    s.add_task_event(&wf.id, "stuck", &json!({ "why": "workflow" }))?;
+    s.conn().execute(
+        "UPDATE tasks SET worktree = 'C:/sample/wt3', \
+         result = 'GitHub Actions のワークフロー（.github/workflows/test.yml）が変わっているので push しません（共通ルール）。中身を見て決めてください' WHERE id = ?1",
+        rusqlite::params![wf.id],
+    )?;
     s.add_approval(Some(&a.id), None, "sample-request-1", "bash", &json!({ "command": "npm install date-fns", "patterns": ["npm install date-fns"] }))?;
     s.conn().execute("UPDATE approvals SET created_ms = ?1", rusqlite::params![now - 2 * min])?;
     s.add_task_event(&a.id, "approval.asked", &json!({ "kind": "bash" }))?;

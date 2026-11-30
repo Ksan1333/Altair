@@ -1,0 +1,242 @@
+//! 取り込み（push）。仕様書 6 章「取り込み（push）の決まり」（M2-3）。git は Altair（持ち主）が動かす。エージェントには push させない。
+//!
+//! 1. 確認のコマンドは確認中（flow）で Altair が回した。通ったものだけがここに来る
+//! 2. まだコミットしていない変更があれば、Altair がコミットする
+//! 3. 既定のブランチの最新（origin）に rebase する。衝突したら rebase をやめて止めて聞く。元が進んでいたら確認のコマンドをもう一度回す
+//! 4. `.github/workflows/` が変わっていたら push せずに止めて聞く（共通ルール：GitHub Actions は使わない）
+//! 5. push のしかたが「見てから」なら、取り込みの承認待ち（review）で止まる。「自動」ならそのまま push する
+//! 6. push のあと、手元の HEAD とリモートがそろったか確かめ、worktree とブランチを消す。元の clone が古くなったこと・Release が要るかを書く
+
+use super::limits::{Why, to_stuck};
+use super::{WorkError, fail};
+use crate::db::{Repo, Task};
+use crate::git;
+use crate::server::{AppState, Shared};
+use serde_json::json;
+use std::path::{Path, PathBuf};
+
+/// 取り込みの途中で止まったわけ
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Blocked {
+    /// 衝突したファイル
+    Conflict(Vec<String>),
+    /// 変わったワークフローのファイル
+    Workflow(Vec<String>),
+    /// rebase のあと、確認のコマンドに落ちた
+    CheckAfterRebase(String),
+    /// push できない・リモートとそろわない
+    Push(String),
+}
+
+/// 準備（コミット・rebase・ワークフローの確かめ）の結果
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Prepared {
+    /// 取り込むものがない
+    Nothing,
+    /// push できる。rebase で元が進んだか
+    Ready { rebased: bool },
+    Blocked(Blocked),
+}
+
+fn g(dir: &Path, args: &[&str]) -> Result<String, String> {
+    git::run(dir, args).map_err(|e| e.to_string())
+}
+
+/// ワークフローのファイルか（`.github/workflows/` の下）
+pub fn is_workflow(path: &str) -> bool {
+    path.replace('\\', "/").to_ascii_lowercase().starts_with(".github/workflows/")
+}
+
+/// コミットし、origin の既定のブランチに rebase し、ワークフローを確かめる（push はしない）
+pub fn prepare(wt: &Path, default_branch: &str, base: &str, title: &str, task_id: &str, allow_workflow: bool) -> Result<Prepared, String> {
+    // 2. まだコミットしていない変更
+    if !g(wt, &["status", "--porcelain"])?.trim().is_empty() {
+        g(wt, &["add", "-A"])?;
+        let msg = format!("{title}\n\nAltair の作業 {task_id}（モデルがコミットしていなかった変更）");
+        g(wt, &["-c", "user.name=Altair", "-c", "user.email=altair@localhost.invalid", "commit", "--quiet", "-m", &msg])
+            .or_else(|_| g(wt, &["commit", "--quiet", "-m", &msg]))?;
+    }
+    if g(wt, &["rev-list", "--count", &format!("{base}..HEAD")])?.trim() == "0" {
+        return Ok(Prepared::Nothing);
+    }
+    // 3. origin の最新に rebase
+    let has_origin = g(wt, &["remote"])?.lines().any(|l| l.trim() == "origin");
+    if !has_origin {
+        return Ok(Prepared::Blocked(Blocked::Push("origin がないので push できません".into())));
+    }
+    g(wt, &["fetch", "--quiet", "origin", default_branch]).map_err(|e| format!("origin の最新を取れません: {e}"))?;
+    let remote = format!("origin/{default_branch}");
+    let target = g(wt, &["rev-parse", "--verify", "FETCH_HEAD^{commit}"])?.trim().to_string();
+    // 写し（bare）の origin は refs/remotes を持たないことがあるので、取ってきた先頭（FETCH_HEAD）に rebase する
+    let _ = g(wt, &["update-ref", &format!("refs/remotes/{remote}"), &target]);
+    let rebased = g(wt, &["merge-base", "--is-ancestor", &target, "HEAD"]).is_err();
+    if rebased && g(wt, &["-c", "user.name=Altair", "-c", "user.email=altair@localhost.invalid", "rebase", "--quiet", &target]).is_err() {
+        let files: Vec<String> = g(wt, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default().lines().map(str::to_string).collect();
+        let _ = g(wt, &["rebase", "--abort"]);
+        return Ok(Prepared::Blocked(Blocked::Conflict(files)));
+    }
+    // 4. ワークフロー（足した・変えた・消したもの全部）
+    let changed = g(wt, &["diff", "--name-only", &format!("{target}..HEAD")])?;
+    let wf: Vec<String> = changed.lines().filter(|p| is_workflow(p)).map(str::to_string).collect();
+    if !wf.is_empty() && !allow_workflow {
+        return Ok(Prepared::Blocked(Blocked::Workflow(wf)));
+    }
+    Ok(Prepared::Ready { rebased })
+}
+
+/// push して、リモートの先頭が手元の HEAD とそろったか確かめる。返すのは push したコミット
+pub fn push(wt: &Path, default_branch: &str) -> Result<String, Blocked> {
+    let head = g(wt, &["rev-parse", "HEAD"]).map_err(Blocked::Push)?.trim().to_string();
+    g(wt, &["push", "--quiet", "origin", &format!("HEAD:refs/heads/{default_branch}")]).map_err(|e| Blocked::Push(format!("push できません: {e}")))?;
+    let remote = g(wt, &["ls-remote", "origin", &format!("refs/heads/{default_branch}")]).map_err(Blocked::Push)?;
+    let remote = remote.split_whitespace().next().unwrap_or_default().to_string();
+    if remote != head {
+        return Err(Blocked::Push(format!("push したのに、リモートの先頭（{remote}）が手元（{head}）とそろいません")));
+    }
+    Ok(head)
+}
+
+/// 止めて聞くわけ（記録用）と、画面に出す文
+fn blocked_text(b: &Blocked) -> (Why, String) {
+    match b {
+        Blocked::Conflict(files) => (
+            Why::Conflict,
+            format!("既定のブランチの最新に rebase すると衝突します（{}）。直してからもう一度取り込むか、やめるかを選んでください", list(files)),
+        ),
+        Blocked::Workflow(files) => (
+            Why::Workflow,
+            format!("GitHub Actions のワークフロー（{}）が変わっているので push しません（共通ルール）。中身を見て決めてください", list(files)),
+        ),
+        Blocked::CheckAfterRebase(m) => (Why::Check, format!("最新に rebase したあと、確認のコマンドに落ちました。{m}")),
+        Blocked::Push(m) => (Why::Push, m.clone()),
+    }
+}
+
+fn list(files: &[String]) -> String {
+    if files.is_empty() {
+        return "ファイルは分かりません".into();
+    }
+    let mut s = files.iter().take(5).cloned().collect::<Vec<_>>().join("・");
+    if files.len() > 5 {
+        s.push_str(&format!(" ほか {} 件", files.len() - 5));
+    }
+    s
+}
+
+fn stuck(app: &AppState, id: &str, b: &Blocked) {
+    let (why, text) = blocked_text(b);
+    if to_stuck(app, id, why, &["merging"]) {
+        let _ = app.store.set_task_status(id, "stuck", &["stuck"], Some(&text));
+        let _ = app.store.add_task_event(id, "merge.blocked", &json!({ "why": why.as_str(), "message": text }));
+    }
+}
+
+fn repo_of(app: &AppState, t: &Task) -> Option<Repo> {
+    t.repo_id.as_deref().and_then(|r| app.store.repo(r).ok().flatten())
+}
+
+/// 確認が通った作業を取り込む（確認中から呼ぶ）。「見てから」なら承認待ちで止まる
+pub(crate) async fn start(app: &Shared, id: &str) {
+    if !app.store.set_task_status(id, "merging", &["checking", "stuck"], None).unwrap_or(false) {
+        return;
+    }
+    let _ = app.store.add_task_event(id, "merge.start", &json!({}));
+    if let Err(e) = run(app, id, false, false).await {
+        tracing::warn!("作業 {id} を取り込めません: {e}");
+        stuck(app, id, &Blocked::Push(e));
+    }
+}
+
+/// 準備して、「自動」か承認済みなら push まで進める
+async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Result<(), String> {
+    let t = app.store.task(id).map_err(|e| e.to_string())?.ok_or("作業がありません")?;
+    let repo = repo_of(app, &t).ok_or("リポジトリが見つかりません")?;
+    let (Some(wt), Some(base)) = (t.worktree.clone(), t.base_commit.clone()) else { return Err("worktree がありません".into()) };
+    let (wt, branch, title, tid) = (PathBuf::from(wt), repo.default_branch.clone(), t.title.clone(), t.id.clone());
+    let (wt2, branch2) = (wt.clone(), branch.clone());
+    let prepared = tokio::task::spawn_blocking(move || prepare(&wt2, &branch2, &base, &title, &tid, allow_workflow)).await.map_err(|e| e.to_string())??;
+    let rebased = match prepared {
+        Prepared::Nothing => {
+            let _ = app.store.set_task_status(id, "done", &["merging"], Some("変更がなかったので、取り込むものはありませんでした"));
+            let _ = app.store.add_task_event(id, "merge.nothing", &json!({}));
+            return Ok(());
+        }
+        Prepared::Blocked(b) => {
+            stuck(app, id, &b);
+            return Ok(());
+        }
+        Prepared::Ready { rebased } => rebased,
+    };
+    // 元が進んでいたら、rebase した中身でもう一度確かめる
+    if rebased && !repo.check_command.trim().is_empty() {
+        let oc = app.opencode().ok_or("OpenCode を使えません")?;
+        let out = oc.run_check(&wt, &repo.check_command).await?;
+        let _ = app.store.add_task_event(id, "check", &json!({ "command": repo.check_command, "passed": out.passed, "code": out.code, "timedOut": out.timed_out, "secs": out.secs, "tail": crate::opencode::check::tail(&out.tail, 2000), "afterRebase": true }));
+        if !out.passed {
+            stuck(app, id, &Blocked::CheckAfterRebase(format!("終了コード {}", out.code.map_or("不明".into(), |c| c.to_string()))));
+            return Ok(());
+        }
+    }
+    if repo.push_mode == "review" && !approved {
+        let _ = app.store.set_task_status(id, "review", &["merging"], Some("確認が通りました。差分を見て、取り込むか決めてください"));
+        let _ = app.store.add_task_event(id, "merge.review", &json!({}));
+        return Ok(());
+    }
+    let (wt2, branch2) = (wt.clone(), branch.clone());
+    let pushed = tokio::task::spawn_blocking(move || push(&wt2, &branch2)).await.map_err(|e| e.to_string())?;
+    let head = match pushed {
+        Ok(h) => h,
+        Err(b) => {
+            stuck(app, id, &b);
+            return Ok(());
+        }
+    };
+    finish(app, &t, &repo, &wt, &head).await;
+    Ok(())
+}
+
+/// push のあと：worktree とブランチを消し、結果の文を書く
+async fn finish(app: &Shared, t: &Task, repo: &Repo, wt: &Path, head: &str) {
+    let short: String = head.chars().take(7).collect();
+    let mut text = format!("{} の {} に push しました（{short}）。", repo.name, repo.default_branch);
+    // 元の clone の既定のブランチが古くなったか
+    let src = PathBuf::from(&repo.path);
+    let local = git::run(&src, &["rev-parse", &format!("refs/heads/{}", repo.default_branch)]).map(|s| s.trim().to_string()).unwrap_or_default();
+    if local != head {
+        text.push_str(&format!("手元の clone（{}）は古くなっています（pull すると最新になります）。", repo.path));
+    }
+    if repo.needs_release {
+        text.push_str("Release はまだです。");
+    }
+    let (source, wt2, branch) = (super::source_repo(app, repo), wt.to_path_buf(), t.branch.clone().unwrap_or_default());
+    let removed = tokio::task::spawn_blocking(move || git::remove_worktree(&source, &wt2, &branch)).await.ok().and_then(Result::ok).is_some();
+    if removed {
+        let _ = app.store.clear_task_worktree(&t.id);
+    }
+    let _ = app.store.set_task_status(&t.id, "done", &["merging", "review"], Some(&text));
+    let _ = app.store.add_task_event(&t.id, "merged", &json!({ "commit": head, "worktreeRemoved": removed }));
+    tracing::info!("作業 {} を取り込みました（{short}）", t.id);
+}
+
+/// 「見てから」の作業を取り込む（承認）か、止めて聞いている取り込みをもう一度試す
+pub async fn approve(app: &Shared, id: &str) -> Result<Task, WorkError> {
+    let t = app.store.task(id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
+    let why = super::limits::last_why(app, id);
+    let retry_merge = t.status == "stuck" && matches!(why.as_deref(), Some("conflict" | "push" | "workflow"));
+    if t.status != "review" && !retry_merge {
+        return Err(WorkError::Refused("取り込めるのは、取り込みの承認待ちか、取り込みで止めて聞いている作業だけです".into()));
+    }
+    if !app.store.set_task_status(id, "merging", &["review", "stuck"], None).map_err(fail)? {
+        return Err(WorkError::Refused("取り込める状態ではなくなりました".into()));
+    }
+    let _ = app.store.add_task_event(id, "merge.approved", &json!({}));
+    // ワークフローは、持ち主に伝えて、持ち主が取り込むと決めたら push する（共通ルール）
+    if let Err(e) = run(app, id, true, why.as_deref() == Some("workflow")).await {
+        stuck(app, id, &Blocked::Push(e));
+    }
+    app.store.task(id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))
+}
+
+#[cfg(test)]
+#[path = "merge_tests.rs"]
+mod tests;

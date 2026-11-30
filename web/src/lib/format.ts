@@ -98,6 +98,8 @@ export function statusLabel(status: string): string {
       running: "実行中",
       approval: "承認待ち",
       checking: "確認中",
+      merging: "取り込み中",
+      review: "取り込みの承認待ち",
       done: "終わり",
       failed: "失敗",
       canceled: "止めました",
@@ -110,6 +112,7 @@ export function statusLabel(status: string): string {
 /** 作業の段階（計画・実行・確認・取り込み）のどこまで来たか。0〜3 が今の段階、4 は全部済み */
 export function stageOf(status: string, why?: string): number {
   // 上限で止めたものは実行の途中（確認に落ちたものだけが確認の段階）
+  if (status === "stuck" && (why === "conflict" || why === "workflow" || why === "push")) return 3;
   if (status === "stuck" && why && why !== "check") return 1;
   switch (status) {
     case "todo":
@@ -127,6 +130,9 @@ export function stageOf(status: string, why?: string): number {
       return 1;
     case "checking":
       return 2;
+    case "merging":
+    case "review":
+      return 3;
     case "done":
       return 4;
     default:
@@ -136,7 +142,7 @@ export function stageOf(status: string, why?: string): number {
 
 /** 持ち主の答えを待っている状態（承認待ち・計画の承認待ち・止めて聞いている） */
 export function isWaiting(status: string): boolean {
-  return status === "approval" || status === "plan" || status === "stuck";
+  return status === "approval" || status === "plan" || status === "stuck" || status === "review";
 }
 
 /** 承認待ちで何を聞いているかの 1 行（コマンドはコードの囲みに出すので、ここでは種類だけ） */

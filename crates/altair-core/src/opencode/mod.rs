@@ -503,7 +503,9 @@ impl OpenCode {
     async fn spawn_as_user(&self, user: &str, env_plan: &env::EnvPlan<'_>, log_path: &Path) -> Result<((Proc, JobSlot), String), String> {
         let p = &self.plan;
         let (secret, base) = self.logon_env(user).await?;
-        let vars = env::child_env(base, env_plan);
+        let mut vars = env::child_env(base, env_plan);
+        // 作業用ユーザーには git の名前とメールがないので、持ち主のものをコミットの作者として渡す
+        vars.extend(env::owner_identity());
         let _ = std::fs::remove_file(log_path);
         let comspec = std::env::var("SystemRoot").map(|r| format!(r"{r}\System32\cmd.exe")).unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
         let (Some(exe), Some(log), Some(cmd)) = (logon::quote(&p.bin.to_string_lossy()), logon::quote(&log_path.to_string_lossy()), logon::quote(&comspec)) else {
