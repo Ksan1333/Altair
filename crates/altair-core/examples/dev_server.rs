@@ -47,6 +47,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         out["tailscaleLogin"] = json!(SAMPLE_LOGIN);
     }
     let state = AppState::new(store, settings, Some(settings_path), Some(key.clone()));
+    // 試し撮りでは本物の資格情報マネージャーに触れない（見本では架空の鍵が 1 つ入っている形）
+    let keys = std::sync::Arc::new(altair_core::keys::MemoryStore::default());
+    if sample {
+        use altair_core::keys::KeyStore;
+        keys.write("altair.deepseek", "sample-not-a-real-key")?;
+    }
+    state.set_keys(keys);
     if sample {
         state.set_tailscale_login(Some(SAMPLE_LOGIN.into()));
     }

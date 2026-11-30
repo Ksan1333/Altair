@@ -6,6 +6,7 @@ mod approvals;
 pub mod auth;
 mod chat;
 mod error;
+mod keys;
 mod pairing;
 mod repos;
 mod spend;
@@ -55,6 +56,10 @@ pub struct AppState {
     window_hook: RwLock<Option<WindowHook>>,
     /// 会話からモデルへの中継への道（窓の側が中継を始めてから入れる）
     chat_link: RwLock<Option<crate::chat::ChatLink>>,
+    /// 鍵の置き場（本物は資格情報マネージャー。テストは覚えておくだけ）
+    keys: RwLock<crate::keys::SharedKeys>,
+    /// 共通ルール（AgentRules の AGENTS.md）の場所。作業のとき外部のモデルにも渡す（窓の側が入れる。テストでは None）
+    common_rules: RwLock<Option<PathBuf>>,
 }
 
 pub type Shared = Arc<AppState>;
@@ -76,6 +81,8 @@ impl AppState {
             pairing: std::sync::Mutex::new(None),
             window_hook: RwLock::new(None),
             chat_link: RwLock::new(None),
+            keys: RwLock::new(crate::keys::default_store()),
+            common_rules: RwLock::new(None),
         })
     }
 
@@ -149,6 +156,23 @@ impl AppState {
         self.work_root.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    pub fn keys(&self) -> crate::keys::SharedKeys {
+        self.keys.read().unwrap().clone()
+    }
+
+    /// 鍵の置き場を入れ替える（画面の試し撮りでは本物に触れない置き場にする）
+    pub fn set_keys(&self, k: crate::keys::SharedKeys) {
+        *self.keys.write().unwrap() = k;
+    }
+
+    pub fn set_common_rules(&self, path: Option<PathBuf>) {
+        *self.common_rules.write().unwrap() = path;
+    }
+
+    pub fn common_rules(&self) -> Option<PathBuf> {
+        self.common_rules.read().unwrap().clone()
+    }
+
     pub(crate) fn owner_key(&self) -> Option<&str> {
         self.owner_key.as_deref()
     }
@@ -206,6 +230,8 @@ pub fn router(state: Shared) -> Router {
         .route("/api/approvals", get(approvals::list))
         .route("/api/approvals/{id}", post(approvals::answer))
         .route("/api/window", post(window::act))
+        .route("/api/keys", get(keys::list))
+        .route("/api/keys/{name}", put(keys::put).delete(keys::remove))
         .route("/api/chat", post(chat::say))
         .route("/api/conversations", get(chat::list))
         .route("/api/conversations/{id}", get(chat::detail).put(chat::rename).delete(chat::remove))

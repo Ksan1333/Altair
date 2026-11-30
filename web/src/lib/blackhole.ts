@@ -133,7 +133,22 @@ function makeSky(w: number, h: number, c: VoidColors): ImageData | null {
 
 export interface VoidHandle {
   stop(): void;
+  /** 鍵が落ちていく：画面の (x, y)（canvas の中の px）から光の粒が渦を巻いて影へ吸い込まれる */
+  swallow(x: number, y: number): void;
 }
+
+/** 吸い込まれる粒の位置。k は 0（入れた所）→ 1（影の中）。渦を 1.5 周しながら近づく */
+export function swallowAt(x0: number, y0: number, cx: number, cy: number, k: number) {
+  const r0 = Math.hypot(x0 - cx, y0 - cy);
+  const a0 = Math.atan2(y0 - cy, x0 - cx);
+  const e = k * k;
+  const r = r0 * (1 - e);
+  const a = a0 + e * Math.PI * 3;
+  return { x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r };
+}
+
+/** 粒が吸い込まれるのにかかる秒数 */
+export const SWALLOW_S = 1.8;
 
 /** canvas にブラックホールの向こうを描き始める。moving が false なら止まった 1 枚 */
 export function startVoid(canvas: HTMLCanvasElement, moving: boolean): VoidHandle {
@@ -156,6 +171,8 @@ export function startVoid(canvas: HTMLCanvasElement, moving: boolean): VoidHandl
   const t0 = performance.now();
   // ポインターでのぞく向き（-1〜1）。なめらかに追う
   const look = { x: 0, y: 0, tx: 0, ty: 0 };
+  // 落ちていく鍵（入れた所と、入れた時刻（秒））
+  const swallowed: { x: number; y: number; at: number }[] = [];
   // 影の中の色
   let black = 0xff000000;
 
@@ -273,6 +290,27 @@ export function startVoid(canvas: HTMLCanvasElement, moving: boolean): VoidHandl
     }
     ctx.restore();
     ctx.setLineDash([]);
+
+    // 落ちていく鍵：尾を引く光の粒が、渦を巻いて影へ。影の縁を越えたら消える
+    const nowS = now / 1000;
+    for (let i = swallowed.length - 1; i >= 0; i--) {
+      const p = swallowed[i];
+      const k = (nowS - p.at) / SWALLOW_S;
+      if (k >= 1) {
+        swallowed.splice(i, 1);
+        continue;
+      }
+      ctx.fillStyle = colors.ring;
+      for (let j = 0; j < 10; j++) {
+        const kk = Math.max(0, k - j * 0.015);
+        const q = swallowAt(p.x, p.y, cx, cy, kk);
+        if (Math.hypot(q.x - cx, q.y - cy) < s) continue;
+        ctx.globalAlpha = (1 - j / 10) * (1 - kk * 0.4);
+        ctx.beginPath();
+        ctx.arc(q.x, q.y, 3 - j * 0.22, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
     ctx.globalAlpha = 1;
   };
 
@@ -300,6 +338,11 @@ export function startVoid(canvas: HTMLCanvasElement, moving: boolean): VoidHandl
   else raf = requestAnimationFrame(loop);
 
   return {
+    swallow(x, y) {
+      // 止まった絵のときは動かさない
+      if (still()) return;
+      swallowed.push({ x, y, at: performance.now() / 1000 });
+    },
     stop() {
       cancelAnimationFrame(raf);
       window.removeEventListener("pointermove", onMove);

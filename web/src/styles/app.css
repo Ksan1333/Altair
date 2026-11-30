@@ -1639,14 +1639,98 @@ code.select {
   height: 100%;
   display: block;
 }
-.void-caption {
+/* 鍵の置き場（ブラックホールの向こう） */
+.vault {
   position: absolute;
   left: var(--space-5);
-  bottom: var(--space-5);
-  margin: 0;
-  max-width: 28em;
+  top: var(--space-5);
+  width: 380px;
+  max-height: calc(100% - var(--space-5) * 2);
+  overflow: auto;
+  padding: var(--space-4);
   color: var(--void-text);
+  background: var(--void-base);
+  border: 1px solid var(--void-line);
+  border-radius: var(--radius-surface);
   font-size: var(--text-caption);
+}
+.vault h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-body);
+  color: var(--void-star);
+}
+.vault p {
+  margin: 0 0 var(--space-3);
+}
+.vault ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.vault li {
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--void-line);
+}
+.vault-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--void-star);
+  font-weight: 700;
+}
+.vault-set {
+  color: var(--void-ring);
+  font-weight: 400;
+}
+.vault-unset {
+  font-weight: 400;
+}
+.vault .vault-hint {
+  margin: var(--space-1) 0 var(--space-2);
+}
+.vault-row {
+  display: flex;
+  gap: var(--space-2);
+}
+.vault input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 var(--space-2);
+  font: inherit;
+  color: var(--void-star);
+  background: var(--void-base);
+  border: 1px solid var(--void-text);
+  border-radius: var(--radius-control);
+}
+.vault input::placeholder {
+  color: var(--void-text);
+}
+.vault button {
+  height: 36px;
+  padding: 0 var(--space-3);
+  font: inherit;
+  color: var(--void-text);
+  background: var(--void-base);
+  border: 1px solid var(--void-text);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.vault button:hover {
+  color: var(--void-base);
+  background: var(--void-text);
+}
+[data-surface="vega"] .vault {
+  left: var(--space-3);
+  right: var(--space-3);
+  top: auto;
+  bottom: var(--space-3);
+  width: auto;
+  max-height: 45%;
+}
+[data-surface="vega"] .vault input,
+[data-surface="vega"] .vault button {
+  height: 48px;
 }
 .void-back {
   position: absolute;

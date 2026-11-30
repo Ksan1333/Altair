@@ -46,6 +46,59 @@ pub fn read(_target: &str) -> Option<String> {
     None
 }
 
+/// 汎用の資格情報を書く（この Windows ユーザーで、ログオンをまたいで残す）。中身は UTF-16LE で入れる（cmdkey と同じ）
+#[cfg(windows)]
+pub fn write(target: &str, secret: &str) -> std::io::Result<()> {
+    use windows_sys::Win32::Security::Credentials::{CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredWriteW};
+    let mut name: Vec<u16> = target.encode_utf16().chain(Some(0)).collect();
+    let mut user: Vec<u16> = "altair".encode_utf16().chain(Some(0)).collect();
+    let mut blob: Vec<u8> = secret.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+    let cred = CREDENTIALW {
+        Flags: 0,
+        Type: CRED_TYPE_GENERIC,
+        TargetName: name.as_mut_ptr(),
+        Comment: std::ptr::null_mut(),
+        // SAFETY: FILETIME は数だけの構造体なので 0 で埋めてよい（書くときは無視される）
+        LastWritten: unsafe { std::mem::zeroed() },
+        CredentialBlobSize: blob.len() as u32,
+        CredentialBlob: blob.as_mut_ptr(),
+        Persist: CRED_PERSIST_LOCAL_MACHINE,
+        AttributeCount: 0,
+        Attributes: std::ptr::null_mut(),
+        TargetAlias: std::ptr::null_mut(),
+        UserName: user.as_mut_ptr(),
+    };
+    // SAFETY: cred の指す先は、どれもこの関数の間だけ生きる Vec
+    let ok = unsafe { CredWriteW(&cred, 0) };
+    // 中身の写しを残さない
+    blob.iter_mut().for_each(|b| *b = 0);
+    if ok == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+}
+
+#[cfg(not(windows))]
+pub fn write(_target: &str, _secret: &str) -> std::io::Result<()> {
+    Err(std::io::Error::other("資格情報マネージャーは Windows だけ"))
+}
+
+/// 汎用の資格情報を消す。もともとなければ何もしない
+#[cfg(windows)]
+pub fn delete(target: &str) -> std::io::Result<()> {
+    use windows_sys::Win32::Foundation::ERROR_NOT_FOUND;
+    use windows_sys::Win32::Security::Credentials::{CRED_TYPE_GENERIC, CredDeleteW};
+    let name: Vec<u16> = target.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: name は 0 で終わる UTF-16
+    if unsafe { CredDeleteW(name.as_ptr(), CRED_TYPE_GENERIC, 0) } != 0 {
+        return Ok(());
+    }
+    let e = std::io::Error::last_os_error();
+    if e.raw_os_error() == Some(ERROR_NOT_FOUND as i32) { Ok(()) } else { Err(e) }
+}
+
+#[cfg(not(windows))]
+pub fn delete(_target: &str) -> std::io::Result<()> {
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

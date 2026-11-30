@@ -53,8 +53,20 @@ fn external_provider(provider: &str) -> bool {
     crate::relay::default_routes().iter().any(|r| r.provider == provider)
 }
 
-/// 頼むときの system（Altair の決まりと、リポジトリの AGENTS.md）
-pub fn system_text(repo: &Repo, worktree: &Path, branch: &str) -> String {
+/// 長い文を上限のバイト数までで切る（文字の途中では切らない）
+fn cut_text(text: &str, max: usize) -> String {
+    text.chars()
+        .scan(0usize, |n, c| {
+            *n += c.len_utf8();
+            (*n <= max).then_some(c)
+        })
+        .collect()
+}
+
+/// 頼むときの system（Altair の決まり、Ksan1333 の共通ルール、リポジトリの AGENTS.md）。
+/// 共通ルールは 2026-12-01 にユーザーが「外部のモデルにも送る」と決めた（16 章）。push・タグ・Release は Altair が行うので、
+/// 共通ルールのうちそれらの決まりはエージェントには当てはめない
+pub fn system_text(repo: &Repo, worktree: &Path, branch: &str, common_rules: Option<&str>) -> String {
     let mut s = format!(
         "あなたは Altair から頼まれた作業をしています。\n\
          - 作業の場所は git の worktree「{}」（ブランチ {branch}）の中だけです。その外のファイルは読み書きしないでください。\n\
@@ -65,15 +77,33 @@ pub fn system_text(repo: &Repo, worktree: &Path, branch: &str) -> String {
     if !repo.check_command.trim().is_empty() {
         s.push_str(&format!("- 確認のコマンドは `{}` です。終わる前に流して、通ることを確かめてください。\n", repo.check_command.trim()));
     }
+    if let Some(rules) = common_rules.map(str::trim).filter(|r| !r.is_empty()) {
+        s.push_str(
+            "\n# 持ち主の全プロジェクト共通のルール（AgentRules の AGENTS.md）\n\n\
+             次はこの PC の持ち主が、すべてのエージェントに守ってほしい決まりです。ただし、commit のあとの push・タグ・Release・\
+             GitHub Actions・インストール版の入れ替え・AWS への配置は Altair と持ち主が行うので、あなたはしません。\
+             画面を直接操作すること、ほかのリポジトリやこの worktree の外のファイルに触れることもしません。\n\n",
+        );
+        s.push_str(&cut_text(rules, AGENTS_MD_MAX));
+        s.push('\n');
+    }
     if let Ok(text) = std::fs::read_to_string(worktree.join("AGENTS.md")) {
-        let cut: String = text.chars().scan(0usize, |n, c| {
-            *n += c.len_utf8();
-            (*n <= AGENTS_MD_MAX).then_some(c)
-        }).collect();
         s.push_str("\n# このリポジトリの AGENTS.md\n\n");
-        s.push_str(&cut);
+        s.push_str(&cut_text(&text, AGENTS_MD_MAX));
     }
     s
+}
+
+/// 共通ルールを読む（場所が決まっていない・読めないときは None。送らずに続ける）
+pub fn read_common_rules(path: Option<&Path>) -> Option<String> {
+    let p = path?;
+    match std::fs::read_to_string(p) {
+        Ok(t) => Some(t),
+        Err(e) => {
+            tracing::warn!("共通ルール（{}）を読めません（送らずに続けます）: {e}", p.display());
+            None
+        }
+    }
 }
 
 /// 編集を頼む。worktree とセッションを作り、頼んだところで返る（終わりは出来事で知る）
@@ -160,7 +190,8 @@ async fn prepare_and_prompt(app: &AppState, oc: &crate::opencode::OpenCode, repo
     app.store
         .add_task_event(&task.id, "started", &json!({ "model": format!("{}/{}", model.0, model.1), "branch": branch, "worktree": dir }))
         .map_err(|e| e.to_string())?;
-    let system = system_text(repo, &wt, &branch);
+    let rules = read_common_rules(app.common_rules().as_deref());
+    let system = system_text(repo, &wt, &branch, rules.as_deref());
     client.prompt_async(&session, &dir, &task.goal, AGENT, model, Some(&system)).await.map_err(|e| e.to_string())?;
     tracing::info!("作業 {} を頼みました（{}、{branch}）", task.id, repo.name);
     Ok(())

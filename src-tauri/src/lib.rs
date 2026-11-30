@@ -50,7 +50,7 @@ pub fn run() {
             if let Err(e) = log::init(&data_dir.join("logs")) {
                 eprintln!("記録を始められません（記録なしで動きます）: {e}");
             }
-            let ctx = match start_core(&data_dir, &home::work_root(&user_home)) {
+            let ctx = match start_core(&data_dir, &user_home) {
                 Ok(c) => c,
                 Err(message) => {
                     tracing::error!("起動できません: {message}");
@@ -103,7 +103,7 @@ pub fn run() {
 }
 
 /// 設定と DB を開き、内蔵サーバーを始める。だめなら、利用者に見せる理由を返す
-fn start_core(data_dir: &Path, work_root: &Path) -> Result<Ctx, String> {
+fn start_core(data_dir: &Path, user_home: &Path) -> Result<Ctx, String> {
     std::fs::create_dir_all(data_dir).map_err(|e| format!("データの場所を作れません（{}）: {e}", data_dir.display()))?;
     let settings_path = data_dir.join(home::SETTINGS_FILE);
     let settings = Settings::load(&settings_path).map_err(|e| format!("設定のファイルを読めません（{}）: {e}", settings_path.display()))?;
@@ -122,7 +122,9 @@ fn start_core(data_dir: &Path, work_root: &Path) -> Result<Ctx, String> {
     let s = state.settings();
     let plan = opencode::LaunchPlan::production(data_dir, &s.opencode_path, s.opencode_allow_net, &relay);
     state.set_opencode(Some(opencode::OpenCode::new(&state, plan)));
-    state.set_work_root(work_root.to_path_buf());
+    state.set_work_root(home::work_root(user_home));
+    // 作業のとき外部のモデルにも共通ルールを渡す（2026-12-01 ユーザー決定。ないときは送らずに続ける）
+    state.set_common_rules(Some(home::common_rules(user_home)));
     // Vega からの要求は、Tailscale の自分のログインのときだけ受ける（読めるまでは受けない）
     tauri::async_runtime::spawn(altair_core::tailscale::watch_login(std::sync::Arc::downgrade(&state)));
     Ok(Ctx {

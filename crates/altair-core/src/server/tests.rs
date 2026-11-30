@@ -558,3 +558,44 @@ async fn 端末の解除はpcの窓かその端末自身だけ() {
     assert_eq!(send(&st, LOOPBACK, as_a("GET", "/api/devices"), Body::empty()).await.0, StatusCode::UNAUTHORIZED, "解除はすぐ効く");
     assert_eq!(send(&st, LOOPBACK, json_req("DELETE", &format!("/api/devices/{b}"), &owner_cookie()), Body::empty()).await.0, StatusCode::NO_CONTENT);
 }
+
+#[tokio::test]
+async fn 鍵は持ち主だけが入れて消せ_中身は返さない() {
+    let st = state();
+    let req = |m: &str, uri: &str| json_req(m, uri, &owner_cookie());
+    let (s, _, j) = send(&st, LOOPBACK, req("GET", "/api/keys"), Body::empty()).await;
+    assert_eq!(s, StatusCode::OK);
+    let names: Vec<&str> = j["keys"].as_array().unwrap().iter().map(|k| k["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["deepseek", "moonshot", "work-user"]);
+    assert!(j["keys"].as_array().unwrap().iter().all(|k| k["set"] == false));
+
+    let secret = "sk-test-secret-0000";
+    let body = |v: &str| Body::from(json!({ "value": v }).to_string());
+    let (s, _, _) = send(&st, LOOPBACK, req("PUT", "/api/keys/deepseek"), body(&format!(" {secret}\n"))).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!(st.keys().read("altair.deepseek").as_deref(), Some(secret));
+    let (_, _, j) = send(&st, LOOPBACK, req("GET", "/api/keys"), Body::empty()).await;
+    assert_eq!(j["keys"][0]["set"], true);
+    assert!(!j.to_string().contains(secret), "中身を返している");
+
+    // 確かめに通らない鍵・知らない名前
+    assert_eq!(send(&st, LOOPBACK, req("PUT", "/api/keys/deepseek"), body("short")).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(send(&st, LOOPBACK, req("PUT", "/api/keys/anthropic"), body(secret)).await.0, StatusCode::NOT_FOUND);
+
+    // スマホ（ペアリングした端末）からは入れられない
+    st.set_tailscale_login(Some(LOGIN.into()));
+    let token = auth::new_secret();
+    st.store.add_device("[端末名]", &auth::hash_secret(&token)).unwrap();
+    let vega = Request::builder()
+        .method("PUT")
+        .uri("/api/keys/moonshot")
+        .header(header::COOKIE, format!("{TOKEN_COOKIE}={token}"))
+        .header(TS_LOGIN_HEADER, LOGIN)
+        .header(CSRF_HEADER, "1")
+        .header(header::CONTENT_TYPE, "application/json");
+    assert_eq!(send(&st, LOOPBACK, vega, body(secret)).await.0, StatusCode::FORBIDDEN);
+    assert!(!st.keys().has("altair.moonshot"));
+
+    assert_eq!(send(&st, LOOPBACK, req("DELETE", "/api/keys/deepseek"), Body::empty()).await.0, StatusCode::NO_CONTENT);
+    assert!(!st.keys().has("altair.deepseek"));
+}

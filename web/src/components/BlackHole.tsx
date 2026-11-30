@@ -1,10 +1,12 @@
-// 設定の画面に現れるブラックホール（design-system.md の「ブラックホール」）。押すと、ブラックホールの向こうの歪んだ宇宙を
-// 画面いっぱいに開き、セイレーンの歌を流す（設定の BGM が入っているときだけ。流す間は BGM を止める）。
+// 設定の画面に現れるブラックホール（design-system.md の「ブラックホール」）。鍵の置き場：押すと、ブラックホールの向こうの歪んだ宇宙を
+// 画面いっぱいに開き、API の鍵をそこへ落とす。入れた鍵は二度と出てこない。開いている間はセイレーンの歌を流す（設定の BGM が入っているときだけ。流す間は BGM を止める）。
 // 閉じるのは「戻る」・Esc・もう一度ブラックホールの中心を押す。
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
-import { startVoid } from "../lib/blackhole";
+import { api } from "../lib/api";
+import { startVoid, type VoidHandle } from "../lib/blackhole";
 import { useLive } from "../lib/live";
 import { Siren } from "../lib/siren";
+import { useToast } from "./Toast";
 
 /** 小さなブラックホール（押せる）。黒い円・光子の輪・回る円盤の線 */
 function drawMini(c: HTMLCanvasElement, t: number) {
@@ -105,13 +107,14 @@ export function BlackHole() {
       <button ref={button} type="button" className="blackhole" onClick={show} aria-label="ブラックホールをのぞく" title="ブラックホールをのぞく">
         <canvas ref={mini} aria-hidden="true" />
       </button>
-      {open && <VoidView onClose={close} from={from.current} moving={motion} sound={live.look.sound} volume={live.look.volume} />}
+      {open && <VoidView onClose={close} from={from.current} moving={motion} sound={live.look.sound} volume={live.look.volume} owner={!live.vega} />}
     </>
   );
 }
 
-function VoidView({ onClose, from, moving, sound, volume }: { onClose: () => void; from: { x: number; y: number }; moving: boolean; sound: boolean; volume: number }) {
+function VoidView({ onClose, from, moving, sound, volume, owner }: { onClose: () => void; from: { x: number; y: number }; moving: boolean; sound: boolean; volume: number; owner: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const handle = useRef<VoidHandle | null>(null);
   const back = useRef<HTMLButtonElement>(null);
   const vol = useRef(volume);
   vol.current = volume;
@@ -119,8 +122,12 @@ function VoidView({ onClose, from, moving, sound, volume }: { onClose: () => voi
   useEffect(() => {
     if (!canvas.current) return;
     const h = startVoid(canvas.current, moving);
+    handle.current = h;
     back.current?.focus();
-    return () => h.stop();
+    return () => {
+      h.stop();
+      handle.current = null;
+    };
   }, [moving]);
 
   // 歌：流す間は BGM を止める（useAmbience が altair:siren を聞く）
@@ -153,19 +160,118 @@ function VoidView({ onClose, from, moving, sound, volume }: { onClose: () => voi
     if (d < Math.min(r.width, r.height) * 0.16) onClose();
   };
 
+  // 鍵を落とした所（画面の座標）から、光の粒を影へ
+  const swallow = (el: Element) => {
+    const c = canvas.current;
+    if (!c) return;
+    const a = el.getBoundingClientRect();
+    const b = c.getBoundingClientRect();
+    handle.current?.swallow(a.left + a.width / 2 - b.left, a.top + a.height / 2 - b.top);
+  };
+
   return (
     <div
       className="void"
       role="dialog"
       aria-modal="true"
-      aria-label="ブラックホールの向こう"
+      aria-label="ブラックホールの向こう（鍵の置き場）"
       style={{ "--from-x": `${from.x}px`, "--from-y": `${from.y}px` } as CSSProperties}
     >
       <canvas ref={canvas} className="void-canvas" onClick={onCanvas} aria-hidden="true" />
-      <p className="void-caption">ブラックホールの向こう　光が曲がり、裏側の空が輪になって見えています</p>
+      <KeyVault owner={owner} onSwallow={swallow} />
       <button ref={back} type="button" className="void-back" onClick={onClose}>
         戻る
       </button>
     </div>
+  );
+}
+
+interface KeyInfo {
+  name: string;
+  label: string;
+  hint: string;
+  set: boolean;
+}
+
+/** 鍵の置き場：入れた鍵は二度と出てこない（画面にも出さない）。入れる・消す・入っているかだけ */
+function KeyVault({ owner, onSwallow }: { owner: boolean; onSwallow: (el: Element) => void }) {
+  const [keys, setKeys] = useState<KeyInfo[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
+
+  useEffect(() => {
+    if (!owner) return;
+    api<{ keys: KeyInfo[] }>("/api/keys")
+      .then((r) => setKeys(r.keys))
+      .catch((e: Error) => setError(e.message));
+  }, [owner]);
+
+  if (!owner) {
+    return (
+      <section className="vault">
+        <h2>鍵の置き場</h2>
+        <p>Altair が使う API の鍵は、このブラックホールに落とします。入れた鍵は二度と出てきません。鍵を入れられるのは PC の窓からだけです。</p>
+      </section>
+    );
+  }
+
+  const drop = async (k: KeyInfo, input: HTMLInputElement) => {
+    const value = input.value;
+    if (!value.trim()) return;
+    try {
+      await api(`/api/keys/${k.name}`, { method: "PUT", body: { value } });
+      onSwallow(input);
+      input.value = "";
+      setKeys((ks) => ks?.map((x) => (x.name === k.name ? { ...x, set: true } : x)) ?? ks);
+      toast({ text: `${k.label}をブラックホールに落としました` });
+    } catch (e) {
+      toast({ text: (e as Error).message });
+    }
+  };
+
+  const remove = async (k: KeyInfo) => {
+    try {
+      await api(`/api/keys/${k.name}`, { method: "DELETE" });
+      setKeys((ks) => ks?.map((x) => (x.name === k.name ? { ...x, set: false } : x)) ?? ks);
+      toast({ text: `${k.label}を消しました` });
+    } catch (e) {
+      toast({ text: (e as Error).message });
+    }
+  };
+
+  return (
+    <section className="vault" aria-labelledby="vault-title">
+      <h2 id="vault-title">鍵の置き場</h2>
+      <p>API の鍵は、このブラックホールに落とします。入れた鍵は二度と出てきません（画面にも出しません）。Altair がモデルを呼ぶときだけ、Windows の資格情報マネージャーから中で使います。</p>
+      {error && <p className="error">{error}</p>}
+      <ul>
+        {keys?.map((k) => (
+          <li key={k.name}>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const input = e.currentTarget.elements.namedItem("value") as HTMLInputElement;
+                void drop(k, input);
+              }}
+            >
+              <div className="vault-head">
+                <label htmlFor={`key-${k.name}`}>{k.label}</label>
+                <span className={k.set ? "vault-set" : "vault-unset"}>{k.set ? "入っています" : "まだ"}</span>
+              </div>
+              <p className="vault-hint">{k.hint}</p>
+              <div className="vault-row">
+                <input id={`key-${k.name}`} name="value" type="password" autoComplete="off" spellCheck={false} placeholder={k.set ? "入れ直すときだけ貼る" : "ここに貼る"} />
+                <button type="submit">落とす</button>
+                {k.set && (
+                  <button type="button" onClick={() => void remove(k)}>
+                    消す
+                  </button>
+                )}
+              </div>
+            </form>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

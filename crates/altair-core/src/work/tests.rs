@@ -81,9 +81,18 @@ fn systemにaltairの決まりとagents_mdを入れる() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("AGENTS.md"), "# [リポジトリの決まり]\n").unwrap();
     let repo = sample_repo("C:/r");
-    let s = system_text(&repo, dir.path(), "altair/12345678");
+    let s = system_text(&repo, dir.path(), "altair/12345678", None);
     assert!(s.contains("altair/12345678") && s.contains("push・tag・Release はしません") && s.contains("`npm run check`"));
     assert!(s.ends_with("# [リポジトリの決まり]\n"));
+    assert!(!s.contains("共通のルール"));
+
+    // 共通ルールは、Altair の決まりのあと・リポジトリの AGENTS.md の前に入れ、push などは Altair がすると添える
+    let s = system_text(&repo, dir.path(), "altair/12345678", Some("# [共通ルールの見本]\n"));
+    let (a, b) = (s.find("[共通ルールの見本]").unwrap(), s.find("[リポジトリの決まり]").unwrap());
+    assert!(a < b);
+    assert!(s.contains("Altair と持ち主が行うので、あなたはしません"));
+    assert_eq!(read_common_rules(None), None);
+    assert_eq!(read_common_rules(Some(&dir.path().join("none.md"))), None);
 }
 
 #[test]

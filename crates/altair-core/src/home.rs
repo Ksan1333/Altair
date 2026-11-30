@@ -33,6 +33,11 @@ pub fn work_root(home: &Path) -> PathBuf {
     home.join(".altair-work")
 }
 
+/// 持ち主の共通ルール（AgentRules の clone の AGENTS.md）。作業のとき外部のモデルにも渡す
+pub fn common_rules(home: &Path) -> PathBuf {
+    home.join("Documents").join("Claude").join("AgentRules").join("AGENTS.md")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
