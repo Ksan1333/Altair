@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BELL_PARTIALS, CRYSTAL_PARTIALS, CRYSTAL_SCALE, DARK_SCALE, masterGain } from "./ambience";
-import { chartGeometry, cloudDensity, makeStars, twinkle, valueNoise } from "./cosmos";
+import { chartGeometry, cloudDensity, floaterAt, makeFloaters, makeNeedles, makeStars, needleAngle, twinkle, valueNoise } from "./cosmos";
 
 describe("背景の宇宙", () => {
   it("星は画面の広さに合わせて増え、400 で止まり、毎回同じ並びになる", () => {
@@ -38,6 +38,39 @@ describe("背景の宇宙", () => {
     expect(Math.max(...vals)).toBeLessThanOrEqual(1);
     expect(Math.max(...vals) - Math.min(...vals)).toBeGreaterThan(0.4);
     expect(valueNoise(1.3, 2.7)).toBe(valueNoise(1.3, 2.7));
+  });
+
+  it("針は下向きに扇に広がり、1 本ずつ違う向きへゆっくり揺れ、揺れ幅を越えない", () => {
+    const ns = makeNeedles();
+    expect(ns.length).toBe(12);
+    for (const n of ns) {
+      expect(Math.abs(n.base)).toBeLessThan(0.7);
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (let t = 0; t < 120; t += 0.5) {
+        const a = needleAngle(n, t);
+        lo = Math.min(lo, a);
+        hi = Math.max(hi, a);
+        expect(Math.abs(a - n.base)).toBeLessThanOrEqual(n.swing + 0.005);
+        // 0.1 秒でとびはねない
+        expect(Math.abs(needleAngle(n, t + 0.1) - a)).toBeLessThan(0.05);
+      }
+      expect(hi - lo).toBeGreaterThan(n.swing * 0.3);
+    }
+  });
+
+  it("近くの星は上へ浮かび、上で消えたら下から出る", () => {
+    const fs = makeFloaters(1280, 800);
+    expect(fs.length).toBe(Math.round((1280 * 800) / 40000));
+    const f = fs[0];
+    const a = floaterAt(f, 0, 1280, 800);
+    const b = floaterAt(f, 1, 1280, 800);
+    if (a.y > 0) expect(b.y).toBeLessThan(a.y);
+    for (let t = 0; t < 600; t += 7) {
+      const p = floaterAt(f, t, 1280, 800);
+      expect(p.y).toBeGreaterThanOrEqual(-10);
+      expect(p.y).toBeLessThanOrEqual(810);
+    }
   });
 });
 

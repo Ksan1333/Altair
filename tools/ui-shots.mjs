@@ -170,7 +170,7 @@ try {
       await sleep(200);
       // 背景の宇宙が動いているか（0.6 秒あけて canvas の中身を比べる）
       const sum =
-        "(()=>{const c=document.querySelector('.cosmos');if(!c)return -1;const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let a=0;for(let i=3;i<d.length;i+=4)a+=d[i]*(i%997);return a})()";
+        "(()=>{const c=document.querySelector('.cosmos');if(!c)return -1;const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let a=0;for(let i=0;i<d.length;i++)a+=d[i]*(i%997);return a})()";
       const a = (await send("Runtime.evaluate", { expression: sum, returnByValue: true })).result.result.value;
       await sleep(600);
       const b = (await send("Runtime.evaluate", { expression: sum, returnByValue: true })).result.result.value;
