@@ -11,6 +11,7 @@ pub mod config;
 pub mod env;
 #[cfg(windows)]
 mod job;
+pub mod check;
 #[cfg(windows)]
 pub mod logon;
 
@@ -34,6 +35,8 @@ use tokio::task::JoinHandle;
 pub const OPENCODE_VERSION: &str = "1.19.6";
 /// Altair 用のエージェントの名前（設定の agent.altair）
 pub const AGENT: &str = "altair";
+/// 計画を書くエージェント（M2-1。読むだけ）
+pub const PLAN_AGENT: &str = "altair-plan";
 const START_WAIT: Duration = Duration::from_secs(60);
 const CONNECT_WAIT: Duration = Duration::from_secs(15);
 
@@ -479,10 +482,9 @@ impl OpenCode {
         }
     }
 
-    /// 作業用ユーザーで起こす（合言葉は鍵の置き場の altair.work-user）。出力は cmd のリダイレクトで serve.log に書かせ、それを読んで起動の行を待つ
+    /// 作業用ユーザーの合言葉（鍵の置き場の altair.work-user）と、そのユーザーの環境変数
     #[cfg(windows)]
-    async fn spawn_as_user(&self, user: &str, env_plan: &env::EnvPlan<'_>, log_path: &Path) -> Result<((Proc, JobSlot), String), String> {
-        let p = &self.plan;
+    async fn logon_env(&self, user: &str) -> Result<(String, Vec<(std::ffi::OsString, std::ffi::OsString)>), String> {
         let app = self.app.upgrade().ok_or("Altair が終わるところです")?;
         let secret = app
             .keys()
@@ -493,6 +495,14 @@ impl OpenCode {
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| format!("作業用ユーザー（{user}）でログオンできません。ユーザー名と合言葉を確かめてください（{e}）"))?;
+        Ok((secret, base))
+    }
+
+    /// 作業用ユーザーで起こす（合言葉は鍵の置き場の altair.work-user）。出力は cmd のリダイレクトで serve.log に書かせ、それを読んで起動の行を待つ
+    #[cfg(windows)]
+    async fn spawn_as_user(&self, user: &str, env_plan: &env::EnvPlan<'_>, log_path: &Path) -> Result<((Proc, JobSlot), String), String> {
+        let p = &self.plan;
+        let (secret, base) = self.logon_env(user).await?;
         let vars = env::child_env(base, env_plan);
         let _ = std::fs::remove_file(log_path);
         let comspec = std::env::var("SystemRoot").map(|r| format!(r"{r}\System32\cmd.exe")).unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
@@ -590,7 +600,7 @@ async fn watch_loop(client: Client, directory: String, app: Weak<AppState>, even
 }
 
 /// 出来事を DB に写す（承認の要求と答え、作業の終わりと失敗）
-pub(crate) fn handle_event(app: &AppState, ev: &Event) {
+pub(crate) fn handle_event(app: &Shared, ev: &Event) {
     let session = ev.session_id();
     let task = session.and_then(|s| app.store.task_by_session(s).ok().flatten()).map(|t| t.id);
     let result = match ev.kind.as_str() {

@@ -7,7 +7,7 @@ export interface Task {
   assignee: "altair" | "me";
   repoId: string | null;
   goal: string;
-  /** todo・running・approval・done・failed・canceled */
+  /** todo・planning（計画中）・plan（計画の承認待ち）・running・approval・checking・done・failed・stuck（止めて聞く）・canceled */
   status: string;
   priority: number;
   dueMs: number | null;
@@ -17,6 +17,10 @@ export interface Task {
   branch: string | null;
   baseCommit: string | null;
   result: string;
+  /** モデルが書いた計画（M2-1） */
+  plan: string;
+  /** 続けて確認に落ちた回数 */
+  checkFails: number;
   createdMs: number;
   updatedMs: number;
   yen: number;

@@ -3,10 +3,11 @@ import { useEffect, useState } from "react";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { Icon } from "../components/Icon";
 import { Menu, useMenu } from "../components/Menu";
+import { PlanCard, StuckCard } from "../components/PlanCard";
 import { Stage, StageNames } from "../components/Stage";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
-import { clock, duration, percent, statusLabel, yen } from "../lib/format";
+import { clock, duration, isWaiting, percent, statusLabel, yen } from "../lib/format";
 import { RUNNING, useLive } from "../lib/live";
 import { routeHash } from "../lib/route";
 import type { ChangedFile, TaskDetail, TaskEvent } from "../lib/types";
@@ -49,7 +50,7 @@ export function WorkDetail({ id }: { id: string }) {
       .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
       .finally(reload);
   const started = t.events.find((e) => e.kind === "started")?.atMs ?? t.createdMs;
-  const times = ["—", `${clock(started)}〜`];
+  const times = stageTimes(t, started);
 
   return (
     <div className="page detail">
@@ -83,9 +84,6 @@ export function WorkDetail({ id }: { id: string }) {
               止める
             </button>
           )}
-          <button type="button" className="btn" disabled title="確認のコマンドが通ってから取り込めます（M2 で作ります）">
-            取り込む
-          </button>
           <button
             type="button"
             className="btn icon"
@@ -104,12 +102,14 @@ export function WorkDetail({ id }: { id: string }) {
       <section className="section stage-box" aria-label="段階">
         <Stage status={t.status} big showLabel={false} />
         <StageNames status={t.status} times={times} />
-        <p className={`stage-now${t.status === "approval" ? " wait" : t.status === "failed" ? " bad" : ""}`}>
+        <p className={`stage-now${isWaiting(t.status) ? " wait" : t.status === "failed" ? " bad" : ""}`}>
           {statusLabel(t.status)}
-          {t.result && <span className="sub">　{t.result}</span>}
+          {t.result && t.status !== "stuck" && <span className="sub">　{t.result}</span>}
         </p>
       </section>
 
+      {t.status === "plan" && <PlanCard task={t} onDone={reload} />}
+      {t.status === "stuck" && <StuckCard task={t} onDone={reload} />}
       {t.status !== "canceled" &&
         t.approvals.map((a) => <ApprovalCard key={a.id} approval={a} vega={live.vega} hidden={live.hidden.has(a.id)} onHide={live.hide} onDone={reload} openLink={false} />)}
 
@@ -123,7 +123,7 @@ export function WorkDetail({ id }: { id: string }) {
               変えたファイル{t.files ? `（${t.files.length}）` : ""}
             </button>
           </div>
-          {tab === "log" ? <Log events={t.events} goal={t.goal} /> : <Files task={t} />}
+          {tab === "log" ? <Log events={t.events} goal={t.goal} plan={t.status === "plan" ? "" : t.plan} /> : <Files task={t} />}
         </div>
         <aside className="side">
           <section className="section">
@@ -164,6 +164,16 @@ export function WorkDetail({ id }: { id: string }) {
   );
 }
 
+/** 段階ごとの始めの時刻（計画を書かせた作業は、計画を承認してから実行。まだの段階は空けておく） */
+export function stageTimes(t: TaskDetail, started: number): (string | undefined)[] {
+  const at = (kind: string) => t.events.find((e) => e.kind === kind)?.atMs;
+  const planned = t.plan !== "" || t.status === "planning" || t.status === "plan" || at("plan.ready") != null;
+  const approved = at("plan.approved");
+  const run = planned ? approved : started;
+  const check = at("check");
+  return [planned ? `${clock(started)}〜` : "—", run != null ? `${clock(run)}〜` : undefined, check != null ? `${clock(check)}〜` : undefined];
+}
+
 function Meter({ label, value, ratio }: { label: string; value: string; ratio: number | null }) {
   return (
     <div className="meter">
@@ -189,15 +199,25 @@ const EVENT_TEXT: Record<string, string> = {
   "session.error": "エラーで止まりました",
   stopped: "止めました",
   discarded: "捨てました（worktree を消しました）",
+  "plan.ready": "計画ができました",
+  "plan.approved": "計画を承認しました",
+  "plan.revise": "計画を直してもらいました",
+  fix: "確認の出力を渡して、直してもらいました",
+  retry: "やり直しました",
 };
 
-function eventText(e: TaskEvent): string {
-  const b = e.body as { message?: string; error?: { message?: string } } | null;
-  const extra = b?.message ?? b?.error?.message;
+export function eventText(e: TaskEvent): string {
+  if (e.kind === "check") {
+    const c = e.body as { passed?: boolean; code?: number | null; timedOut?: boolean; secs?: number } | null;
+    const how = c?.passed ? "通りました" : c?.timedOut ? "時間切れで止めました" : `落ちました（終了コード ${c?.code ?? "不明"}）`;
+    return `確認のコマンドが${how}${c?.secs != null ? `（${c.secs} 秒）` : ""}`;
+  }
+  const b = e.body as { message?: string; error?: { message?: string }; model?: string } | null;
+  const extra = b?.message ?? b?.error?.message ?? (e.kind === "retry" ? b?.model : undefined);
   return `${EVENT_TEXT[e.kind] ?? e.kind}${extra ? `：${extra}` : ""}`;
 }
 
-function Log({ events, goal }: { events: TaskEvent[]; goal: string }) {
+function Log({ events, goal, plan }: { events: TaskEvent[]; goal: string; plan: string }) {
   const list = [...events].reverse();
   return (
     <div className="log">
@@ -205,12 +225,26 @@ function Log({ events, goal }: { events: TaskEvent[]; goal: string }) {
         {list.map((e, i) => (
           <li key={`${e.atMs}-${i}`} className="log-row">
             <span className="sub time">{clock(e.atMs)}</span>
-            <span>{eventText(e)}</span>
+            <span>
+              {eventText(e)}
+              {e.kind === "check" && !(e.body as { passed?: boolean } | null)?.passed && (e.body as { tail?: string } | null)?.tail && (
+                <details className="check-tail">
+                  <summary>出力</summary>
+                  <pre>{(e.body as { tail: string }).tail}</pre>
+                </details>
+              )}
+            </span>
           </li>
         ))}
       </ol>
       <h3>頼んだこと</h3>
       <p className="goal">{goal}</p>
+      {plan && (
+        <>
+          <h3>計画</h3>
+          <p className="goal">{plan}</p>
+        </>
+      )}
     </div>
   );
 }

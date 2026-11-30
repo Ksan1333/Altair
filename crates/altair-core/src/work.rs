@@ -5,10 +5,13 @@
 //! → OpenCode を起こして出来事を読み始める → セッション（その作業だけの規則）→ 頼む（system に Altair の決まりと AGENTS.md）
 
 use crate::db::{Repo, Task};
-use crate::opencode::{AGENT, Event, config};
+use crate::opencode::{AGENT, Event, PLAN_AGENT, config};
 use crate::server::{AppState, Shared};
 use serde_json::json;
 use std::path::{Path, PathBuf};
+
+mod flow;
+pub use flow::{Next, answer_plan, last_assistant_text, next_after_check, plan_request, retry};
 
 /// AGENTS.md を system に入れる上限
 const AGENTS_MD_MAX: usize = 64 * 1024;
@@ -127,22 +130,8 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
         return Err(WorkError::Refused("頼むことは 1〜20,000 文字で入れてください".into()));
     }
     let settings = app.settings();
-    let model = req.model.as_deref().map(str::trim).filter(|m| !m.is_empty()).unwrap_or(config::DEFAULT_MODEL).to_string();
-    let Some((provider, model_id)) = model.split_once('/') else {
-        return Err(WorkError::Refused("モデルは「プロバイダー/モデル」の形で選んでください".into()));
-    };
-    if external_provider(provider) && repo.destination != "open" {
-        let why = if repo.destination == "local" { "「ローカルだけ」" } else { "「記録を残さない経路だけ」" };
-        return Err(WorkError::Refused(format!(
-            "このリポジトリの送り先は{why}なので、{provider} には頼めません（送り先は設定のリポジトリで変えられます。ローカルのモデルと記録を残さない経路は M2 以降）"
-        )));
-    }
-    if !external_provider(provider) {
-        return Err(WorkError::Refused(format!("{provider} のモデルはまだ使えません（M1 で使えるのは DeepSeek と Kimi だけ）")));
-    }
-    if !crate::pricing::price_table(&settings.prices).contains_key(&model) {
-        return Err(WorkError::Refused(format!("{model} は料金表にないので、使った額を数えられません。設定の料金表に足すと使えます")));
-    }
+    let model = check_model(app, &repo, req.model.as_deref().map(str::trim).filter(|m| !m.is_empty()).unwrap_or(config::DEFAULT_MODEL))?;
+    let (provider, model_id) = model.split_once('/').unwrap_or_default();
     if let Some(y) = req.limit_yen
         && !(1..=100_000).contains(&y)
     {
@@ -157,7 +146,8 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
             assignee: "altair".into(),
             repo_id: Some(repo.id.clone()),
             goal: goal.into(),
-            status: "running".into(),
+            // 計画を先に書かせる（設定の planFirst。既定は書かせる）
+            status: if settings.plan_first { "planning" } else { "running" }.into(),
             model: model.clone(),
             limit_yen: Some(req.limit_yen.unwrap_or(i64::from(settings.budget.task_yen))),
             ..Default::default()
@@ -207,26 +197,51 @@ async fn prepare_and_prompt(app: &AppState, oc: &crate::opencode::OpenCode, repo
         .map_err(|e| e.to_string())?;
     let rules = read_common_rules(app.common_rules().as_deref());
     let system = system_text(repo, &wt, &branch, rules.as_deref());
-    client.prompt_async(&session, &dir, &task.goal, AGENT, model, Some(&system)).await.map_err(|e| e.to_string())?;
+    // 計画中なら、読むだけのエージェントに計画だけを書かせる
+    let (agent, text) = if task.status == "planning" { (PLAN_AGENT, plan_request(&task.goal, &repo.check_command)) } else { (AGENT, task.goal.clone()) };
+    client.prompt_async(&session, &dir, &text, agent, model, Some(&system)).await.map_err(|e| e.to_string())?;
     tracing::info!("作業 {} を頼みました（{}、{branch}）", task.id, repo.name);
     Ok(())
 }
+
+/// 頼めるモデルか確かめる（送り先・使えるプロバイダー・料金表）。返すのは「プロバイダー/モデル」
+pub(crate) fn check_model(app: &AppState, repo: &Repo, model: &str) -> Result<String, WorkError> {
+    let Some((provider, _)) = model.split_once('/') else {
+        return Err(WorkError::Refused("モデルは「プロバイダー/モデル」の形で選んでください".into()));
+    };
+    if external_provider(provider) && repo.destination != "open" {
+        let why = if repo.destination == "local" { "「ローカルだけ」" } else { "「記録を残さない経路だけ」" };
+        return Err(WorkError::Refused(format!(
+            "このリポジトリの送り先は{why}なので、{provider} には頼めません（送り先は設定のリポジトリで変えられます。ローカルのモデルと記録を残さない経路は M2 以降）"
+        )));
+    }
+    if !external_provider(provider) {
+        return Err(WorkError::Refused(format!("{provider} のモデルはまだ使えません（使えるのは DeepSeek と Kimi だけ）")));
+    }
+    if !crate::pricing::price_table(&app.settings().prices).contains_key(model) {
+        return Err(WorkError::Refused(format!("{model} は料金表にないので、使った額を数えられません。設定の料金表に足すと使えます")));
+    }
+    Ok(model.to_string())
+}
+
+/// 確認が通って「終わり」になったあと（取り込みは M2-3 でここから）
+pub(crate) async fn after_done(_app: &Shared, _id: &str) {}
 
 fn fail(e: crate::Error) -> WorkError {
     WorkError::Failed(e.to_string())
 }
 
-/// OpenCode の出来事で作業の状態を進める（承認待ち・終わり・失敗）
-pub(crate) fn on_event(app: &AppState, task_id: &str, ev: &Event) {
+/// OpenCode の出来事で作業の状態を進める（承認待ち・計画・確認・失敗）
+pub(crate) fn on_event(app: &Shared, task_id: &str, ev: &Event) {
     let s = &app.store;
     let r = match ev.kind.as_str() {
         "permission.asked" => s.set_task_status(task_id, "approval", &["running"], None),
         "permission.replied" => s.set_task_status(task_id, "running", &["approval"], None),
         "session.error" => {
             let message: String = ev.props["error"]["data"]["message"].as_str().unwrap_or("OpenCode が止まりました").chars().take(300).collect();
-            s.set_task_status(task_id, "failed", &["running", "approval"], Some(&message))
+            s.set_task_status(task_id, "failed", &["planning", "running", "approval"], Some(&message))
         }
-        "session.idle" => s.set_task_status(task_id, "done", &["running", "approval"], Some("モデルが終わりました（確認と取り込みは M2）")),
+        "session.idle" => on_idle(app, task_id),
         _ => Ok(false),
     };
     if let Err(e) = r {
@@ -234,13 +249,41 @@ pub(crate) fn on_event(app: &AppState, task_id: &str, ev: &Event) {
     }
 }
 
+/// モデルが手を止めた：計画中なら計画を取り出し、実行中なら確認に進む
+fn on_idle(app: &Shared, task_id: &str) -> crate::Result<bool> {
+    let s = &app.store;
+    let Some(t) = s.task(task_id)? else { return Ok(false) };
+    match t.status.as_str() {
+        "planning" => {
+            tokio::spawn(flow::collect_plan(app.clone(), task_id.to_string()));
+            Ok(true)
+        }
+        "running" | "approval" => {
+            let has_check = t.repo_id.as_deref().and_then(|r| s.repo(r).ok().flatten()).is_some_and(|r| !r.check_command.trim().is_empty());
+            if !has_check {
+                // 確認のコマンドがないリポジトリは、モデルが終わったら終わり（Altair は確かめていないと書く）
+                return s.set_task_status(task_id, "done", &["running", "approval"], Some("モデルが終わりました（確認のコマンドが登録されていないので、Altair は確かめていません）"));
+            }
+            let moved = s.set_task_status(task_id, "checking", &["running", "approval"], None)?;
+            if moved {
+                tokio::spawn(flow::check_and_next(app.clone(), task_id.to_string()));
+            }
+            Ok(moved)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// 止められる状態（計画中・計画の承認待ち・実行中・承認待ち・確認中・止めて聞いている）
+pub const STOPPABLE: &[&str] = &["planning", "plan", "running", "approval", "checking", "stuck"];
+
 /// 止める（OpenCode のセッションを止め、作業を「止めた」にする）
 pub async fn stop(app: &Shared, task_id: &str) -> Result<Task, WorkError> {
     let t = app.store.task(task_id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
     if t.assignee != "altair" {
         return Err(WorkError::Refused("止められるのは Altair の作業だけです".into()));
     }
-    if !matches!(t.status.as_str(), "running" | "approval") {
+    if !STOPPABLE.contains(&t.status.as_str()) {
         return Err(WorkError::Refused("動いていない作業です".into()));
     }
     if let (Some(oc), Some(session), Some(dir)) = (app.opencode(), &t.oc_session, &t.worktree)
@@ -249,7 +292,7 @@ pub async fn stop(app: &Shared, task_id: &str) -> Result<Task, WorkError> {
     {
         tracing::warn!("作業 {task_id} のセッションを止められません: {e}");
     }
-    app.store.set_task_status(task_id, "canceled", &["running", "approval"], Some("止めました")).map_err(fail)?;
+    app.store.set_task_status(task_id, "canceled", STOPPABLE, Some("止めました")).map_err(fail)?;
     let _ = app.store.add_task_event(task_id, "stopped", &json!({}));
     app.store.task(task_id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))
 }
@@ -260,7 +303,7 @@ pub async fn discard(app: &Shared, task_id: &str) -> Result<Task, WorkError> {
     if t.assignee != "altair" {
         return Err(WorkError::Refused("捨てられるのは Altair の作業だけです".into()));
     }
-    if matches!(t.status.as_str(), "running" | "approval") {
+    if STOPPABLE.contains(&t.status.as_str()) {
         stop(app, task_id).await?;
     }
     let repo = t.repo_id.as_deref().and_then(|id| app.store.repo(id).ok().flatten());

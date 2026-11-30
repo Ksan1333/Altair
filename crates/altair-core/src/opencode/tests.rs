@@ -104,6 +104,35 @@ fn 作業用ユーザーで起こすときは作業の場所に写した_exe_と
     assert_eq!(work_layout::mirrors(work), work.join("repos"));
 }
 
+#[tokio::test]
+async fn 確認のコマンドを作業の場所で回し_終了コードと出力を返す() {
+    let Some(shell) = env::git_bash_path() else { return };
+    let st = app();
+    let dir = tempfile::tempdir().unwrap();
+    let wt = dir.path().join("wt");
+    std::fs::create_dir_all(&wt).unwrap();
+    let plan = LaunchPlan {
+        bin: dir.path().join("x"),
+        root: dir.path().join("oc"),
+        shell: Some(shell),
+        bin_dir: None,
+        providers: vec![],
+        allow_net: false,
+        webfetch: "ask".into(),
+        run_as: None,
+        source_bin_dir: None,
+    };
+    let oc = OpenCode::new(&st, plan);
+    let ok = oc.run_check(&wt, "echo 通った; pwd").await.unwrap();
+    assert!(ok.passed && ok.code == Some(0) && !ok.timed_out, "{ok:?}");
+    assert!(ok.tail.contains("通った") && ok.tail.contains("/wt"), "{}", ok.tail);
+    let ng = oc.run_check(&wt, "echo 落ちた >&2; exit 3").await.unwrap();
+    assert!(!ng.passed && ng.code == Some(3));
+    assert!(ng.tail.contains("落ちた"), "{}", ng.tail);
+    // 台本は終わったら消す
+    assert_eq!(std::fs::read_dir(dir.path().join("oc").join("checks")).unwrap().count(), 0);
+}
+
 #[test]
 fn exe_の写しは変わったものだけ写す() {
     let dir = tempfile::tempdir().unwrap();

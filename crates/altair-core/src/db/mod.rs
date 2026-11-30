@@ -35,6 +35,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0003_approvals.sql"),
     include_str!("../../migrations/0004_task_base.sql"),
     include_str!("../../migrations/0005_message_detail.sql"),
+    include_str!("../../migrations/0006_plan_check.sql"),
 ];
 
 /// DB。1 つの接続を Mutex で守って使う（Altair の書き込みは少ないので、これで足りる）

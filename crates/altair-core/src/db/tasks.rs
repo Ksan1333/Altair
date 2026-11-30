@@ -15,7 +15,7 @@ pub struct Task {
     pub repo_id: Option<String>,
     /// 頼んだこと
     pub goal: String,
-    /// todo・running・approval・done・failed・canceled など（0001 の表の説明）
+    /// todo・planning（計画中）・plan（計画の承認待ち）・running・approval・checking・done・failed・stuck（止めて聞く）・canceled など
     pub status: String,
     pub priority: i64,
     pub due_ms: Option<i64>,
@@ -28,13 +28,17 @@ pub struct Task {
     /// worktree を作ったときの元のコミット（差分はここから）
     pub base_commit: Option<String>,
     pub spent_usd: f64,
+    /// モデルが書いた計画（M2-1）
+    pub plan: String,
+    /// 続けて確認のコマンドに落ちた回数（2 回で止めて聞く）
+    pub check_fails: i64,
     /// 終わったときの一言・失敗の理由
     pub result: String,
     pub created_ms: i64,
     pub updated_ms: i64,
 }
 
-const COLS: &str = "id, title, assignee, repo_id, goal, status, priority, due_ms, model, limit_yen, worktree, branch, oc_session, base_commit, spent_usd, result, created_ms, updated_ms";
+const COLS: &str = "id, title, assignee, repo_id, goal, status, priority, due_ms, model, limit_yen, worktree, branch, oc_session, base_commit, spent_usd, result, created_ms, updated_ms, plan, check_fails";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Task> {
     Ok(Task {
@@ -56,6 +60,8 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Task> {
         result: r.get(15)?,
         created_ms: r.get(16)?,
         updated_ms: r.get(17)?,
+        plan: r.get(18)?,
+        check_fails: r.get(19)?,
     })
 }
 
@@ -76,7 +82,7 @@ impl Store {
         let now = crate::now_ms();
         let task = Task { id: crate::new_id(), created_ms: now, updated_ms: now, ..t.clone() };
         self.conn().execute(
-            &format!("INSERT INTO tasks ({COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"),
+            &format!("INSERT INTO tasks ({COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)"),
             params![
                 task.id,
                 task.title,
@@ -95,7 +101,9 @@ impl Store {
                 task.spent_usd,
                 task.result,
                 task.created_ms,
-                task.updated_ms
+                task.updated_ms,
+                task.plan,
+                task.check_fails
             ],
         )?;
         Ok(task)
@@ -136,6 +144,24 @@ impl Store {
             "UPDATE tasks SET status = ?2, result = COALESCE(?3, result), updated_ms = ?4 WHERE id = ?1",
             params![id, status, result, now],
         )? > 0)
+    }
+
+    /// モデルが書いた計画を入れる
+    pub fn set_task_plan(&self, id: &str, plan: &str) -> Result<()> {
+        self.conn().execute("UPDATE tasks SET plan = ?2, updated_ms = ?3 WHERE id = ?1", params![id, plan, crate::now_ms()])?;
+        Ok(())
+    }
+
+    /// 続けて確認に落ちた回数を入れる
+    pub fn set_check_fails(&self, id: &str, n: i64) -> Result<()> {
+        self.conn().execute("UPDATE tasks SET check_fails = ?2, updated_ms = ?3 WHERE id = ?1", params![id, n, crate::now_ms()])?;
+        Ok(())
+    }
+
+    /// 作業のモデルを変える（止めて聞いたあと、上のモデルでやり直すとき）
+    pub fn set_task_model(&self, id: &str, model: &str) -> Result<()> {
+        self.conn().execute("UPDATE tasks SET model = ?2, updated_ms = ?3 WHERE id = ?1", params![id, model, crate::now_ms()])?;
+        Ok(())
     }
 
     /// 自分のタスクの題名・優先度・期限を変える

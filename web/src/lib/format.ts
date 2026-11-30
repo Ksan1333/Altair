@@ -93,22 +93,30 @@ export function statusLabel(status: string): string {
     {
       todo: "まだ",
       queued: "順番待ち",
+      planning: "計画中",
+      plan: "計画の承認待ち",
       running: "実行中",
       approval: "承認待ち",
       checking: "確認中",
       done: "終わり",
       failed: "失敗",
       canceled: "止めました",
+      stuck: "止めて聞いています",
     } as Record<string, string>
   )[status] ?? status;
 }
 
-/** 作業の段階（計画・実行・確認・取り込み）のどこまで来たか。0〜3 が今の段階、4 は全部済み。M1 は計画を飛ばして実行から */
+/** 作業の段階（計画・実行・確認・取り込み）のどこまで来たか。0〜3 が今の段階、4 は全部済み */
 export function stageOf(status: string): number {
   switch (status) {
     case "todo":
     case "queued":
       return -1;
+    case "planning":
+    case "plan":
+      return 0;
+    case "stuck":
+      return 2;
     case "running":
     case "approval":
     case "failed":
@@ -121,6 +129,11 @@ export function stageOf(status: string): number {
     default:
       return 1;
   }
+}
+
+/** 持ち主の答えを待っている状態（承認待ち・計画の承認待ち・止めて聞いている） */
+export function isWaiting(status: string): boolean {
+  return status === "approval" || status === "plan" || status === "stuck";
 }
 
 /** 承認待ちで何を聞いているかの 1 行（コマンドはコードの囲みに出すので、ここでは種類だけ） */

@@ -1,5 +1,5 @@
 // 作業の段階（計画・実行・確認・取り込み）を星座線で示す（design-system.md「作業の段階」）。
-import { stageOf, statusLabel } from "../lib/format";
+import { isWaiting, stageOf, statusLabel } from "../lib/format";
 
 const NAMES = ["計画", "実行", "確認", "取り込み"];
 
@@ -41,12 +41,12 @@ export function Stage({ status, big = false, showLabel = true }: { status: strin
           );
         })}
       </svg>
-      {showLabel && <span className={`stage-label${status === "approval" ? " wait" : status === "failed" ? " bad" : ""}`}>{label}</span>}
+      {showLabel && <span className={`stage-label${isWaiting(status) ? " wait" : status === "failed" ? " bad" : ""}`}>{label}</span>}
     </span>
   );
 }
 
-export function StageNames({ status, times }: { status: string; times: string[] }) {
+export function StageNames({ status, times }: { status: string; times: (string | undefined)[] }) {
   const at = stageOf(status);
   return (
     <div className="stage-names">

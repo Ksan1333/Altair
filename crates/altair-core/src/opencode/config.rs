@@ -63,6 +63,32 @@ pub fn permission(webfetch: &str) -> Value {
     })
 }
 
+/// 計画を書くエージェント（M2-1）の規則：読むだけ。ファイルは書かず、コマンドは git の読むものだけ（聞かずに断る）
+pub fn plan_permission(webfetch: &str) -> Value {
+    let mut bash = Map::new();
+    bash.insert("*".into(), json!("deny"));
+    for c in ["git status", "git diff", "git log", "git show"] {
+        bash.insert(c.into(), json!("allow"));
+        bash.insert(format!("{c} *"), json!("allow"));
+    }
+    json!({
+        "read": "allow",
+        "edit": { "*": "deny" },
+        "glob": "allow",
+        "grep": "allow",
+        "list": "allow",
+        "todowrite": "allow",
+        "external_directory": "deny",
+        "webfetch": webfetch,
+        "websearch": "deny",
+        "task": "deny",
+        "skill": "deny",
+        "question": "deny",
+        "doom_loop": "deny",
+        "bash": bash,
+    })
+}
+
 /// 作業（セッション）だけの規則（`POST /session` の `permission`。PermissionRule の配列）。
 /// リポジトリに登録したコマンドを許し、そのあとに断るものをもう一度置く（後の規則が勝つので、
 /// 登録したコマンドが `git *` のように広くても、push などは断ったままにする）
@@ -109,6 +135,11 @@ pub fn opencode_config(providers: &[ProviderLink], model: &str, instructions: &[
                 "description": "Altair から頼まれた作業（作業用の worktree の中だけ）",
                 "mode": "primary",
                 "permission": permission,
+            },
+            "altair-plan": {
+                "description": "Altair から頼まれた作業の計画を書く（読むだけ）",
+                "mode": "primary",
+                "permission": plan_permission(webfetch),
             }
         },
     })
@@ -157,5 +188,11 @@ mod tests {
         assert_eq!(c["default_agent"], "altair");
         assert_eq!(c["snapshot"], false);
         assert_eq!(c["agent"]["altair"]["permission"], c["permission"]);
+        // 計画のエージェントは書けず、コマンドも git の読むものだけ
+        let plan = &c["agent"]["altair-plan"]["permission"];
+        assert_eq!(plan["edit"]["*"], "deny");
+        assert_eq!(plan["bash"]["*"], "deny");
+        assert_eq!(plan["bash"]["git log *"], "allow");
+        assert_eq!(plan["bash"]["git commit *"], Value::Null);
     }
 }

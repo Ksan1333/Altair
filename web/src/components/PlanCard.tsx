@@ -1,0 +1,122 @@
+// 計画の承認と「止めて聞く」（仕様書 7 章。M2-1）。どちらも承認待ちなので、承認のカードと同じ見た目で目立たせる。
+import { useState } from "react";
+import { api } from "../lib/api";
+import type { TaskDetail, TaskEvent } from "../lib/types";
+import { MODELS } from "../screens/Work";
+import { useToast } from "./Toast";
+
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/** 計画の承認待ち：計画を読み、この計画で進めるか、直してほしい点を書いて作り直してもらう */
+export function PlanCard({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
+  const toast = useToast();
+  const [revising, setRevising] = useState(false);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const answer = (approve: boolean) => {
+    setBusy(true);
+    api(`/api/tasks/${task.id}/plan`, { method: "POST", body: { approve, note: note.trim() || null } })
+      .then(() => toast({ text: approve ? "計画で進めます" : "計画を直してもらいます" }))
+      .catch((e: unknown) => toast({ text: message(e) }))
+      .finally(() => {
+        setBusy(false);
+        setRevising(false);
+        setNote("");
+        onDone();
+      });
+  };
+  return (
+    <section className="approval" aria-label="計画の承認待ち">
+      <div className="approval-head">
+        <span className="approval-tag">計画の承認待ち</span>
+      </div>
+      <p className="approval-q">この計画で進めてよいですか？</p>
+      <div className="plan-text" tabIndex={0} role="region" aria-label="計画">
+        {task.plan}
+      </div>
+      {revising && (
+        <label className="approval-reason">
+          <span className="sub">直してほしい点（モデルに伝わります）</span>
+          <textarea value={note} rows={3} maxLength={5000} onChange={(e) => setNote(e.target.value)} autoFocus />
+        </label>
+      )}
+      <div className="approval-actions">
+        {revising ? (
+          <>
+            <button type="button" className="btn primary" disabled={busy || !note.trim()} onClick={() => answer(false)}>
+              直してもらう
+            </button>
+            <button type="button" className="btn" disabled={busy} onClick={() => setRevising(false)}>
+              やめる
+            </button>
+          </>
+        ) : (
+          <>
+            <button type="button" className="btn primary" disabled={busy} onClick={() => answer(true)}>
+              この計画で進める
+            </button>
+            <button type="button" className="btn" disabled={busy} onClick={() => setRevising(true)}>
+              直してもらう
+            </button>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** 確認に続けて 2 回落ちた：上のモデルでやり直すか、やめる（捨てる）かを選ぶ。勝手にモデルを上げない */
+export function StuckCard({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const last = [...task.events].reverse().find((e: TaskEvent) => e.kind === "check");
+  const tail = (last?.body as { tail?: string } | null)?.tail ?? "";
+  const post = (path: string, body: unknown, ok: string) => {
+    setBusy(true);
+    api(path, { method: "POST", body })
+      .then(() => toast({ text: ok }))
+      .catch((e: unknown) => toast({ text: message(e) }))
+      .finally(() => {
+        setBusy(false);
+        onDone();
+      });
+  };
+  // 「DeepSeek Pro（難しい作業）」の括弧はボタンでは省く
+  const others = MODELS.filter((m) => m.id !== task.model).map((m) => ({ ...m, label: m.label.replace(/（.*）/, "") }));
+  return (
+    <section className="approval" aria-label="止めて聞いています">
+      <div className="approval-head">
+        <span className="approval-tag">止めて聞いています</span>
+      </div>
+      <p className="approval-q">確認のコマンドが続けて 2 回落ちました。どうしますか？</p>
+      <p className="sub approval-why">今のモデルは {task.model} です。ほかのモデルでやり直すと、同じ worktree から続けます。</p>
+      {tail && (
+        <details className="check-tail">
+          <summary>最後の確認の出力</summary>
+          <pre>{tail}</pre>
+        </details>
+      )}
+      <div className="approval-actions">
+        {others.map((m, i) => (
+          <button
+            key={m.id}
+            type="button"
+            className={i === 0 ? "btn primary" : "btn"}
+            disabled={busy}
+            onClick={() => post(`/api/tasks/${task.id}/retry`, { model: m.id }, `${m.label}でやり直します`)}
+          >
+            {m.label}でやり直す
+          </button>
+        ))}
+        <button type="button" className="btn" disabled={busy} onClick={() => post(`/api/tasks/${task.id}/retry`, {}, "同じモデルでやり直します")}>
+          同じモデルでもう一度
+        </button>
+        <button type="button" className="btn danger" disabled={busy || !task.worktree} onClick={() => post(`/api/tasks/${task.id}/discard`, undefined, "捨てました")}>
+          やめる（捨てる）
+        </button>
+      </div>
+    </section>
+  );
+}

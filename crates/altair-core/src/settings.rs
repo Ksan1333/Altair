@@ -105,6 +105,8 @@ pub struct Settings {
     pub work_user: String,
     /// 作業用ユーザーで動かすときの作業の場所（OpenCode の写し・データ・リポジトリの写し・worktree）
     pub work_root: String,
+    /// 作業を頼んだら、先に計画を書かせて承認を待つか（7 章。慣れたら false で省ける）
+    pub plan_first: bool,
 }
 
 impl Default for Settings {
@@ -120,6 +122,7 @@ impl Default for Settings {
             cn_holidays: Vec::new(),
             work_user: String::new(),
             work_root: r"C:\AltairWork".into(),
+            plan_first: true,
         }
     }
 }

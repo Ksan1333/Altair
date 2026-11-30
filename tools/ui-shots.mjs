@@ -61,6 +61,11 @@ shots.push({ name: "vega-settings-void", vega: true, size: PHONE, look: { home: 
 shots.push({ name: "pc-narrow-home-simple", vega: false, size: NARROW, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/" });
 shots.push({ name: "pc-narrow-work-detail", vega: false, size: NARROW, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work-detail" });
 shots.push({ name: "pc-narrow-home-sky", vega: false, size: NARROW, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/" });
+// 計画の承認待ちと、止めて聞いている作業（M2-1）
+shots.push({ name: "pc-work-plan", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/work-plan" });
+shots.push({ name: "vega-work-plan", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/work-plan" });
+shots.push({ name: "pc-work-stuck", vega: false, size: PC, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/work-stuck" });
+shots.push({ name: "vega-work-stuck", vega: true, size: PHONE, look: { home: "sky", icon: "C", theme: "light" }, hash: "#/work-stuck" });
 shots.push({ name: "vega-more", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/more" });
 shots.push({ name: "vega-pair", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/", unpaired: true });
 
@@ -70,6 +75,8 @@ shots.sort((a, b) => Number(b.vega) - Number(a.vega));
 // 作業の詳しい画面は、承認待ちの作業を開く
 const tasks = await (await fetch(`${base}/api/tasks`, { headers: { cookie: `altair_owner=${info.ownerKey}` } })).json();
 const waiting = tasks.tasks.find((t) => t.status === "approval");
+const planned = tasks.tasks.find((t) => t.status === "plan");
+const stuck = tasks.tasks.find((t) => t.status === "stuck");
 const convs = await (await fetch(`${base}/api/conversations`, { headers: { cookie: `altair_owner=${info.ownerKey}` } })).json();
 const talked = convs.conversations.find((c) => c.last);
 
@@ -163,7 +170,7 @@ try {
     }
     await send("Emulation.setDeviceMetricsOverride", { width: s.size.w, height: s.size.h, deviceScaleFactor: 1, mobile: s.vega });
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: s.look.theme === "light" ? "light" : "dark" }] });
-    const hash = s.hash === "#/work-detail" ? `#/work/${waiting.id}` : s.hash === "#/chat-detail" ? `#/chat/${talked.id}` : s.hash;
+    const hash = { "#/work-detail": `#/work/${waiting.id}`, "#/work-plan": `#/work/${planned.id}`, "#/work-stuck": `#/work/${stuck.id}`, "#/chat-detail": `#/chat/${talked.id}` }[s.hash] ?? s.hash;
     // # の後ろだけが違うと読み直さないので、いったん空のページへ
     await send("Page.navigate", { url: "about:blank" });
     await sleep(100);

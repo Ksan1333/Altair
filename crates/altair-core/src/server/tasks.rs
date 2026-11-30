@@ -140,6 +140,33 @@ pub async fn discard(_caller: Caller, State(st): State<Shared>, Path(id): Path<S
 }
 
 #[derive(Deserialize)]
+pub struct PlanAnswer {
+    /// true なら承認して実行へ。false なら note で作り直させる
+    approve: bool,
+    note: Option<String>,
+}
+
+/// 計画に答える（PC と Vega から）
+pub async fn answer_plan(caller: Caller, State(st): State<Shared>, Path(id): Path<String>, Json(a): Json<PlanAnswer>) -> ApiResult<Json<Value>> {
+    tracing::info!("{} が作業の計画に答えました（{}）", caller.name(), if a.approve { "承認" } else { "直す" });
+    let t = work::answer_plan(&st, &id, a.approve, a.note.as_deref()).await.map_err(work_error)?;
+    Ok(Json(view(&st, &t)))
+}
+
+#[derive(Deserialize)]
+pub struct RetryBody {
+    /// 「プロバイダー/モデル」。なければ今のモデル
+    model: Option<String>,
+}
+
+/// 止めて聞いている作業をやり直す
+pub async fn retry(caller: Caller, State(st): State<Shared>, Path(id): Path<String>, Json(b): Json<RetryBody>) -> ApiResult<Json<Value>> {
+    tracing::info!("{} が作業のやり直しを選びました", caller.name());
+    let t = work::retry(&st, &id, b.model.as_deref()).await.map_err(work_error)?;
+    Ok(Json(view(&st, &t)))
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditTodo {
     title: String,

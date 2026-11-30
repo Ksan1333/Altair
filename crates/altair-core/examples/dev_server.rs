@@ -112,6 +112,29 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     let d = task("依存の更新を調べる", &app, "done", 170, 300)?;
     s.conn().execute("UPDATE tasks SET updated_ms = ?2, result = 'モデルが終わりました' WHERE id = ?1", rusqlite::params![d.id, now - 48 * min])?;
     s.add_task_event(&d.id, "session.idle", &json!(null))?;
+    // 計画の承認待ちと、確認に続けて 2 回落ちて止めて聞いている作業（M2-1）
+    let p = task("一覧に並べ替えを足す", &web, "plan", 6, 300)?;
+    s.set_task_plan(
+        &p.id,
+        "1. 変えるファイル\n   - src/list.ts（並べ替えの関数を足す）\n   - src/list.test.ts（並べ替えの試験を足す）\n\
+         2. 手順\n   - 名前・日付・大きさで並べ替える関数を作る\n   - 一覧の頭の行を押すと並びが変わるようにする\n\
+         3. 確かめ方\n   - npm run check が通ること\n4. 気になること\n   - 同じ名前のときの順は、日付の新しい順にします",
+    )?;
+    s.add_task_event(&p.id, "plan.ready", &json!({ "chars": 180 }))?;
+    let k = task("古い設定を読めるようにする", &tool, "stuck", 64, 300)?;
+    for (i, code) in [1, 1].iter().enumerate() {
+        s.add_task_event(
+            &k.id,
+            "check",
+            &json!({ "command": "npm run check", "passed": false, "code": code, "timedOut": false, "secs": 38 + i,
+                     "tail": "> sample-tool@0.1.0 check\n> vitest run\n\n FAIL  src/config.test.ts > 古い設定を読む\nAssertionError: expected undefined to be 'dark'\n\n Tests  1 failed | 41 passed (42)" }),
+        )?;
+    }
+    s.set_check_fails(&k.id, 2)?;
+    s.conn().execute(
+        "UPDATE tasks SET result = '確認のコマンドが続けて 2 回落ちました。上のモデルでやり直すか、やめる（捨てる）かを選んでください', worktree = 'C:/sample/wt' WHERE id = ?1",
+        rusqlite::params![k.id],
+    )?;
     s.add_approval(Some(&a.id), None, "sample-request-1", "bash", &json!({ "command": "npm install date-fns", "patterns": ["npm install date-fns"] }))?;
     s.conn().execute("UPDATE approvals SET created_ms = ?1", rusqlite::params![now - 2 * min])?;
     s.add_task_event(&a.id, "approval.asked", &json!({ "kind": "bash" }))?;

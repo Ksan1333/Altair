@@ -69,4 +69,4 @@ export function visibleApprovals(l: Live): Approval[] {
   return l.approvals.filter((a) => !l.hidden.has(a.id));
 }
 
-export const RUNNING = ["running", "approval", "checking", "queued"];
+export const RUNNING = ["planning", "plan", "running", "approval", "checking", "stuck", "queued"];

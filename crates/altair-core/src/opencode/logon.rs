@@ -13,7 +13,8 @@ use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_TIMEOUT};
 use windows_sys::Win32::Security::{LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, LogonUserW};
 use windows_sys::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessWithLogonW, LOGON_WITH_PROFILE, PROCESS_INFORMATION, ResumeThread, STARTUPINFOW,
+    CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessWithLogonW, GetExitCodeProcess, LOGON_WITH_PROFILE, PROCESS_INFORMATION, ResumeThread,
+    STARTUPINFOW,
     TerminateProcess, WaitForSingleObject,
 };
 
@@ -99,6 +100,16 @@ impl LogonChild {
     pub fn alive(&self) -> bool {
         // SAFETY: process は起こしたときのハンドルで、Drop まで有効
         unsafe { WaitForSingleObject(self.process, 0) == WAIT_TIMEOUT }
+    }
+
+    /// 終わっていれば終了コード（動いている間は None）
+    pub fn exit_code(&self) -> Option<i32> {
+        if self.alive() {
+            return None;
+        }
+        let mut code = 0u32;
+        // SAFETY: process は Drop まで有効。終わったプロセスの終了コードを読むだけ
+        (unsafe { GetExitCodeProcess(self.process, &mut code) } != 0).then_some(code as i32)
     }
 
     pub fn kill(&self) {
