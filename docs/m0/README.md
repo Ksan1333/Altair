@@ -33,7 +33,7 @@
 
 ## 2. 命中率の測り方
 
-- 中継（`tools/m0/lib/usage-relay.mjs`）：OpenCode → 127.0.0.1 の中継 → `api.deepseek.com`。鍵は資格情報マネージャーの `altair.deepseek` から中継が読む。記録は `%USERPROFILE%\.ksanhub\Altair\m0\usage-deepseek.jsonl` で、使った量・時刻・会話のハッシュだけ（頼みの中身と鍵は書かない）。上限（既定 500 円）に達したら、それからの呼び出しを 402 で止める（達する 1 回の分は越える）。料金表にないモデルは、数えられないので 400 で断る。
+- 中継（`tools/m0/lib/usage-relay.mjs`）：OpenCode → 127.0.0.1 の中継 → `api.deepseek.com`。鍵は資格情報マネージャーの `altair.deepseek` から中継が読む。記録は `%USERPROFILE%\.ksanhub\Altair\m0\usage-deepseek.jsonl` で、使った量・時刻・会話のハッシュだけ（頼みの中身と鍵は書かない）。上限（既定 500 円）に達したら、それからの呼び出しを 402 で止める（達する 1 回の分は越える）。上限は中継を起こすたび（`measure.mjs` を起動するたび）に 0 から数える。料金表にないモデルは、数えられないので 400 で断る。
 - `report.mjs`：全体・空き／混む時間帯・日ごと・前の呼び出しからの間・モデルごとの命中率と金額。仕様書 4 章の基準（空き時間帯 76%・混む時間帯 91%）と比べる。呼び出しが 30 回未満の区分は参考にとどめる。円は 1 ドル 159 円。
 
 ## 3. 5 件の比べ方
@@ -62,8 +62,8 @@ Iori・Kiln・Notoha は Rust のテストが本体と同じファイルにあ�
 
 1. `npm ci`（OpenCode 1.19.6 を入れる）
 2. `node setup.mjs`（ripgrep 15.1.0 を GitHub から取り、SHA-256 を確かめて置く。エージェントが動かすと自動の判定で止められたので、手で行う）
-3. 鍵を登録する（聞かれたら鍵を貼る）：`cmdkey /generic:altair.deepseek /user:altair /pass` と `cmdkey /generic:altair.moonshot /user:altair /pass`
-4. 命中率：`node measure.mjs --dir <送ってよいリポジトリ> --cap 500` を 3 日、ふだんの作業に使い、`node report.mjs` で見る
+3. 鍵を登録する（聞かれたら鍵を貼る。鍵をコマンドの中に書くと PowerShell の履歴に残る）：`cmdkey /generic:altair.deepseek /user:altair /pass` と `cmdkey /generic:altair.moonshot /user:altair /pass`。鍵は、残高を入れてから DeepSeek は https://platform.deepseek.com 、Kimi は https://platform.kimi.ai で作る（中国本土向けの platform.kimi.com の鍵は、`api.moonshot.ai` では 401 になる）。Kimi は DeepSeek が通らなかった課題でだけ使うので、登録はあとでもよい
+4. 命中率：`node measure.mjs --dir <送ってよいリポジトリ> --cap 500` を 3 日、ふだんの作業に使い、`node report.mjs` で見る（`--cap` は起動ごとの上限。3 日の合計は、DeepSeek に入れた残高を超えない。残高が尽きると DeepSeek が 402 で断り、OpenCode は止まる）
 5. 比べ：送ってよいリポジトリから 5 件を選び、`tasks\` に課題のファイルを書く（見本は `basho-now-line.json`）。`node bench.mjs verify --task <課題>` → `node bench.mjs run --task <課題> --model deepseek`（通らなければ `--model kimi`）→ `node bench.mjs prepare --task <課題> --model claude` → Claude Code で作業 → `node bench.mjs check --run <作業の場所>` → `node bench.mjs table`
 
 送ってよいかは利用者が決める。仕事（SES）のコード・Exit Interview・AgentRules は送らない。

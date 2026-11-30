@@ -3,6 +3,7 @@
 // 中継（127.0.0.1）を立て、そこを通す OpenCode の TUI をこの窓で開く。閉じると集計を出す。
 // 使い方（PowerShell の窓で。Claude Code の ! では TUI が動かない）:
 //   node measure.mjs --dir <リポジトリ> [--cap 500] [--label 名前] [--model deepseek-flash] [--allow-net]
+//   --cap は起動ごとの上限（円）。中継を起こすたびに 0 から数える（3 日の合計の上限ではない）
 // 鍵は資格情報マネージャーの altair.deepseek から読む（登録：cmdkey /generic:altair.deepseek /user:altair /pass）。
 // 試すとき：--upstream <偽の上流> --log <記録> --run "<頼み>"（鍵を読まず、TUI の代わりに opencode run で 1 回だけ）
 import { spawn } from "node:child_process";
