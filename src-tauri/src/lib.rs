@@ -111,6 +111,8 @@ fn start_core(data_dir: &Path, work_root: &Path) -> Result<Ctx, String> {
     let plan = opencode::LaunchPlan::production(data_dir, &s.opencode_path, s.opencode_allow_net, &relay);
     state.set_opencode(Some(opencode::OpenCode::new(&state, plan)));
     state.set_work_root(work_root.to_path_buf());
+    // Vega からの要求は、Tailscale の自分のログインのときだけ受ける（読めるまでは受けない）
+    tauri::async_runtime::spawn(altair_core::tailscale::watch_login(std::sync::Arc::downgrade(&state)));
     Ok(Ctx {
         server: Mutex::new(Some(running)),
         relay: Mutex::new(Some(relay)),

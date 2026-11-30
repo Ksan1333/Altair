@@ -4,7 +4,12 @@
 use axum::body::Body;
 use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
+use axum::extract::State;
 use rust_embed::RustEmbed;
+use serde_json::{Value, json};
+
+use super::Shared;
+use crate::settings::AppIcon;
 
 #[derive(RustEmbed)]
 #[folder = "../../web/dist/"]
@@ -46,5 +51,37 @@ pub async fn static_handler(method: Method, uri: Uri) -> Response {
     if name.ends_with(".html") {
         h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
     }
+    res
+}
+
+/// Vega の manifest（仕様書 10 章「見た目」）。アイコンは今の案（B・A・C）の PNG にし、案ごとに URL を変える
+/// （Chrome はアイコンの URL が変わるとアプリの更新として扱う）。色は tokens.css の暗い地（`--bg`）
+pub async fn manifest(State(st): State<Shared>) -> Response {
+    let icon = match st.settings().look.icon {
+        AppIcon::A => "a",
+        AppIcon::B => "b",
+        AppIcon::C => "c",
+    };
+    let icons: Vec<Value> = [192, 512]
+        .iter()
+        .map(|s| json!({ "src": format!("/icons/vega-{icon}-{s}.png"), "sizes": format!("{s}x{s}"), "type": "image/png", "purpose": "any" }))
+        .collect();
+    let body = json!({
+        "id": "/",
+        "name": "Vega",
+        "short_name": "Vega",
+        "description": "Altair（PC）をスマホから使う",
+        "lang": "ja",
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#0D1322",
+        "theme_color": "#0D1322",
+        "icons": icons,
+    });
+    let mut res = Response::new(Body::from(body.to_string()));
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/manifest+json"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     res
 }

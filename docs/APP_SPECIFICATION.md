@@ -335,6 +335,12 @@ Vega は Altair が配る PWA で、`tailscale serve` の HTTPS（`https://<PC�
 
 Altair の内蔵サーバーは `127.0.0.1` でだけ待ち、LAN や Tailscale の IP では待たない。家の中でも Tailscale を通す。`tailscale serve` が付ける `Tailscale-User-Login` が自分のログインと同じときだけ受ける（[Tailscale Serve](https://tailscale.com/kb/1312/serve)。Serve は外から来た同じ名前のヘッダーを消すので、待ち受けが `127.0.0.1` だけなら偽装できない）。
 
+- 自分のログイン名は、起動時と 1 分ごとに `tailscale status --json`（`Self.UserID` から `User[…].LoginName`）で読む。読めないうちと Tailscale が止まっているあいだは、Vega からの要求を受けない
+- 番号は PC の窓でだけ出す（1 度に 1 つ。新しく出すと前の番号は使えない）。ペアリングは `tailscale serve` を通った要求からだけ受ける。番号を 5 回間違えるか 5 分たつと、その番号は使えない
+- 端末の鍵の Cookie は 400 日（ブラウザーの上限）。端末の解除は PC の窓か、その端末自身からだけで、すぐ効く
+- 設定の画面に、Vega の URL（`https://<PC名>.<tailnet>.ts.net:8443/`）と 8443 の転送の様子を出す。「設定する」ボタンは、8443 が空いているときだけ `tailscale serve` を動かす（ほかのアプリが 8443 を使っていれば変えない）
+- manifest は内蔵サーバーが今のアイコンの案で作る（`/manifest.webmanifest`。アイコンは `/icons/vega-<案>-192.png`・`-512.png`。PNG は `tools/make-icons.mjs` が SVG から作る）。service worker（`/sw.js`）は Vega（HTTPS）でだけ入れ、API を覚えない。画面の移動は先に PC に聞き、つながらないときだけ覚えた殻を出す
+
 ### 画面
 
 | 画面 | 中身 |
@@ -587,7 +593,7 @@ M1 は次の順に作り、区切りごとに commit・push する。外部の�
 | M1-2 | モデルへの中継と支出の記録（`tools/m0` の中継と料金表を Rust に移す）：料金表と混む時間帯、中継（合言葉・鍵の付け替え・流し・使った量・作業と月の上限・上流の失敗の見分け）、記録の表（版 2）、支出と月額の契約の API（`/api/spend`・`/api/subscriptions`）、資格情報マネージャーの読み出し | 済み（2026-11-30）。80% の知らせは画面（M1-6）と知らせ（M2）、残高との突き合わせは M2（DEV-08） |
 | M1-3 | OpenCode の起動とつなぎ（V1 の API・SSE・承認）：使うときに起こす（止まっていたら起こし直し、答えを待っていた承認は答えられないものにする）、版を確かめる（1.19.6 だけ）、Windows の Job に入れて Altair が落ちても残さない、窓を出さない、作業のフォルダーごとの出来事の購読、承認の記録と答え（`/api/approvals`。2 つの端末から答えても先の 1 つだけ）、様子（`/api/agent`） | 済み（2026-11-30）。OpenCode と ripgrep を `opencode\bin` に置く仕組み（インストーラーか前提ソフトの入れ方）はまだ |
 | M1-4 | リポジトリの登録と、短い編集の依頼（worktree）・タスクの一覧：`/api/repos`（登録・変更・外すは PC の窓だけ。`/api/repos/inspect` で候補を出す）、`/api/tasks`（頼む・自分の TODO・一覧・詳しい中身（使った量・命中率・記録・承認待ち・変えたファイル）・差分・止める・捨てる）、記録の表（版 4：元のコミット） | 済み（2026-11-30。本物の OpenCode と偽の上流で、API から頼んで worktree で書かれ、金額が円で出るまで確かめた。`tools/m0/probe-edit-rs.mjs`） |
-| M1-5 | ペアリングと Vega（manifest・service worker・`tailscale serve`） | まだ |
+| M1-5 | ペアリングと Vega（manifest・service worker・`tailscale serve`）：`/api/pairing`（番号を出す・取り消す。PC の窓だけ）、`/api/pair`（Vega から）、`/api/devices`（一覧・解除）、`/api/tailscale`（様子と URL）・`/api/tailscale/serve`（8443 を向ける）、`/manifest.webmanifest`・`/sw.js` | API まで済み（2026-11-30。テストと、この PC の Tailscale を読むところまで確かめた。ペアリングの画面は M1-6。スマホからつなぐのは未確認） |
 | M1-6 | 画面（ホーム・会話・作業・タスク・支出・設定の「見た目」） | まだ |
 | M1-7 | 会話と、M1 の条件（Vega から頼んだ編集が worktree で行われ、金額が円で出る）を偽のモデルで通しで確かめる | まだ |
 

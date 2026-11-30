@@ -10,6 +10,7 @@
 //! - [`pricing`]・[`clock`]：料金表と混む時間帯、日本時間の月と日
 //! - [`credential`]：資格情報マネージャー（API の鍵の置き場）
 //! - [`work`]・[`git`]：短い編集の依頼（worktree を作って OpenCode に頼む）と、Altair 自身の git
+//! - [`tailscale`]：自分のログイン名と `tailscale serve`（Vega の入り口の 8443）
 //! - [`opencode`]：OpenCode（1.19.6）を子プロセスで動かし、V1 の API と出来事の流れでつなぐ。承認の記録
 
 pub mod clock;
@@ -26,6 +27,7 @@ pub mod pricing;
 pub mod relay;
 pub mod server;
 pub mod settings;
+pub mod tailscale;
 pub mod work;
 
 pub use error::{Error, Result};

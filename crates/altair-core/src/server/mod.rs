@@ -5,6 +5,7 @@ mod api;
 mod approvals;
 pub mod auth;
 mod error;
+mod pairing;
 mod repos;
 mod spend;
 mod tasks;
@@ -23,7 +24,7 @@ use axum::extract::Request;
 use axum::http::HeaderValue;
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{any, get, post, put};
+use axum::routing::{any, delete, get, post, put};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
@@ -46,6 +47,8 @@ pub struct AppState {
     opencode: RwLock<Option<Arc<crate::opencode::OpenCode>>>,
     /// 作業の worktree の置き場（%USERPROFILE%\.altair-work。窓の側が入れる）
     work_root: RwLock<Option<PathBuf>>,
+    /// いま出しているペアリングの番号（1 度に 1 つ）
+    pairing: std::sync::Mutex<Option<pairing::PairCode>>,
 }
 
 pub type Shared = Arc<AppState>;
@@ -62,6 +65,7 @@ impl AppState {
             look_hook: RwLock::new(None),
             opencode: RwLock::new(None),
             work_root: RwLock::new(None),
+            pairing: std::sync::Mutex::new(None),
         })
     }
 
@@ -174,6 +178,12 @@ pub fn router(state: Shared) -> Router {
         .route("/api/agent", get(approvals::agent_status))
         .route("/api/approvals", get(approvals::list))
         .route("/api/approvals/{id}", post(approvals::answer))
+        .route("/api/pairing", post(pairing::start).delete(pairing::cancel))
+        .route("/api/pair", post(pairing::pair))
+        .route("/api/devices", get(pairing::devices))
+        .route("/api/devices/{id}", delete(pairing::remove_device))
+        .route("/api/tailscale", get(pairing::tailscale_status))
+        .route("/api/tailscale/serve", post(pairing::tailscale_serve))
         .route("/api/repos", get(repos::list).post(repos::add))
         .route("/api/repos/inspect", post(repos::inspect))
         .route("/api/repos/{id}", put(repos::update).delete(repos::remove))
@@ -182,6 +192,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/tasks/{id}/diff", get(tasks::diff))
         .route("/api/tasks/{id}/stop", post(tasks::stop))
         .route("/api/tasks/{id}/discard", post(tasks::discard))
+        .route("/manifest.webmanifest", get(web::manifest))
         .route("/api/{*rest}", any(api::not_found))
         .fallback(web::static_handler)
         .layer(middleware::from_fn(auth::csrf_guard))

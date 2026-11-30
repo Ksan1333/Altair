@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// アプリのアイコン（docs/design/icons の SVG）から、Tauri の PNG と .ico を作る。
+// アプリのアイコン（docs/design/icons の SVG）から、Tauri の PNG と .ico と、Vega（PWA）のホーム画面の PNG を作る。
 //   node tools/make-icons.mjs
 // この PC の Edge をヘッドレス（窓なし）で起こし、canvas に SVG を描いて読み取る。外へは通信しない。
 // .ico は `tauri icon` と同じ形にする（256 は PNG、それより小さいものは 32 ビットの BMP）。
@@ -14,6 +14,9 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const iconsDir = path.join(root, "docs", "design", "icons");
 const outDir = path.join(root, "src-tauri", "icons");
+// Vega の manifest のアイコン（案ごとに別の URL。内蔵サーバーが今の案のものを manifest に書く）
+const vegaDir = path.join(root, "web", "public", "icons");
+const VEGA_SIZES = [192, 512];
 
 const ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 256];
 const PNGS = [
@@ -183,5 +186,13 @@ await withHeadlessEdge(async (send) => {
     const { png } = await render(send, svgFor(name, size), size);
     fs.writeFileSync(path.join(outDir, file), png);
   }
+  fs.mkdirSync(vegaDir, { recursive: true });
+  for (const v of ["a", "b", "c"]) {
+    for (const size of VEGA_SIZES) {
+      const { png } = await render(send, svgFor(`vega-${v}`, size), size);
+      fs.writeFileSync(path.join(vegaDir, `vega-${v}-${size}.png`), png);
+    }
+  }
+  console.log(`作りました: ${path.relative(root, vegaDir)}（vega-a・b・c の ${VEGA_SIZES.join("・")}）`);
   console.log(`作りました: ${path.relative(root, outDir)}（icon.ico と ${PNGS.map((p) => p[0]).join("・")}）`);
 });
