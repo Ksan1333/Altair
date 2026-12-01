@@ -1,0 +1,168 @@
+//! Web 検索（Tavily）。会話のモデルが道具 `web_search` を呼んだときだけ使う（天気・ニュース・調べもの）。
+//! 鍵は資格情報マネージャーの `altair.tavily`（鍵の置き場で入れる）。鍵がなければ道具をモデルに見せない。
+//! 外へ出るのは、モデルが作った検索の言葉だけ。リポジトリの中身は会話に入らないので、検索にも出ない。
+
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::time::Duration;
+
+/// 鍵の置き場の名前（資格情報は `altair.tavily`）
+pub const KEY_NAME: &str = "tavily";
+/// Tavily の API（試験では手元の偽物に向ける）
+pub const DEFAULT_BASE: &str = "https://api.tavily.com";
+/// 道具の名前
+pub const TOOL: &str = "web_search";
+/// 返事の下に付ける出典の見出し（声の会話で返事を書き直すときに残すための印にもなる）
+pub const SOURCES_HEAD: &str = "\n\n調べたところ：";
+/// 1 回の検索で受け取る件数と、1 件あたりモデルに渡す長さ
+const MAX_RESULTS: u32 = 5;
+const CONTENT_CHARS: usize = 600;
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Hit {
+    pub title: String,
+    pub url: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct Found {
+    pub answer: Option<String>,
+    pub hits: Vec<Hit>,
+}
+
+/// モデルに見せる道具の説明（OpenAI 互換の tools）
+pub fn tool_spec() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": TOOL,
+            "description": "Web を検索して、新しい情報（天気・ニュース・値段・営業時間・最近の出来事・知らないこと）を調べる。覚えていることで足りるときは使わない。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "検索する言葉。日本語でよい。地名・日付など、調べるのに要ることを入れる" }
+                },
+                "required": ["query"]
+            }
+        }
+    })
+}
+
+/// 道具の呼び出しの引数（JSON の文字列）から、検索の言葉を取り出す
+pub fn query_of(arguments: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(arguments).ok()?;
+    let q = v["query"].as_str()?.trim();
+    (!q.is_empty()).then(|| q.chars().take(200).collect())
+}
+
+/// Tavily で検索する
+pub async fn search(base: &str, key: &str, query: &str) -> Result<Found, String> {
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let body = json!({ "query": query, "search_depth": "basic", "max_results": MAX_RESULTS, "include_answer": true });
+    let resp = client
+        .post(format!("{}/search", base.trim_end_matches('/')))
+        .bearer_auth(key)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|_| "検索のサービスにつながりませんでした".to_string())?;
+    let status = resp.status().as_u16();
+    match status {
+        200 => {}
+        401 | 403 => return Err("検索の鍵が通りませんでした（鍵の置き場の Tavily の鍵を確かめてください）".into()),
+        429 | 432 | 433 => return Err("検索の回数の上限に達しました".into()),
+        _ => return Err(format!("検索に失敗しました（{status}）")),
+    }
+    let v: Value = resp.json().await.map_err(|_| "検索の答えを読めませんでした".to_string())?;
+    Ok(parse(&v))
+}
+
+/// Tavily の答えを読む
+pub fn parse(v: &Value) -> Found {
+    let answer = v["answer"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    let hits = v["results"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|r| {
+                    let url = r["url"].as_str()?.to_string();
+                    if !(url.starts_with("https://") || url.starts_with("http://")) {
+                        return None;
+                    }
+                    Some(Hit { title: r["title"].as_str().unwrap_or(&url).trim().to_string(), url, content: r["content"].as_str().unwrap_or("").chars().take(CONTENT_CHARS).collect() })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Found { answer, hits }
+}
+
+/// モデルに返す道具の結果
+pub fn tool_result(found: &Found) -> String {
+    json!({
+        "answer": found.answer,
+        "results": found.hits.iter().map(|h| json!({ "title": h.title, "url": h.url, "content": h.content })).collect::<Vec<_>>(),
+        "note": "検索の結果です。ここに書かれていることだけを根拠に答え、分からないところは分からないと言ってください。URL は答えに書かなくてよい（画面に出典を出します）。"
+    })
+    .to_string()
+}
+
+/// 返事の下に付ける出典（同じ URL は 1 つにまとめ、6 件まで）
+pub fn sources_footer(hits: &[Hit]) -> String {
+    let mut seen = Vec::<&str>::new();
+    let mut lines = String::new();
+    for h in hits {
+        if seen.contains(&h.url.as_str()) || seen.len() >= 6 {
+            continue;
+        }
+        seen.push(&h.url);
+        let title: String = h.title.chars().take(60).collect();
+        lines.push_str(&format!("\n- {title} {}", h.url));
+    }
+    if lines.is_empty() { String::new() } else { format!("{SOURCES_HEAD}{lines}") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 道具の引数から検索の言葉を取り出す() {
+        assert_eq!(query_of(r#"{"query":" 東京 天気 明日 "}"#).as_deref(), Some("東京 天気 明日"));
+        assert_eq!(query_of(r#"{"query":""}"#), None);
+        assert_eq!(query_of("壊れた"), None);
+        assert_eq!(query_of(&format!(r#"{{"query":"{}"}}"#, "あ".repeat(300))).unwrap().chars().count(), 200);
+    }
+
+    #[test]
+    fn 答えを読み_http_でない出典は捨てる() {
+        let v = json!({
+            "answer": "明日の東京は晴れ。",
+            "results": [
+                { "title": "天気予報", "url": "https://example.com/a", "content": "晴れ 最高 12 度" },
+                { "title": "あやしい", "url": "javascript:alert(1)", "content": "x" },
+                { "url": "https://example.com/b", "content": "あ".repeat(1000) }
+            ]
+        });
+        let f = parse(&v);
+        assert_eq!(f.answer.as_deref(), Some("明日の東京は晴れ。"));
+        assert_eq!(f.hits.len(), 2);
+        assert_eq!(f.hits[1].title, "https://example.com/b");
+        assert_eq!(f.hits[1].content.chars().count(), 600);
+        assert!(tool_result(&f).contains("晴れ 最高 12 度"));
+    }
+
+    #[test]
+    fn 出典は同じ_url_をまとめる() {
+        let h = |u: &str| Hit { title: "題".into(), url: u.into(), content: String::new() };
+        let s = sources_footer(&[h("https://a.example"), h("https://a.example"), h("https://b.example")]);
+        assert_eq!(s, format!("{SOURCES_HEAD}\n- 題 https://a.example\n- 題 https://b.example"));
+        assert_eq!(sources_footer(&[]), "");
+    }
+}

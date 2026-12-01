@@ -62,6 +62,7 @@ export interface VoiceSnapshot {
 export type VoiceEvent =
   | { type: "heard"; conversation: Conversation | null; message: ChatMessage | null; text: string }
   | { type: "delta"; text: string }
+  | { type: "searching"; query: string }
   | { type: "audio"; seq: number; text: string; wav: string }
   | { type: "done"; message: ChatMessage | null; proposal: VoiceProposal | null; task: Task | null; timing: VoiceTiming }
   | { type: "error"; message: string };

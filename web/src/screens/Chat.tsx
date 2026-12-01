@@ -122,6 +122,8 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
   const voiceHere = v.state !== "idle" && (v.conversationId === (id ?? null) || (!id && !v.conversationId));
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [streaming, setStreaming] = useState<string | null>(null);
+  // Web を検索している言葉（返事を書いている間だけ）
+  const [searching, setSearching] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [model, setModel] = useState(() => localStorage.getItem(MODEL_KEY) ?? MODELS[0].id);
   const [error, setError] = useState("");
@@ -161,6 +163,8 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
           started = ev.conversation;
           setText("");
           setMessages((m) => [...m, ev.message]);
+        } else if (ev.type === "searching") {
+          setSearching(ev.query);
         } else if (ev.type === "delta") {
           setStreaming((s) => (s ?? "") + ev.text);
         } else if (ev.type === "done") {
@@ -173,6 +177,7 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setStreaming(null);
+      setSearching(null);
       onChanged();
       if (!id && started) onStarted(started);
     }
@@ -226,7 +231,7 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
           <li className="msg msg-assistant">
             <div className="msg-head">
               <span className="msg-who">Altair</span>
-              <span className="sub">返事を書いています…</span>
+              <span className="sub">{searching ? `「${searching}」を Web で調べています…` : "返事を書いています…"}</span>
             </div>
             <p className="msg-text">{streaming}</p>
           </li>

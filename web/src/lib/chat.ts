@@ -27,6 +27,7 @@ export interface ChatMessage {
 export type ChatEvent =
   | { type: "start"; conversation: Conversation; message: ChatMessage }
   | { type: "delta"; text: string }
+  | { type: "searching"; query: string }
   | { type: "done"; message: ChatMessage }
   | { type: "error"; message: string };
 

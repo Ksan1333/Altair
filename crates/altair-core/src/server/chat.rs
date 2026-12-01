@@ -105,8 +105,12 @@ pub async fn say(caller: Caller, State(st): State<Shared>, Json(s): Json<Say>) -
     tokio::spawn(async move {
         let mut open = true;
         // 返事を作り終えると ev_tx が落ちて、ここが終わる。続きを全部送ってから done を送る
-        while let Some(Event::Delta(t)) = ev_rx.recv().await {
-            if open && out_tx.send(sse(&json!({ "type": "delta", "text": t }))).await.is_err() {
+        while let Some(ev) = ev_rx.recv().await {
+            let v = match ev {
+                Event::Delta(t) => json!({ "type": "delta", "text": t }),
+                Event::Searching(q) => json!({ "type": "searching", "query": q }),
+            };
+            if open && out_tx.send(sse(&v)).await.is_err() {
                 open = false;
             }
         }

@@ -58,6 +58,8 @@ pub struct AppState {
     window_hook: RwLock<Option<WindowHook>>,
     /// 会話からモデルへの中継への道（窓の側が中継を始めてから入れる）
     chat_link: RwLock<Option<crate::chat::ChatLink>>,
+    /// Web 検索（Tavily）の API の頭。試験では手元の偽物に向ける
+    search_base: RwLock<String>,
     /// 鍵の置き場（本物は資格情報マネージャー。テストは覚えておくだけ）
     keys: RwLock<crate::keys::SharedKeys>,
     /// 共通ルール（AgentRules の AGENTS.md）の場所。作業のとき外部のモデルにも渡す（窓の側が入れる。テストでは None）
@@ -90,6 +92,7 @@ impl AppState {
             pairing: std::sync::Mutex::new(None),
             window_hook: RwLock::new(None),
             chat_link: RwLock::new(None),
+            search_base: RwLock::new(crate::search::DEFAULT_BASE.to_string()),
             keys: RwLock::new(crate::keys::default_store()),
             common_rules: RwLock::new(None),
             mirror_root: RwLock::new(None),
@@ -118,6 +121,14 @@ impl AppState {
 
     pub fn chat_link(&self) -> Option<crate::chat::ChatLink> {
         self.chat_link.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn search_base(&self) -> String {
+        self.search_base.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_search_base(&self, base: &str) {
+        *self.search_base.write().unwrap_or_else(|e| e.into_inner()) = base.to_string();
     }
 
     /// 見た目が変わったら呼んでもらう（PC でも Vega でも、変えたらここに来る）

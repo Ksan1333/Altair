@@ -45,6 +45,8 @@ pub enum Out {
     Done { message: Option<Message>, proposal: Option<Proposal>, task: Option<Task>, timing: TurnTiming },
     /// 途中の失敗（画面に出す。やりとりは Done まで続く）
     Error(String),
+    /// Web を検索している（検索の言葉）
+    Searching(String),
 }
 
 /// 録った声を聞き取りに渡せる形（16kHz・モノラルの WAV）にする
@@ -183,7 +185,21 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
         *spoke |= !pieces.is_empty();
         pieces
     };
-    while let Some(Event::Delta(d)) = ev_rx.recv().await {
+    let mut told_search = false;
+    while let Some(ev) = ev_rx.recv().await {
+        let d = match ev {
+            Event::Delta(d) => d,
+            // 調べている間、黙っていないように 1 回だけ言う
+            Event::Searching(q) => {
+                let _ = tx.send(Out::Searching(q)).await;
+                if !told_search && !spoke {
+                    told_search = true;
+                    spoke = true;
+                    let _ = say_tx.send("調べますね。".into()).await;
+                }
+                continue;
+            }
+        };
         let v = filter.push(&d);
         if v.is_empty() {
             continue;
@@ -235,7 +251,9 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
     if let Some(mark) = marker
         && let Some(m) = message.as_mut()
     {
-        let clean = shown.trim().to_string();
+        // 出典（検索したとき）は残す
+        let footer = m.text.find(crate::search::SOURCES_HEAD).map(|i| m.text[i..].to_string()).unwrap_or_default();
+        let clean = format!("{}{footer}", shown.trim());
         if let Err(e) = app.store.set_message_text(m.id, &clean) {
             tracing::warn!("声: 印を抜いた返事を残せません: {e}");
         }

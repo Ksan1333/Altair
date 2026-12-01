@@ -15,10 +15,13 @@ use tokio::sync::mpsc;
 const HISTORY: usize = 20;
 /// 1 回に送れる文字の長さ
 pub const TEXT_MAX: usize = 8_000;
+/// 1 つの返事のために検索させる回数（そのあと 1 回、検索なしで答えさせる）
+const SEARCH_ROUNDS: usize = 2;
 
 const SYSTEM: &str = "あなたは Altair です。持ち主の自宅の PC で動く、開発を手伝うアシスタントです。\n\
 - 日本語で、短く答えます（ふつうは 2〜4 文。手順やコードを求められたときだけ長くします）。\n\
 - 分からないことは分からないと言い、確かめていないことを確かめたように言いません。\n\
+- 天気・ニュース・値段など新しい情報や、知らないことを聞かれたら、道具 web_search があれば使って調べてから答えます。\n\
 - リポジトリのファイルは見えません。コードを直す頼みだと思ったら、作業として頼むよう勧めます（画面の「作業にする」）。";
 
 /// 中継への道（窓の側が中継を始めてから入れる）。合言葉を持つので Debug は付けない
@@ -34,6 +37,8 @@ pub struct ChatLink {
 pub enum Event {
     /// 返事の続き
     Delta(String),
+    /// Web を検索している（検索の言葉）
+    Searching(String),
 }
 
 /// 会話にひとこと足して返事を作り、両方を記録する。返事の途中は `tx` に流す（画面が切れても最後まで作って残す）。
@@ -53,9 +58,8 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
         return fail("モデルへの中継が動いていないので返事を作れません");
     };
     let system = match extra_system {
-        Some(x) => format!("{SYSTEM}
-{x}"),
-        None => SYSTEM.to_string(),
+        Some(x) => format!("{SYSTEM}\n{}\n{x}", now_line(crate::now_ms())),
+        None => format!("{SYSTEM}\n{}", now_line(crate::now_ms())),
     };
     let mut messages = vec![json!({ "role": "system", "content": system })];
     let history = app.store.messages(conversation_id)?;
@@ -66,54 +70,107 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
         }
         messages.push(json!({ "role": m.role, "content": m.text }));
     }
-    let body = json!({ "model": model_id, "stream": true, "stream_options": { "include_usage": true }, "messages": messages });
+    // Web 検索の鍵があるときだけ、道具をモデルに見せる
+    let keys = app.keys();
+    let search_key = tokio::task::spawn_blocking(move || keys.read(&crate::keys::target(crate::search::KEY_NAME))).await.ok().flatten();
+    let search_base = app.search_base();
     let started = crate::now_ms();
     let client = reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(5)).read_timeout(Duration::from_secs(300)).build();
     let Ok(client) = client else {
         return fail("中継につなぐ準備ができませんでした");
     };
-    let resp = client
-        .post(format!("{}/{provider}/chat/completions", link.base))
-        .bearer_auth(&link.token)
-        .header(CONVERSATION_HEADER, conversation_id)
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(body.to_string())
-        .send()
-        .await;
-    let resp = match resp {
-        Ok(r) => r,
-        Err(e) => {
-            tracing::warn!("会話: 中継につながりません: {e}");
-            return fail("モデルへの中継につながりませんでした");
-        }
-    };
-    if !resp.status().is_success() {
-        let status = resp.status().as_u16();
-        let text = resp.bytes().await.unwrap_or_default();
-        return fail(&refusal_text(status, &text));
-    }
 
     let mut text = String::new();
-    let mut pending = Vec::<u8>::new();
-    let mut stream = resp.bytes_stream();
+    let mut hits: Vec<crate::search::Hit> = Vec::new();
     let mut broken = false;
-    while let Some(chunk) = stream.next().await {
-        let Ok(chunk) = chunk else {
-            broken = true;
-            break;
-        };
-        pending.extend_from_slice(&chunk);
-        while let Some(pos) = pending.iter().position(|&b| b == b'\n') {
-            let line: Vec<u8> = pending.drain(..=pos).collect();
-            if let Some(delta) = delta_of(&String::from_utf8_lossy(&line)) {
-                text.push_str(&delta);
-                // 画面が切れていても、返事は最後まで作って残す
-                let _ = tx.send(Event::Delta(delta)).await;
+    for round in 0..=SEARCH_ROUNDS {
+        let mut body = json!({ "model": model_id, "stream": true, "stream_options": { "include_usage": true }, "messages": messages });
+        if search_key.is_some() {
+            body["tools"] = json!([crate::search::tool_spec()]);
+            // 最後の回は検索させず、ここまでの結果で答えさせる
+            if round == SEARCH_ROUNDS {
+                body["tool_choice"] = json!("none");
             }
+        }
+        let resp = client
+            .post(format!("{}/{provider}/chat/completions", link.base))
+            .bearer_auth(&link.token)
+            .header(CONVERSATION_HEADER, conversation_id)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body.to_string())
+            .send()
+            .await;
+        let resp = match resp {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!("会話: 中継につながりません: {e}");
+                return fail("モデルへの中継につながりませんでした");
+            }
+        };
+        if !resp.status().is_success() {
+            let status = resp.status().as_u16();
+            let body = resp.bytes().await.unwrap_or_default();
+            return fail(&refusal_text(status, &body));
+        }
+
+        let mut said = String::new();
+        let mut calls = ToolCalls::default();
+        let mut pending = Vec::<u8>::new();
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let Ok(chunk) = chunk else {
+                broken = true;
+                break;
+            };
+            pending.extend_from_slice(&chunk);
+            while let Some(pos) = pending.iter().position(|&b| b == b'\n') {
+                let line: Vec<u8> = pending.drain(..=pos).collect();
+                let line = String::from_utf8_lossy(&line);
+                calls.push_line(&line);
+                if let Some(delta) = delta_of(&line) {
+                    said.push_str(&delta);
+                    // 画面が切れていても、返事は最後まで作って残す
+                    let _ = tx.send(Event::Delta(delta)).await;
+                }
+            }
+        }
+        text.push_str(&said);
+        if broken || calls.is_empty() || search_key.is_none() {
+            break;
+        }
+        // 道具の呼び出し：検索して、結果を渡してもう一度頼む
+        let list = calls.finish();
+        messages.push(json!({
+            "role": "assistant",
+            "content": if said.is_empty() { Value::Null } else { Value::String(said.clone()) },
+            "tool_calls": list.iter().map(|c| json!({ "id": c.id, "type": "function", "function": { "name": c.name, "arguments": c.arguments } })).collect::<Vec<_>>(),
+        }));
+        for c in list.iter() {
+            let result = match (c.name.as_str(), crate::search::query_of(&c.arguments)) {
+                (crate::search::TOOL, Some(q)) => {
+                    let _ = tx.send(Event::Searching(q.clone())).await;
+                    tracing::info!("会話: Web を検索する（{} 文字）", q.chars().count());
+                    match crate::search::search(&search_base, search_key.as_deref().unwrap_or_default(), &q).await {
+                        Ok(found) => {
+                            hits.extend(found.hits.iter().cloned());
+                            crate::search::tool_result(&found)
+                        }
+                        Err(e) => json!({ "error": e }).to_string(),
+                    }
+                }
+                _ => json!({ "error": "その道具はありません" }).to_string(),
+            };
+            messages.push(json!({ "role": "tool", "tool_call_id": c.id, "content": result }));
+        }
+        if !text.is_empty() && !text.ends_with('\n') {
+            // 「調べますね」のあとに答えが続くとき、つながって読めるように区切る
+            text.push('\n');
+            let _ = tx.send(Event::Delta("\n".into())).await;
         }
     }
     let (usd, calls) = app.store.conversation_usd_since(conversation_id, started)?;
     let usd = (calls > 0).then_some(usd);
+    let footer = crate::search::sources_footer(&hits);
     if broken {
         let note = if text.is_empty() { "返事の途中でつながりが切れました".to_string() } else { text };
         return app.store.add_message(conversation_id, "assistant", &note, Some(&model), usd, "stopped");
@@ -121,7 +178,66 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
     if text.trim().is_empty() {
         return app.store.add_message(conversation_id, "assistant", "モデルが空の返事を返しました", Some(&model), usd, "error");
     }
+    let text = if footer.is_empty() { text } else { format!("{}{footer}", text.trim_end()) };
     app.store.add_message(conversation_id, "assistant", &text, Some(&model), usd, "ok")
+}
+
+/// 指示に添える今の日時（日本時間）。「今日」「明日」を検索の言葉にできるように
+fn now_line(ms: i64) -> String {
+    use crate::clock::{JST_MS, weekday_utc, ymd};
+    const DAYS: [&str; 7] = ["日", "月", "火", "水", "木", "金", "土"];
+    let local = ms + JST_MS;
+    let minutes = local.rem_euclid(86_400_000) / 60_000;
+    format!("- 今は {}（{}）{:02}:{:02}（日本時間）です。", ymd(ms, JST_MS), DAYS[weekday_utc(local) as usize], minutes / 60, minutes % 60)
+}
+
+/// 道具の呼び出し 1 つ
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
+}
+
+/// 流す答えに切れ切れに入ってくる道具の呼び出しを、番号ごとにつなぐ
+#[derive(Debug, Default)]
+pub struct ToolCalls(std::collections::BTreeMap<u64, ToolCall>);
+
+impl ToolCalls {
+    pub fn push_line(&mut self, line: &str) {
+        let Some(data) = line.trim().strip_prefix("data:").map(str::trim) else { return };
+        let Ok(v) = serde_json::from_str::<Value>(data) else { return };
+        let Some(list) = v["choices"][0]["delta"]["tool_calls"].as_array() else { return };
+        for t in list {
+            let c = self.0.entry(t["index"].as_u64().unwrap_or(0)).or_default();
+            if let Some(id) = t["id"].as_str().filter(|s| !s.is_empty()) {
+                c.id = id.to_string();
+            }
+            if let Some(n) = t["function"]["name"].as_str() {
+                c.name.push_str(n);
+            }
+            if let Some(a) = t["function"]["arguments"].as_str() {
+                c.arguments.push_str(a);
+            }
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    /// 1 回に 3 つまで（id がなければ作る）
+    pub fn finish(self) -> Vec<ToolCall> {
+        self.0
+            .into_values()
+            .take(3)
+            .enumerate()
+            .map(|(i, mut c)| {
+                if c.id.is_empty() {
+                    c.id = format!("call_{i}");
+                }
+                c
+            })
+            .collect()
+    }
 }
 
 /// 流す答えの 1 行から、返事の文字を取り出す

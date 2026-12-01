@@ -149,6 +149,7 @@ fn out_json(st: &Shared, o: Out) -> Value {
         Out::Audio { seq, text, wav } => json!({ "type": "audio", "seq": seq, "text": text, "wav": base64::engine::general_purpose::STANDARD.encode(wav) }),
         Out::Done { message, proposal, task, timing } => json!({ "type": "done", "message": message.as_ref().map(msg), "proposal": proposal, "task": task, "timing": timing }),
         Out::Error(m) => json!({ "type": "error", "message": m }),
+        Out::Searching(q) => json!({ "type": "searching", "query": q }),
     }
 }
 
