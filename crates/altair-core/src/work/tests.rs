@@ -82,7 +82,7 @@ async fn opencodeを起こせなければ作業は失敗で残り_worktreeは作
     let e = start_edit(&st, req(&repo)).await.unwrap_err();
     assert!(matches!(&e, WorkError::Failed(m) if m.contains("見つかりません")), "{e}");
     let t = &st.store.tasks(None, None).unwrap()[0];
-    assert_eq!((t.status.as_str(), t.limit_yen), ("failed", Some(300)));
+    assert_eq!((t.status.as_str(), t.limit_yen), ("failed", Some(30)));
     let wt = PathBuf::from(t.worktree.as_deref().unwrap());
     assert!(wt.join("README.md").is_file());
     assert!(t.branch.as_deref().unwrap().starts_with("altair/"));
@@ -355,4 +355,11 @@ async fn 止めると中断になり_起動したら動いていた作業も中�
     // 捨てると止めました
     let d = discard(&st, &a.id).await.unwrap();
     assert_eq!(d.status, "canceled");
+}
+
+#[test]
+fn 作業の前の確かめは_git_の書き込みと確認のコマンドを続けて動かす() {
+    let c = super::preflight_command("npm run check");
+    assert!(c.starts_with("git status") && c.contains("git write-tree") && c.ends_with("&& npm run check"));
+    assert!(!super::preflight_command("  ").contains("&&  "));
 }

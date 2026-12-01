@@ -48,6 +48,7 @@ pub fn announcement(kind: &str, _title: &str, _plan: &str, _result: &str, body: 
             let why = match body.get("why").and_then(Value::as_str).unwrap_or("") {
                 "check" => "確認のコマンドに続けて落ちました",
                 "money" => "作業の金額の上限に達しました",
+                "approvals" => "コマンドの承認が多すぎるので止めました",
                 "time" => "時間の上限に達しました",
                 _ => "作業が止まって、聞きたいことがあります",
             };

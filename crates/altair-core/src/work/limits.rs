@@ -40,6 +40,40 @@ pub enum Why {
     Workflow,
     /// 取り込み：push できない
     Push,
+    /// コマンドの承認が多すぎる（環境を探し回っているなど。2026-12-01 に 1 行の作業で 38 回聞いた）
+    Approvals,
+}
+
+/// 動かし始めて（再開して）から、これより多くコマンドの承認を聞いたら止めて聞く
+pub const MAX_APPROVALS: usize = 5;
+
+/// 最後に動かし始めて（始めた・再開した・やり直した・計画を承認した）から、承認を聞いた回数
+pub fn approvals_since_go(events: &[(i64, String, serde_json::Value)]) -> usize {
+    let from = events.iter().rposition(|(_, k, _)| matches!(k.as_str(), "started" | "resumed" | "retry" | "plan.approved")).map_or(0, |i| i + 1);
+    events[from..].iter().filter(|(_, k, _)| k == "approval.asked").count()
+}
+
+
+/// 承認が多すぎたら止めて聞く（セッションも止め、待っている承認は答えられないものにする）
+pub(crate) fn stop_if_too_many_approvals(app: &Shared, id: &str) {
+    let events = app.store.task_events(id).unwrap_or_default();
+    if approvals_since_go(&events) <= MAX_APPROVALS {
+        return;
+    }
+    if !to_stuck(app, id, Why::Approvals, &["running", "approval"]) {
+        return;
+    }
+    if let Ok(list) = app.store.pending_approvals() {
+        for a in list.iter().filter(|a| a.task_id.as_deref() == Some(id)) {
+            let _ = app.store.drop_approval(a.id);
+        }
+    }
+    let (app, id) = (app.clone(), id.to_string());
+    tokio::spawn(async move {
+        if let Ok(Some(t)) = app.store.task(&id) {
+            abort(&app, &t).await;
+        }
+    });
 }
 
 impl Why {
@@ -52,6 +86,7 @@ impl Why {
             Why::Conflict => "conflict",
             Why::Workflow => "workflow",
             Why::Push => "push",
+            Why::Approvals => "approvals",
         }
     }
 
@@ -63,6 +98,7 @@ impl Why {
             Why::Month => "月の上限に達したので止めました。設定の予算を上げると続けられます".into(),
             Why::Time => format!("時間の上限（{min_limit} 分）に達したので止めました。上限を延ばして続けるか、やめるかを選んでください"),
             Why::Conflict | Why::Workflow | Why::Push => "取り込めませんでした".into(),
+            Why::Approvals => format!("コマンドの承認を {MAX_APPROVALS} 回より多く聞いたので止めました（作業の場所がおかしいなどで、エージェントが探し回っているかもしれません）。出来事を見て、続けるか、やめるかを選んでください"),
         }
     }
 }
@@ -172,7 +208,7 @@ pub fn interrupt_orphans(app: &AppState) -> usize {
 pub async fn resume(app: &Shared, id: &str, limit_yen: Option<i64>, limit_min: Option<i64>) -> Result<Task, WorkError> {
     let t = app.store.task(id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
     let why = last_why(app, id);
-    let resumable = t.status == "interrupted" || (t.status == "stuck" && matches!(why.as_deref(), Some("money" | "month" | "time")));
+    let resumable = t.status == "interrupted" || (t.status == "stuck" && matches!(why.as_deref(), Some("money" | "month" | "time" | "approvals")));
     if !resumable {
         return Err(WorkError::Refused(if t.status == "stuck" { "確認に落ちた作業は「やり直す」、取り込みで止めた作業は「もう一度取り込む」で続けてください".into() } else { "再開できるのは、中断した作業と上限で止めた作業だけです".into() }));
     }
@@ -275,4 +311,18 @@ pub async fn watch(app: Weak<AppState>, awake: crate::power::KeepAwake) {
         tokio::time::sleep(TICK).await;
     }
     awake.set_busy(false);
+}
+
+#[cfg(test)]
+mod approval_tests {
+    use super::*;
+
+    #[test]
+    fn 動かし始めてからの承認だけを数える() {
+        let e = |k: &str| (0_i64, k.to_string(), serde_json::Value::Null);
+        let ev = vec![e("started"), e("approval.asked"), e("approval.asked"), e("resumed"), e("approval.asked")];
+        assert_eq!(approvals_since_go(&ev), 1);
+        assert_eq!(approvals_since_go(&ev[..3]), 2);
+        assert_eq!(approvals_since_go(&[]), 0);
+    }
 }

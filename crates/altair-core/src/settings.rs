@@ -80,7 +80,7 @@ pub struct Budget {
 
 impl Default for Budget {
     fn default() -> Self {
-        Self { monthly_yen: 5000, task_yen: 300, task_min: 120 }
+        Self { monthly_yen: 5000, task_yen: 30, task_min: 30 }
     }
 }
 
@@ -234,7 +234,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let s = Settings::load(&dir.path().join("settings.json")).unwrap();
         assert_eq!(s, Settings::default());
-        assert_eq!((s.port, s.budget.monthly_yen, s.budget.task_yen), (8790, 5000, 300));
+        assert_eq!((s.port, s.budget.monthly_yen, s.budget.task_yen), (8790, 5000, 30));
         assert_eq!((s.look.home, s.look.icon, s.look.theme), (HomeLook::Sky, AppIcon::B, Theme::Dark), "明るさの既定は暗い（2026-12-01 ユーザー決定）");
         assert_eq!((s.look.motion, s.look.sound, s.look.volume), (true, true, 80), "背景の動きと BGM は既定で入り、音量は 80");
         assert_eq!(Look { volume: 250, ..Default::default() }.clamped().volume, 100);

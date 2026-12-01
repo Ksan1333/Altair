@@ -203,6 +203,7 @@ pub fn from_event(event_id: i64, task_id: &str, title: &str, result: &str, kind:
             let why = match body.get("why").and_then(Value::as_str).unwrap_or("") {
                 "check" => "確認のコマンドに続けて落ちました",
                 "money" => "作業の金額の上限に達しました",
+                "approvals" => "コマンドの承認が多すぎるので止めました",
                 "month" => "月の予算に達しました",
                 "time" => "時間の上限に達しました",
                 "conflict" => "取り込みで衝突しました",

@@ -292,6 +292,7 @@ async fn prepare_and_prompt(app: &AppState, oc: &crate::opencode::OpenCode, repo
             Err(e) => tracing::warn!("作業の場所の pnpm をそろえられません: {e}"),
         }
     }
+    preflight(app, oc, repo, task, &wt, &base).await?;
     let client = oc.ensure().await?;
     oc.watch(&dir).await?;
     let mut allow = repo.allow_commands.clone();
@@ -310,6 +311,40 @@ async fn prepare_and_prompt(app: &AppState, oc: &crate::opencode::OpenCode, repo
     let (agent, text) = if task.status == "planning" { (PLAN_AGENT, plan_request(&task.goal, &repo.check_command)) } else { (AGENT, task.goal.clone()) };
     client.prompt_async(&session, &dir, &text, agent, model, Some(&system)).await.map_err(|e| e.to_string())?;
     tracing::info!("作業 {} を頼みました（{}、{branch}）", task.id, repo.name);
+    Ok(())
+}
+
+/// 作業の前の健康診断で通った「リポジトリ:元のコミット」（同じ元なら 2 回目からは省く）
+static PREFLIGHT_OK: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// 健康診断で動かすコマンド：作業用ユーザーで git が使えるか（index を書く・commit できる形か）と、元のままで確認のコマンドが通るか
+pub fn preflight_command(check: &str) -> String {
+    let git = "git status --porcelain >/dev/null && git write-tree >/dev/null";
+    if check.trim().is_empty() { git.to_string() } else { format!("{git} && {}", check.trim()) }
+}
+
+/// 作業の前の健康診断（お金を使わない）。エージェントを起こす前に、作業の場所で git と確認のコマンドが通るかを確かめる。
+/// 通らなければ、エージェントを起こさずに失敗にする（2026-12-01 に、壊れた場所でエージェントが 2 時間・0.66 ドル使って原因を探した）
+async fn preflight(app: &AppState, oc: &crate::opencode::OpenCode, repo: &Repo, task: &Task, wt: &Path, base: &str) -> Result<(), String> {
+    let key = format!("{}:{base}", repo.id);
+    if PREFLIGHT_OK.lock().is_ok_and(|v| v.contains(&key)) {
+        return Ok(());
+    }
+    let out = oc.run_check(wt, &preflight_command(&repo.check_command)).await?;
+    let _ = app.store.add_task_event(&task.id, "preflight", &json!({ "passed": out.passed, "secs": out.secs, "tail": out.tail }));
+    if !out.passed {
+        let env = flow::environment_problem(&out.tail);
+        tracing::warn!("作業 {} の健康診断が通りません（{env:?}）", task.id);
+        return Err(format!(
+            "エージェントを起こす前の確かめで、作業の場所の git か確認のコマンド（{}）が、手を入れる前のコードのままで通りませんでした。お金は使っていません。Altair の作業の場所を直してから頼み直してください。\n\n{}",
+            repo.check_command.trim(),
+            out.tail.chars().rev().take(1200).collect::<Vec<_>>().into_iter().rev().collect::<String>()
+        ));
+    }
+    tracing::info!("作業 {} の健康診断が通りました（{} 秒）", task.id, out.secs);
+    if let Ok(mut v) = PREFLIGHT_OK.lock() {
+        v.push(key);
+    }
     Ok(())
 }
 
@@ -341,7 +376,10 @@ fn fail(e: crate::Error) -> WorkError {
 pub(crate) fn on_event(app: &Shared, task_id: &str, ev: &Event) {
     let s = &app.store;
     let r = match ev.kind.as_str() {
-        "permission.asked" => s.set_task_status(task_id, "approval", &["running"], None),
+        "permission.asked" => {
+            limits::stop_if_too_many_approvals(app, task_id);
+            s.set_task_status(task_id, "approval", &["running"], None)
+        }
         "permission.replied" => s.set_task_status(task_id, "running", &["approval"], None),
         "session.error" => {
             // お金の上限で中継が断ったのなら、失敗ではなく止めて聞く

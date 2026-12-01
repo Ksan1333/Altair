@@ -254,7 +254,7 @@ async fn 支出は日本時間の月で集計して円にし_月額の契約は�
     assert_eq!(j["byModel"][0]["hitRate"], 0.0);
     assert_eq!((j["byTask"][0]["title"].clone(), j["byTask"][0]["calls"].clone()), (json!("[作業の名前]"), json!(1)));
     assert_eq!(j["subscriptions"][0]["name"], "[契約]");
-    assert_eq!(j["budget"], json!({ "monthlyYen": 5000, "taskYen": 300, "taskMin": 120 }));
+    assert_eq!(j["budget"], json!({ "monthlyYen": 5000, "taskYen": 30, "taskMin": 30 }));
 
     // 形の違う月は断る。鍵がなければ見せない
     let (s, _, _) = send(&st, LOOPBACK, get("/api/spend?month=2026-13").header(header::COOKIE, owner_cookie()), Body::empty()).await;

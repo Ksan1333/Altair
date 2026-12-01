@@ -238,6 +238,10 @@ const EVENT_TEXT: Record<string, string> = {
 };
 
 export function eventText(e: TaskEvent): string {
+  if (e.kind === "preflight") {
+    const c = e.body as { passed?: boolean; secs?: number } | null;
+    return `作業の前の確かめ（git と確認のコマンド）が${c?.passed ? "通りました" : "通りませんでした"}${c?.secs != null ? `（${c.secs} 秒）` : ""}`;
+  }
   if (e.kind === "check") {
     const c = e.body as { passed?: boolean; code?: number | null; timedOut?: boolean; secs?: number } | null;
     const how = c?.passed ? "通りました" : c?.timedOut ? "時間切れで止めました" : `落ちました（終了コード ${c?.code ?? "不明"}）`;

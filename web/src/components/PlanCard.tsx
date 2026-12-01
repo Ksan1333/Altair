@@ -68,7 +68,7 @@ export function PlanCard({ task, onDone }: { task: TaskDetail; onDone: () => voi
   );
 }
 
-/** 止めて聞いている作業。わけ（確認に落ちた・お金・月・時間）で選べることを変える */
+/** 止めて聞いている作業。わけ（確認に落ちた・お金・月・時間・承認が多すぎる）で選べることを変える */
 export function StuckCard({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
   if (task.stuckWhy === "conflict" || task.stuckWhy === "workflow" || task.stuckWhy === "push") return <MergeCard task={task} onDone={onDone} />;
   if (task.stuckWhy && task.stuckWhy !== "check") return <LimitCard task={task} onDone={onDone} />;
@@ -174,7 +174,14 @@ function LimitCard({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
   const why = task.stuckWhy;
   const nextYen = Math.min(100000, Math.max((task.limitYen ?? 0) * 2, Math.ceil(task.yen) + 100));
   const nextMin = Math.min(1440, task.limitMin + 60);
-  const q = why === "money" ? "1 つの作業の上限に達しました。続けますか？" : why === "time" ? "時間の上限に達しました。続けますか？" : "月の上限に達しました";
+  const q =
+    why === "money"
+      ? "1 つの作業の上限に達しました。続けますか？"
+      : why === "time"
+        ? "時間の上限に達しました。続けますか？"
+        : why === "approvals"
+          ? "コマンドの承認が多すぎるので止めました。続けますか？"
+          : "月の上限に達しました";
   return (
     <section className="approval" aria-label="止めて聞いています">
       <div className="approval-head">
@@ -191,6 +198,11 @@ function LimitCard({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
         {why === "time" && (
           <button type="button" className="btn primary" disabled={busy} onClick={() => post(`/api/tasks/${task.id}/resume`, { limitMin: nextMin }, `上限を ${nextMin} 分にして続けます`)}>
             上限を {nextMin} 分にして続ける
+          </button>
+        )}
+        {why === "approvals" && (
+          <button type="button" className="btn" disabled={busy} onClick={() => post(`/api/tasks/${task.id}/resume`, {}, "続けます")}>
+            続ける（もう 5 回まで聞きます）
           </button>
         )}
         {why === "month" && (
@@ -224,13 +236,19 @@ function CheckStuckCard({ task, onDone }: { task: TaskDetail; onDone: () => void
   };
   // 「DeepSeek Pro（難しい作業）」の括弧はボタンでは省く
   const others = MODELS.filter((m) => m.id !== task.model).map((m) => ({ ...m, label: m.label.replace(/（.*）/, "") }));
+  // 作業の場所のせいで落ちたときは、モデルを変えても直らない（2026-12-01 に上のモデルでやり直して 0.5 ドル使った）
+  const env = last != null && task.events.some((e: TaskEvent) => e.kind === "check.env" && e.atMs >= last.atMs);
   return (
     <section className="approval" aria-label="止めて聞いています">
       <div className="approval-head">
         <span className="approval-tag">止めて聞いています</span>
       </div>
       <p className="approval-q">確認のコマンドが続けて 2 回落ちました。どうしますか？</p>
-      <p className="sub approval-why">今のモデルは {task.model} です。ほかのモデルでやり直すと、同じ worktree から続けます。</p>
+      <p className="sub approval-why">
+        {env
+          ? "コードではなく作業の場所（道具・ネット・権限）のせいで落ちました。やり直しても直らないので、捨ててから Altair の作業の場所を直してください。"
+          : `今のモデルは ${task.model} です。まず同じモデルでやり直してください（上のモデルは高くつきます）。同じ worktree から続けます。`}
+      </p>
       {tail && (
         <details className="check-tail">
           <summary>最後の確認の出力</summary>
@@ -238,20 +256,14 @@ function CheckStuckCard({ task, onDone }: { task: TaskDetail; onDone: () => void
         </details>
       )}
       <div className="approval-actions">
-        {others.map((m, i) => (
-          <button
-            key={m.id}
-            type="button"
-            className={i === 0 ? "btn primary" : "btn"}
-            disabled={busy}
-            onClick={() => post(`/api/tasks/${task.id}/retry`, { model: m.id }, `${m.label}でやり直します`)}
-          >
+        <button type="button" className={env ? "btn" : "btn primary"} disabled={busy} onClick={() => post(`/api/tasks/${task.id}/retry`, {}, "同じモデルでやり直します")}>
+          同じモデルでもう一度
+        </button>
+        {others.map((m) => (
+          <button key={m.id} type="button" className="btn" disabled={busy} onClick={() => post(`/api/tasks/${task.id}/retry`, { model: m.id }, `${m.label}でやり直します`)}>
             {m.label}でやり直す
           </button>
         ))}
-        <button type="button" className="btn" disabled={busy} onClick={() => post(`/api/tasks/${task.id}/retry`, {}, "同じモデルでやり直します")}>
-          同じモデルでもう一度
-        </button>
         <button type="button" className="btn danger" disabled={busy || !task.worktree} onClick={() => post(`/api/tasks/${task.id}/discard`, undefined, "捨てました")}>
           やめる（捨てる）
         </button>
