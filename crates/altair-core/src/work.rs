@@ -193,6 +193,9 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
     let _ = model_id;
     // 始める時刻（今すぐでなければ順番待ちで置き、見張りが時刻に始める）
     let at = start_time(start, crate::now_ms(), &settings.cn_holidays).map_err(WorkError::Refused)?;
+    // 同時に動かせる数を超えていたら、順番待ちにして空いたら始める（見張りの sched::tick）
+    let full = at.is_none() && busy_count(app) >= usize::from(settings.max_running.clamp(1, 4));
+    let at = if full { Some(crate::now_ms()) } else { at };
     if at.is_none() && app.opencode().is_none() {
         return Err(WorkError::Refused("OpenCode を使えません（Altair の起動を確かめてください）".into()));
     }
@@ -213,7 +216,11 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
             limit_yen: Some(req.limit_yen.unwrap_or(i64::from(settings.budget.task_yen))),
             limit_min: Some(req.limit_min.unwrap_or(i64::from(settings.budget.task_min))),
             start_at_ms: at,
-            result: at.map(|t| sched::queued_text(t, start == Start::OffPeak)).unwrap_or_default(),
+            result: if full {
+                format!("同時に動かせるのは {} 本までなので、前の作業が終わったら始めます", settings.max_running.clamp(1, 4))
+            } else {
+                at.map(|t| sched::queued_text(t, start == Start::OffPeak)).unwrap_or_default()
+            },
             ..Default::default()
         })
         .map_err(fail)?;
@@ -294,6 +301,8 @@ async fn prepare_and_prompt(app: &Shared, oc: &std::sync::Arc<crate::opencode::O
     let (src, mirror) = (PathBuf::from(&repo.path), source_repo(app, repo));
     let (default_branch, wt2, branch2) = (repo.default_branch.clone(), wt.clone(), branch.clone());
     let user = app.work_user();
+    // 写しの更新と worktree 作りは 1 件ずつ（同時に頼んだ作業が、同じ写しの git をぶつけないように）
+    let mirror_guard = MIRROR_LOCK.lock().await;
     let base = tokio::task::spawn_blocking(move || -> Result<String, String> {
         // 作業用ユーザーで動かすときは、作業の場所の中の写しを新しくしてから、そこから作る。
         // 写しの config と worktree の git のフォルダーは、作業用ユーザーが書き換えられないように閉じる（acl.rs）
@@ -321,6 +330,7 @@ async fn prepare_and_prompt(app: &Shared, oc: &std::sync::Arc<crate::opencode::O
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("worktree を作れません: {e}"))?;
+    drop(mirror_guard);
     let dir = wt.to_string_lossy().into_owned();
     app.store.set_task_work(&task.id, &dir, &branch, &base, None).map_err(|e| e.to_string())?;
     // 依存の取得と作業の前の確かめ。計画のあいだは読むだけなので、計画と同時に進める（1 件 10〜40 秒縮む）。
@@ -395,6 +405,9 @@ async fn env_failed(app: &AppState, id: &str, message: &str) {
         }
     }
 }
+
+/// 写しの更新と worktree 作りを 1 件ずつにする
+static MIRROR_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// セッションで聞かずに許すコマンド：リポジトリで覚えたものと確認のコマンド
 pub(crate) fn session_allow(repo: &Repo) -> Vec<String> {
@@ -542,6 +555,14 @@ fn on_idle(app: &Shared, task_id: &str) -> crate::Result<bool> {
 }
 
 /// 止められる状態（計画中・計画の承認待ち・実行中・承認待ち・確認中・止めて聞いている）
+/// モデルか確認のコマンドが動いている状態（同時に動かす数に数える。人の返事を待っているものは数えない）
+const BUSY: &[&str] = &["planning", "running", "approval", "checking"];
+
+/// いま動いている Altair の作業の数
+pub fn busy_count(app: &AppState) -> usize {
+    app.store.tasks(Some("altair"), None).unwrap_or_default().iter().filter(|t| BUSY.contains(&t.status.as_str())).count()
+}
+
 pub const STOPPABLE: &[&str] = &["planning", "plan", "running", "approval", "checking", "stuck", "review"];
 /// 捨てる前に止める状態（中断も含む）
 const LIVE_OR_PAUSED: &[&str] = &["planning", "plan", "running", "approval", "checking", "stuck", "review", "interrupted"];

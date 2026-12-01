@@ -199,6 +199,9 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     s.add_task_event(&rv.id, "merge.start", &json!({}))?;
     s.add_task_event(&rv.id, "merge.review", &json!({}))?;
     s.conn().execute("UPDATE tasks SET result = '確認が通りました。差分を見て、取り込むか決めてください' WHERE id = ?1", rusqlite::params![rv.id])?;
+    // 取り込み待ちが 2 件以上あると、一覧に「まとめて取り込む」が出る
+    let rv2 = task("設定の説明を足す", &web, "review", 20, 300)?;
+    s.add_task_event(&rv2.id, "merge.review", &json!({ "summary": "設定の説明を足す" }))?;
     let wf = task("テストを毎回流す", &tool, "stuck", 50, 300)?;
     s.add_task_event(&wf.id, "merge.start", &json!({}))?;
     s.add_task_event(&wf.id, "stuck", &json!({ "why": "workflow" }))?;

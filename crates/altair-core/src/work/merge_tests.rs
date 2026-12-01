@@ -197,3 +197,57 @@ fn originがなければ止める() {
     let wt = git::worktree(&git::common_dir(&repo).unwrap(), &wt).unwrap();
     assert!(matches!(prepare(&wt, "main", &base, "t", "t1", false).unwrap(), Prepared::Blocked(Blocked::Push(_))));
 }
+
+#[test]
+fn テストと文書だけなら聞かずに取り込み_コードやワークフローが混じれば聞く() {
+    let p = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert!(safe_change(&p(&["README.md", "docs/spec.md"])));
+    assert!(safe_change(&p(&["packages/shared/src/timeline.test.ts", "apps/app/src/lib/__tests__/x.ts", "crates/a/tests/it.rs"])));
+    assert!(!safe_change(&p(&["packages/shared/src/timeline.ts", "packages/shared/src/timeline.test.ts"])));
+    assert!(!safe_change(&p(&[".github/workflows/test.md"])));
+    assert!(!safe_change(&p(&["package.json"])));
+    assert!(!safe_change(&[]));
+}
+
+#[test]
+fn 何をしたかは最初の_commit_の件名で_ほかは件数にする() {
+    assert_eq!(summary_of(""), "");
+    assert_eq!(summary_of("境目のテストを足す\n"), "境目のテストを足す");
+    assert_eq!(summary_of("直す\n境目のテストを足す\n"), "境目のテストを足す（ほか 1 件）");
+}
+
+#[tokio::test]
+async fn 見てからでもテストと文書だけなら聞かずに取り込み_何をしたかを残す() {
+    use crate::db::Store;
+    use crate::settings::Settings;
+    let r = repos();
+    let st = AppState::new(Store::open_in_memory().unwrap(), Settings { auto_merge_safe: true, ..Settings::default() }, None, None);
+    let repo_path = r.wt.parent().unwrap().join("repo");
+    let repo = st
+        .store
+        .add_repo(&Repo { push_mode: "review".into(), check_command: String::new(), ..crate::db::sample_repo(&repo_path.to_string_lossy()) })
+        .unwrap();
+    std::fs::write(r.wt.join("notes.md"), "a\n").unwrap();
+    let t = st
+        .store
+        .insert_task(&Task {
+            title: "[題名]".into(),
+            assignee: "altair".into(),
+            repo_id: Some(repo.id.clone()),
+            status: "checking".into(),
+            worktree: Some(r.wt.to_string_lossy().into_owned()),
+            branch: Some("altair/m1".into()),
+            base_commit: Some(r.base.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+    let before = origin_head(&r);
+    start(&st, &t.id).await;
+    let done = st.store.task(&t.id).unwrap().unwrap();
+    assert_eq!(done.status, "done", "{}", done.result);
+    assert_ne!(origin_head(&r), before);
+    let events = st.store.task_events(&t.id).unwrap();
+    assert!(events.iter().any(|(_, k, _)| k == "merge.auto"));
+    let merged = events.iter().find(|(_, k, _)| k == "merged").unwrap();
+    assert!(!merged.2["summary"].as_str().unwrap_or_default().is_empty(), "{}", merged.2);
+}

@@ -499,49 +499,147 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
     }
 }
 
-type Input = (cpal::Stream, u32, u16, mpsc::Receiver<Vec<f32>>);
+/// マイクは 1 つだけ開き、届いた音を受け取り手（呼びかけ待ちと録音）の全員に配る。
+/// 2026-12-01：呼びかけ待ちがマイクを開いたまま録音がもう 1 つ開くと、WASAPI が 2 つ目の録り始めに切れ目の印を付け、
+/// 「A buffer underrun or overrun occurred」が 2 日で 260 回ほど出ていた（1 つずつ開くと 0 回。重ねると開くたびに 1 回）
+enum MicState {
+    Closed,
+    /// 開いている（速さ・チャンネル数）
+    Open(u32, u16),
+    /// 閉じている途中（閉じ終わるまで、次を開かない）
+    Closing,
+}
 
-/// 既定のマイクを開いて録り始める。戻り値は流れ・速さ・チャンネル数・届いた音
+struct MicHub {
+    state: MicState,
+    subs: Vec<(u64, mpsc::Sender<Vec<f32>>)>,
+    next: u64,
+    /// マイクが外れた（受け取り手を切って、開き直してもらう）
+    lost: bool,
+}
+
+static MIC: Mutex<MicHub> = Mutex::new(MicHub { state: MicState::Closed, subs: Vec::new(), next: 0, lost: false });
+
+fn mic() -> std::sync::MutexGuard<'static, MicHub> {
+    MIC.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 受け取りをやめる印。落とすと受け取り手から外れ、最後の 1 人ならマイクを閉じる
+struct MicGuard(u64);
+
+impl Drop for MicGuard {
+    fn drop(&mut self) {
+        mic().subs.retain(|(id, _)| *id != self.0);
+    }
+}
+
+type Input = (MicGuard, u32, u16, mpsc::Receiver<Vec<f32>>);
+
+/// 既定のマイクの音を受け取り始める（開いていなければ開く）。戻り値は受け取りの印・速さ・チャンネル数・届いた音
 fn open_input() -> Result<Input, String> {
-    let host = cpal::default_host();
-    let dev = host.default_input_device().ok_or("マイクが見つかりません")?;
-    let cfg = dev.default_input_config().map_err(|e| format!("マイクの設定を読めません: {e}"))?;
-    let (rate, channels) = (cfg.sample_rate(), cfg.channels());
     let (tx, rx) = mpsc::channel::<Vec<f32>>();
-    // 録音の途切れ（buffer overrun）は続けて出るので、1 分に 1 回、数をまとめて書く（2026-12-01 に 2 秒で 87 回出た）
-    let err = |e: cpal::Error| {
-        static COUNT: AtomicI64 = AtomicI64::new(0);
-        static LAST_MS: AtomicI64 = AtomicI64::new(0);
-        let n = COUNT.fetch_add(1, Ordering::Relaxed) + 1;
-        let now = altair_core::now_ms();
-        if now - LAST_MS.load(Ordering::Relaxed) >= 60_000 {
-            LAST_MS.store(now, Ordering::Relaxed);
-            COUNT.store(0, Ordering::Relaxed);
-            tracing::warn!("声: 録音の途中で: {e}（この 1 分で {n} 回）");
+    loop {
+        let mut hub = mic();
+        let (rate, channels) = match hub.state {
+            MicState::Open(r, c) => (r, c),
+            MicState::Closing => {
+                drop(hub);
+                std::thread::sleep(Duration::from_millis(20));
+                continue;
+            }
+            MicState::Closed => {
+                // 開くのはマイクの係のスレッド。開けたかを待つ間も鍵を持ち、ほかの受け取り手が二重に開かないようにする
+                let (ready_tx, ready_rx) = mpsc::channel();
+                std::thread::spawn(move || mic_thread(ready_tx));
+                let (r, c) = ready_rx.recv().map_err(|_| "マイクを開けません".to_string())??;
+                hub.state = MicState::Open(r, c);
+                hub.lost = false;
+                (r, c)
+            }
+        };
+        let id = hub.next;
+        hub.next += 1;
+        hub.subs.push((id, tx));
+        return Ok((MicGuard(id), rate, channels, rx));
+    }
+}
+
+/// マイクを開いて持ち、受け取り手がいなくなるか外れたら閉じる
+fn mic_thread(ready: mpsc::Sender<Result<(u32, u16), String>>) {
+    let opened = (|| -> Result<(cpal::Stream, u32, u16), String> {
+        let host = cpal::default_host();
+        let dev = host.default_input_device().ok_or("マイクが見つかりません")?;
+        let cfg = dev.default_input_config().map_err(|e| format!("マイクの設定を読めません: {e}"))?;
+        let (rate, channels) = (cfg.sample_rate(), cfg.channels());
+        let stream = match cfg.sample_format() {
+            cpal::SampleFormat::F32 => dev.build_input_stream::<f32, _, _>(cfg.config(), |d: &[f32], _| deliver(d.to_vec()), mic_error, None),
+            cpal::SampleFormat::I16 => {
+                dev.build_input_stream::<i16, _, _>(cfg.config(), |d: &[i16], _| deliver(d.iter().map(|&s| f32::from(s) / 32768.0).collect()), mic_error, None)
+            }
+            f => return Err(format!("このマイクの形（{f}）には対応していません")),
+        }
+        .map_err(|e| format!("マイクを開けません: {e}"))?;
+        stream.play().map_err(|e| format!("録音を始められません: {e}"))?;
+        Ok((stream, rate, channels))
+    })();
+    let stream = match opened {
+        Ok((s, r, c)) => {
+            let _ = ready.send(Ok((r, c)));
+            s
+        }
+        Err(e) => {
+            let _ = ready.send(Err(e));
+            return;
         }
     };
-    let stream = match cfg.sample_format() {
-        cpal::SampleFormat::F32 => dev.build_input_stream::<f32, _, _>(
-            cfg.config(),
-            move |d: &[f32], _| {
-                let _ = tx.send(d.to_vec());
-            },
-            err,
-            None,
-        ),
-        cpal::SampleFormat::I16 => dev.build_input_stream::<i16, _, _>(
-            cfg.config(),
-            move |d: &[i16], _| {
-                let _ = tx.send(d.iter().map(|&s| f32::from(s) / 32768.0).collect());
-            },
-            err,
-            None,
-        ),
-        f => return Err(format!("このマイクの形（{f}）には対応していません")),
+    loop {
+        std::thread::sleep(Duration::from_millis(200));
+        let mut hub = mic();
+        if hub.subs.is_empty() || hub.lost {
+            // 受け取り手を切ると、待っている側は「切れた」と分かって開き直す
+            hub.subs.clear();
+            hub.state = MicState::Closing;
+            break;
+        }
     }
-    .map_err(|e| format!("マイクを開けません: {e}"))?;
-    stream.play().map_err(|e| format!("録音を始められません: {e}"))?;
-    Ok((stream, rate, channels, rx))
+    // 流れを閉じるのは鍵の外で（閉じる間に届いた音が鍵を待って止まらないように）
+    drop(stream);
+    mic().state = MicState::Closed;
+}
+
+/// 届いた音を受け取り手の全員に渡す（受け取らなくなった手は外す）
+fn deliver(chunk: Vec<f32>) {
+    let mut hub = mic();
+    let n = hub.subs.len();
+    if n == 0 {
+        return;
+    }
+    let mut chunk = Some(chunk);
+    let mut i = 0;
+    hub.subs.retain(|(_, tx)| {
+        i += 1;
+        // 最後の手には写さずに渡す
+        let c = if i == n { chunk.take().unwrap_or_default() } else { chunk.clone().unwrap_or_default() };
+        tx.send(c).is_ok()
+    });
+}
+
+/// マイクの流れのエラー。外れたら開き直してもらう。途切れは続けて出るので、1 分に 1 回、数をまとめて書く
+fn mic_error(e: cpal::Error) {
+    if matches!(e.kind(), cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::StreamInvalidated) {
+        tracing::warn!("声: マイクが外れたか変わりました: {e}");
+        mic().lost = true;
+        return;
+    }
+    static COUNT: AtomicI64 = AtomicI64::new(0);
+    static LAST_MS: AtomicI64 = AtomicI64::new(0);
+    let n = COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+    let now = altair_core::now_ms();
+    if now - LAST_MS.load(Ordering::Relaxed) >= 60_000 {
+        LAST_MS.store(now, Ordering::Relaxed);
+        COUNT.store(0, Ordering::Relaxed);
+        tracing::warn!("声: 録音の途中で: {e}（この 1 分で {n} 回）");
+    }
 }
 
 /// 既定のマイクで録り、話し終わりか区切りの旗まで待つ。戻り値は 16kHz・モノラルの声と、無音で区切ったか
@@ -558,7 +656,12 @@ fn capture(stop: &AtomicBool, end_ms: u32, start_wait_ms: u32, ahead: Option<&Sh
         if stop.load(Ordering::Relaxed) || Instant::now() > deadline {
             break false;
         }
-        let Ok(chunk) = rx.recv_timeout(Duration::from_millis(100)) else { continue };
+        let chunk = match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(c) => c,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            // マイクが外れた（mic_thread が受け取り手を切った）
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err("録音の途中でマイクが外れました".into()),
+        };
         let mono = audio::downmix(&chunk, channels);
         match ep.push(&audio::resample(&mono, rate, audio::STT_RATE)) {
             Endpoint::Listening => {}

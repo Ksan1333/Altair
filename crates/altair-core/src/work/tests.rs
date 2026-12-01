@@ -441,3 +441,24 @@ fn 確認の出力から関係のない_npm_の警告を除く() {
     let s = "npm warn Unknown env config \"manage-package-manager-versions\". This will stop working\n> check\nok";
     assert_eq!(crate::opencode::check::strip_noise(s), "> check\nok");
 }
+
+#[tokio::test]
+async fn 同時に動かせる数を超えたら順番待ちにし_空いたら始める() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    let busy = |status: &str| Task { title: "[動いている]".into(), assignee: "altair".into(), repo_id: Some(repo.id.clone()), status: status.into(), ..Default::default() };
+    let a = st.store.insert_task(&busy("running")).unwrap();
+    st.store.insert_task(&busy("checking")).unwrap();
+    // 人の返事を待っているものは数えない
+    st.store.insert_task(&busy("review")).unwrap();
+    assert_eq!(busy_count(&st), 2);
+    let t = start_edit(&st, req(&repo)).await.unwrap();
+    assert_eq!(t.status, "queued");
+    assert!(t.result.contains("2 本まで"), "{}", t.result);
+    // 空いていなければ始めない
+    assert_eq!(sched_tick(&st, crate::now_ms()).await, 0);
+    // 1 つ終われば始める（ここでは OpenCode がないので失敗になる）
+    st.store.set_task_status(&a.id, "done", &["running"], None).unwrap();
+    assert_eq!(sched_tick(&st, crate::now_ms()).await, 1);
+    assert_eq!(st.store.task(&t.id).unwrap().unwrap().status, "failed");
+}

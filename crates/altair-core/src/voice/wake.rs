@@ -75,13 +75,15 @@ pub fn is_echo(heard: &str, said: &str) -> bool {
     if h.is_empty() || s.is_empty() {
         return false;
     }
-    let head: String = h.chars().take(6).collect();
-    if s.contains(&head) {
-        return true;
-    }
+    // 2 文字までは、言った文にたまたま同じ字があるだけで当たるので、自分の声とはみなさない（2026-12-01：
+    // 「このコマンドを実行してよいですか？」への 1 文字の返事を、「コマンド」の「ン」と同じとみなして捨てていた）
     let hc: Vec<char> = h.chars().collect();
     if hc.len() < 3 {
         return false;
+    }
+    let head: String = h.chars().take(6).collect();
+    if s.contains(&head) {
+        return true;
     }
     let pairs: Vec<String> = hc.windows(2).map(|w| w.iter().collect()).collect();
     let hit = pairs.iter().filter(|p| s.contains(p.as_str())).count();
@@ -132,6 +134,10 @@ pub fn is_noise(heard: &str, prev_said: &str, logprob: Option<f32>, follow: bool
 mod tests {
     #[test]
     fn 物音と聞き違いは捨て_はいと話しかけは残す() {
+        // 1〜2 文字の返事は、言った文に同じ字があっても自分の声とみなさない
+        assert!(!is_echo("ん", "このコマンド を実行してよいですか？"));
+        assert!(!is_noise("うん", "このコマンド を実行してよいですか？", Some(-0.07), true, true));
+        assert!(is_echo("実行してよいですか", "このコマンド を実行してよいですか？"));
         use super::is_noise;
         assert!(is_noise("ご視聴ありがとうございました", "", None, false, false));
         assert!(is_noise("ごちそう", "", Some(-0.9), true, false));

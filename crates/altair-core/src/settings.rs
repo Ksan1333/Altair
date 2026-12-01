@@ -190,6 +190,10 @@ pub struct Settings {
     /// DeepSeek の混む時間帯（料金が 2 倍）に「今すぐ」と頼まれたら、空き時間帯まで待って始めるか（2026-12-01 から既定で待つ。
     /// 待っている作業は「今すぐ始める」で始められる）
     pub avoid_peak: bool,
+    /// 「見てから」のリポジトリでも、変えたのがテストと文書だけなら、確認が通ったら聞かずに取り込むか（2026-12-01 から既定で取り込む）
+    pub auto_merge_safe: bool,
+    /// 同時に動かす作業の数（1〜4。仕様書 7 章。超えた分は順番待ちにし、空いたら始める）
+    pub max_running: u8,
     pub notify: Notify,
     pub voice: Voice,
 }
@@ -210,6 +214,8 @@ impl Default for Settings {
             plan_first: true,
             // テストは時刻で結果が変わらないよう待たない
             avoid_peak: !cfg!(test),
+            auto_merge_safe: !cfg!(test),
+            max_running: 2,
             notify: Notify::default(),
             voice: Voice::default(),
         }

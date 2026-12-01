@@ -64,15 +64,18 @@ pub fn queued_text(at: i64, offpeak: bool) -> String {
 
 /// 始める時刻を過ぎた順番待ちを始める（見張りから）。始めた数を返す
 pub async fn tick(app: &Shared, now: i64) -> usize {
-    let due: Vec<Task> = app
+    let mut due: Vec<Task> = app
         .store
         .tasks(Some("altair"), Some("queued"))
         .unwrap_or_default()
         .into_iter()
         .filter(|t| t.start_at_ms.is_none_or(|at| at <= now))
         .collect();
+    // 頼んだ順に、同時に動かせる数が空いている分だけ始める
+    due.sort_by_key(|t| (t.start_at_ms.unwrap_or(0), t.created_ms));
+    let free = usize::from(app.settings().max_running.clamp(1, 4)).saturating_sub(super::busy_count(app));
     let mut n = 0;
-    for t in due {
+    for t in due.into_iter().take(free) {
         if begin(app, &t.id).await {
             n += 1;
         }

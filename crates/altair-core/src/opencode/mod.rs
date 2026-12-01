@@ -684,6 +684,11 @@ pub(crate) fn handle_event(app: &Shared, ev: &Event) {
             app.store.add_task_event(t, "session.error", &json!({ "name": e["name"], "message": cut(message, 300) }))
         }),
         "session.idle" => task.as_deref().map_or(Ok(()), |t| app.store.add_task_event(t, "session.idle", &Value::Null)),
+        // 文脈が上限に近づいて、OpenCode が前のやりとりを要約した（2026-12-01 から記録する。要約が本当に起きたかを見るため）
+        "session.compacted" | "session.compaction.failed" => task.as_deref().map_or(Ok(()), |t| {
+            let kind = if ev.kind == "session.compacted" { "compacted" } else { "compaction.failed" };
+            app.store.add_task_event(t, kind, &json!({}))
+        }),
         _ => Ok(()),
     };
     if let Err(e) = result {

@@ -119,6 +119,40 @@ export function WorkRows({ tasks, now }: { tasks: Task[]; now: number }) {
   );
 }
 
+/** 取り込みの承認待ちをまとめて取り込む（2 件以上のとき）。1 回目で確かめ、2 回目で順に取り込む */
+function MergeAll({ tasks }: { tasks: Task[] }) {
+  const toast = useToast();
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = window.setTimeout(() => setArmed(false), 5000);
+    return () => window.clearTimeout(t);
+  }, [armed]);
+  if (tasks.length < 2) return null;
+  const run = async () => {
+    if (!armed) return setArmed(true);
+    setArmed(false);
+    setBusy(true);
+    let ok = 0;
+    for (const t of tasks) {
+      try {
+        await api(`/api/tasks/${t.id}/merge`, { method: "POST", body: {} });
+        ok += 1;
+      } catch (e) {
+        toast({ text: `「${t.title}」を取り込めません：${e instanceof Error ? e.message : String(e)}` });
+      }
+    }
+    setBusy(false);
+    toast({ text: `${ok} 件の取り込みを始めました` });
+  };
+  return (
+    <button type="button" className={armed ? "btn danger" : "btn"} disabled={busy} onClick={() => void run()} title="差分を見ずに、取り込みの承認待ちを全部取り込みます">
+      {armed ? `本当に ${tasks.length} 件取り込む` : `まとめて取り込む（${tasks.length} 件）`}
+    </button>
+  );
+}
+
 export function Work() {
   const live = useLive();
   const [creating, setCreating] = useState(pendingNew);
@@ -144,6 +178,7 @@ export function Work() {
           <p className="sub">Altair に頼んだ作業です。動いているもの {active.length} 件。</p>
         </div>
         <div className="head-actions">
+          <MergeAll tasks={mine.filter((t) => t.status === "review")} />
           <button type="button" className="btn primary" onClick={() => setCreating(true)} title="新しい作業（Ctrl+N）">
             <Icon name="plus" />
             新しい作業

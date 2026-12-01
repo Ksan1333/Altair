@@ -33,6 +33,11 @@ pub const ASK_TTL_MS: i64 = 10 * 60 * 1000;
 /// 作業の記録 1 つを読み上げる文にする。承認待ちなら問いかけと、答えを待つものも返す。
 /// 短く言う（2026-12-01 に「いちいち作業名をフルで言う」「よくわからない文章で聞き取りにくい」と言われた）：
 /// 作業名は言わず、コマンドは「このコマンド」と読む。全文は画面の字幕と会話に出る
+/// 出来事に書いた「何をしたか」（commit の件名）
+fn summary(body: &Value) -> Option<String> {
+    body.get("summary").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
 pub fn announcement(kind: &str, _title: &str, _plan: &str, _result: &str, body: &Value, command: Option<(i64, &str)>) -> Option<(String, Option<Ask>)> {
     match kind {
         "plan.ready" => Some(("計画ができました。この計画で進めてよいですか？".into(), Some(Ask::Plan { task_id: String::new() }))),
@@ -41,8 +46,15 @@ pub fn announcement(kind: &str, _title: &str, _plan: &str, _result: &str, body: 
             // 字幕にはコマンドを出し、読み上げでは「このコマンド」と言う（reading.rs）
             Some((format!("`{}` を実行してよいですか？", short_command(cmd)), Some(Ask::Command { approval_id: id })))
         }
-        "merge.review" => Some(("確認が通りました。取り込んでよいですか？".into(), Some(Ask::Merge { task_id: String::new() }))),
-        "merged" | "merge.nothing" | "done" => Some(("作業が終わりました。".into(), None)),
+        "merge.review" => Some((
+            match summary(body) {
+                Some(s) => format!("「{s}」をしました。確認も通っています。取り込んでよいですか？"),
+                None => "確認が通りました。取り込んでよいですか？".into(),
+            },
+            Some(Ask::Merge { task_id: String::new() }),
+        )),
+        "merged" => Some((summary(body).map_or_else(|| "作業が終わりました。".into(), |s| format!("「{s}」を取り込みました。")), None)),
+        "merge.nothing" | "done" => Some(("作業が終わりました。".into(), None)),
         "failed" => Some(("作業が失敗しました。画面で見てください。".into(), None)),
         "stuck" => {
             let why = match body.get("why").and_then(Value::as_str).unwrap_or("") {
@@ -212,6 +224,12 @@ mod tests {
         assert_eq!(text, "コマンドが 3 個 待っています。全部 許してよいですか？");
         assert_eq!(ask, Ask::Commands { approval_ids: vec![3, 4, 5] });
         assert!(announcement("approval.asked", "x", "", "", &Value::Null, None).is_none());
+        // 何をしたか（commit の件名）があれば 1 文で言う
+        let (text, _) = announcement("merge.review", "x", "", "", &serde_json::json!({ "summary": "境目のテストを足す" }), None).unwrap();
+        assert_eq!(text, "「境目のテストを足す」をしました。確認も通っています。取り込んでよいですか？");
+        let (text, _) = announcement("merged", "x", "", "", &serde_json::json!({ "summary": "README を直す" }), None).unwrap();
+        assert_eq!(text, "「README を直す」を取り込みました。");
+        assert_eq!(announcement("merge.review", "x", "", "", &Value::Null, None).unwrap().0, "確認が通りました。取り込んでよいですか？");
         let (text, ask) = announcement("failed", "x", "", "確認のコマンドが落ちました", &Value::Null, None).unwrap();
         assert_eq!((text.as_str(), ask), ("作業が失敗しました。画面で見てください。", None));
         assert!(announcement("plan.approved", "x", "", "", &Value::Null, None).is_none());

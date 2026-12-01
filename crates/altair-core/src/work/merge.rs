@@ -147,14 +147,42 @@ pub(crate) async fn start(app: &Shared, id: &str) {
     }
 }
 
+/// commit の件名の一覧（新しい順）から、何をしたかの短い文（いちばん古い件名。ほかにもあれば「ほか N 件」）
+pub fn summary_of(log: &str) -> String {
+    let subjects: Vec<&str> = log.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let Some(first) = subjects.last() else { return String::new() };
+    let first: String = first.chars().take(60).collect();
+    if subjects.len() > 1 { format!("{first}（ほか {} 件）", subjects.len() - 1) } else { first }
+}
+
+/// 変えたファイルが全部、テストか文書か（コードの動きを変えない。聞かずに取り込んでよい）
+pub fn safe_change(paths: &[String]) -> bool {
+    !paths.is_empty()
+        && paths.iter().all(|p| {
+            let l = p.to_lowercase().replace('\\', "/");
+            let name = l.rsplit('/').next().unwrap_or(&l);
+            let doc = [".md", ".markdown", ".txt", ".rst"].iter().any(|e| l.ends_with(e));
+            let test = name.contains(".test.") || name.contains(".spec.") || name.ends_with("_test.rs") || name.ends_with("_test.go") || name.ends_with("_tests.rs")
+                || name == "tests.rs" || l.starts_with("tests/") || l.contains("/tests/") || l.contains("/__tests__/");
+            // ワークフローや設定は、名前に test を含んでも安全とみなさない
+            (doc || test) && !l.starts_with(".github/")
+        })
+}
+
 /// 準備して、「自動」か承認済みなら push まで進める
+/// 取り込み（rebase・確かめ・push）は 1 件ずつ（同時に取り込むと、あとの push が先の push に追い越されて断られる）
+static MERGE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Result<(), String> {
+    let _guard = MERGE_LOCK.lock().await;
     let t = app.store.task(id).map_err(|e| e.to_string())?.ok_or("作業がありません")?;
     let repo = repo_of(app, &t).ok_or("リポジトリが見つかりません")?;
     let (Some(wt), Some(base)) = (t.worktree.clone(), t.base_commit.clone()) else { return Err("worktree がありません".into()) };
     // worktree の .git ファイルは読まず、Altair が決めた git のフォルダーで動かす（作業用ユーザーの写しは config も確かめる）
     let wt = super::worktree_of(app, &repo, &PathBuf::from(wt))?;
     let (branch, title, tid) = (repo.default_branch.clone(), t.title.clone(), t.id.clone());
+    // 変えたのがテストと文書だけか（「見てから」でも聞かずに取り込める）
+    let safe = app.settings().auto_merge_safe && git::changed_files(&wt, &base).is_ok_and(|f| safe_change(&f.iter().map(|c| c.path.clone()).collect::<Vec<_>>()));
     let (wt2, branch2) = (wt.clone(), branch.clone());
     let allow_workflow = allow_workflow || app.store.task_events(id).unwrap_or_default().iter().any(|(_, k, _)| k == "merge.workflow_ok");
     let prepared = tokio::task::spawn_blocking(move || prepare(&wt2, &branch2, &base, &title, &tid, allow_workflow)).await.map_err(|e| e.to_string())??;
@@ -170,6 +198,9 @@ async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Re
         }
         Prepared::Ready { rebased } => rebased,
     };
+    // 何を変えたか（この作業の commit の件名。準備で commit・rebase したあと、取ってきた先頭（FETCH_HEAD）からの分を読む）。
+    // 声で「何をしたか」を 1 文で伝える
+    let summary = summary_of(&git::run_wt(&wt, &["log", "--format=%s", "FETCH_HEAD..HEAD"]).unwrap_or_default());
     // 元が進んでいたら、rebase した中身でもう一度確かめる
     if rebased && !repo.check_command.trim().is_empty() {
         let oc = app.opencode().ok_or("OpenCode を使えません")?;
@@ -180,9 +211,13 @@ async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Re
             return Ok(());
         }
     }
-    if repo.push_mode == "review" && !approved {
+    if repo.push_mode == "review" && !approved && safe {
+        let _ = app.store.add_task_event(id, "merge.auto", &json!({ "why": "tests_or_docs", "summary": summary }));
+        tracing::info!("作業 {id} はテストと文書だけの変更なので、聞かずに取り込みます");
+    }
+    if repo.push_mode == "review" && !approved && !safe {
         let _ = app.store.set_task_status(id, "review", &["merging"], Some("確認が通りました。差分を見て、取り込むか決めてください"));
-        let _ = app.store.add_task_event(id, "merge.review", &json!({}));
+        let _ = app.store.add_task_event(id, "merge.review", &json!({ "summary": summary }));
         return Ok(());
     }
     if app.store.task(id).ok().flatten().is_none_or(|t| t.status != "merging") {
@@ -198,12 +233,12 @@ async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Re
             return Ok(());
         }
     };
-    finish(app, &t, &repo, &wt.dir, &head).await;
+    finish(app, &t, &repo, &wt.dir, &head, &summary).await;
     Ok(())
 }
 
 /// push のあと：worktree とブランチを消し、結果の文を書く
-async fn finish(app: &Shared, t: &Task, repo: &Repo, wt: &Path, head: &str) {
+async fn finish(app: &Shared, t: &Task, repo: &Repo, wt: &Path, head: &str, summary: &str) {
     let short: String = head.chars().take(7).collect();
     let mut text = format!("{} の {} に push しました（{short}）。", repo.name, repo.default_branch);
     // 元の clone の既定のブランチが古くなったか
@@ -221,7 +256,7 @@ async fn finish(app: &Shared, t: &Task, repo: &Repo, wt: &Path, head: &str) {
         let _ = app.store.clear_task_worktree(&t.id);
     }
     let _ = app.store.set_task_status(&t.id, "done", &["merging", "review"], Some(&text));
-    let _ = app.store.add_task_event(&t.id, "merged", &json!({ "commit": head, "worktreeRemoved": removed }));
+    let _ = app.store.add_task_event(&t.id, "merged", &json!({ "commit": head, "worktreeRemoved": removed, "summary": summary }));
     tracing::info!("作業 {} を取り込みました（{short}）", t.id);
 }
 

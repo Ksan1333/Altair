@@ -236,6 +236,9 @@ const EVENT_TEXT: Record<string, string> = {
   merged: "push しました",
   retry: "やり直しました（新しいセッションで、ここまでの様子を引き継いで）",
   "model.switch": "計画のあとは普段のモデルで進めます",
+  "merge.auto": "テストと文書だけの変更なので、聞かずに取り込みます",
+  compacted: "やりとりが長くなったので、前の分を要約しました",
+  "compaction.failed": "前のやりとりを要約できませんでした",
 };
 
 export function eventText(e: TaskEvent): string {

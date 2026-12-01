@@ -523,6 +523,7 @@ a.sb-item:hover {
 }
 [data-surface="vega"] .head-actions {
   width: 100%;
+  flex-wrap: wrap;
 }
 [data-surface="vega"] .head-actions .btn {
   flex: 1;
