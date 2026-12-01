@@ -38,6 +38,8 @@ const setLook = (look) =>
 const PC = { w: 1280, h: 800 };
 const NARROW = { w: 960, h: 700 };
 const PHONE = { w: 390, h: 844 };
+// 広い画面で最大化したとき（2026-12-01：端まで広がらなかった）
+const WIDE = { w: 2560, h: 1440 };
 const shots = [];
 for (const theme of ["dark", "light"]) {
   for (const home of ["sky", "simple"]) {
@@ -73,6 +75,9 @@ shots.push({ name: "pc-settings-look-end", vega: false, size: PC, look: { home: 
 shots.push({ name: "pc-settings-look-light", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/settings/look" });
 shots.push({ name: "pc-settings-void", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/settings/look", click: ".blackhole" });
 shots.push({ name: "vega-settings-void", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/look", click: ".blackhole" });
+for (const [name, hash, home] of [["work", "#/work", "simple"], ["work-detail", "#/work-detail", "simple"], ["chat", "#/chat-detail", "sky"], ["home-sky", "#/", "sky"], ["home-simple", "#/", "simple"]]) {
+  shots.push({ name: `pc-wide-${name}`, vega: false, size: WIDE, look: { home, icon: "B", theme: "dark" }, hash });
+}
 shots.push({ name: "pc-narrow-home-simple", vega: false, size: NARROW, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/" });
 shots.push({ name: "pc-narrow-work-detail", vega: false, size: NARROW, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work-detail" });
 shots.push({ name: "pc-narrow-home-sky", vega: false, size: NARROW, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/" });

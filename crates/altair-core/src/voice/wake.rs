@@ -35,8 +35,18 @@ pub fn wake_split(heard: &str) -> Option<String> {
             break;
         }
     }
-    let name = NAMES.iter().filter(|n| rest.starts_with(*n)).max_by_key(|n| n.chars().count())?;
-    let used = skipped + name.chars().count();
+    let exact = NAMES.iter().filter(|n| rest.starts_with(*n)).map(|n| n.chars().count()).max();
+    // 1 音だけ違う聞き違い（「アルタイム」「アルカイル」など）も名前とみなす。ア で始まるものだけ（2026-12-01：呼んでも認識しないと言われた）
+    let head: Vec<char> = rest.chars().take(5).collect();
+    let fuzzy = (head.len() == 5 && head[0] == 'ア' && edit_distance(&head, &['ア', 'ル', 'タ', 'イ', 'ル']) <= 1).then_some(5);
+    // 一覧の名前に当たればそちら（「アルタイ起きてる？」の「起」を名前に含めない）。ただし 1 音違いの 5 文字がカタカナで終わる
+    // ときは、そちらが長い名前（「アルタイム」を「アルタイ」＋「ム」にしない）
+    let name_len = match (exact, fuzzy) {
+        (Some(e), Some(f)) if e < f && head.get(4).is_some_and(|c| ('ァ'..='ヶ').contains(c)) => f,
+        (Some(e), _) => e,
+        (None, f) => f?,
+    };
+    let used = skipped + name_len;
     // 元の文の、名前のあとから（句読点・空白を除いて）
     let from = pos.get(used).copied().unwrap_or(chars.len());
     // 名前のすぐあとに助詞が続く（「アルタイルが編集した」「アルタイルの設定」）なら、呼びかけではなく文の中の名前。
@@ -52,6 +62,29 @@ pub fn wake_split(heard: &str) -> Option<String> {
     let tail: String = chars[from..].iter().collect();
     let tail = tail.trim_start_matches(|c: char| c.is_whitespace() || "、。，．,.!?！？".contains(c)).trim_end();
     Some(tail.to_string())
+}
+
+/// 文字の並びの違い（足す・消す・替えるの回数）
+fn edit_distance(a: &[char], b: &[char]) -> usize {
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut cur = vec![i + 1];
+        for (j, cb) in b.iter().enumerate() {
+            cur.push((prev[j] + usize::from(ca != cb)).min(prev[j + 1] + 1).min(cur[j] + 1));
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+/// 呼びかけとは認めなかったが、名前に近い言葉で始まるなら、その頭（8 文字まで）を返す。
+/// 呼んでも認識しないときに、何と聞き取ったかを記録で見るため（文の残りは記録しない）
+pub fn near_wake(heard: &str) -> Option<String> {
+    let h = norm(heard);
+    let head: Vec<char> = h.chars().take(6).collect();
+    let name = ['ア', 'ル', 'タ', 'イ', 'ル'];
+    let close = (3..=6).any(|n| n <= head.len() && edit_distance(&head[..n], &name) <= 2) || h.contains("タイル") || h.starts_with("アル");
+    close.then(|| heard.trim().chars().take(8).collect())
 }
 
 /// 比べる用の形（カタカナ・大文字にし、空白と句読点を除く）
@@ -179,6 +212,15 @@ mod tests {
     #[test]
     fn 先頭の名前で呼びかけを見分け_続きを取り出す() {
         assert_eq!(wake_split("アルタイル").as_deref(), Some(""));
+        // 1 音違いも名前とみなす。ア で始まらないものや 2 音違いは認めない
+        assert_eq!(wake_split("あるたいむ、明日の天気").as_deref(), Some("明日の天気"));
+        assert_eq!(wake_split("アルカイル").as_deref(), Some(""));
+        assert_eq!(wake_split("カルタイル"), None);
+        assert_eq!(wake_split("アルバイト"), None);
+        // 近い言葉は頭だけ記録に出す
+        assert_eq!(near_wake("歩いる。今日は").as_deref(), None);
+        assert_eq!(near_wake("あるタイヤで明日の").as_deref(), Some("あるタイヤで明日の".chars().take(8).collect::<String>().as_str()));
+        assert_eq!(near_wake("今日の天気"), None);
         assert_eq!(wake_split("アルタイル。").as_deref(), Some(""));
         assert_eq!(wake_split("アルタイル、明日の東京の天気は？").as_deref(), Some("明日の東京の天気は？"));
         assert_eq!(wake_split("あるたいる 今日の予定を教えて").as_deref(), Some("今日の予定を教えて"));

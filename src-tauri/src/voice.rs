@@ -460,7 +460,12 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
             }
             text.trim().to_string()
         }
-        _ => return,
+        _ => {
+            if v.wake_word && let Some(head) = altair_core::voice::wake::near_wake(&text) {
+                tracing::info!("声: 呼びかけに近い言葉を聞きましたが、認めませんでした（頭：{head}・確からしさ {logprob:?}）");
+            }
+            return;
+        }
     };
     tracing::info!("声: 呼びかけを聞きました（続き {} 文字{}）", rest.chars().count(), if barge { "・割り込み" } else { "" });
     // 画面の早見盤を波打たせる

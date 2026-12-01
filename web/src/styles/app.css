@@ -492,9 +492,10 @@ a.sb-item:hover {
 }
 
 /* ---------- 画面 ---------- */
+/* 幅は窓に合わせて広げる（2026-12-01 ユーザー希望「最大表示で端まで広がらない。画面の広さに応じて」。前は 1280px で止めていた）。
+   広い画面では左右の余白も少しずつ広げる（1280px で 32px、2560px で 77px） */
 .page {
-  padding: var(--space-6) var(--space-8) var(--space-8);
-  max-width: 1280px;
+  padding: var(--space-6) clamp(var(--space-8), 3vw, 96px) var(--space-8);
 }
 [data-surface="vega"] .page {
   padding: var(--space-4) var(--space-4) var(--space-8);

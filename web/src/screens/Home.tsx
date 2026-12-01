@@ -293,6 +293,21 @@ function placeOthers(stars: Star[], nowHour: number, d: Dial, vega: boolean, tak
   return out;
 }
 
+/** PC の早見盤の大きさ：窓の幅に合わせて広げる（1280 幅で 552px、900px まで）。窓の高さからはみ出さない（2026-12-01 ユーザー希望） */
+export function dialSize(w: number, h: number): number {
+  return Math.round(Math.max(420, Math.min(900, w * 0.43, h - 220)));
+}
+
+function useWindowSize() {
+  const [s, setS] = useState({ w: window.innerWidth, h: window.innerHeight });
+  useEffect(() => {
+    const on = () => setS({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
+  return s;
+}
+
 function SkyDial({ stars, now, size, vega, motion }: { stars: Star[]; now: number; size: number; vega: boolean; motion: boolean }) {
   const c = size / 2;
   // いちばん外は背景の星図と同じ細い円と、ゆっくり回る目盛りの点。その内側に時刻の環
@@ -501,7 +516,8 @@ function SkyHome() {
     ...due.map<Star>((t) => ({ key: t.id, hour: hourOf(t.dueMs ?? now), kind: "due", name: t.title, note: dueLabel(t.dueMs), href: routeHash({ name: "tasks" }) })),
   ];
   const waiting = waitingCount(live);
-  const size = live.vega ? 352 : 552;
+  const win = useWindowSize();
+  const size = live.vega ? 352 : dialSize(win.w, win.h);
   const voice = useVoice();
   const dialRef = useSkyCenter();
 
