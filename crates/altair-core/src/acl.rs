@@ -38,7 +38,7 @@ fn icacls(path: &Path, args: &[&str]) -> Result<(), String> {
 }
 
 /// 持ち主（Altair を動かしている人）
-fn owner() -> String {
+pub fn owner() -> String {
     let user = std::env::var("USERNAME").unwrap_or_default();
     match std::env::var("USERDOMAIN") {
         Ok(d) if !d.is_empty() => format!("{d}\\{user}"),

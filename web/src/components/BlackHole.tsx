@@ -229,6 +229,20 @@ function KeyVault({ owner, onSwallow }: { owner: boolean; onSwallow: (el: Elemen
     }
   };
 
+  const [preparing, setPreparing] = useState(false);
+  const prepareWorkUser = async () => {
+    setPreparing(true);
+    try {
+      const r = await api<{ user: string; made: string }>("/api/work-user/setup", { method: "POST", body: {} });
+      setKeys((ks) => ks?.map((x) => (x.name === "work-user" ? { ...x, set: true } : x)) ?? ks);
+      toast({ text: `作業用ユーザー（${r.user}）を${r.made === "created" ? "作りました" : "用意し直しました"}。トレイから Altair を終了して起動し直すと使い始めます` });
+    } catch (e) {
+      toast({ text: (e as Error).message });
+    } finally {
+      setPreparing(false);
+    }
+  };
+
   const remove = async (k: KeyInfo) => {
     try {
       await api(`/api/keys/${k.name}`, { method: "DELETE" });
@@ -269,6 +283,14 @@ function KeyVault({ owner, onSwallow }: { owner: boolean; onSwallow: (el: Elemen
                 )}
               </div>
             </form>
+            {k.name === "work-user" && (
+              <div className="vault-auto">
+                <p className="vault-hint">合言葉を覚えなくても、Altair が用意できます。押すと Windows の「管理者として変更を許すか」が 1 回出るので「はい」を押してください。Altair が長い合言葉を作ってここに入れ、作業用ユーザーを作ります（あれば合言葉を入れ直します）。</p>
+                <button type="button" onClick={() => void prepareWorkUser()} disabled={preparing}>
+                  {preparing ? "管理者の確認を待っています…" : "作業用ユーザーを用意する"}
+                </button>
+              </div>
+            )}
           </li>
         ))}
       </ul>

@@ -267,6 +267,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/window", post(window::act))
         .route("/api/keys", get(keys::list))
         .route("/api/keys/{name}", put(keys::put).delete(keys::remove))
+        .route("/api/work-user/setup", post(keys::setup_work_user))
         .route("/api/chat", post(chat::say))
         .route("/api/conversations", get(chat::list))
         .route("/api/conversations/{id}", get(chat::detail).put(chat::rename).delete(chat::remove))

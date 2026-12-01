@@ -4,8 +4,19 @@ Altair が動かすエージェント（OpenCode）を、持ち主とは別の W
 こうすると、エージェントは持ち主のフォルダー（`C:\Users\<持ち主>` の下。ドキュメント・鍵・ブラウザーのデータ）を読めず、
 作業の場所 `C:\AltairWork` の中だけで動く（仕様書 16 章「作業の隔離」）。
 
-ユーザーを作るのは管理者の操作なので、持ち主が自分で行う（Altair とエージェントは行わない）。
-やめたいときは「元に戻す」の手順で、いつでも持ち主のまま動かす形に戻せる。
+ユーザーを作るのは管理者の操作なので、持ち主の同意で行う。やめたいときは「元に戻す」の手順で、いつでも持ち主のまま動かす形に戻せる。
+
+## かんたんなやり方：Altair のボタンで（0.3.0 のあと）
+
+1. Altair の設定の画面のブラックホールを押し、鍵の置き場の「作業用ユーザーの合言葉」の下にある「作業用ユーザーを用意する」を押す。
+2. Windows の「このアプリがデバイスに変更を加えることを許可しますか」が出るので「はい」を押す（ここが管理者の操作。「いいえ」なら何も変わらない）。
+3. 「作業用ユーザーを作りました」と出たら、トレイの Altair を右クリック →「終了」で終わらせ、もう一度起動する。
+
+Altair が次をまとめて行う：32 文字の合言葉を作って資格情報マネージャー（`altair.work-user`）に入れる（画面にも出さず、持ち主は覚えなくてよい）、
+`altair-work` を作る（もうあれば合言葉を入れ直す）、Users のグループに入れる、`C:\AltairWork` を作って権限を付ける、サインインの画面から隠す、
+設定の `workUser`・`workRoot` を書く。合言葉を忘れた・下の手で作ったが合言葉が分からない、というときも、このボタンを押せば入れ直せる。
+
+下の 1〜3 は、ボタンを使わずに手で行うやり方。
 
 ## 1. ユーザーと作業の場所を作る（管理者の PowerShell の窓で。Claude Code の `!` では打たない）
 
@@ -15,16 +26,19 @@ Altair が動かすエージェント（OpenCode）を、持ち主とは別の W
 ```powershell
 $pw = Read-Host -AsSecureString "作業用ユーザーの合言葉"
 New-LocalUser -Name altair-work -Password $pw -PasswordNeverExpires -UserMayNotChangePassword -Description "Altair の作業用"
+Add-LocalGroupMember -SID S-1-5-32-545 -Member altair-work
 New-Item -ItemType Directory -Force C:\AltairWork
 icacls C:\AltairWork /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F" "altair-work:(OI)(CI)M" "SYSTEM:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
 ```
 
-- `altair-work` は Users のグループだけに入る（管理者にはしない）。
+- `altair-work` は Users のグループだけに入れる（管理者にはしない。`New-LocalUser` だけではどのグループにも入らず、ログオンできないことがある）。
 - `C:\AltairWork` は、持ち主・`altair-work`・SYSTEM・Administrators だけが使える（ほかのユーザーには見えない）。
 - サインインの画面に `altair-work` を出したくないときは、次の 1 行も打つ（出ていても困ることはない）。
 
 ```powershell
-New-Item -Force "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList" | New-ItemProperty -Name altair-work -Value 0 -PropertyType DWord -Force
+$k = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList"
+if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+New-ItemProperty -Path $k -Name altair-work -Value 0 -PropertyType DWord -Force
 ```
 
 ## 2. 確かめる（同じ窓で）
@@ -39,6 +53,8 @@ icacls "$env:USERPROFILE"
 - Git for Windows が `C:\Program Files\Git` に入っていること（持ち主だけの場所に入っていると、`altair-work` から Git Bash を使えない）。
 
 ## 3. Altair に合言葉と名前を入れる（ふつうの窓で）
+
+合言葉を覚えていないときは、上の「かんたんなやり方」のボタンを押す（合言葉を作り直して入れ、2 行も書く）。
 
 1. Altair の設定の画面のブラックホールを押し、鍵の置き場の「作業用ユーザーの合言葉」に 1 の合言葉を入れて「落とす」。
    合言葉は資格情報マネージャーの `altair.work-user` に入り、二度と画面には出ない。

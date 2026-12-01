@@ -34,6 +34,7 @@ pub mod server;
 pub mod settings;
 pub mod tailscale;
 pub mod work;
+pub mod workuser;
 
 pub use error::{Error, Result};
 
