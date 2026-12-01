@@ -320,6 +320,9 @@ impl Engines {
 
     /// 文を声にする（24kHz の WAV）
     pub async fn synthesize(&self, text: &str, speaker: u32, speed: f32) -> Result<Vec<u8>, String> {
+        // 英語の言葉を読み仮名に（README を 1 文字ずつ読まないように）
+        let spoken = super::reading::for_speech(text);
+        let text = spoken.as_str();
         let url = self.voicevox_url().await?;
         let q = self
             .http

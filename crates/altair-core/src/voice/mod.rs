@@ -14,6 +14,7 @@ pub mod audio;
 pub mod engines;
 pub mod flow;
 pub mod intent;
+pub mod reading;
 pub mod split;
 pub mod wake;
 
