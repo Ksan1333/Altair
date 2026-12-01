@@ -630,6 +630,10 @@ async fn 覚えてと忘れては_モデルに頼まずにその場で覚えて�
     let ev = say(&st, "覚えて：パスワードは hunter2hunter", Some(&id)).await;
     assert!(ev.iter().find(|e| e["type"] == "done").unwrap()["message"]["text"].as_str().unwrap().contains("覚えません"));
     assert_eq!(st.store.memories().unwrap().len(), 1);
+    // 「もう忘れて」のような中身のない言葉では消さずに聞き返す
+    let ev = say(&st, "もう忘れて", Some(&id)).await;
+    assert!(ev.iter().find(|e| e["type"] == "done").unwrap()["message"]["text"].as_str().unwrap().starts_with("何を忘れれば"));
+    assert_eq!(st.store.memories().unwrap().len(), 1);
     // 忘れる
     let ev = say(&st, "紅茶のことは忘れて", Some(&id)).await;
     assert_eq!(ev.iter().find(|e| e["type"] == "done").unwrap()["message"]["text"], "忘れました：「朝は紅茶が好き」");

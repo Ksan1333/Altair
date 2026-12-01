@@ -5,7 +5,7 @@
 
 - 既定のブランチは `main`。
 - 何を作るかは仕様書 `docs/APP_SPECIFICATION.md`（先頭に対象の版）に従う。元は Claude のドキュメント「Altair 設計書」だが、直すのはこのファイル。
-- M0（下調べ）は 2026-11-30 に次へ進む条件を満たした（`docs/m0/results.md`）。M1・M2 は済み、M3（声）は作り終えて、本物の DeepSeek・マイク・スマホでの確かめが残っている（仕様書の 15 章の「M3 の進み具合」。測った結果は `docs/m3/results.md`）。OpenCode を起こすときは、M0 で分かった問題（Windows のシェル・`.git` のフック）を直した形で起こす（results.md の「M1 で直すこと」）。
+- M0（下調べ）は 2026-11-30 に次へ進む条件を満たした（`docs/m0/results.md`）。M1・M2 は済み、M3（声）は作り終えて、本物の DeepSeek・マイク・スマホでの確かめが残っている（仕様書の 15 章の「M3 の進み具合」。測った結果は `docs/m3/results.md`）。M4（記憶・先回りの知らせ・Claude に回す）は 2026-12-02 に作り終えて、本物の DeepSeek での記憶の候補作り・本物の clone での知らせ・`claude` の起動の確かめと、2 週間使って直すこと（1.0 の条件）が残っている（15 章の「M4 の進み具合」）。OpenCode を起こすときは、M0 で分かった問題（Windows のシェル・`.git` のフック）を直した形で起こす（results.md の「M1 で直すこと」）。
 - PC の本体が Altair、スマホのブラウザーの画面が Vega。識別子は `com.ksan1333.altair`。
 - 構成は Iori に合わせる。`crates/altair-core` は Tauri に依存しない本体、`src-tauri` は窓・トレイ・内蔵サーバー、`web` は画面（React・Vite・TypeScript。PC の窓と Vega で共通）。
 - データは `%USERPROFILE%\.ksanhub\Altair`（環境変数 `KSANHUB_HOME` があればそちら）。テストでは環境変数を見ない。作業用の git worktree は `%USERPROFILE%\.altair-work` に置き、データの場所には置かない。

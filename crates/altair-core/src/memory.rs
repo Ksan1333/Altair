@@ -198,8 +198,10 @@ pub fn remember_now(app: &AppState, conversation_id: &str, body: &str) -> Result
 /// 「忘れて」：いちばん当たる記憶を消して、返事の文を返す
 pub fn forget_now(app: &AppState, body: &str) -> Result<String, crate::Error> {
     let body = tidy(body);
-    if body.is_empty() {
-        return Ok("何を忘れればよいですか？「〜を忘れて」と言ってください。".into());
+    // 「もう忘れて」「それ忘れて」のように、ひらがなだけの短い言葉では違う記憶を消しかねないので聞き返す
+    let hiragana_only = body.chars().all(|c| ('\u{3041}'..='\u{309F}').contains(&c) || c.is_whitespace());
+    if body.is_empty() || (hiragana_only && body.chars().count() < 6) {
+        return Ok("何を忘れればよいですか？「〜を忘れて」と、中身の言葉を入れて言ってください。".into());
     }
     let hit = match fts_query(&body) {
         Some(q) => app.store.search_memories(&q, 1)?.into_iter().next(),

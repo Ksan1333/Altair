@@ -66,7 +66,7 @@ pub fn inspect(path: &Path, default_branch: &str, needs_release: bool) -> CloneS
     }
     // リモートがなければ、push していないとは言わない
     if git(&["remote"]).is_some_and(|r| !r.trim().is_empty())
-        && let Some(out) = git(&["log", "--branches", "--not", "--remotes", "--format=%ct"])
+        && let Some(out) = git(&["log", "--exclude=altair/*", "--branches", "--not", "--remotes", "--format=%ct"])
     {
         let t = times(&out);
         if let Some(newest) = t.iter().max() {
@@ -366,6 +366,8 @@ mod tests {
         let remote = tempfile::tempdir().unwrap();
         git(remote.path(), &["init", "-q", "--bare"], None);
         git(p, &["remote", "add", "origin", &remote.path().to_string_lossy()], None);
+        // Altair が作業に作るブランチ（altair/*）は数えない
+        git(p, &["branch", "altair/0123abcd"], None);
         let st = inspect(p, "main", false);
         assert_eq!(st.unpushed.map(|u| u.0), Some(2));
         assert!(tidy_notice(&r, &st, later).unwrap().body.contains("push していない commit 2 個"));
