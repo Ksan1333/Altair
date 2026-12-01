@@ -115,15 +115,19 @@ pub struct Voice {
     pub speaker: u32,
     /// 話す速さ（0.5〜2.0）
     pub speed: f32,
-    /// PC で話しかけるホットキー（Tauri の書き方。例 "Ctrl+Alt+Space"）
+    /// PC で話しかけるホットキー（Tauri の書き方。例 "Ctrl+Alt+Space"）。空なら使わない
     pub hotkey: String,
     /// 聞き取りを GPU で動かすか（既定は入。CPU では 1 回約 17 秒かかる。M3-0）
     pub gpu: bool,
+    /// 画面（ホーム・会話）を開いたとき・Vega でボタンに触れたときに、部品を先に起こすか（既定は入）
+    pub warm_on_open: bool,
+    /// 部品を止めずに起こしたままにするか（既定は切。GPU を約 0.85GB 使い続ける）
+    pub keep_warm: bool,
 }
 
 impl Default for Voice {
     fn default() -> Self {
-        Self { enabled: false, speaker: 3, speed: 1.0, hotkey: "Ctrl+Alt+Space".into(), gpu: true }
+        Self { enabled: false, speaker: 3, speed: 1.0, hotkey: "Ctrl+Alt+Space".into(), gpu: true, warm_on_open: true, keep_warm: false }
     }
 }
 
@@ -131,10 +135,8 @@ impl Voice {
     /// 受け取った値を使える範囲にそろえる
     pub fn clamped(mut self) -> Self {
         self.speed = if self.speed.is_finite() { self.speed.clamp(0.5, 2.0) } else { 1.0 };
+        // 空なら「ホットキーを使わない」
         self.hotkey = self.hotkey.trim().to_string();
-        if self.hotkey.is_empty() {
-            self.hotkey = Self::default().hotkey;
-        }
         self
     }
 }
@@ -266,7 +268,8 @@ mod tests {
     fn 声の既定は切で_速さは範囲にそろえる() {
         let v = Settings::default().voice;
         assert_eq!((v.enabled, v.speaker, v.speed, v.hotkey.as_str(), v.gpu), (false, 3, 1.0, "Ctrl+Alt+Space", true));
-        assert_eq!(Voice { speed: 9.0, hotkey: "  ".into(), ..Default::default() }.clamped(), Voice { speed: 2.0, ..Default::default() });
+        assert_eq!(Voice { speed: 9.0, hotkey: "  ".into(), ..Default::default() }.clamped(), Voice { speed: 2.0, hotkey: String::new(), ..Default::default() });
+        assert!(v.warm_on_open && !v.keep_warm);
         assert_eq!(Voice { speed: f32::NAN, ..Default::default() }.clamped().speed, 1.0);
     }
 }

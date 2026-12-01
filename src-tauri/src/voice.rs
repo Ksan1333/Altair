@@ -37,13 +37,18 @@ pub fn setup(app: &AppHandle, st: &Shared) -> tauri::Result<()> {
             })
             .build(),
     )?;
-    register_hotkey(app, &st.settings().voice);
+    register_hotkey(app, st, &st.settings().voice);
     let h = app.clone();
     st.voice().on_listen(move |conv| toggle(&h, conv));
     let h = app.clone();
     st.voice().on_stop(move || h.state::<Arc<PcVoice>>().player.stop());
     let h = app.clone();
-    st.voice().on_settings(move |v| register_hotkey(&h, v));
+    let weak = Arc::downgrade(st);
+    st.voice().on_settings(move |v| {
+        if let Some(st) = weak.upgrade() {
+            register_hotkey(&h, &st, v);
+        }
+    });
     // 声の様子を窓に伝える
     let mut rx = st.voice().subscribe();
     let h = app.clone();
@@ -69,17 +74,30 @@ pub fn setup(app: &AppHandle, st: &Shared) -> tauri::Result<()> {
 }
 
 /// 声を入れているときだけ、ホットキーを付ける
-fn register_hotkey(app: &AppHandle, v: &Voice) {
+fn register_hotkey(app: &AppHandle, st: &Shared, v: &Voice) {
     let gs = app.global_shortcut();
     if let Err(e) = gs.unregister_all() {
         tracing::warn!("声: ホットキーを外せません: {e}");
     }
-    if !v.enabled {
+    // 声を切っている・ホットキーを空にした（使わない）
+    if !v.enabled || v.hotkey.trim().is_empty() {
+        st.voice().set_hotkey_error(None);
         return;
     }
     match gs.register(v.hotkey.as_str()) {
-        Ok(()) => tracing::info!("声: ホットキー {} で話しかけられます", v.hotkey),
-        Err(e) => tracing::warn!("声: ホットキー {} を付けられません（ほかのアプリが使っているかもしれません）: {e}", v.hotkey),
+        Ok(()) => {
+            tracing::info!("声: ホットキー {} で話しかけられます", v.hotkey);
+            st.voice().set_hotkey_error(None);
+        }
+        Err(e) => {
+            tracing::warn!("声: ホットキー {} を付けられません（ほかのアプリが使っているかもしれません）: {e}", v.hotkey);
+            let why = if e.to_string().contains("already registered") {
+                format!("{} はほかのアプリが使っているので付けられませんでした。別のキーにするか、空にして使わないようにしてください", v.hotkey)
+            } else {
+                format!("{} を付けられませんでした（{e}）。「Ctrl+Alt+A」のように書いてください", v.hotkey)
+            };
+            st.voice().set_hotkey_error(Some(why));
+        }
     }
 }
 

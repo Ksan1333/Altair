@@ -76,6 +76,8 @@ pub struct VoiceHub {
     names: Mutex<HashMap<u32, (String, String)>>,
     /// PC で続けている声の会話と、最後に話した時刻（10 分あいたら新しい会話にする）
     pc_conversation: Mutex<Option<(String, i64)>>,
+    /// ホットキーを付けられなかった理由（ほかのアプリが使っているなど。設定の画面に出す）
+    hotkey_error: Mutex<Option<String>>,
 }
 
 const TIMINGS_MAX: usize = 50;
@@ -94,6 +96,7 @@ impl Default for VoiceHub {
             settings_hook: RwLock::default(),
             names: Mutex::default(),
             pc_conversation: Mutex::default(),
+            hotkey_error: Mutex::default(),
         }
     }
 }
@@ -137,6 +140,14 @@ impl VoiceHub {
 
     pub fn on_settings(&self, f: impl Fn(&crate::settings::Voice) + Send + Sync + 'static) {
         *self.settings_hook.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
+    }
+
+    pub fn set_hotkey_error(&self, e: Option<String>) {
+        *lock(&self.hotkey_error) = e;
+    }
+
+    pub fn hotkey_error(&self) -> Option<String> {
+        lock(&self.hotkey_error).clone()
     }
 
     pub fn settings_changed(&self, v: &crate::settings::Voice) {
@@ -217,7 +228,10 @@ pub async fn watch(app: std::sync::Weak<crate::server::AppState>) {
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(30)).await;
         let Some(app) = app.upgrade() else { return };
-        app.voice().engines.stop_idle(engines::IDLE_MS).await;
+        // 「起こしたままにする」なら止めない
+        if !app.settings().voice.keep_warm {
+            app.voice().engines.stop_idle(engines::IDLE_MS).await;
+        }
     }
 }
 

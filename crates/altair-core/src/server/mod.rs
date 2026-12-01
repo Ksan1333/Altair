@@ -323,6 +323,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/voice/turn", post(voice::turn).layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)))
         .route("/api/voice/listen", post(voice::listen))
         .route("/api/voice/stop", post(voice::stop))
+        .route("/api/voice/warm", post(voice::warm))
         .route("/api/voice/proposals/{id}", post(voice::answer_proposal))
         .route("/manifest.webmanifest", get(web::manifest))
         .route("/api/{*rest}", any(api::not_found))

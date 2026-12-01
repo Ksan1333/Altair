@@ -321,6 +321,26 @@ mod api {
     }
 
     #[tokio::test]
+    async fn ホットキーは空で使わないにでき_部品の起こし方は窓からだけ変えられ_付けられない理由を出す() {
+        let (st, _) = env().await;
+        let token = vega_token(&st);
+        let (s, _) = call(&st, "PUT", "/api/voice/settings", Some(&token), js(json!({ "keepWarm": true })), "application/json").await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        let (s, j) = call(&st, "PUT", "/api/voice/settings", None, js(json!({ "hotkey": " ", "keepWarm": true, "warmOnOpen": false })), "application/json").await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        let v = st.settings().voice;
+        assert_eq!((v.hotkey.as_str(), v.keep_warm, v.warm_on_open), ("", true, false));
+        st.voice().set_hotkey_error(Some("Ctrl+Alt+Space はほかのアプリが使っています".into()));
+        let (_, j) = call(&st, "GET", "/api/voice", Some(&token), Body::empty(), "application/json").await;
+        let j: Value = serde_json::from_str(&j).unwrap();
+        assert!(j["hotkeyError"].as_str().unwrap().contains("ほかのアプリ"));
+        assert_eq!(j["settings"]["keepWarm"], true);
+        // 先に起こす入れ口は Vega からも呼べる
+        let (s, _) = call(&st, "POST", "/api/voice/warm", Some(&token), Body::empty(), "application/json").await;
+        assert!(s.is_success(), "{s}");
+    }
+
+    #[tokio::test]
     async fn 部品がなければ入れられない() {
         let st = AppState::new(Store::open_in_memory().unwrap(), Settings::default(), None, Some("owner".into()));
         let (s, j) = call(&st, "PUT", "/api/voice/settings", None, js(json!({ "enabled": true })), "application/json").await;

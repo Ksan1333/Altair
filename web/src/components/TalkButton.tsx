@@ -6,7 +6,7 @@ import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { useLive } from "../lib/live";
 import { go } from "../lib/route";
 import { useData } from "../lib/useData";
-import { cancelRecording, pcListen, startRecording, stopRecording, useVoice, type VoiceStatus } from "../lib/voice";
+import { cancelRecording, pcListen, startRecording, stopRecording, useVoice, warmVoice, type VoiceStatus } from "../lib/voice";
 import { Icon } from "./Icon";
 
 export function useVoiceStatus(every = 30000) {
@@ -34,6 +34,11 @@ export function TalkButton({
   const enabled = status.data?.settings.enabled ?? false;
   const mine = v.state !== "idle" && (startedHere.current || v.conversationId === (conversationId ?? null));
   const listening = mine && v.state === "listening";
+
+  // 話すボタンが出たら（ホーム・会話を開いたら）、声の部品を先に起こしてもらう
+  useEffect(() => {
+    if (enabled && status.data?.settings.warmOnOpen) warmVoice();
+  }, [enabled, status.data?.settings.warmOnOpen]);
 
   // 聞き取れたら会話を開く
   useEffect(() => {
@@ -78,7 +83,7 @@ export function TalkButton({
         style={style}
         aria-label={label}
         aria-pressed={listening}
-        title={`${label}（${status.data?.settings.hotkey ?? "Ctrl+Alt+Space"}）`}
+        title={status.data?.settings.hotkey ? `${label}（${status.data.settings.hotkey}）` : label}
         onClick={() => {
           startedHere.current = true;
           void pcListen(conversationId);

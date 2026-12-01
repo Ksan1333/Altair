@@ -20,12 +20,13 @@ export function VoiceSettingsView() {
   const s = status.data;
   const [speakers, setSpeakers] = useState<Speaker[] | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [hotkey, setHotkey] = useState("");
+  // null は「まだ読んでいない」（空の文字は「ホットキーを使わない」）
+  const [hotkey, setHotkey] = useState<string | null>(null);
   const [speed, setSpeed] = useState<number | null>(null);
   const [trying, setTrying] = useState(false);
 
   useEffect(() => {
-    if (s && !hotkey) setHotkey(s.settings.hotkey);
+    if (s && hotkey === null) setHotkey(s.settings.hotkey);
   }, [s, hotkey]);
 
   // キャラクターの一覧は VOICEVOX から読む（入れていて部品があるときだけ。起こすのに数秒かかる）
@@ -137,18 +138,32 @@ export function VoiceSettingsView() {
             className="inline-form"
             onSubmit={(e) => {
               e.preventDefault();
-              void save({ hotkey }, `ホットキーを ${hotkey} にしました`);
+              const h = (hotkey ?? "").trim();
+              void save({ hotkey: h }, h ? `ホットキーを ${h} にしました` : "ホットキーを使わないようにしました");
             }}
           >
             <label className="field">
               <span>話しかけるホットキー</span>
-              <input value={hotkey} maxLength={40} onChange={(e) => setHotkey(e.target.value)} placeholder="Ctrl+Alt+Space" />
+              <input value={hotkey ?? ""} maxLength={40} onChange={(e) => setHotkey(e.target.value)} placeholder="なし（使わない）" />
             </label>
-            <button type="submit" className="btn" disabled={!hotkey.trim() || hotkey === s.settings.hotkey}>
+            <button type="submit" className="btn" disabled={hotkey === null || hotkey.trim() === s.settings.hotkey}>
               変える
             </button>
           </form>
-          <p className="sub">押すと聞き始め、0.8 秒黙ると区切ります。聞いている間にもう一度押すと、そこで区切ります。窓を閉じていても使えます。</p>
+          {s.hotkeyError && s.settings.enabled && (
+            <p className="error" role="alert">
+              {s.hotkeyError}
+            </p>
+          )}
+          <p className="sub">押すと聞き始め、0.8 秒黙ると区切ります。聞いている間にもう一度押すと、そこで区切ります。窓を閉じていても使えます。空にするとホットキーを使いません（話すボタンで話しかけます）。</p>
+          <label className="radio">
+            <input type="checkbox" checked={s.settings.warmOnOpen} onChange={(e) => void save({ warmOnOpen: e.target.checked })} />
+            画面を開いたら声の部品を先に起こす（ホームや会話を開いたとき・Vega でボタンに触れたとき。話し始めてから起こすより数秒速く答えます）
+          </label>
+          <label className="radio">
+            <input type="checkbox" checked={s.settings.keepWarm} onChange={(e) => void save({ keepWarm: e.target.checked })} />
+            声の部品を起こしたままにする（いつでもすぐ答えます。GPU を約 0.85GB、メモリを約 1GB 使い続けます）
+          </label>
           <label className="radio">
             <input type="checkbox" checked={s.settings.gpu} onChange={(e) => void save({ gpu: e.target.checked })} />
             聞き取りを GPU で動かす（切ると CPU で、1 回に 10 秒以上かかります。GPU の空きが 1GB を切っているときも CPU で動かします）
@@ -159,7 +174,7 @@ export function VoiceSettingsView() {
             <dt>読み上げ</dt>
             <dd>{s.engines.voicevox ? "動いています" : "止めています（話しかけると起動します）"}</dd>
           </dl>
-          <p className="sub">5 分使わなければ止めて、GPU とメモリを空けます。</p>
+          <p className="sub">{s.settings.keepWarm ? "起こしたままにしています（止めません）。" : "5 分使わなければ止めて、GPU とメモリを空けます。"}</p>
         </section>
       )}
 

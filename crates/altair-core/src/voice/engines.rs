@@ -31,6 +31,8 @@ struct Proc {
     child: Child,
     url: String,
     gpu: bool,
+    /// 起こしてから空で 1 回流して温めたか
+    primed: std::sync::atomic::AtomicBool,
     #[cfg(windows)]
     _job: Option<crate::opencode::job::Job>,
 }
@@ -242,16 +244,36 @@ impl Engines {
 
     /// 読み上げの部品を起こしておく
     pub async fn warm_tts(&self) {
-        if let Err(e) = self.voicevox_url().await {
-            tracing::warn!("声: VOICEVOX を起こせません: {e}");
+        match self.voicevox_url().await {
+            Ok(_) => self.prime_tts().await,
+            Err(e) => tracing::warn!("声: VOICEVOX を起こせません: {e}"),
         }
     }
 
-    /// 使う前に起こしておく（PC で話しかけたとき、聞き取りの間に読み上げも起こす）
+    /// 使う前に起こしておく（話しかけたとき・画面を開いたとき。聞き取りの間に読み上げも起こす）。
+    /// 起こしたばかりの部品は 1 回目が遅い（VOICEVOX の合成は約 2 秒）ので、空で 1 回ずつ流して温める
     pub async fn warm(&self, want_gpu: bool) {
         let (a, b) = tokio::join!(self.whisper_url(want_gpu), self.voicevox_url());
-        if let Err(e) = a.and(b) {
+        if let Err(e) = a.as_ref().map(|_| ()).and(b.as_ref().map(|_| ())) {
             tracing::warn!("声: 部品を起こせません: {e}");
+        }
+        let stt = async {
+            if a.is_ok() && take_prime(&self.whisper).await {
+                let silence = super::audio::wav_pcm16(&[0; 4800], super::audio::STT_RATE);
+                let _ = self.transcribe(silence, want_gpu).await;
+            }
+        };
+        let tts = async {
+            if b.is_ok() {
+                self.prime_tts().await;
+            }
+        };
+        tokio::join!(stt, tts);
+    }
+
+    async fn prime_tts(&self) {
+        if take_prime(&self.voicevox).await {
+            let _ = self.synthesize("あ", 3, 1.0).await;
         }
     }
 
@@ -350,9 +372,15 @@ fn spawn(exe: &Path, args: &[String], cwd: &Path, log: &Path, url: String, gpu: 
         child,
         url,
         gpu,
+        primed: std::sync::atomic::AtomicBool::new(false),
         #[cfg(windows)]
         _job: job,
     })
+}
+
+/// まだ温めていない部品なら印を付けて true（温めるのは 1 回だけ）
+async fn take_prime(slot: &Mutex<Option<Proc>>) -> bool {
+    slot.lock().await.as_ref().is_some_and(|p| !p.primed.swap(true, Ordering::Relaxed))
 }
 
 /// 聞き取った文を整える（前後の空白と、無音に返しがちな決まり文句を除く）

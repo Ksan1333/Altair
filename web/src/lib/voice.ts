@@ -13,6 +13,8 @@ export interface VoiceSettings {
   speed: number;
   hotkey: string;
   gpu: boolean;
+  warmOnOpen: boolean;
+  keepWarm: boolean;
 }
 
 export interface VoiceProposal {
@@ -41,6 +43,8 @@ export interface VoiceStatus {
   engines: { whisper: boolean; whisperGpu: boolean | null; voicevox: boolean };
   character: { name: string; style: string; credit: string } | null;
   owner: boolean;
+  /** ホットキーを付けられなかった理由（付いている・使わないなら null） */
+  hotkeyError: string | null;
   timings: VoiceTiming[];
   median: { count: number; firstAudioMs: number | null; pc: number | null; vega: number | null };
 }
@@ -199,8 +203,20 @@ let starting = false;
 let afterStart: { send: boolean; conversationId: string | null; model?: string } | null = null;
 
 /** 押したとき：録り始める（マイクは HTTPS のページでしか使えない。Vega は tailscale serve を通す） */
+let lastWarm = 0;
+
+/** 声の部品を先に起こしてもらう（画面を開いたとき・Vega でボタンに触れたとき。1 分に 1 回まで。切ってあれば本体が何もしない） */
+export function warmVoice(force = false): void {
+  const now = Date.now();
+  if (!force && now - lastWarm < 60_000) return;
+  lastWarm = now;
+  void fetch("/api/voice/warm", { method: "POST", headers: { "X-Altair": "1" }, credentials: "same-origin" }).catch(() => undefined);
+}
+
 export async function startRecording(conversationId: string | null): Promise<void> {
   if (rec || starting) return;
+  // 録っている間に部品が起きるように
+  warmVoice(true);
   stopPlayback();
   ensurePlayer();
   afterStart = null;

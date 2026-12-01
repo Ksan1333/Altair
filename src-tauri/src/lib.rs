@@ -152,6 +152,12 @@ fn start_core(data_dir: &Path, user_home: &Path) -> Result<Ctx, String> {
     // 声の部品（whisper.cpp・VOICEVOX）は使うときに起こし、5 分使わなければ止める
     state.voice().engines.set_dir(Some(data_dir.join("voice")));
     tauri::async_runtime::spawn(altair_core::voice::watch(std::sync::Arc::downgrade(&state)));
+    // 「起こしたままにする」なら、起動したときから起こしておく
+    let v = state.settings().voice;
+    if v.enabled && v.keep_warm {
+        let st = state.clone();
+        tauri::async_runtime::spawn(async move { st.voice().engines.warm(v.gpu).await });
+    }
     // Vega からの要求は、Tailscale の自分のログインのときだけ受ける（読めるまでは受けない）
     tauri::async_runtime::spawn(altair_core::tailscale::watch_login(std::sync::Arc::downgrade(&state)));
     Ok(Ctx {

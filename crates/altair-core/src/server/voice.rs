@@ -44,6 +44,7 @@ pub async fn status(caller: Caller, State(st): State<Shared>) -> ApiResult<Json<
         "engines": st.voice().engines.status().await,
         "character": credit(&st, v.speaker),
         "owner": caller.is_owner(),
+        "hotkeyError": st.voice().hotkey_error(),
         "timings": timings.iter().take(20).collect::<Vec<_>>(),
         "median": { "count": first.len(), "firstAudioMs": median(first), "pc": by("pc"), "vega": by("vega") },
     })))
@@ -57,15 +58,18 @@ pub struct VoicePatch {
     speed: Option<f32>,
     hotkey: Option<String>,
     gpu: Option<bool>,
+    warm_on_open: Option<bool>,
+    keep_warm: Option<bool>,
 }
 
 pub async fn put_settings(caller: Caller, State(st): State<Shared>, Json(p): Json<VoicePatch>) -> ApiResult<Json<Value>> {
     let owner = caller.is_owner();
-    if !owner && (p.enabled.is_some() || p.hotkey.is_some() || p.gpu.is_some()) {
-        return Err(ApiError::forbidden("声を入れる・ホットキー・GPU は PC の Altair の窓からだけ変えられます"));
+    if !owner && (p.enabled.is_some() || p.hotkey.is_some() || p.gpu.is_some() || p.warm_on_open.is_some() || p.keep_warm.is_some()) {
+        return Err(ApiError::forbidden("声を入れる・ホットキー・GPU・部品の起こし方は PC の Altair の窓からだけ変えられます"));
     }
+    // 空のホットキーは「使わない」
     if let Some(h) = &p.hotkey
-        && (h.trim().is_empty() || h.chars().count() > 40)
+        && h.chars().count() > 40
     {
         return Err(ApiError::bad_request("ホットキーは「Ctrl+Alt+Space」のように書いてください"));
     }
@@ -89,10 +93,21 @@ pub async fn put_settings(caller: Caller, State(st): State<Shared>, Json(p): Jso
         if let Some(x) = p.gpu {
             v.gpu = x;
         }
+        if let Some(x) = p.warm_on_open {
+            v.warm_on_open = x;
+        }
+        if let Some(x) = p.keep_warm {
+            v.keep_warm = x;
+        }
         s.voice = v.clamped();
     })?;
     if !next.voice.enabled {
         st.voice().engines.stop_all().await;
+    } else if p.keep_warm == Some(true) {
+        // 起こしたままにするなら、今から起こしておく
+        let st2 = st.clone();
+        let gpu = next.voice.gpu;
+        tokio::spawn(async move { st2.voice().engines.warm(gpu).await });
     }
     st.voice().settings_changed(&next.voice);
     Ok(Json(json!({ "settings": next.voice })))
@@ -209,6 +224,17 @@ pub async fn listen(_o: Owner, State(st): State<Shared>, body: Option<Json<Liste
         return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "voice", "PC のマイクを使えません（窓なしで動いています）"));
     }
     Ok(StatusCode::ACCEPTED)
+}
+
+/// 部品を先に起こす（画面を開いたとき・Vega でボタンに触れたとき）。設定で切っていれば何もしない
+pub async fn warm(_caller: Caller, State(st): State<Shared>) -> StatusCode {
+    let v = st.settings().voice;
+    if v.enabled && (v.warm_on_open || v.keep_warm) && st.voice().engines.installed().ready() {
+        let st2 = st.clone();
+        tokio::spawn(async move { st2.voice().engines.warm(v.gpu).await });
+        return StatusCode::ACCEPTED;
+    }
+    StatusCode::NO_CONTENT
 }
 
 pub async fn stop(_o: Owner, State(st): State<Shared>) -> StatusCode {

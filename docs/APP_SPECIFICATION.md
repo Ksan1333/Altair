@@ -487,7 +487,7 @@ DeepSeek のポリシーでは、集めた個人データは中国で処理・�
 | 場所 | 中身 |
 | --- | --- |
 | `.ksanhub\Altair\altair.db` | すべての表（下）。WAL。版は `PRAGMA user_version` で持ち、起動時に順に上げる |
-| `.ksanhub\Altair\settings.json` | 料金表の上書き（`prices`。既定の表は `crates/altair-core/src/pricing.rs`）・中国の祝日（`cnHolidays`。既定の表に足す）・予算・レート・OpenCode の場所（`opencodePath`。空なら下の `opencode\bin`）・OpenCode を外へ出すか（`opencodeAllowNet`。既定は出さない。16 章）・作業用ユーザー（`workUser`。空なら持ち主のまま）と作業の場所（`workRoot`。既定 `C:\AltairWork`。`docs/work-user.md`）・通知の時間・ポート・声（`voice`：`enabled`（既定は切）・`speaker`（VOICEVOX の話者の番号。既定 3）・`speed`（0.5〜2.0）・`hotkey`（既定 `Ctrl+Alt+Space`）・`gpu`（既定は入）） |
+| `.ksanhub\Altair\settings.json` | 料金表の上書き（`prices`。既定の表は `crates/altair-core/src/pricing.rs`）・中国の祝日（`cnHolidays`。既定の表に足す）・予算・レート・OpenCode の場所（`opencodePath`。空なら下の `opencode\bin`）・OpenCode を外へ出すか（`opencodeAllowNet`。既定は出さない。16 章）・作業用ユーザー（`workUser`。空なら持ち主のまま）と作業の場所（`workRoot`。既定 `C:\AltairWork`。`docs/work-user.md`）・通知の時間・ポート・声（`voice`：`enabled`（既定は切）・`speaker`（VOICEVOX の話者の番号。既定 3）・`speed`（0.5〜2.0）・`hotkey`（既定 `Ctrl+Alt+Space`。空なら使わない）・`gpu`（既定は入）・`warmOnOpen`（画面を開いたら部品を先に起こす。既定は入）・`keepWarm`（部品を起こしたままにする。既定は切）） |
 | `.ksanhub\Altair\webview` | WebView2 のデータ（共通ルールどおり `data_directory` で指定）。窓は内蔵サーバーの画面を開き、ポートは設定で変わるので、`tauri.conf.json` には書かずに MediaRelay と同じくコードで作る（`src-tauri/src/webview_data.rs`） |
 | `.ksanhub\Altair\opencode` | Altair 専用の OpenCode の設定・データ・キャッシュ（XDG）、フックを止める空のフォルダー（`no-hooks`）、OpenCode の記録（`serve.log`。起動ごとに書き直す）。`bin` に OpenCode（1.19.6）と ripgrep を置く（PATH の前に足す） |
 | `.ksanhub\Altair\voice` | 声の部品（約 2.8GB）：whisper.cpp（`whisper\cuda`・`whisper\x64`）・聞き取りと VAD のモデル（`models`）・VOICEVOX エンジン（`voicevox`）、置いた版（`installed.json`）。`tools/m3/setup-voice.mjs` が決めた版をハッシュで確かめて置く（[m3/results.md](m3/results.md)） |
@@ -561,7 +561,7 @@ Remote Control は Pro・Max などの契約でログインしているときだ
 
 ### GPU と電源
 
-- whisper.cpp は既定で GPU（CUDA）、VOICEVOX・起動語は CPU。M3-0 で測ると、whisper.cpp は CPU では短い 1 文でも約 17 秒かかり、GPU なら約 0.2 秒（GPU のメモリ約 0.85GB）だった（[m3/results.md](m3/results.md)）。whisper-server は声を使う設定のときだけ起こし、5 分使わなければ止める。GPU の空きが 1GB を切っていたら CPU の版で起こし、遅いと知らせる
+- whisper.cpp は既定で GPU（CUDA）、VOICEVOX・起動語は CPU。M3-0 で測ると、whisper.cpp は CPU では短い 1 文でも約 17 秒かかり、GPU なら約 0.2 秒（GPU のメモリ約 0.85GB）だった（[m3/results.md](m3/results.md)）。whisper-server は声を使う設定のときだけ起こし、5 分使わなければ止める（設定の「起こしたままにする」なら止めない）。ホーム・会話を開いたとき・Vega でボタンに触れたときに先に起こし（`POST /api/voice/warm`。設定の「画面を開いたら先に起こす」）、起こしたら空の聞き取りと合成を 1 回ずつ流して温める（起こしたばかりの VOICEVOX は 1 回目の合成に約 2 秒かかるため。持ち主が試したとき、話しかけてから起こすと最初の声まで 9.8 秒・13.5 秒かかった。先に起こすと、聞き取り 1.45 秒→0.20 秒・最初の声まで 4.8 秒→1.4 秒（モデルなし）になった）。ホットキーをほかのアプリが使っていて付けられないときは、設定の「声」にそう出す。GPU の空きが 1GB を切っていたら CPU の版で起こし、遅いと知らせる
 - llama.cpp は、ローカルだけの作業が来たときに起動し、待ちが 5 分続いたら止める。GPU の空きが足りない（`nvidia-smi` で見る）ときは起動せず、その作業を待たせて知らせる
 - 長い作業が動いているあいだは、Windows のスリープを止める（終わったら戻す）。PC が寝ていると Vega も Remote Control も使えない
 - ログインしたら窓を出さずに起動する（`--hidden`、HKCU の Run。MediaRelay と同じ）。二重には起動しない
