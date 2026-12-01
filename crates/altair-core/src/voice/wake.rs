@@ -39,6 +39,16 @@ pub fn wake_split(heard: &str) -> Option<String> {
     let used = skipped + name.chars().count();
     // 元の文の、名前のあとから（句読点・空白を除いて）
     let from = pos.get(used).copied().unwrap_or(chars.len());
+    // 名前のすぐあとに助詞が続く（「アルタイルが編集した」「アルタイルの設定」）なら、呼びかけではなく文の中の名前。
+    // 文の途中で区切られたとき、名前を落として「が編集した」だけを頼みにしていた（2026-12-01）
+    // 間（読点・空白）を挟まず、名前のすぐ次の文字を見る
+    let right_after = pos.get(used.wrapping_sub(1)).map(|&i| i + 1).unwrap_or(chars.len());
+    if skipped == 0
+        && let Some(&next) = chars.get(right_after)
+        && "がのをにはもとでへやかカガノヲニハモトデヘヤ".contains(next)
+    {
+        return Some(heard.trim().to_string());
+    }
     let tail: String = chars[from..].iter().collect();
     let tail = tail.trim_start_matches(|c: char| c.is_whitespace() || "、。，．,.!?！？".contains(c)).trim_end();
     Some(tail.to_string())
@@ -90,6 +100,16 @@ mod tests {
         assert_eq!(wake_split("ねえ、アルタイル。調子はどう?").as_deref(), Some("調子はどう?"));
         assert_eq!(wake_split("Altair, what time is it?").as_deref(), Some("what time is it?"));
         assert_eq!(wake_split("アルタイ、起きてる？").as_deref(), Some("起きてる？"));
+    }
+
+    #[test]
+    fn 名前のすぐあとに助詞が続けば_名前ごと頼みにする() {
+        // 文の途中で区切られた続き。名前を落とさない
+        assert_eq!(wake_split("アルタイルが編集したっていうことを記述してほしい").as_deref(), Some("アルタイルが編集したっていうことを記述してほしい"));
+        assert_eq!(wake_split("アルタイルの設定を開いて").as_deref(), Some("アルタイルの設定を開いて"));
+        // 読点や間があれば呼びかけ
+        assert_eq!(wake_split("アルタイル、の設定を開いて").as_deref(), Some("の設定を開いて"));
+        assert_eq!(wake_split("アルタイル 天気").as_deref(), Some("天気"));
     }
 
     #[test]

@@ -18,6 +18,7 @@ export interface VoiceSettings {
   wakeWord: boolean;
   endSilenceMs: number;
   followUp: boolean;
+  bargeIn: boolean;
 }
 
 export interface VoiceProposal {

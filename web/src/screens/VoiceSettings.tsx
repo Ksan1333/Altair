@@ -171,17 +171,21 @@ export function VoiceSettingsView() {
             />
             <span className="sub">{((endMs ?? s.settings.endSilenceMs) / 1000).toFixed(1)} 秒</span>
           </label>
-          <p className="sub">これだけ黙ると話し終わりとみなします。話している途中で答え始めてしまうなら長くし、答えが遅いと感じたら短くします（呼びかけを待つときは 1.3 秒より短くしません）。</p>
+          <p className="sub">これだけ黙ると話し終わりとみなします。話している途中で答え始めてしまうなら長くし、答えが遅いと感じたら短くします（呼びかけを待つときは 1.5 秒より短くしません）。</p>
           <label className="radio">
             <input type="checkbox" checked={s.settings.followUp} onChange={(e) => void save({ followUp: e.target.checked })} />
             答え終わったら、続けて 6 秒聞く（名前を呼ばずに話を続けられます。話さなければ黙って待つのをやめます）
+          </label>
+          <label className="radio">
+            <input type="checkbox" checked={s.settings.bargeIn} onChange={(e) => void save({ bargeIn: e.target.checked })} />
+            Altair が考えている・話している途中に話しかけたら、名前を呼ばなくても止めて聞く（やりとりの間だけマイクを開き、Altair 自身の声は捨てます。スピーカーの音を拾って止まるなら切るか、ヘッドホンを使います）
           </label>
           <label className="radio">
             <input type="checkbox" checked={s.settings.wakeWord} disabled={!s.settings.enabled} onChange={(e) => void save({ wakeWord: e.target.checked })} />
             「アルタイル」と呼びかけて話しかける（「アルタイル、明日の天気は？」のように続けて言うか、「アルタイル」と呼んで「はい」のあとに話します）
           </label>
           <p className="sub">
-            入れている間はマイクを開いたままにし、話し声を PC の中で聞き取って名前を探します。名前で始まらない声は、その場で捨てます（残さず、外にも送りません）。Altair が答えている途中でも、「アルタイル」と呼ぶと読み上げを止めて聞きます。聞き取りの部品は起こしたままになります。トレイのメニューからも切れます。
+            入れている間はマイクを開いたままにし、話し声を PC の中で聞き取って名前を探します。名前で始まらない声は、その場で捨てます（残さず、外にも送りません）。Altair が答えている途中でも、「アルタイル」と呼ぶと読み上げを止めて聞きます（上の「止めて聞く」を入れていれば、名前がなくても）。聞き取りの部品は起こしたままになります。トレイのメニューからも切れます。
           </p>
           <label className="radio">
             <input type="checkbox" checked={s.settings.warmOnOpen} onChange={(e) => void save({ warmOnOpen: e.target.checked })} />

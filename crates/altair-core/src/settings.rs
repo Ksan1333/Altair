@@ -129,11 +129,14 @@ pub struct Voice {
     pub end_silence_ms: u32,
     /// Altair が答え終わったら、続けて少しの間（6 秒）聞くか（PC だけ。既定は入。話さなければ黙って待つのをやめる）
     pub follow_up: bool,
+    /// Altair が考えている・話している途中に話しかけたら、名前を呼ばなくても止めて聞くか（PC だけ。既定は入。
+    /// やりとりの間だけマイクを開き、Altair 自身の声は捨てる）
+    pub barge_in: bool,
 }
 
 impl Default for Voice {
     fn default() -> Self {
-        Self { enabled: false, speaker: 3, speed: 1.0, hotkey: "Ctrl+Alt+Space".into(), gpu: true, warm_on_open: true, keep_warm: false, wake_word: false, end_silence_ms: crate::voice::audio::END_SILENCE_MS, follow_up: true }
+        Self { enabled: false, speaker: 3, speed: 1.0, hotkey: "Ctrl+Alt+Space".into(), gpu: true, warm_on_open: true, keep_warm: false, wake_word: false, end_silence_ms: crate::voice::audio::END_SILENCE_MS, follow_up: true, barge_in: true }
     }
 }
 
@@ -276,8 +279,8 @@ mod tests {
         let v = Settings::default().voice;
         assert_eq!((v.enabled, v.speaker, v.speed, v.hotkey.as_str(), v.gpu), (false, 3, 1.0, "Ctrl+Alt+Space", true));
         assert_eq!(Voice { speed: 9.0, hotkey: "  ".into(), ..Default::default() }.clamped(), Voice { speed: 2.0, hotkey: String::new(), ..Default::default() });
-        assert!(v.warm_on_open && !v.keep_warm && !v.wake_word && v.follow_up);
-        assert_eq!(v.end_silence_ms, 1_000);
+        assert!(v.warm_on_open && !v.keep_warm && !v.wake_word && v.follow_up && v.barge_in);
+        assert_eq!(v.end_silence_ms, 1_200);
         assert_eq!(Voice { end_silence_ms: 50, ..Voice::default() }.clamped().end_silence_ms, 600);
         assert_eq!(Voice { speed: f32::NAN, ..Default::default() }.clamped().speed, 1.0);
     }

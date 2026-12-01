@@ -6,10 +6,11 @@
 
 /// 聞き取り（whisper.cpp）に渡す音の速さ
 pub const STT_RATE: u32 = 16_000;
-/// 話し終わりとみなす無音の長さの既定（仕様書 5 章。設定の「話し終わりの待ち」で 0.6〜2.0 秒に変えられる。2026-12-01 に「話している途中で話し始める」と言われて 0.8 秒から 1.0 秒にした）
-pub const END_SILENCE_MS: u32 = 1_000;
+/// 話し終わりとみなす無音の長さの既定（仕様書 5 章。設定の「話し終わりの待ち」で 0.6〜2.0 秒に変えられる。2026-12-01 に「話している途中で話し始める」
+/// 「会話の途中で切れる」と言われて 0.8 秒から 1.2 秒にした）
+pub const END_SILENCE_MS: u32 = 1_200;
 /// 呼びかけを待つときの区切りの無音（「アルタイル、」のあとの間で切らないよう、少し長くする）
-pub const WAKE_SILENCE_MS: u32 = 1_300;
+pub const WAKE_SILENCE_MS: u32 = 1_500;
 /// 返事のあとに続けて聞くとき、話し始めるのを待つ長さ
 pub const FOLLOW_WAIT_MS: u32 = 6_000;
 /// 1 回に録る長さの上限
@@ -157,6 +158,8 @@ const FRAME: usize = (STT_RATE / 50) as usize; // 20ms
 const PRE_ROLL: usize = (STT_RATE * 3 / 10) as usize;
 /// これより小さい音は、床がどれほど静かでも声とみなさない
 const MIN_SPEECH_RMS: f32 = 0.012;
+/// 話し始めたあと、これより大きければ話し続けているとみなす
+const MIN_KEEP_RMS: f32 = 0.006;
 const CALIBRATE_MS: u32 = 200;
 
 impl Default for Endpointer {
@@ -224,11 +227,16 @@ impl Endpointer {
         if self.speaking {
             self.kept.extend_from_slice(&frame);
             self.speech_ms += 20;
-            if loud {
+            // 話し始めたあとは、小さめの声（語尾・言いよどみ）も話し続けているとみなす（始めるときより低いしきい値。
+            // 2026-12-01 に「会話の途中で切れる」と言われた）。床は、はっきり静かなときだけ合わせる
+            let still_talking = rms > (self.floor * 1.8).max(MIN_KEEP_RMS);
+            if still_talking {
                 self.silence_ms = 0;
             } else {
                 self.silence_ms += 20;
-                self.floor = self.floor * 0.95 + rms * 0.05;
+                if rms < self.floor * 1.3 {
+                    self.floor = self.floor * 0.95 + rms * 0.05;
+                }
             }
             if self.silence_ms >= self.end_ms {
                 // 終わりの無音は 0.3 秒だけ残す
@@ -312,13 +320,15 @@ mod tests {
         assert!(e.speaking());
         assert_eq!(e.push(&tone(700, 0.0)), Endpoint::Listening, "0.7 秒ではまだ");
         assert_eq!(e.push(&tone(200, 0.0)), Endpoint::Done);
-        // 既定の 1.0 秒なら、0.9 秒の間では切らない（話している途中の間）
+        // 既定の 1.2 秒なら、1.1 秒の間では切らない（話している途中の間）
         let mut d = Endpointer::default();
         d.push(&tone(500, 0.0));
         d.push(&tone(1000, 0.3));
-        assert_eq!(d.push(&tone(900, 0.0)), Endpoint::Listening);
+        assert_eq!(d.push(&tone(1100, 0.0)), Endpoint::Listening);
         assert_eq!(d.push(&tone(1000, 0.3)), Endpoint::Listening, "続けて話せば続く");
-        assert_eq!(d.push(&tone(1000, 0.0)), Endpoint::Done);
+        // 話し始めたあとは、始めるには小さすぎる声（語尾）でも続いているとみなす
+        assert_eq!(d.push(&tone(1500, 0.009)), Endpoint::Listening, "小さな語尾では切らない");
+        assert_eq!(d.push(&tone(1200, 0.0)), Endpoint::Done);
         // 返事のあとに続けて聞くときは、6 秒で待つのをやめる
         let mut f = Endpointer::with(1000, FOLLOW_WAIT_MS);
         assert_eq!(f.push(&tone(FOLLOW_WAIT_MS, 0.0)), Endpoint::NoSpeech);

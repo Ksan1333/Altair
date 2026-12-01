@@ -25,6 +25,8 @@ struct PcVoice {
     player: Player,
     /// 呼びかけを待っている間の「続ける」旗（false にすると止まる）
     wake: Mutex<Option<Arc<AtomicBool>>>,
+    /// 呼びかけのために聞いているか（false なら、やりとりの途中の割り込みのためだけに聞いている）
+    wake_mode: AtomicBool,
 }
 
 /// トレイの「『アルタイル』の呼びかけを待つ」
@@ -187,6 +189,11 @@ fn start(app: AppHandle, st: Shared, pc: Arc<PcVoice>, stop: Arc<AtomicBool>, co
 
 /// やりとりを進め、返ってきた声を順に流す
 async fn run_turn(app: AppHandle, st: Shared, pc: Arc<PcVoice>, req: TurnRequest) {
+    // やりとりの途中に話しかけられたら割り込めるよう、マイクを見張る（呼びかけを入れていなくても）
+    let v = st.settings().voice;
+    if v.enabled && v.barge_in {
+        start_ear(&app, &st, &pc, v.gpu);
+    }
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Out>(64);
     let st2 = st.clone();
     tokio::spawn(async move { flow::turn(&st2, req, tx).await });
@@ -231,7 +238,7 @@ async fn run_turn(app: AppHandle, st: Shared, pc: Arc<PcVoice>, req: TurnRequest
 
 /// トレイの説明：聞いている・呼びかけを待っている・ふだん
 fn tray_tip(app: &AppHandle, listening: bool) {
-    let waiting = app.try_state::<Arc<PcVoice>>().is_some_and(|pc| pc.wake.lock().unwrap_or_else(|e| e.into_inner()).is_some());
+    let waiting = app.try_state::<Arc<PcVoice>>().is_some_and(|pc| pc.wake_mode.load(Ordering::SeqCst));
     if let Some(tray) = app.tray_by_id(crate::TRAY) {
         let tip = if listening {
             "Altair（聞いています）"
@@ -265,28 +272,19 @@ pub fn toggle_wake_from_tray(app: &AppHandle) {
 fn sync_wake(app: &AppHandle, st: &Shared, v: &Voice) {
     let pc = app.state::<Arc<PcVoice>>().inner().clone();
     let want = v.enabled && v.wake_word;
-    {
-        let mut slot = pc.wake.lock().unwrap_or_else(|e| e.into_inner());
-        match (want, slot.is_some()) {
-            (true, false) => {
-                let run = Arc::new(AtomicBool::new(true));
-                *slot = Some(run.clone());
-                let (a, s, p) = (app.clone(), st.clone(), pc.clone());
-                std::thread::spawn(move || wake_loop(a, s, p, run));
-                // 聞き取りの部品を起こしておく（待っている間は止めない）
-                let warm = st.clone();
-                let gpu = v.gpu;
-                tauri::async_runtime::spawn(async move { warm.voice().engines.warm(gpu).await });
-                tracing::info!("声: 「アルタイル」の呼びかけを待ちます");
-            }
-            (false, true) => {
-                if let Some(run) = slot.take() {
-                    run.store(false, Ordering::Relaxed);
-                }
-                tracing::info!("声: 呼びかけを待つのをやめました");
-            }
-            _ => {}
+    if want {
+        if !pc.wake_mode.swap(true, Ordering::SeqCst) {
+            tracing::info!("声: 「アルタイル」の呼びかけを待ちます");
         }
+        start_ear(app, st, &pc, v.gpu);
+    } else if pc.wake_mode.swap(false, Ordering::SeqCst) {
+        // 呼びかけのために聞いていたなら止める（やりとりの途中の割り込みは、やりとりが終われば自分で止まる）
+        if !(st.voice().busy() || pc.player.busy(0))
+            && let Some(run) = pc.wake.lock().unwrap_or_else(|e| e.into_inner()).take()
+        {
+            run.store(false, Ordering::Relaxed);
+        }
+        tracing::info!("声: 呼びかけを待つのをやめました");
     }
     if let Some(item) = app.try_state::<WakeItem>() {
         let _ = item.0.set_checked(want);
@@ -294,10 +292,26 @@ fn sync_wake(app: &AppHandle, st: &Shared, v: &Voice) {
     tray_tip(app, false);
 }
 
-/// 呼びかけを待つ：マイクを開いたままにし、話し声の区切りごとに PC の中で聞き取って、先頭の名前を探す。
-/// やりとりの途中・読み上げの間・録音の間は休む（自分の声を拾わないため）
+/// マイクの見張りを始める（もう動いていれば何もしない）。聞き取りの部品も起こしておく
+fn start_ear(app: &AppHandle, st: &Shared, pc: &Arc<PcVoice>, gpu: bool) {
+    let mut slot = pc.wake.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.is_some() {
+        return;
+    }
+    let run = Arc::new(AtomicBool::new(true));
+    *slot = Some(run.clone());
+    let (a, s, p) = (app.clone(), st.clone(), pc.clone());
+    std::thread::spawn(move || wake_loop(a, s, p, run));
+    let warm = st.clone();
+    tauri::async_runtime::spawn(async move { warm.voice().engines.warm(gpu).await });
+}
+
+/// 呼びかけを待つ・やりとりの途中の割り込みを聞く：マイクを開いたままにし、話し声の区切りごとに PC の中で聞き取る。
+/// 呼びかけを入れていれば先頭の名前を探す。考えている・読み上げている間は、名前がなくても話しかけられたら割り込む（設定の bargeIn）。
+/// 録音・聞き取りの間は休む。呼びかけを入れていなければ、やりとりが終わって 3 秒で止まる
 fn wake_loop(app: AppHandle, st: Shared, pc: Arc<PcVoice>, run: Arc<AtomicBool>) {
     let checking = Arc::new(AtomicBool::new(false));
+    let mut idle_since = Instant::now();
     while run.load(Ordering::Relaxed) {
         let (stream, rate, channels, rx) = match open_input() {
             Ok(x) => x,
@@ -314,7 +328,20 @@ fn wake_loop(app: AppHandle, st: Shared, pc: Arc<PcVoice>, run: Arc<AtomicBool>)
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             };
-            // 録音・聞き取りの間だけ休む。考えている・読み上げている間も聞き、呼びかけられたら割り込む
+            // 呼びかけを入れていなければ、やりとりが終わって 3 秒たったら止める
+            if !pc.wake_mode.load(Ordering::SeqCst) {
+                if st.voice().busy() || pc.player.busy(800) || checking.load(Ordering::Relaxed) {
+                    idle_since = Instant::now();
+                } else if idle_since.elapsed() > Duration::from_secs(3) {
+                    let mut slot = pc.wake.lock().unwrap_or_else(|e| e.into_inner());
+                    if slot.as_ref().is_some_and(|r| Arc::ptr_eq(r, &run)) {
+                        *slot = None;
+                    }
+                    run.store(false, Ordering::Relaxed);
+                    break;
+                }
+            }
+            // 録音・聞き取りの間だけ休む。考えている・読み上げている間も聞き、話しかけられたら割り込む
             let paused = checking.load(Ordering::Relaxed)
                 || pc.listening.lock().unwrap_or_else(|e| e.into_inner()).is_some()
                 || matches!(st.voice().current().as_str(), "listening" | "hearing");
@@ -359,12 +386,18 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
     let t = Instant::now();
     let Ok((text, _)) = st.voice().engines.transcribe(wav, v.gpu).await else { return };
     let stt_ms = t.elapsed().as_millis() as i64;
-    let Some(rest) = altair_core::voice::wake::wake_split(&text) else { return };
     // 考えている・読み上げている途中なら割り込む。ただし自分の声を拾っただけなら無視する
     let barge = st.voice().busy() || pc.player.busy(0);
-    if barge && altair_core::voice::wake::is_echo(&text, &st.voice().said()) {
+    if text.trim().is_empty() || barge && altair_core::voice::wake::is_echo(&text, &st.voice().said()) {
         return;
     }
+    // 名前で始まれば呼びかけ。途中なら、名前がなくても割り込む（設定の bargeIn。2026-12-01 ユーザーの希望
+    // 「切れて向こうが話し始めても、こっちが話しかけたら止めて聞いて」）
+    let rest = match altair_core::voice::wake::wake_split(&text) {
+        Some(r) if v.wake_word => r,
+        _ if barge && v.barge_in => text.trim().to_string(),
+        _ => return,
+    };
     tracing::info!("声: 呼びかけを聞きました（続き {} 文字{}）", rest.chars().count(), if barge { "・割り込み" } else { "" });
     // 画面の早見盤を波打たせる
     st.voice().emit(altair_core::voice::VoiceEvent::Wake);

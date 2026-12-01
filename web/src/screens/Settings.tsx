@@ -456,13 +456,21 @@ function AddRepo({ onAdded }: { onAdded: () => void }) {
     }
   };
 
-  const cloneAndLook = async (r: GhRepo) => {
+  // 1 回で登録する（2026-12-01 に「登録が面倒」と言われた）：手元になければ clone し、調べた候補をそのまま使う。
+  // 自分の GitHub のリポジトリなので送り先は「制限なし」、push は「見てから」、確認のコマンドは見つかった最初のもの
+  const quickAdd = async (r: GhRepo) => {
     setError("");
     setCloning(r.fullName);
     try {
-      const c = await api<{ path: string }>("/api/repos/clone", { method: "POST", body: { fullName: r.fullName } });
-      toast({ text: `「${r.name}」を clone しました` });
-      await inspectPath(c.path);
+      const p = r.local ? r.path : (await api<{ path: string }>("/api/repos/clone", { method: "POST", body: { fullName: r.fullName } })).path;
+      const ins = await api<Inspect>("/api/repos/inspect", { method: "POST", body: { path: p } });
+      if (!ins.registered) {
+        const checkCommand = ins.checkCandidates[0] ?? "";
+        await api("/api/repos", { method: "POST", body: { path: ins.path, name: ins.name, defaultBranch: ins.defaultBranch, checkCommand, allowCommands: [], pushMode: "review", destination: "open" } });
+        toast({ text: checkCommand ? `「${ins.name}」を登録しました（確認：${checkCommand}）` : `「${ins.name}」を登録しました。確認のコマンドが見つからないので、取り込みはできません` });
+      }
+      setGh((list) => list?.map((x) => (x.fullName === r.fullName ? { ...x, local: true, registered: "yes" } : x)) ?? null);
+      onAdded();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -522,7 +530,7 @@ function AddRepo({ onAdded }: { onAdded: () => void }) {
         <div className="gh-pick">
           <h3>GitHub から選ぶ</h3>
           <p className="sub">
-            この PC の GitHub CLI（gh）で自分のリポジトリの一覧を読みます。手元にないものは ドキュメントの Claude フォルダーに clone してから登録します。Altair は GitHub の鍵を持ちません。
+            この PC の GitHub CLI（gh）で自分のリポジトリの一覧を読み、押すだけで登録します（手元になければドキュメントの Claude フォルダーに clone してから）。送り先は「制限なし」、push は「見てから」、確認のコマンドは README などから見つけたものにします。違う形で登録したいときは、上にフォルダーを入れて「調べる」から。Altair は GitHub の鍵を持ちません。
           </p>
           {!gh ? (
             <button type="button" className="btn" disabled={ghLoading} onClick={() => void loadGh()}>
@@ -541,13 +549,9 @@ function AddRepo({ onAdded }: { onAdded: () => void }) {
                   </div>
                   {r.registered ? (
                     <span className="sub">登録してあります</span>
-                  ) : r.local ? (
-                    <button type="button" className="btn" onClick={() => void inspectPath(r.path)}>
-                      登録する
-                    </button>
                   ) : (
-                    <button type="button" className="btn" disabled={cloning !== null} onClick={() => void cloneAndLook(r)}>
-                      {cloning === r.fullName ? "clone しています…" : "clone して登録"}
+                    <button type="button" className="btn" disabled={cloning !== null} onClick={() => void quickAdd(r)}>
+                      {cloning === r.fullName ? (r.local ? "登録しています…" : "clone しています…") : r.local ? "登録する" : "clone して登録"}
                     </button>
                   )}
                 </li>
