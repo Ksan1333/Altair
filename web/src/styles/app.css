@@ -1416,19 +1416,49 @@ code.select {
 .dial {
   display: block;
 }
+/* 環と円盤は背景の宇宙を透かす（ぼかしは使わない）。線は背景の星図と同じ細い線 */
 .dial-ring {
-  fill: var(--surface);
-  stroke: var(--line);
+  fill: var(--dial-ring);
+}
+.dial-edge,
+.dial-orbit-line {
+  fill: none;
+  stroke: var(--dial-line);
+  stroke-opacity: 0.55;
+  stroke-width: 1;
+}
+.dial-orbit-line {
+  stroke-opacity: 0.35;
+}
+.dial-orbit-dot {
+  fill: var(--dial-line);
+  opacity: 0.7;
+}
+.dial-orbit.turning {
+  animation: dial-turn 600s linear infinite;
+}
+@keyframes dial-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dial-orbit.turning {
+    animation: none;
+  }
 }
 .dial-disc {
-  fill: var(--disc);
+  fill: var(--dial-disc);
+  stroke: var(--disc-text);
+  stroke-opacity: 0.4;
 }
 .dial-decl {
   fill: none;
-  stroke: var(--disc-line);
+  stroke: var(--disc-text);
+  stroke-opacity: 0.14;
 }
 .dial-bgstar {
-  fill: var(--disc-star);
+  fill: var(--disc-text);
 }
 .dial-busy {
   stroke: var(--busy);
@@ -1442,12 +1472,16 @@ code.select {
   font-size: 13px;
 }
 .dial-tick {
-  stroke: var(--sub);
-  stroke-width: 1.2;
+  stroke: var(--text);
+  stroke-opacity: 0.6;
+  stroke-width: 1;
 }
 .dial-hand {
   stroke: var(--accent-disc);
-  stroke-width: 1.5;
+  stroke-width: 1.2;
+}
+.dial-hand-tip {
+  fill: var(--accent-disc);
 }
 .dial-star {
   fill: var(--disc-text);

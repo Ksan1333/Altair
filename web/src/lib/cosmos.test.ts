@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BELL_PARTIALS, CRYSTAL_PARTIALS, CRYSTAL_SCALE, DARK_SCALE, masterGain } from "./ambience";
-import { CRATERS, SPIN_EVERY_S, SPIN_TAKES_S, chartGeometry, cloudDensity, floaterAt, makeFloaters, makeNeedles, makeStars, makeStreaks, moonGeometry, needleAngle, spinProgress, twinkle, valueNoise } from "./cosmos";
+import { CRATERS, chartGeometry, cloudDensity, floaterAt, makeFloaters, makeNeedles, makeStars, makeStreaks, moonGeometry, needleAngle, twinkle, valueNoise } from "./cosmos";
 
 describe("背景の宇宙", () => {
   it("星は画面の広さに合わせて増え、400 で止まり、毎回同じ並びになる", () => {
@@ -40,11 +40,10 @@ describe("背景の宇宙", () => {
     expect(valueNoise(1.3, 2.7)).toBe(valueNoise(1.3, 2.7));
   });
 
-  it("針はゆっくり揺れる 6 本と回る 1 本。ゆっくりの針は揺れ幅を越えず、とびはねない", () => {
+  it("針はゆっくり揺れる 6 本だけ（素早く回る針はない）。ゆっくりの針は揺れ幅を越えず、とびはねない", () => {
     const ns = makeNeedles();
-    const slow = ns.filter((n) => !n.spin);
+    const slow = ns;
     expect(slow.length).toBe(6);
-    expect(ns.filter((n) => n.spin).length).toBe(1);
     for (const n of slow) {
       expect(Math.abs(n.base)).toBeLessThan(0.7);
       let lo = Infinity;
@@ -59,30 +58,6 @@ describe("背景の宇宙", () => {
       }
       expect(hi - lo).toBeGreaterThan(n.swing * 0.3);
     }
-  });
-
-  it("回る針は 9 秒ごとに 1.4 秒で 1 回転し、止まった絵の時刻では回っていない", () => {
-    const n = makeNeedles().find((x) => x.spin)!;
-    expect(spinProgress(37)).toBe(-1);
-    // 回り始めを探し、そこから 1 回転するまでを見る
-    const start = 4.5;
-    expect(spinProgress(start)).toBeCloseTo(0, 6);
-    expect(spinProgress(start - 0.01)).toBe(-1);
-    expect(spinProgress(start + SPIN_EVERY_S)).toBeCloseTo(0, 6);
-    const before = needleAngle(n, start - 0.01);
-    const after = needleAngle(n, start + SPIN_TAKES_S + 0.01);
-    // 回り終えると、向きは 1 回転ぶん進んでから元に戻り、揺れの範囲に収まる
-    expect(Math.abs(after - before)).toBeLessThan(0.1);
-    let max = 0;
-    for (let t = start; t < start + SPIN_TAKES_S; t += 1 / 30) {
-      max = Math.max(max, needleAngle(n, t) - n.base);
-      // 1 こまで回るのは 1 回転の 1/12 まで（コマ送りに見えない）
-      // （回り終えて 0 に戻るのは 2π と同じ向きなので、1 回転ぶんの差は見ない）
-      const d = needleAngle(n, t + 1 / 30) - needleAngle(n, t);
-      const wrapped = Math.abs(((d + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI);
-      expect(wrapped).toBeLessThan(Math.PI / 6);
-    }
-    expect(max).toBeGreaterThan(Math.PI * 1.8);
   });
 
   it("かすれた線は 5 本で、毎回同じ形になる", () => {

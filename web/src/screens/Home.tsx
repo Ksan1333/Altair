@@ -276,9 +276,11 @@ function placeOthers(stars: Star[], nowHour: number, d: Dial, vega: boolean, tak
   return out;
 }
 
-function SkyDial({ stars, now, size, vega }: { stars: Star[]; now: number; size: number; vega: boolean }) {
+function SkyDial({ stars, now, size, vega, motion }: { stars: Star[]; now: number; size: number; vega: boolean; motion: boolean }) {
   const c = size / 2;
-  const ringOuter = c - 2;
+  // いちばん外は背景の星図と同じ細い円と、ゆっくり回る目盛りの点。その内側に時刻の環
+  const orbit = c - 3;
+  const ringOuter = c - (vega ? 12 : 16);
   const ringInner = c - (vega ? 36 : 48);
   const disc = ringInner - 4;
   const h = hourOf(now);
@@ -309,13 +311,28 @@ function SkyDial({ stars, now, size, vega }: { stars: Star[]; now: number; size:
 
   return (
     <svg className="dial" width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`今日の空。いまは ${clock(now)}。動いている作業 ${live.length} 件、ほかの予定 ${placed.length} 件`}>
+      {/* 背景の星図と同じ言葉：細い円と、10 分で 1 周する目盛りの点（意味は持たせない） */}
+      <circle cx={c} cy={c} r={orbit} className="dial-orbit-line" />
+      <g className={motion ? "dial-orbit turning" : "dial-orbit"} style={{ transformOrigin: `${c}px ${c}px` }}>
+        {Array.from({ length: 72 }, (_, i) => {
+          const [x, y] = polar(c, c, orbit, i / 3);
+          return <circle key={i} cx={x} cy={y} r={i % 6 === 0 ? 1.8 : 0.9} className="dial-orbit-dot" />;
+        })}
+      </g>
       <circle cx={c} cy={c} r={ringOuter} className="dial-ring" />
+      <circle cx={c} cy={c} r={ringOuter} className="dial-edge" />
+      <circle cx={c} cy={c} r={ringInner} className="dial-edge" />
       <circle cx={c} cy={c} r={disc} className="dial-disc" />
       {[0.33, 0.66].map((f) => (
         <circle key={f} cx={c} cy={c} r={disc * f} className="dial-decl" />
       ))}
+      {[0, 6, 12, 18].map((hr) => {
+        const [x1, y1] = polar(c, c, mic + 14, hr);
+        const [x2, y2] = polar(c, c, disc - 4, hr);
+        return <line key={hr} x1={x1} y1={y1} x2={x2} y2={y2} className="dial-decl" />;
+      })}
       {bg.map(([x, y], i) => (
-        <circle key={i} cx={x} cy={y} r={0.9} className="dial-bgstar" />
+        <circle key={i} cx={x} cy={y} r={0.5 + ((i * 37) % 10) * 0.11} opacity={0.3 + ((i * 53) % 10) * 0.07} className="dial-bgstar" />
       ))}
       {weekday &&
         [
@@ -339,7 +356,13 @@ function SkyDial({ stars, now, size, vega }: { stars: Star[]; now: number; size:
       {(() => {
         const [x1, y1] = polar(c, c, vega ? 36 : 44, h);
         const [x2, y2] = polar(c, c, ringOuter, h);
-        return <line x1={x1} y1={y1} x2={x2} y2={y2} className="dial-hand" />;
+        // 背景の針と同じ細い線で、先に点
+        return (
+          <>
+            <line x1={x1} y1={y1} x2={x2} y2={y2} className="dial-hand" />
+            <circle cx={x2} cy={y2} r={2.6} className="dial-hand-tip" />
+          </>
+        );
       })()}
       {live.slice(0, 3).map((s, i) => {
         const [x, y] = polar(c, c, nowR[i], h);
@@ -409,7 +432,7 @@ function SkyHome() {
       <div className="sky-grid">
         <div className="sky-dial">
           <div className="dial-wrap" style={{ width: size, height: size }}>
-            <SkyDial stars={stars} now={now} size={size} vega={live.vega} />
+            <SkyDial stars={stars} now={now} size={size} vega={live.vega} motion={live.look.motion} />
             <button type="button" className="talk" onClick={() => go({ name: "chat" })} aria-label="話しかける（会話を開く）">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
                 <rect x="9" y="3" width="6" height="11" rx="3" />

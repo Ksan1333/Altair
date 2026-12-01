@@ -50,8 +50,6 @@ export interface Needle {
   alpha: number;
   /** 先に点があるか */
   tip: boolean;
-  /** ときどき素早く 1 回転する針か */
-  spin: boolean;
   seed: number;
 }
 
@@ -112,7 +110,7 @@ export function makeFloaters(width: number, height: number, seed = 23): Floater[
   }));
 }
 
-/** 針：ゆっくり揺れる 6 本と、ときどき素早く 1 回転する 1 本。下向きに扇のように広がる */
+/** 針：ゆっくり揺れる 6 本。下向きに扇のように広がる */
 export function makeNeedles(seed = 41, slow = 6): Needle[] {
   const rnd = seeded(seed);
   const out: Needle[] = [];
@@ -125,34 +123,10 @@ export function makeNeedles(seed = 41, slow = 6): Needle[] {
       width: 0.9 + rnd() * 0.8,
       alpha: 0.35 + rnd() * 0.4,
       tip: rnd() < 0.5,
-      spin: false,
       seed: 100 + i,
     });
   }
-  out.push({
-    base: 0.08,
-    swing: 0.05,
-    rate: 0.15,
-    length: 1.2,
-    width: 1.1,
-    alpha: 0.6,
-    tip: true,
-    spin: true,
-    seed: 200,
-  });
   return out;
-}
-
-/** 回る針が 1 回転する間隔と、回っている時間（秒） */
-export const SPIN_EVERY_S = 9;
-export const SPIN_TAKES_S = 1.4;
-/** 回り始めのずれ（止まった絵の時刻 37 秒では回っていないように） */
-const SPIN_OFFSET_S = 4.5;
-
-/** 回る針が回っている途中か（0〜1 の進み。回っていなければ -1） */
-export function spinProgress(t: number): number {
-  const p = ((((t + SPIN_OFFSET_S) % SPIN_EVERY_S) + SPIN_EVERY_S) % SPIN_EVERY_S) / SPIN_TAKES_S;
-  return p < 1 ? p : -1;
 }
 
 /** かすれた線（5 本）。縦長のひっかきと、斜めの長い線を混ぜる */
@@ -195,18 +169,12 @@ export function valueNoise(x: number, y: number, seed = 11): number {
 }
 
 /**
- * 針の向き（真下から、ラジアン）。なめらかな乱数で決まった向きへ寄り、その上で小さく震える。
- * 回る針は SPIN_EVERY_S 秒ごとに、SPIN_TAKES_S 秒で 1 回転する（始めと終わりはゆっくり）
+ * 針の向き（真下から、ラジアン）。なめらかな乱数で決まった向きへ寄り、その上で小さく震える
  */
 export function needleAngle(n: Needle, t: number): number {
   const wander = (valueNoise(t * n.rate, 0.5, n.seed) - 0.5) * 2 * n.swing;
   const tremor = Math.sin(t * (2.1 + n.rate * 6) + n.seed) * 0.004;
-  let spin = 0;
-  if (n.spin) {
-    const p = spinProgress(t);
-    if (p >= 0) spin = p * p * (3 - 2 * p) * Math.PI * 2;
-  }
-  return n.base + wander + tremor + spin;
+  return n.base + wander + tremor;
 }
 
 /** 星の明るさ（0〜1）。ゆっくり上下し、消えきらない */
@@ -437,7 +405,7 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
 
   const draw = (now: number, still: boolean) => {
     if (!ctx) return;
-    // 止まった絵でも針が扇に開いて見えるよう、少し進めた時刻で描く（回る針は回っていない時刻）
+    // 止まった絵でも針が扇に開いて見えるよう、少し進めた時刻で描く
     const t = still ? 37 : (now - t0) / 1000 + 37;
     const dark = colors.dark;
     ctx.globalAlpha = 1;
@@ -490,7 +458,7 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
       dot(g.cx + Math.cos(a) * g.rings[1], g.cy + Math.sin(a) * g.rings[1], 1.8);
     }
 
-    // 針：内側の円から外へ。1 本ずつランダムに揺れ、1 本はときどき素早く回る
+    // 針：内側の円から外へ。1 本ずつランダムに揺れる
     for (const n of needles) {
       const a = Math.PI / 2 - needleAngle(n, t);
       const r0 = g.rings[0];

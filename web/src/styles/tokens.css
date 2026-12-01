@@ -124,6 +124,10 @@
   --disc-star: #2E3854;
   --busy: #7C88A6;
   --on-disc-accent: #0B1220;
+  /* 早見盤を背景の宇宙に溶かす（design-system.md「早見盤の値」）。環は背景の地を 55%、円盤は深い紺を 88% 重ねる */
+  --dial-ring: #0A12338C;
+  --dial-disc: #050A1CE0;
+  --dial-line: #E9EDF5;
 }
 [data-style="sky"][data-theme="light"] {
   --bg: #ECEFF5;
@@ -147,6 +151,10 @@
   --disc-star: #3A4560;
   --busy: #4D5669;
   --on-disc-accent: #0B1220;
+  /* 明るい表示：環は昼の雲を 70%、円盤は夕暮れの深い青を 94%（昼の空に開いた夜空の窓）、環の線は背景の星図の色を濃くしたもの */
+  --dial-ring: #F6F9FDB3;
+  --dial-disc: #1B2D50F0;
+  --dial-line: #7F97B8;
 }
 
 /* ---------- 差し色：アイコンの星の色（PC は Altair の星、Vega は Vega の星） ---------- */
