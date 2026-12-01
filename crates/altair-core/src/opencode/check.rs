@@ -26,6 +26,30 @@ pub struct CheckOutcome {
     pub secs: u64,
 }
 
+/// コマンドの出力を文字にする。UTF-8 でなければ、Windows のコンソールの文字コード（日本語なら Shift_JIS）として読む
+/// （cmd の「'pnpm' は、内部コマンドまたは外部コマンド…」が文字化けしていた。2026-12-01）
+pub fn decode_output(bytes: &[u8]) -> String {
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return s.to_string();
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Globalization::{CP_OEMCP, MultiByteToWideChar};
+        if let Ok(len) = i32::try_from(bytes.len()) {
+            // SAFETY: 入力は bytes の範囲、出力は数えた長さの Vec。1 回目で長さを数え、2 回目で書く
+            let n = unsafe { MultiByteToWideChar(CP_OEMCP, 0, bytes.as_ptr(), len, std::ptr::null_mut(), 0) };
+            if n > 0 {
+                let mut wide = vec![0u16; n as usize];
+                let m = unsafe { MultiByteToWideChar(CP_OEMCP, 0, bytes.as_ptr(), len, wide.as_mut_ptr(), n) };
+                if m > 0 {
+                    return String::from_utf16_lossy(&wide[..m as usize]);
+                }
+            }
+        }
+    }
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
 /// 出力の終わりを残す
 pub fn tail(text: &str, n: usize) -> String {
     let count = text.chars().count();
@@ -100,7 +124,7 @@ impl OpenCode {
         };
         drop(job);
         let code = if timed_out { None } else { child.exit_code() };
-        let out = String::from_utf8_lossy(&tokio::fs::read(log).await.unwrap_or_default()).into_owned();
+        let out = decode_output(&tokio::fs::read(log).await.unwrap_or_default());
         let _ = std::fs::remove_file(log);
         Ok((code, timed_out, out))
     }
@@ -116,7 +140,7 @@ async fn run_local(shell: &Path, script_path: &Path, dir: &Path, env_plan: &env:
     #[cfg(windows)]
     let _job = job::Job::kill_on_close().filter(|j| child.raw_handle().is_some_and(|h| j.assign(h)));
     match tokio::time::timeout(CHECK_TIMEOUT, child.wait_with_output()).await {
-        Ok(Ok(out)) => Ok((out.status.code(), false, String::from_utf8_lossy(&out.stdout).into_owned())),
+        Ok(Ok(out)) => Ok((out.status.code(), false, decode_output(&out.stdout))),
         Ok(Err(e)) => Err(format!("確認のコマンドの終わりを読めません: {e}")),
         // 時間切れ：child は wait_with_output の中で落とされ（kill_on_drop）、Job が子ごと止める
         Err(_) => Ok((None, true, String::new())),
@@ -126,6 +150,19 @@ async fn run_local(shell: &Path, script_path: &Path, dir: &Path, env_plan: &env:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn utf8_でない出力はコンソールの文字コードで読む() {
+        assert_eq!(decode_output("確認が通りました".as_bytes()), "確認が通りました");
+        // Shift_JIS の「内部コマンド」（日本語の Windows のコンソールの文字コードのとき）
+        let sjis = [0x93, 0xe0, 0x95, 0x94, 0x83, 0x52, 0x83, 0x7d, 0x83, 0x93, 0x83, 0x68];
+        let s = decode_output(&sjis);
+        assert!(!s.contains('\u{fffd}'), "{s}");
+        #[cfg(windows)]
+        if unsafe { windows_sys::Win32::Globalization::GetOEMCP() } == 932 {
+            assert_eq!(s, "内部コマンド");
+        }
+    }
 
     #[test]
     fn 出力は終わりだけ残し_台本は作業の場所に移る() {

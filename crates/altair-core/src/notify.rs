@@ -37,11 +37,13 @@ pub struct Notice {
     pub link: String,
     /// 同じキーを出さない長さ（既定 24 時間）
     pub window_ms: i64,
+    /// PC の Windows の通知を出さない（声で読み上げるとき。2026-12-01 に「いちいち Windows の通知が出るのがうざい」と言われた）
+    pub no_toast: bool,
 }
 
 impl Notice {
     pub fn new(kind: &'static str, title: impl Into<String>, body: impl Into<String>, key: impl Into<String>) -> Self {
-        Self { kind, title: title.into(), body: one_line(&body.into()), key: key.into(), urgent: false, link: String::new(), window_ms: DAY_MS }
+        Self { kind, title: title.into(), body: one_line(&body.into()), key: key.into(), urgent: false, link: String::new(), window_ms: DAY_MS, no_toast: false }
     }
     pub fn urgent(mut self) -> Self {
         self.urgent = true;
@@ -177,7 +179,9 @@ pub async fn send_with_fate(app: &Shared, n: Notice, now: i64) -> Option<(i64, F
 /// PC と Vega に出す
 pub async fn deliver(app: &Shared, n: &Notice) {
     let toast = app.notifier().toast.read().unwrap_or_else(|e| e.into_inner()).clone();
-    if let Some(f) = &toast {
+    if let Some(f) = &toast
+        && !n.no_toast
+    {
         f(n);
     }
     // PC を操作中なら Vega には送らない（PC の通知がないとき＝窓なしの起動では送る）
@@ -237,11 +241,14 @@ pub async fn scan(app: &Shared, now: i64) {
     }
     for (id, task_id, kind, body) in events {
         let Some(t) = app.store.task(&task_id).ok().flatten() else { continue };
-        if let Some(n) = from_event(id, &task_id, &t.title, &t.result, &kind, &body)
-            && let Some((_, Fate::Sent)) = send_with_fate(app, n, now).await
-        {
+        // 声を使っていれば読み上げるので、PC の Windows の通知は出さない（画面の知らせと Vega には出す）
+        let spoken = app.settings().voice.enabled;
+        if let Some(n) = from_event(id, &task_id, &t.title, &t.result, &kind, &body) {
+            let n = Notice { no_toast: spoken, ..n };
             // 声を使っていれば読み上げ、承認待ちなら声で答えられるようにする（夜にまとめたものは読まない）
-            crate::voice::ask::announce(app, &kind, &task_id, &body);
+            if let Some((_, Fate::Sent)) = send_with_fate(app, n, now).await {
+                crate::voice::ask::announce(app, &kind, &task_id, &body);
+            }
         }
     }
     budget(app, now).await;

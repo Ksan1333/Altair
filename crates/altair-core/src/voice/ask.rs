@@ -20,59 +20,44 @@ pub enum Ask {
 /// 問いかけの答えを待つ長さ
 pub const ASK_TTL_MS: i64 = 10 * 60 * 1000;
 
-/// 作業の記録 1 つを読み上げる文にする。承認待ちなら問いかけと、答えを待つものも返す
-pub fn announcement(kind: &str, title: &str, plan: &str, result: &str, body: &Value, command: Option<(i64, &str)>) -> Option<(String, Option<Ask>)> {
-    let t = clip(title, 30);
+/// 作業の記録 1 つを読み上げる文にする。承認待ちなら問いかけと、答えを待つものも返す。
+/// 短く言う（2026-12-01 に「いちいち作業名をフルで言う」「よくわからない文章で聞き取りにくい」と言われた）：
+/// 作業名は言わず、コマンドは頭の 2 語だけ。全文は画面の字幕と会話に出る
+pub fn announcement(kind: &str, _title: &str, _plan: &str, _result: &str, body: &Value, command: Option<(i64, &str)>) -> Option<(String, Option<Ask>)> {
     match kind {
-        "plan.ready" => {
-            let summary = plan_summary(plan);
-            let mid = if summary.is_empty() { String::new() } else { format!("{summary}。") };
-            Some((format!("「{t}」の計画ができました。{mid}この計画で進めてよいですか？"), Some(Ask::Plan { task_id: String::new() })))
-        }
+        "plan.ready" => Some(("計画ができました。この計画で進めてよいですか？".into(), Some(Ask::Plan { task_id: String::new() }))),
         "approval.asked" => {
             let (id, cmd) = command?;
-            Some((format!("「{t}」で、{} を実行してよいですか？", clip(cmd, 40)), Some(Ask::Command { approval_id: id })))
+            Some((format!("{} を実行してよいですか？", short_command(cmd)), Some(Ask::Command { approval_id: id })))
         }
-        "merge.review" => Some((format!("「{t}」の確認が通りました。取り込んでよいですか？"), Some(Ask::Merge { task_id: String::new() }))),
-        "merged" | "merge.nothing" | "done" => Some((format!("「{t}」が終わりました。"), None)),
-        "failed" => Some((format!("「{t}」が失敗しました。{}", if result.is_empty() { String::new() } else { format!("{}。", clip(result, 40)) }), None)),
+        "merge.review" => Some(("確認が通りました。取り込んでよいですか？".into(), Some(Ask::Merge { task_id: String::new() }))),
+        "merged" | "merge.nothing" | "done" => Some(("作業が終わりました。".into(), None)),
+        "failed" => Some(("作業が失敗しました。画面で見てください。".into(), None)),
         "stuck" => {
             let why = match body.get("why").and_then(Value::as_str).unwrap_or("") {
                 "check" => "確認のコマンドに続けて落ちました",
                 "money" => "作業の金額の上限に達しました",
                 "time" => "時間の上限に達しました",
-                _ => "止めて聞いています",
+                _ => "作業が止まって、聞きたいことがあります",
             };
-            Some((format!("「{t}」で、{why}。画面で見てください。"), None))
+            Some((format!("{why}。画面で見てください。"), None))
         }
         _ => None,
     }
 }
 
-/// 計画の手順の頭 2 つ（Markdown の記号を除く。読み上げるので短く）
-fn plan_summary(plan: &str) -> String {
-    let items: Vec<String> = plan
-        .lines()
-        .map(str::trim)
-        .filter_map(|l| {
-            let rest = l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")).or_else(|| {
-                let d = l.find(|c: char| !c.is_ascii_digit())?;
-                (d > 0).then(|| l[d..].strip_prefix(". ").or_else(|| l[d..].strip_prefix(") "))).flatten()
-            })?;
-            let s: String = rest.chars().filter(|c| !"`*#".contains(*c)).collect();
-            (!s.trim().is_empty()).then(|| clip(s.trim(), 30))
-        })
-        .take(2)
-        .collect();
-    items.join("。")
+/// コマンドの頭 2 語（オプションの -- や - で始まる語は読まない）
+fn short_command(cmd: &str) -> String {
+    let words: Vec<&str> = cmd.split_whitespace().filter(|w| !w.starts_with('-')).take(2).collect();
+    if words.is_empty() { "コマンド".into() } else { words.join(" ") }
 }
 
-fn clip(s: &str, n: usize) -> String {
-    let one = s.lines().next().unwrap_or("").trim();
-    if one.chars().count() <= n {
-        one.to_string()
-    } else {
-        format!("{}…", one.chars().take(n).collect::<String>())
+/// まだ答えを待っているか（画面で先に答えたら、声では聞かない・答えない）
+pub fn still_open(app: &Shared, ask: &Ask) -> bool {
+    match ask {
+        Ask::Plan { task_id } => app.store.task(task_id).ok().flatten().is_some_and(|t| t.status == "plan"),
+        Ask::Merge { task_id } => app.store.task(task_id).ok().flatten().is_some_and(|t| t.status == "review"),
+        Ask::Command { approval_id } => app.store.approval(*approval_id).ok().flatten().is_some_and(|a| a.status == "pending"),
     }
 }
 
@@ -153,21 +138,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 計画は手順の頭を添えて問いかける() {
-        let plan = "## 計画\n\n### 1. 変えるファイル\n- `README.md` のみ（最後に 1 行追加）\n\n1. 末尾に 1 行を追記する\n2. `git commit`\n";
-        let (text, ask) = announcement("plan.ready", "README に一行追記", plan, "", &Value::Null, None).unwrap();
-        assert_eq!(text, "「README に一行追記」の計画ができました。README.md のみ（最後に 1 行追加）。末尾に 1 行を追記する。この計画で進めてよいですか？");
+    fn 問いかけは短く_作業名とコマンドの続きは言わない() {
+        let (text, ask) = announcement("plan.ready", "README に一行追記", "## 計画", "", &Value::Null, None).unwrap();
+        assert_eq!(text, "計画ができました。この計画で進めてよいですか？");
         assert!(matches!(ask, Some(Ask::Plan { .. })));
-    }
-
-    #[test]
-    fn コマンドは中身を読んで問いかけ_結果は伝えるだけ() {
-        let (text, ask) = announcement("approval.asked", "README に一行追記", "", "", &Value::Null, Some((7, "pnpm --version"))).unwrap();
-        assert_eq!(text, "「README に一行追記」で、pnpm --version を実行してよいですか？");
+        let (text, ask) = announcement("approval.asked", "x", "", "", &Value::Null, Some((7, "corepack pnpm install --frozen-lockfile"))).unwrap();
+        assert_eq!(text, "corepack pnpm を実行してよいですか？");
         assert_eq!(ask, Some(Ask::Command { approval_id: 7 }));
         assert!(announcement("approval.asked", "x", "", "", &Value::Null, None).is_none());
         let (text, ask) = announcement("failed", "x", "", "確認のコマンドが落ちました", &Value::Null, None).unwrap();
-        assert_eq!((text.as_str(), ask), ("「x」が失敗しました。確認のコマンドが落ちました。", None));
+        assert_eq!((text.as_str(), ask), ("作業が失敗しました。画面で見てください。", None));
         assert!(announcement("plan.approved", "x", "", "", &Value::Null, None).is_none());
     }
 

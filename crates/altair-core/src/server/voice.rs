@@ -56,6 +56,7 @@ pub struct VoicePatch {
     enabled: Option<bool>,
     speaker: Option<u32>,
     speed: Option<f32>,
+    volume: Option<u32>,
     hotkey: Option<String>,
     gpu: Option<bool>,
     warm_on_open: Option<bool>,
@@ -90,6 +91,9 @@ pub async fn put_settings(caller: Caller, State(st): State<Shared>, Json(p): Jso
         }
         if let Some(x) = p.speed {
             v.speed = x;
+        }
+        if let Some(x) = p.volume {
+            v.volume = x;
         }
         if let Some(x) = p.hotkey {
             v.hotkey = x;
@@ -149,15 +153,17 @@ pub async fn speakers(_caller: Caller, State(st): State<Shared>) -> ApiResult<Js
 pub struct Preview {
     speaker: Option<u32>,
     speed: Option<f32>,
+    volume: Option<u32>,
     text: Option<String>,
 }
 
 pub async fn preview(_caller: Caller, State(st): State<Shared>, Json(p): Json<Preview>) -> ApiResult<Response> {
     let v = st.settings().voice;
     let speaker = p.speaker.unwrap_or(v.speaker);
-    let speed = Voice { speed: p.speed.unwrap_or(v.speed), ..v }.clamped().speed;
+    let v = Voice { speed: p.speed.unwrap_or(v.speed), volume: p.volume.unwrap_or(v.volume), ..v }.clamped();
+    let (speed, volume) = (v.speed, v.volume);
     let text: String = p.text.as_deref().map(str::trim).filter(|t| !t.is_empty()).unwrap_or("こんにちは。Altair です。この声で話します。").chars().take(100).collect();
-    let wav = st.voice().engines.synthesize(&text, speaker, speed).await.map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, "voice", e))?;
+    let wav = st.voice().engines.synthesize(&text, speaker, speed, volume).await.map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, "voice", e))?;
     Ok(([(header::CONTENT_TYPE, "audio/wav"), (header::CACHE_CONTROL, "no-store")], wav).into_response())
 }
 

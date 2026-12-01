@@ -10,6 +10,7 @@ use crate::server::{AppState, Shared};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
+pub mod deps;
 mod flow;
 mod limits;
 mod merge;
@@ -108,7 +109,9 @@ pub fn system_text(repo: &Repo, worktree: &Path, branch: &str, common_rules: Opt
         "あなたは Altair から頼まれた作業をしています。\n\
          - 作業の場所は git の worktree「{}」（ブランチ {branch}）の中だけです。その外のファイルは読み書きしないでください。\n\
          - 変更が終わったら git add と git commit をしてください。push・tag・Release はしません（Altair が確かめてから取り込みます）。\n\
-         - .git の中（フック・設定）は書き換えないでください。\n",
+         - .git の中（フック・設定）は書き換えないでください。\n\
+         - 最初に、下に写した「持ち主の全プロジェクト共通のルール」と「このリポジトリの AGENTS.md」を読み、必ず従ってください。\
+         計画もその決まりに沿って書きます。AGENTS.md が指す文書（仕様書など）が worktree の中にあれば、それも読んでください。\n",
         worktree.display()
     );
     if !repo.check_command.trim().is_empty() {
@@ -124,7 +127,11 @@ pub fn system_text(repo: &Repo, worktree: &Path, branch: &str, common_rules: Opt
         s.push_str(&cut_text(rules, AGENTS_MD_MAX));
         s.push('\n');
     }
-    if let Ok(text) = std::fs::read_to_string(worktree.join("AGENTS.md")) {
+    // AGENTS.md がなければ CLAUDE.md（中身が「@AGENTS.md」だけのものは除く）
+    let repo_rules = std::fs::read_to_string(worktree.join("AGENTS.md"))
+        .ok()
+        .or_else(|| std::fs::read_to_string(worktree.join("CLAUDE.md")).ok().filter(|t| !t.trim().is_empty() && !t.trim().starts_with("@AGENTS.md")));
+    if let Some(text) = repo_rules {
         s.push_str("\n# このリポジトリの AGENTS.md\n\n");
         s.push_str(&cut_text(&text, AGENTS_MD_MAX));
     }
@@ -255,6 +262,19 @@ async fn prepare_and_prompt(app: &AppState, oc: &crate::opencode::OpenCode, repo
         .map_err(|e| format!("worktree を作れません: {e}"))?;
     let dir = wt.to_string_lossy().into_owned();
     app.store.set_task_work(&task.id, &dir, &branch, &base, None).map_err(|e| e.to_string())?;
+    // 依存を入れておく（確認のコマンドが動くように。エージェントのコマンドはネットに出られないので Altair が入れる）
+    match deps::install(&wt).await {
+        Ok(Some(secs)) => {
+            tracing::info!("作業 {} の依存を入れました（{secs} 秒）", task.id);
+            let _ = app.store.add_task_event(&task.id, "deps", &json!({ "secs": secs }));
+        }
+        Ok(None) => {}
+        // 入れられなくても作業は始める（確認で落ちたら止めて聞く）
+        Err(e) => {
+            tracing::warn!("作業 {} の依存を入れられません: {e}", task.id);
+            let _ = app.store.add_task_event(&task.id, "deps.failed", &json!({ "message": e }));
+        }
+    }
     let client = oc.ensure().await?;
     oc.watch(&dir).await?;
     let mut allow = repo.allow_commands.clone();

@@ -288,7 +288,7 @@ impl Engines {
 
     async fn prime_tts(&self) {
         if take_prime(&self.voicevox).await {
-            let _ = self.synthesize("あ", 3, 1.0).await;
+            let _ = self.synthesize("あ", 3, 1.0, 100).await;
         }
     }
 
@@ -318,8 +318,8 @@ impl Engines {
         Ok((clean_transcript(v["text"].as_str().unwrap_or("")), gpu, min_logprob(&v)))
     }
 
-    /// 文を声にする（24kHz の WAV）
-    pub async fn synthesize(&self, text: &str, speaker: u32, speed: f32) -> Result<Vec<u8>, String> {
+    /// 文を声にする（24kHz の WAV）。volume は声の大きさの % （100 がそのまま）
+    pub async fn synthesize(&self, text: &str, speaker: u32, speed: f32, volume: u32) -> Result<Vec<u8>, String> {
         // 英語の言葉を読み仮名に（README を 1 文字ずつ読まないように）
         let spoken = super::reading::for_speech(text);
         let text = spoken.as_str();
@@ -337,6 +337,7 @@ impl Engines {
         }
         let mut query: Value = q.json().await.map_err(|e| e.to_string())?;
         query["speedScale"] = serde_json::json!(speed);
+        query["volumeScale"] = serde_json::json!(f64::from(volume.clamp(10, 150)) / 100.0);
         let s = self
             .http
             .post(format!("{url}/synthesis"))

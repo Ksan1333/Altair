@@ -217,6 +217,8 @@ const EVENT_TEXT: Record<string, string> = {
   stopped: "止めました",
   discarded: "捨てました（worktree を消しました）",
   "plan.ready": "計画ができました",
+  deps: "依存を入れました",
+  "deps.failed": "依存を入れられませんでした",
   interrupted: "中断しました",
   resumed: "再開しました",
   stuck: "止めて聞きました",

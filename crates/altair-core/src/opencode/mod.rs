@@ -156,6 +156,23 @@ pub fn sync_bin(from: &Path, to: &Path) -> std::io::Result<usize> {
     Ok(copied)
 }
 
+/// 作業用ユーザーが使えない、持ち主の場所に入った道具を作業の場所に写す（2026-12-01：pnpm は持ち主の AppData にあり、
+/// 作業用ユーザーの確認のコマンドで「'pnpm' は内部コマンドまたは外部コマンド…ではありません」になった）。
+/// 今は npm で入れた pnpm（それだけで動く pnpm.exe）だけ。写したら true
+pub fn sync_owner_tools(to: &Path) -> std::io::Result<bool> {
+    let Some(app_data) = std::env::var_os("APPDATA") else { return Ok(false) };
+    let src = Path::new(&app_data).join("npm").join("node_modules").join("pnpm").join("pnpm.exe");
+    let Ok(meta) = std::fs::metadata(&src) else { return Ok(false) };
+    std::fs::create_dir_all(to)?;
+    let dst = to.join("pnpm.exe");
+    let same = std::fs::metadata(&dst).is_ok_and(|m| m.len() == meta.len() && m.modified().ok() >= meta.modified().ok());
+    if same {
+        return Ok(false);
+    }
+    std::fs::copy(&src, &dst)?;
+    Ok(true)
+}
+
 /// 今の様子（設定の画面に出す）
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
@@ -404,6 +421,12 @@ impl OpenCode {
                 Ok(0) => {}
                 Ok(n) => tracing::info!("OpenCode と ripgrep を作業の場所に写しました（{n} 個）"),
                 Err(e) => return Err(format!("OpenCode を作業の場所（{}）に写せません: {e}。作業の場所の作り方は docs/work-user.md", to.display())),
+            }
+            // pnpm（持ち主の AppData にあるもの）も写す。写せなくても OpenCode は起こす
+            match sync_owner_tools(to) {
+                Ok(true) => tracing::info!("pnpm を作業の場所に写しました"),
+                Ok(false) => {}
+                Err(e) => tracing::warn!("pnpm を作業の場所に写せません: {e}"),
             }
         }
         if !p.bin.is_file() {

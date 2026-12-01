@@ -59,6 +59,11 @@ for (const s of screens) {
 const WAKE = "window.dispatchEvent(new CustomEvent('altair:voice',{detail:{type:'state',state:'thinking',conversationId:null}}));window.dispatchEvent(new CustomEvent('altair:voice',{detail:{type:'wake'}}))";
 shots.push({ name: "pc-home-sky-wake", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", eval: WAKE, wait: 450 });
 shots.push({ name: "pc-home-sky-wake-light", vega: false, size: PC, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/", eval: WAKE, wait: 700 });
+// 字幕：声で言っていること（作業の知らせの問いかけ）を画面の下に出す
+const CAPTION = "(()=>{const d=(x)=>window.dispatchEvent(new CustomEvent('altair:voice',{detail:x}));d({type:'state',state:'speaking',conversationId:'zz'});d({type:'reply',conversationId:'zz',text:'pnpm install を実行してよいですか？'});})()";
+shots.push({ name: "pc-home-caption", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", eval: CAPTION, wait: 500 });
+shots.push({ name: "pc-home-caption-light", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/", eval: CAPTION, wait: 500 });
+shots.push({ name: "vega-home-caption", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", eval: CAPTION, wait: 500 });
 // 会話を下まで読んでも、左の会話の一覧は動かない
 shots.push({ name: "pc-chat-detail-end", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-detail", end: true });
 // GitHub から選ぶ（この PC の gh で読んだ一覧）

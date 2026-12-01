@@ -1413,6 +1413,55 @@ code.select {
 }
 
 /* ---------- 短い知らせ ---------- */
+/* 字幕：Altair が声で言っていること（components/Caption.tsx）。通知（toast）より上に出す */
+.caption {
+  position: fixed;
+  left: 50%;
+  bottom: 112px;
+  transform: translateX(-50%);
+  z-index: 55;
+  width: min(640px, calc(100% - 32px));
+  animation: toast-in var(--dur-toast) ease-out;
+}
+[data-surface="vega"] .caption {
+  bottom: calc(160px + env(safe-area-inset-bottom));
+}
+.caption-body {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  width: 100%;
+  min-height: 48px;
+  padding: var(--space-3) var(--space-4);
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-surface);
+  box-shadow: var(--shadow-float);
+  cursor: pointer;
+}
+.caption-body:disabled {
+  cursor: default;
+}
+.caption-who {
+  flex: none;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent);
+}
+.caption-text {
+  font-size: 15px;
+  line-height: 1.6;
+  max-height: 4.8em;
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+  .caption {
+    animation: none;
+  }
+}
 .toast-area {
   position: fixed;
   left: 50%;

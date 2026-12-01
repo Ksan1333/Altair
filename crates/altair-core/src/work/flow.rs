@@ -23,7 +23,8 @@ pub fn plan_request(goal: &str, check_command: &str) -> String {
     let check = if check_command.trim().is_empty() { "確かめ方".to_string() } else { format!("確かめ方（確認のコマンド `{}` が通ること）", check_command.trim()) };
     format!(
         "次の依頼の計画だけを書いてください。まだファイルは変えません（今のあなたは読むことしかできません）。\n\
-         持ち主が計画を読んで承認してから、変更に進みます。\n\n\
+         持ち主が計画を読んで承認してから、変更に進みます。\n\
+         計画は、system に写した共通のルールとこのリポジトリの AGENTS.md の決まりに沿って書いてください。\n\n\
          書くこと：\n1. 変えるファイル\n2. 手順\n3. {check}\n4. 気になること（あれば）\n\n# 依頼\n\n{}",
         goal.trim()
     )

@@ -100,7 +100,7 @@ pub struct VoiceHub {
 }
 
 /// 知らせを読み上げる関数
-pub type AnnounceHook = Arc<dyn Fn(String) + Send + Sync>;
+pub type AnnounceHook = Arc<dyn Fn(String, Option<ask::Ask>) + Send + Sync>;
 
 const TIMINGS_MAX: usize = 50;
 /// PC の声の会話を続ける間
@@ -291,17 +291,17 @@ impl VoiceHub {
         *lock(&self.pc_conversation) = Some((id.into(), crate::now_ms()));
     }
 
-    pub fn on_announce(&self, f: impl Fn(String) + Send + Sync + 'static) {
+    pub fn on_announce(&self, f: impl Fn(String, Option<ask::Ask>) + Send + Sync + 'static) {
         *self.announce.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
     }
 
     /// 知らせを読み上げる（PC の窓がなければ何もしない）。問いかけなら答えを待つ
     pub fn announce(&self, text: String, ask: Option<ask::Ask>) {
         let Some(f) = self.announce.read().unwrap_or_else(|e| e.into_inner()).clone() else { return };
-        if let Some(a) = ask {
-            *lock(&self.ask) = Some((a, crate::now_ms()));
+        if let Some(a) = &ask {
+            *lock(&self.ask) = Some((a.clone(), crate::now_ms()));
         }
-        f(text);
+        f(text, ask);
     }
 
     /// 答えを待っている問いかけ（10 分を過ぎたものは除く）

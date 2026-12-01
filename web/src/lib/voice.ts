@@ -11,6 +11,8 @@ export interface VoiceSettings {
   enabled: boolean;
   speaker: number;
   speed: number;
+  /** 声の大きさ（%。10〜150） */
+  volume: number;
   hotkey: string;
   gpu: boolean;
   warmOnOpen: boolean;
@@ -436,24 +438,24 @@ export async function saveVoiceSettings(p: Partial<VoiceSettings>): Promise<Voic
 }
 
 /** 選んだ声で試しに読む */
-export async function previewVoice(speaker: number, speed: number): Promise<void> {
+export async function previewVoice(speaker: number, speed: number, volume: number): Promise<void> {
   // <audio> と blob: の URL は画面の CSP（media-src は 'self' だけ）で止まるので、Vega の返事と同じく Web Audio で鳴らす。
   // 押した直後に作っておく（ブラウザーは操作のあとでないと音を出させない）
   const ctx = new AudioContext();
   void ctx.resume();
   try {
-    await playPreview(ctx, speaker, speed);
+    await playPreview(ctx, speaker, speed, volume);
   } catch (e) {
     void ctx.close();
     throw e;
   }
 }
 
-async function playPreview(ctx: AudioContext, speaker: number, speed: number): Promise<void> {
+async function playPreview(ctx: AudioContext, speaker: number, speed: number, volume: number): Promise<void> {
   const res = await fetch("/api/voice/preview", {
     method: "POST",
     headers: { "X-Altair": "1", "Content-Type": "application/json" },
-    body: JSON.stringify({ speaker, speed }),
+    body: JSON.stringify({ speaker, speed, volume }),
     credentials: "same-origin",
   });
   if (!res.ok) {

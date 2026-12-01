@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Cosmos, useAmbience } from "./components/Cosmos";
 import { BottomTabs, SideNav } from "./components/Nav";
 import { StatusBar } from "./components/StatusBar";
+import { Caption } from "./components/Caption";
 import { TitleBar } from "./components/TitleBar";
 import { ToastHost } from "./components/Toast";
 import { api, ApiError, type Look, type Me } from "./lib/api";
@@ -151,6 +152,7 @@ function Shell() {
       <div className="app vega">
         <Cosmos motion={live.look.motion} />
         <main className="main">{screen}</main>
+        <Caption openConversationId={route.name === "chat" ? (route.id ?? null) : null} />
         <BottomTabs current={key} home={live.look.home} waiting={waiting} />
       </div>
     );
@@ -161,6 +163,7 @@ function Shell() {
       <TitleBar icon={live.look.icon} screen={name} approvals={waiting} running={running} onOpenWork={() => go({ name: "approvals" })} />
       <SideNav current={key} home={live.look.home} waiting={waiting} />
       <main className="main">{screen}</main>
+      <Caption openConversationId={route.name === "chat" ? (route.id ?? null) : null} />
       <StatusBar />
     </div>
   );

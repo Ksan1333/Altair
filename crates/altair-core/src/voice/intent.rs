@@ -77,9 +77,34 @@ pub fn voice_system(repos: &[Repo]) -> String {
     )
 }
 
+/// 返事の最後の文が問いかけか（答えを待っているか）。問いかけで終わったときだけ、続けて聞く
+/// （2026-12-01 に「明らかに会話が終わったのに、まだ声を聞こうとする」と言われた）
+pub fn asks_back(reply: &str) -> bool {
+    let t = reply.trim().trim_end_matches(['。', '.', '！', '!', '」', ' ', '\n']);
+    if t.ends_with(['？', '?']) {
+        return true;
+    }
+    // 最後の文だけを見る
+    let last = t.rsplit(['。', '！', '!', '？', '?', '\n']).next().unwrap_or(t).trim();
+    const ENDS: &[&str] = &["か", "かな", "かね", "教えてください", "教えて", "決めてください", "選んでください", "言ってください", "どうしますか", "どうする"];
+    ENDS.iter().any(|e| last.ends_with(e))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 問いかけで終わった返事だけ続けて聞く() {
+        assert!(asks_back("README に一文を足すんですね。作業として頼んでいいですか？"));
+        assert!(asks_back("どのファイルを直しますか。"));
+        assert!(asks_back("何を書き足したいか教えてください。"));
+        assert!(!asks_back("気にしないでください。また、いつでもどうぞ。"));
+        assert!(!asks_back("明日の東京は晴れです。"));
+        assert!(!asks_back("分かりました。やめておきます。"));
+        // 途中に問いがあっても、最後が問いでなければ聞かない
+        assert!(!asks_back("どうしますか？　では、作業を頼みました。"));
+    }
 
     fn repo(id: &str, name: &str) -> Repo {
         Repo {

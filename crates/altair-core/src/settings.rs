@@ -132,11 +132,13 @@ pub struct Voice {
     /// Altair が考えている・話している途中に話しかけたら、名前を呼ばなくても止めて聞くか（PC だけ。既定は入。
     /// やりとりの間だけマイクを開き、Altair 自身の声は捨てる）
     pub barge_in: bool,
+    /// 声の大きさ（%。10〜150、既定 100。VOICEVOX の音量で変える。2026-12-01 ユーザーの希望）
+    pub volume: u32,
 }
 
 impl Default for Voice {
     fn default() -> Self {
-        Self { enabled: false, speaker: 3, speed: 1.0, hotkey: "Ctrl+Alt+Space".into(), gpu: true, warm_on_open: true, keep_warm: false, wake_word: false, end_silence_ms: crate::voice::audio::END_SILENCE_MS, follow_up: true, barge_in: true }
+        Self { enabled: false, speaker: 3, speed: 1.0, hotkey: "Ctrl+Alt+Space".into(), gpu: true, warm_on_open: true, keep_warm: false, wake_word: false, end_silence_ms: crate::voice::audio::END_SILENCE_MS, follow_up: true, barge_in: true, volume: 100 }
     }
 }
 
@@ -145,6 +147,7 @@ impl Voice {
     pub fn clamped(mut self) -> Self {
         self.speed = if self.speed.is_finite() { self.speed.clamp(0.5, 2.0) } else { 1.0 };
         self.end_silence_ms = self.end_silence_ms.clamp(600, 2_000);
+        self.volume = self.volume.clamp(10, 150);
         // 空なら「ホットキーを使わない」
         self.hotkey = self.hotkey.trim().to_string();
         self

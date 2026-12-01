@@ -161,7 +161,8 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
         && let Some(yes) = super::ask::yes_no(&text)
     {
         hub.clear_ask();
-        let reply = super::ask::answer(app, &a, yes).await;
+        // 画面で先に答えていたら、声では答えない
+        let reply = if super::ask::still_open(app, &a) { super::ask::answer(app, &a, yes).await } else { "それには、もう答えてあります。".to_string() };
         let message = fixed_reply(app, Some(&conv.id), &reply, &tx, started, &mut timing).await;
         let _ = tx.send(Out::Done { message, proposal: None, task: None, timing }).await;
         finish(Some(&conv.id), &text, None);
@@ -367,7 +368,9 @@ async fn speak(app: Shared, speaker: u32, speed: f32, mut rx: mpsc::Receiver<Str
             continue;
         }
         let t = Instant::now();
-        match app.voice().engines.synthesize(&text, speaker, speed).await {
+        // 大きさは区切りごとに読む（話している途中に設定で変えても、次の区切りから効く）
+        let volume = app.settings().voice.volume;
+        match app.voice().engines.synthesize(&text, speaker, speed, volume).await {
             Ok(wav) => {
                 if first_tts.is_none() {
                     first_tts = Some(t.elapsed().as_millis() as i64);

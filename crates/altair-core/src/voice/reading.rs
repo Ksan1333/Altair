@@ -2,10 +2,7 @@
 //! VOICEVOX は辞書にない英語を 1 文字ずつ読むので、開発でよく出る言葉だけ置き換える。会話に残る文字はそのまま。
 //! 大文字・小文字は区別せず、英数字の続きの途中（`READMEs` の README など）は置き換えない。
 
-use regex::Regex;
-use std::sync::OnceLock;
-
-/// 言葉と読み（長いものから合わせる）
+/// 言葉と読み
 const WORDS: &[(&str, &str)] = &[
     ("CHANGELOG", "チェンジログ"),
     ("README", "リードミー"),
@@ -48,34 +45,27 @@ const WORDS: &[(&str, &str)] = &[
     ("md", "エムディー"),
 ];
 
-fn table() -> &'static (Regex, Vec<(String, &'static str)>) {
-    static T: OnceLock<(Regex, Vec<(String, &'static str)>)> = OnceLock::new();
-    T.get_or_init(|| {
-        let mut words: Vec<&(&str, &str)> = WORDS.iter().collect();
-        words.sort_by_key(|(w, _)| std::cmp::Reverse(w.len()));
-        let alt = words.iter().map(|(w, _)| regex::escape(w)).collect::<Vec<_>>().join("|");
-        // 前後が英数字でないときだけ（ASCII の英数字で区切る。日本語の文字とは続いていてよい）
-        let re = Regex::new(&format!(r"(?i)(^|[^A-Za-z0-9])({alt})($|[^A-Za-z0-9])")).expect("読みの表");
-        (re, words.iter().map(|(w, r)| (w.to_lowercase(), *r)).collect())
-    })
-}
-
-/// 読み上げ用の文にする
+/// 読み上げ用の文にする：英数字のひと続き（`README.md` なら README と md）ごとに、表にあれば読みにする
 pub fn for_speech(text: &str) -> String {
-    let (re, words) = table();
     let mut out = String::with_capacity(text.len());
-    let mut at = 0;
-    // 区切りの文字を分け合う並び（「README.md」）でも続けて合わせるよう、1 つずつ探す
-    while let Some(c) = re.captures_at(text, at) {
-        let m = c.get(2).expect("言葉");
-        out.push_str(&text[at..m.start()]);
-        let w = m.as_str().to_lowercase();
-        out.push_str(words.iter().find(|(k, _)| *k == w).map_or(m.as_str(), |(_, r)| r));
-        at = m.end();
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        if !word.is_empty() {
+            out.push_str(WORDS.iter().find(|(w, _)| w.eq_ignore_ascii_case(word)).map_or(word.as_str(), |(_, r)| r));
+            word.clear();
+        }
+    };
+    for c in text.chars() {
+        if c.is_ascii_alphanumeric() {
+            word.push(c);
+        } else {
+            flush(&mut word, &mut out);
+            out.push(c);
+        }
     }
-    out.push_str(&text[at..]);
+    flush(&mut word, &mut out);
     // 「リードミー.エムディー」の点は「ドット」と読ませる
-    out.replace("ー.エムディー", "ー ドット エムディー").replace(".エムディー", " ドット エムディー")
+    out.replace(".エムディー", " ドット エムディー")
 }
 
 #[cfg(test)]

@@ -52,9 +52,9 @@ pub fn setup(app: &AppHandle, st: &Shared) -> tauri::Result<()> {
     // 作業の知らせを読み上げる（voice/ask.rs）
     let h = app.clone();
     let weak = Arc::downgrade(st);
-    st.voice().on_announce(move |text| {
+    st.voice().on_announce(move |text, ask| {
         if let Some(st) = weak.upgrade() {
-            tauri::async_runtime::spawn(announce(h.clone(), st, text));
+            tauri::async_runtime::spawn(announce(h.clone(), st, text, ask));
         }
     });
     let h = app.clone();
@@ -202,11 +202,20 @@ enum Job {
 }
 
 /// 作業の知らせを読み上げる。やりとりの途中なら終わるまで待つ（2 分まで。待ちきれなければ読まない。知らせは画面に残る）
-async fn announce(app: AppHandle, st: Shared, text: String) {
+async fn announce(app: AppHandle, st: Shared, text: String, ask: Option<altair_core::voice::ask::Ask>) {
     let pc = app.state::<Arc<PcVoice>>().inner().clone();
     for _ in 0..240 {
         let listening = pc.listening.lock().unwrap_or_else(|e| e.into_inner()).is_some();
         if !(st.voice().busy() || pc.player.busy(0) || listening) {
+            // 待っている間に画面で答えていたら読まない（2026-12-01 に「もう許可したのに声で聞かれる」と言われた）
+            if let Some(a) = &ask
+                && !altair_core::voice::ask::still_open(&st, a)
+            {
+                if st.voice().pending_ask().as_ref() == Some(a) {
+                    st.voice().clear_ask();
+                }
+                return;
+            }
             run_turn(app, st, pc, Job::Announce(text)).await;
             return;
         }
@@ -259,10 +268,12 @@ async fn run_turn(app: AppHandle, st: Shared, pc: Arc<PcVoice>, job: Job) {
             _ => {}
         }
     }
-    // 答え終わったら、続けて少しの間聞く（名前を呼ばなくても話を続けられる）。知らせで問いかけたときは、答えを聞く
+    // 答えが問いかけで終わったら、続けて少しの間聞く（名前を呼ばなくても答えられる。会話が終わる返事のあとは聞かない）。
+    // 知らせで問いかけたときは、答えを聞く
     let v = st.settings().voice;
-    let asked = announcing && st.voice().pending_ask().is_some();
-    if !(spoke && v.enabled && (asked || heard && v.follow_up)) {
+    let asked = announcing && st.voice().pending_ask().is_some_and(|a| altair_core::voice::ask::still_open(&st, &a));
+    let follow = heard && v.follow_up && altair_core::voice::intent::asks_back(&reply);
+    if !(spoke && v.enabled && (asked || follow)) {
         return;
     }
     for _ in 0..1200 {
@@ -463,7 +474,7 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
         toggle(&app, None);
     } else if rest.is_empty() {
         // 「はい」と返し、言い終わってから続きを聞く
-        if let Ok(w) = st.voice().engines.synthesize("はい", v.speaker, v.speed).await {
+        if let Ok(w) = st.voice().engines.synthesize("はい", v.speaker, v.speed, v.volume).await {
             pc.player.play(w);
         }
         for _ in 0..60 {

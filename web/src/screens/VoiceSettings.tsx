@@ -23,6 +23,7 @@ export function VoiceSettingsView() {
   // null は「まだ読んでいない」（空の文字は「ホットキーを使わない」）
   const [hotkey, setHotkey] = useState<string | null>(null);
   const [speed, setSpeed] = useState<number | null>(null);
+  const [volume, setVolume] = useState<number | null>(null);
   const [endMs, setEndMs] = useState<number | null>(null);
   const [trying, setTrying] = useState(false);
 
@@ -53,6 +54,7 @@ export function VoiceSettingsView() {
       })
       .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }));
   const shownSpeed = speed ?? s.settings.speed;
+  const shownVolume = volume ?? s.settings.volume ?? 100;
 
   return (
     <>
@@ -113,6 +115,20 @@ export function VoiceSettingsView() {
           />
           <span className="sub">{shownSpeed.toFixed(1)} 倍</span>
         </label>
+        <label className="volume">
+          <span>大きさ</span>
+          <input
+            type="range"
+            min={10}
+            max={150}
+            step={10}
+            value={shownVolume}
+            onChange={(e) => setVolume(Number(e.target.value))}
+            onPointerUp={() => volume != null && void save({ volume })}
+            onKeyUp={() => volume != null && void save({ volume })}
+          />
+          <span className="sub">{shownVolume} %</span>
+        </label>
         <div className="row-actions">
           <button
             type="button"
@@ -120,7 +136,7 @@ export function VoiceSettingsView() {
             disabled={!canLoad || trying}
             onClick={() => {
               setTrying(true);
-              previewVoice(s.settings.speaker, shownSpeed)
+              previewVoice(s.settings.speaker, shownSpeed, shownVolume)
                 .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
                 .finally(() => setTrying(false));
             }}
@@ -174,7 +190,7 @@ export function VoiceSettingsView() {
           <p className="sub">これだけ黙ると話し終わりとみなします。話している途中で答え始めてしまうなら長くし、答えが遅いと感じたら短くします（呼びかけを待つときは 1.5 秒より短くしません）。</p>
           <label className="radio">
             <input type="checkbox" checked={s.settings.followUp} onChange={(e) => void save({ followUp: e.target.checked })} />
-            答え終わったら、続けて 6 秒聞く（名前を呼ばずに話を続けられます。話さなければ黙って待つのをやめます）
+            Altair が問いかけで答え終わったら、続けて 6 秒聞く（名前を呼ばずに答えられます。会話が終わる返事のあとは聞きません。話さなければ黙って待つのをやめます）
           </label>
           <label className="radio">
             <input type="checkbox" checked={s.settings.bargeIn} onChange={(e) => void save({ bargeIn: e.target.checked })} />
