@@ -298,6 +298,8 @@ pub fn router(state: Shared) -> Router {
         .route("/api/tailscale/serve", post(pairing::tailscale_serve))
         .route("/api/repos", get(repos::list).post(repos::add))
         .route("/api/repos/inspect", post(repos::inspect))
+        .route("/api/repos/github", get(repos::github))
+        .route("/api/repos/clone", post(repos::clone))
         .route("/api/repos/{id}", put(repos::update).delete(repos::remove))
         .route("/api/tasks", get(tasks::list).post(tasks::create))
         .route("/api/tasks/{id}", get(tasks::detail).put(tasks::update).delete(tasks::remove))

@@ -419,6 +419,16 @@ interface Inspect {
   registered: string | null;
 }
 
+interface GhRepo {
+  name: string;
+  fullName: string;
+  private: boolean;
+  description: string | null;
+  path: string;
+  local: boolean;
+  registered: string | null;
+}
+
 function AddRepo({ onAdded }: { onAdded: () => void }) {
   const toast = useToast();
   const [path, setPath] = useState("");
@@ -429,11 +439,46 @@ function AddRepo({ onAdded }: { onAdded: () => void }) {
   const [dest, setDest] = useState<Repo["destination"]>("local");
   const [error, setError] = useState("");
 
+  // GitHub の一覧（この PC の gh で読む）と、clone している名前
+  const [gh, setGh] = useState<GhRepo[] | null>(null);
+  const [ghLoading, setGhLoading] = useState(false);
+  const [cloning, setCloning] = useState<string | null>(null);
+
+  const loadGh = async () => {
+    setError("");
+    setGhLoading(true);
+    try {
+      setGh((await api<{ repos: GhRepo[] }>("/api/repos/github")).repos);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setGhLoading(false);
+    }
+  };
+
+  const cloneAndLook = async (r: GhRepo) => {
+    setError("");
+    setCloning(r.fullName);
+    try {
+      const c = await api<{ path: string }>("/api/repos/clone", { method: "POST", body: { fullName: r.fullName } });
+      toast({ text: `「${r.name}」を clone しました` });
+      await inspectPath(c.path);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCloning(null);
+    }
+  };
+
   const look = async (e: FormEvent) => {
     e.preventDefault();
+    await inspectPath(path.trim());
+  };
+
+  const inspectPath = async (p: string) => {
     setError("");
     try {
-      const r = await api<Inspect>("/api/repos/inspect", { method: "POST", body: { path: path.trim() } });
+      const r = await api<Inspect>("/api/repos/inspect", { method: "POST", body: { path: p } });
       if (r.registered) {
         setError("このリポジトリはもう登録してあります");
         return;
@@ -472,7 +517,46 @@ function AddRepo({ onAdded }: { onAdded: () => void }) {
             調べる
           </button>
         </form>
-      ) : (
+      ) : null}
+      {!found && (
+        <div className="gh-pick">
+          <h3>GitHub から選ぶ</h3>
+          <p className="sub">
+            この PC の GitHub CLI（gh）で自分のリポジトリの一覧を読みます。手元にないものは ドキュメントの Claude フォルダーに clone してから登録します。Altair は GitHub の鍵を持ちません。
+          </p>
+          {!gh ? (
+            <button type="button" className="btn" disabled={ghLoading} onClick={() => void loadGh()}>
+              {ghLoading ? "読んでいます…" : "GitHub の一覧を読む"}
+            </button>
+          ) : (
+            <ul className="rows gh-rows">
+              {gh.map((r) => (
+                <li key={r.fullName} className="gh-row">
+                  <div className="gh-name">
+                    <span>
+                      {r.name}
+                      {r.private && <span className="sub">　非公開</span>}
+                    </span>
+                    {r.description && <span className="sub">{r.description}</span>}
+                  </div>
+                  {r.registered ? (
+                    <span className="sub">登録してあります</span>
+                  ) : r.local ? (
+                    <button type="button" className="btn" onClick={() => void inspectPath(r.path)}>
+                      登録する
+                    </button>
+                  ) : (
+                    <button type="button" className="btn" disabled={cloning !== null} onClick={() => void cloneAndLook(r)}>
+                      {cloning === r.fullName ? "clone しています…" : "clone して登録"}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {found && (
         <form className="form" onSubmit={add}>
           <p className="sub path">{found.path}</p>
           <label className="field">

@@ -61,6 +61,8 @@ shots.push({ name: "pc-home-sky-wake", vega: false, size: PC, look: { home: "sky
 shots.push({ name: "pc-home-sky-wake-light", vega: false, size: PC, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/", eval: WAKE, wait: 700 });
 // 会話を下まで読んでも、左の会話の一覧は動かない
 shots.push({ name: "pc-chat-detail-end", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-detail", end: true });
+// GitHub から選ぶ（この PC の gh で読んだ一覧）
+shots.push({ name: "pc-settings-repos-github", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/repos", click: ".gh-pick .btn" });
 shots.push({ name: "pc-settings-look-end", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/look", end: true });
 // 設定の画面のブラックホールを押して、向こうの宇宙を開いたところ（明るい表示でも暗い宇宙）
 shots.push({ name: "pc-settings-look-light", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/settings/look" });

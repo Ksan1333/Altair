@@ -21,6 +21,7 @@ pub mod credential;
 pub mod db;
 pub mod error;
 pub mod git;
+pub mod github;
 pub mod home;
 pub mod keys;
 pub mod power;

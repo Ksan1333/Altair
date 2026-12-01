@@ -22,6 +22,45 @@ pub struct PathInput {
     path: String,
 }
 
+/// 持ち主のホームのフォルダー（clone 先を決める）
+fn user_home() -> ApiResult<PathBuf> {
+    std::env::var_os("USERPROFILE").map(PathBuf::from).ok_or_else(|| ApiError::internal("ホームのフォルダーが分かりません"))
+}
+
+/// GitHub の自分のリポジトリの一覧（この PC の gh で読む）。それぞれ、clone 先にもうあるか・登録してあるかを付ける
+pub async fn github(_owner: Owner, State(st): State<Shared>) -> ApiResult<Json<Value>> {
+    let home = user_home()?;
+    let list = crate::github::list().await.map_err(ApiError::bad_request)?;
+    let mut out = Vec::new();
+    for r in list {
+        let dest = crate::github::clone_dest(&home, &r.name);
+        let local = dest.join(".git").exists();
+        let path = dest.to_string_lossy().into_owned();
+        let registered = if local { st.store.repo_by_path(&path)?.map(|x| x.id) } else { None };
+        out.push(json!({ "name": r.name, "fullName": r.name_with_owner, "private": r.is_private, "description": r.description, "path": path, "local": local, "registered": registered }));
+    }
+    Ok(Json(json!({ "repos": out })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloneInput {
+    full_name: String,
+}
+
+/// GitHub から clone する（登録は、このあと画面で場所を調べてから行う）
+pub async fn clone(_owner: Owner, Json(p): Json<CloneInput>) -> ApiResult<Json<Value>> {
+    if !crate::github::valid_full_name(&p.full_name) {
+        return Err(ApiError::bad_request("リポジトリの名前は「持ち主/名前」の形で書いてください"));
+    }
+    let name = p.full_name.split_once('/').map(|(_, n)| n).unwrap_or_default();
+    let dest = crate::github::clone_dest(&user_home()?, name);
+    tracing::info!("リポジトリ: {} を clone します", p.full_name);
+    crate::github::clone(&p.full_name, &dest).await.map_err(ApiError::bad_request)?;
+    tracing::info!("リポジトリ: {} を clone しました", p.full_name);
+    Ok(Json(json!({ "path": dest.to_string_lossy() })))
+}
+
 /// 登録の前に場所を調べる：いちばん上のフォルダー・既定のブランチ・確認のコマンドの候補（README・package.json・Cargo.toml から）
 pub async fn inspect(_owner: Owner, State(st): State<Shared>, Json(p): Json<PathInput>) -> ApiResult<Json<Value>> {
     let top = toplevel(&p.path)?;

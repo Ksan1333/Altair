@@ -2020,3 +2020,36 @@ code.select {
 [data-surface="vega"] .volume input[type="range"] {
   height: 48px;
 }
+
+/* 設定の「リポジトリ」：GitHub から選ぶ（名前と説明を左、操作を右） */
+.gh-pick {
+  margin-top: var(--space-5);
+}
+.gh-pick h3 {
+  margin: 0 0 var(--space-1);
+}
+.gh-rows {
+  max-height: 420px;
+  overflow-y: auto;
+  margin-top: var(--space-2);
+}
+.gh-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+}
+.gh-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.gh-name .sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-surface="vega"] .gh-row .btn {
+  min-height: 48px;
+}
