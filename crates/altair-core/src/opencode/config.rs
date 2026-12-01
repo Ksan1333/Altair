@@ -6,6 +6,15 @@ use serde_json::{Map, Value, json};
 
 /// git の読み書きのうち、worktree の中で許すもの（push・tag はしない）
 pub const GIT_ALLOW: &[&str] = &["git status", "git diff", "git log", "git show", "git add", "git commit", "git restore", "git rev-parse"];
+/// 聞かずに許すもの（2026-12-01 に「コマンドをいちいち承認するのが面倒」と言われた）：版を見る・中を見る・テストや確認を回す。
+/// 作業用ユーザーで worktree の中だけで動き、push などは下の ALWAYS_DENY が後から断る。入れる（install）・ネットにつなぐものは聞く
+pub const SAFE_ALLOW: &[&str] = &[
+    "pwd", "ls", "dir", "cat", "head", "tail", "wc", "which", "where", "echo",
+    "node --version", "npm --version", "pnpm --version", "git --version", "cargo --version", "rustc --version", "python --version",
+    "npm test", "npm run test", "npm run check", "npm run lint", "npm run build", "npm run typecheck",
+    "pnpm test", "pnpm check", "pnpm lint", "pnpm build", "pnpm typecheck", "pnpm run test", "pnpm run check", "pnpm run lint", "pnpm run build", "pnpm run typecheck",
+    "cargo test", "cargo check", "cargo clippy", "cargo build", "cargo fmt",
+];
 /// どんなときも断るもの（共通ルール・仕様書 11 章）
 pub const ALWAYS_DENY: &[&str] = &["git push", "git tag", "gh release", "gh workflow", "gh run", "gh api"];
 /// 書かせない場所：`.git`（worktree では `.git` はファイルで、本当の置き場を指す）と、その中（フック・設定）。
@@ -28,7 +37,7 @@ pub struct ProviderLink {
 pub fn permission(webfetch: &str) -> Value {
     let mut bash = Map::new();
     bash.insert("*".into(), json!("ask"));
-    for c in GIT_ALLOW {
+    for c in GIT_ALLOW.iter().chain(SAFE_ALLOW) {
         bash.insert((*c).into(), json!("allow"));
         bash.insert(format!("{c} *"), json!("allow"));
     }

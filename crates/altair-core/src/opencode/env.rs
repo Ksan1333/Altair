@@ -47,6 +47,46 @@ pub fn hooks_dir(root: &Path) -> PathBuf {
 }
 
 /// 子に渡す環境変数の全部（`Command::env_clear` のあとに入れる）
+/// 作業用ユーザーの環境を読めないときに組み立てる：持ち主の環境から、持ち主のものの変数（プロフィール・一時フォルダー・
+/// 持ち主のフォルダーの下を指すもの）を除き、作業用ユーザーのプロフィール（`<SystemDrive>\Users\<user>`）の場所を入れる
+pub fn fallback_user_env(user: &str, owner: impl IntoIterator<Item = (OsString, OsString)>) -> Vec<(OsString, OsString)> {
+    let owner: Vec<(OsString, OsString)> = owner.into_iter().collect();
+    let get = |k: &str| owner.iter().find(|(n, _)| n.to_string_lossy().eq_ignore_ascii_case(k)).map(|(_, v)| v.to_string_lossy().into_owned());
+    let drive = get("SystemDrive").unwrap_or_else(|| "C:".into());
+    let owner_home = get("USERPROFILE").map(|h| h.to_lowercase()).filter(|h| !h.is_empty());
+    let under_owner = |v: &str| owner_home.as_deref().is_some_and(|h| v.to_lowercase().starts_with(h));
+    let home = format!(r"{drive}\Users\{user}");
+    const OWNERS: &[&str] = &["USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "HOMEDRIVE", "HOMEPATH", "USERNAME", "ONEDRIVE", "ONEDRIVECONSUMER", "ONEDRIVECOMMERCIAL"];
+    let mut out: Vec<(OsString, OsString)> = Vec::new();
+    for (k, v) in &owner {
+        let name = k.to_string_lossy().to_uppercase();
+        if OWNERS.contains(&name.as_str()) {
+            continue;
+        }
+        let value = v.to_string_lossy();
+        if name == "PATH" {
+            let kept: Vec<&str> = value.split(';').filter(|p| !p.is_empty() && !under_owner(p)).collect();
+            out.push((k.clone(), kept.join(";").into()));
+        } else if !under_owner(&value) {
+            out.push((k.clone(), v.clone()));
+        }
+    }
+    let local = format!(r"{home}\AppData\Local");
+    for (k, v) in [
+        ("USERPROFILE", home.clone()),
+        ("APPDATA", format!(r"{home}\AppData\Roaming")),
+        ("LOCALAPPDATA", local.clone()),
+        ("TEMP", format!(r"{local}\Temp")),
+        ("TMP", format!(r"{local}\Temp")),
+        ("HOMEDRIVE", drive.clone()),
+        ("HOMEPATH", format!(r"\Users\{user}")),
+        ("USERNAME", user.to_string()),
+    ] {
+        out.push((k.into(), v.into()));
+    }
+    out
+}
+
 pub fn child_env(parent: impl IntoIterator<Item = (OsString, OsString)>, plan: &EnvPlan) -> Vec<(OsString, OsString)> {
     let mut env: Vec<(OsString, OsString)> = parent.into_iter().filter(|(k, _)| !dropped(&k.to_string_lossy())).collect();
     let mut set = |k: &str, v: &OsStr| env.push((k.into(), v.to_os_string()));
@@ -164,6 +204,28 @@ pub fn git_bash_path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 環境を読めないときは持ち主のものを除いて組み立てる() {
+        let owner: Vec<(OsString, OsString)> = [
+            ("SystemDrive", "C:"),
+            ("USERPROFILE", r"C:\Users\owner"),
+            ("APPDATA", r"C:\Users\owner\AppData\Roaming"),
+            ("Path", r"C:\Windows\system32;C:\Users\owner\AppData\Local\bin;C:\Program Files\Git\cmd"),
+            ("NVM_HOME", r"C:\Users\owner\nvm"),
+            ("ComSpec", r"C:\Windows\system32\cmd.exe"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.into(), v.into()))
+        .collect();
+        let e = fallback_user_env("altair-work", owner);
+        assert_eq!(get(&e, "USERPROFILE"), [&OsString::from(r"C:\Users\altair-work")]);
+        assert_eq!(get(&e, "TEMP"), [&OsString::from(r"C:\Users\altair-work\AppData\Local\Temp")]);
+        assert_eq!(get(&e, "Path"), [&OsString::from(r"C:\Windows\system32;C:\Program Files\Git\cmd")]);
+        assert!(get(&e, "NVM_HOME").is_empty());
+        assert_eq!(get(&e, "ComSpec").len(), 1);
+        assert!(!e.iter().any(|(_, v)| v.to_string_lossy().to_lowercase().contains(r"users\owner")));
+    }
 
     fn get<'a>(env: &'a [(OsString, OsString)], key: &str) -> Vec<&'a OsString> {
         env.iter().filter(|(k, _)| k == key).map(|(_, v)| v).collect()

@@ -176,6 +176,18 @@ pub enum Reply {
     Reject,
 }
 
+/// 「今後も許す」で、リポジトリの許すコマンドに足す形（コマンドそのもの。断るもの・空・長すぎるものは足さない）
+pub fn command_to_remember(body: &serde_json::Value) -> Option<String> {
+    let c = body.get("command").and_then(serde_json::Value::as_str)?.trim();
+    if c.is_empty() || c.chars().count() > 200 || c.contains('\n') {
+        return None;
+    }
+    if config::ALWAYS_DENY.iter().any(|d| c == *d || c.starts_with(&format!("{d} "))) {
+        return None;
+    }
+    Some(c.to_string())
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum ReplyError {
     /// もう答えてある（ほかの端末か OpenCode で）
@@ -346,6 +358,9 @@ impl OpenCode {
         let status = if reply == Reply::Once { "once" } else { "rejected" };
         if !app.store.decide_approval(approval.id, status, by).map_err(|e| ReplyError::Failed(e.to_string()))? {
             return Err(ReplyError::Decided);
+        }
+        if let Some(t) = &approval.task_id {
+            let _ = app.store.read_task_approval_notices(t, crate::now_ms());
         }
         let client = {
             let mut g = self.running.lock().await;

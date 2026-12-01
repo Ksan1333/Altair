@@ -812,15 +812,57 @@ a.sb-item:hover {
   text-align: center;
   line-height: 48px;
 }
-/* 計画の文（承認待ちのカードの中。長いときはカードの中で送る） */
+/* 計画の文（承認待ちのカードの中。長いときはカードの中で送る。Markdown は components/Markdown.tsx で整える） */
 .plan-text {
-  white-space: pre-wrap;
   max-height: 360px;
   overflow: auto;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   padding: var(--space-3) 0;
   margin-bottom: var(--space-3);
+}
+/* モデルが書いた Markdown（計画など）。記号は見せず、見出し・手順・コードに整える */
+.md > :first-child {
+  margin-top: 0;
+}
+.md > :last-child {
+  margin-bottom: 0;
+}
+.md p,
+.md ul,
+.md ol,
+.md pre {
+  margin: 0 0 var(--space-3);
+}
+.md ul,
+.md ol {
+  padding-left: 1.5em;
+}
+.md li + li {
+  margin-top: var(--space-1);
+}
+.md .md-h1,
+.md .md-h2 {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: 15px;
+  font-weight: 700;
+}
+.md .md-h2 {
+  font-size: 14px;
+  color: var(--sub);
+}
+.md pre {
+  background: var(--code-bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: var(--space-2) var(--space-3);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.md pre code {
+  background: none;
+  border: 0;
+  padding: 0;
 }
 /* 確認のコマンドの出力（コードなので等幅） */
 .check-tail summary {

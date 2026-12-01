@@ -156,6 +156,18 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
     let mine = app.store.add_message(&conv.id, "user", &text, None, None, "ok").ok();
     let _ = tx.send(Out::Heard { conversation: Some(conv.clone()), message: mine, text: text.clone() }).await;
 
+    // 声で問いかけた承認（計画・コマンド・取り込み）への答えか（ask.rs）
+    if let Some(a) = hub.pending_ask()
+        && let Some(yes) = super::ask::yes_no(&text)
+    {
+        hub.clear_ask();
+        let reply = super::ask::answer(app, &a, yes).await;
+        let message = fixed_reply(app, Some(&conv.id), &reply, &tx, started, &mut timing).await;
+        let _ = tx.send(Out::Done { message, proposal: None, task: None, timing }).await;
+        finish(Some(&conv.id), &text, None);
+        return;
+    }
+
     // 作業の提案への答えか
     if hub.proposal(&conv.id).is_some() {
         match intent::answer_of(&text) {
@@ -295,8 +307,37 @@ fn conversation(app: &Shared, id: Option<&str>, text: &str) -> Result<Conversati
     }
 }
 
+/// 作業の知らせを読み上げる（ask.rs）：PC の声の会話（なければ新しく）に残して、1 文ずつ読み上げる。測った時間には入れない
+pub async fn announce_turn(app: &Shared, text: String, tx: mpsc::Sender<Out>) {
+    let hub = app.voice();
+    let generation = hub.begin_turn();
+    let conv = match hub.pc_conversation().and_then(|id| app.store.conversation(&id).ok().flatten()) {
+        Some(c) => c,
+        None => match app.store.add_conversation(&chat::title_of(&text), "voice") {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!("知らせを残す会話を作れません: {e}");
+                return;
+            }
+        },
+    };
+    hub.set_pc_conversation(&conv.id);
+    let _ = tx.send(Out::Heard { conversation: Some(conv.clone()), message: None, text: String::new() }).await;
+    let mut timing = TurnTiming { origin: "announce".into(), at_ms: crate::now_ms(), ..Default::default() };
+    let message = fixed_reply_with(app, Some(&conv.id), &text, &tx, Instant::now(), &mut timing, false).await;
+    let _ = tx.send(Out::Done { message, proposal: None, task: None, timing }).await;
+    if hub.live(generation) {
+        hub.state("idle", Some(&conv.id));
+        hub.emit(super::VoiceEvent::Done { conversation_id: Some(conv.id.clone()), text: String::new(), error: None });
+    }
+}
+
 /// 決まった返事を残して読み上げる（会話がなければ残さない）
 async fn fixed_reply(app: &Shared, conv: Option<&str>, text: &str, tx: &mpsc::Sender<Out>, started: Instant, timing: &mut TurnTiming) -> Option<Message> {
+    fixed_reply_with(app, conv, text, tx, started, timing, true).await
+}
+
+async fn fixed_reply_with(app: &Shared, conv: Option<&str>, text: &str, tx: &mpsc::Sender<Out>, started: Instant, timing: &mut TurnTiming, record: bool) -> Option<Message> {
     let message = conv.and_then(|c| app.store.add_message(c, "assistant", text, None, None, "ok").ok());
     let _ = tx.send(Out::Delta(text.into())).await;
     let (say_tx, say_rx) = mpsc::channel::<String>(1);
@@ -309,7 +350,9 @@ async fn fixed_reply(app: &Shared, conv: Option<&str>, text: &str, tx: &mpsc::Se
     timing.first_text_ms = Some(0);
     timing.first_tts_ms = first_tts;
     timing.first_audio_ms = first_audio;
-    app.voice().record(timing.clone());
+    if record {
+        app.voice().record(timing.clone());
+    }
     message
 }
 

@@ -152,6 +152,9 @@ pub struct Endpointer {
     end_ms: u32,
     /// 話し始めるのを待つ長さ
     start_wait_ms: u32,
+    /// 話し始めたあと、小さめの声も話し続けているとみなすか（録音では入。呼びかけ・割り込みの見張りでは切：
+    /// スピーカーの Altair の声で区切りが来なくなり、割り込めなかった。2026-12-01）
+    lenient: bool,
 }
 
 const FRAME: usize = (STT_RATE / 50) as usize; // 20ms
@@ -176,6 +179,7 @@ impl Default for Endpointer {
             pre: std::collections::VecDeque::with_capacity(PRE_ROLL),
             end_ms: END_SILENCE_MS,
             start_wait_ms: START_WAIT_MS,
+            lenient: true,
         }
     }
 }
@@ -184,6 +188,12 @@ impl Endpointer {
     /// 話し終わりの無音（ミリ秒。600〜2000 に収める）と、話し始めるのを待つ長さを決めて作る
     pub fn with(end_ms: u32, start_wait_ms: u32) -> Self {
         Self { end_ms: end_ms.clamp(600, 2_000), start_wait_ms, ..Self::default() }
+    }
+
+    /// 呼びかけ・割り込みの見張り用：話し始めと同じしきい値で区切る（小さな音を話し続けとみなさない）
+    pub fn strict(mut self) -> Self {
+        self.lenient = false;
+        self
     }
 }
 
@@ -229,7 +239,7 @@ impl Endpointer {
             self.speech_ms += 20;
             // 話し始めたあとは、小さめの声（語尾・言いよどみ）も話し続けているとみなす（始めるときより低いしきい値。
             // 2026-12-01 に「会話の途中で切れる」と言われた）。床は、はっきり静かなときだけ合わせる
-            let still_talking = rms > (self.floor * 1.8).max(MIN_KEEP_RMS);
+            let still_talking = if self.lenient { rms > (self.floor * 1.8).max(MIN_KEEP_RMS) } else { loud };
             if still_talking {
                 self.silence_ms = 0;
             } else {
@@ -329,6 +339,11 @@ mod tests {
         // 話し始めたあとは、始めるには小さすぎる声（語尾）でも続いているとみなす
         assert_eq!(d.push(&tone(1500, 0.009)), Endpoint::Listening, "小さな語尾では切らない");
         assert_eq!(d.push(&tone(1200, 0.0)), Endpoint::Done);
+        // 見張り用は、小さな音を話し続けとみなさない
+        let mut s = Endpointer::default().strict();
+        s.push(&tone(500, 0.0));
+        s.push(&tone(1000, 0.3));
+        assert_eq!(s.push(&tone(1500, 0.009)), Endpoint::Done, "見張りは小さな音で区切る");
         // 返事のあとに続けて聞くときは、6 秒で待つのをやめる
         let mut f = Endpointer::with(1000, FOLLOW_WAIT_MS);
         assert_eq!(f.push(&tone(FOLLOW_WAIT_MS, 0.0)), Endpoint::NoSpeech);

@@ -152,6 +152,11 @@ pub fn decide(app: &AppState, n: &Notice, now: i64) -> crate::Result<Fate> {
 
 /// 知らせる。履歴に書いたら Some(id)
 pub async fn send(app: &Shared, n: Notice, now: i64) -> Option<i64> {
+    send_with_fate(app, n, now).await.map(|(id, _)| id)
+}
+
+/// 知らせる。履歴に書いたら Some((id, 出したか・夜にまとめたかなど))
+pub async fn send_with_fate(app: &Shared, n: Notice, now: i64) -> Option<(i64, Fate)> {
     let fate = match decide(app, &n, now) {
         Ok(f) => f,
         Err(e) => {
@@ -166,7 +171,7 @@ pub async fn send(app: &Shared, n: Notice, now: i64) -> Option<i64> {
     if fate == Fate::Sent {
         deliver(app, &n).await;
     }
-    Some(id)
+    Some((id, fate))
 }
 
 /// PC と Vega に出す
@@ -232,8 +237,11 @@ pub async fn scan(app: &Shared, now: i64) {
     }
     for (id, task_id, kind, body) in events {
         let Some(t) = app.store.task(&task_id).ok().flatten() else { continue };
-        if let Some(n) = from_event(id, &task_id, &t.title, &t.result, &kind, &body) {
-            send(app, n, now).await;
+        if let Some(n) = from_event(id, &task_id, &t.title, &t.result, &kind, &body)
+            && let Some((_, Fate::Sent)) = send_with_fate(app, n, now).await
+        {
+            // 声を使っていれば読み上げ、承認待ちなら声で答えられるようにする（夜にまとめたものは読まない）
+            crate::voice::ask::announce(app, &kind, &task_id, &body);
         }
     }
     budget(app, now).await;

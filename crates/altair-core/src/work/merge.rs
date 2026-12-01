@@ -236,6 +236,7 @@ pub async fn approve(app: &Shared, id: &str) -> Result<Task, WorkError> {
     if !app.store.set_task_status(id, "merging", &["review", "stuck"], None).map_err(fail)? {
         return Err(WorkError::Refused("取り込める状態ではなくなりました".into()));
     }
+    let _ = app.store.read_task_approval_notices(id, crate::now_ms());
     let _ = app.store.add_task_event(id, "merge.approved", &json!({}));
     // ワークフローは、持ち主に伝えて、持ち主が取り込むと決めたら push する（共通ルール）
     let workflow_ok = t.status == "stuck" && why.as_deref() == Some("workflow");

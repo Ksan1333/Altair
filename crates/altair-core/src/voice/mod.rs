@@ -9,6 +9,7 @@
 //! PC はホットキー（既定 Ctrl+Alt+Space）か会話の画面の「話す」で、src-tauri が録音して [`flow::turn`] に渡し、声を流す。
 //! Vega は「押して話す」で、ブラウザーが 16kHz の WAV にして `POST /api/voice/turn` に送り、声を受け取って流す。
 
+pub mod ask;
 pub mod audio;
 pub mod engines;
 pub mod flow;
@@ -91,7 +92,14 @@ pub struct VoiceHub {
     turn_gen: std::sync::atomic::AtomicU64,
     /// いまのやりとりで読み上げた文（呼びかけを待つとき、自分の声を拾っただけかを見分ける）
     said: Mutex<String>,
+    /// 声で答えを待っている承認と、問いかけた時刻（ask.rs）
+    ask: Mutex<Option<(ask::Ask, i64)>>,
+    /// 知らせを読み上げる関数（PC の窓の側が入れる）
+    announce: RwLock<Option<AnnounceHook>>,
 }
+
+/// 知らせを読み上げる関数
+pub type AnnounceHook = Arc<dyn Fn(String) + Send + Sync>;
 
 const TIMINGS_MAX: usize = 50;
 /// PC の声の会話を続ける間
@@ -113,6 +121,8 @@ impl Default for VoiceHub {
             current: Mutex::default(),
             turn_gen: std::sync::atomic::AtomicU64::new(0),
             said: Mutex::default(),
+            ask: Mutex::default(),
+            announce: RwLock::default(),
         }
     }
 }
@@ -278,6 +288,28 @@ impl VoiceHub {
 
     pub fn set_pc_conversation(&self, id: &str) {
         *lock(&self.pc_conversation) = Some((id.into(), crate::now_ms()));
+    }
+
+    pub fn on_announce(&self, f: impl Fn(String) + Send + Sync + 'static) {
+        *self.announce.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
+    }
+
+    /// 知らせを読み上げる（PC の窓がなければ何もしない）。問いかけなら答えを待つ
+    pub fn announce(&self, text: String, ask: Option<ask::Ask>) {
+        let Some(f) = self.announce.read().unwrap_or_else(|e| e.into_inner()).clone() else { return };
+        if let Some(a) = ask {
+            *lock(&self.ask) = Some((a, crate::now_ms()));
+        }
+        f(text);
+    }
+
+    /// 答えを待っている問いかけ（10 分を過ぎたものは除く）
+    pub fn pending_ask(&self) -> Option<ask::Ask> {
+        lock(&self.ask).as_ref().filter(|(_, at)| crate::now_ms() - at < ask::ASK_TTL_MS).map(|(a, _)| a.clone())
+    }
+
+    pub fn clear_ask(&self) {
+        *lock(&self.ask) = None;
     }
 }
 

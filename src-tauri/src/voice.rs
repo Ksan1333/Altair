@@ -49,6 +49,14 @@ pub fn setup(app: &AppHandle, st: &Shared) -> tauri::Result<()> {
     st.voice().on_listen(move |conv| toggle(&h, conv));
     let h = app.clone();
     st.voice().on_stop(move || h.state::<Arc<PcVoice>>().player.stop());
+    // 作業の知らせを読み上げる（voice/ask.rs）
+    let h = app.clone();
+    let weak = Arc::downgrade(st);
+    st.voice().on_announce(move |text| {
+        if let Some(st) = weak.upgrade() {
+            tauri::async_runtime::spawn(announce(h.clone(), st, text));
+        }
+    });
     let h = app.clone();
     let weak = Arc::downgrade(st);
     st.voice().on_settings(move |v| {
@@ -183,12 +191,32 @@ fn start(app: AppHandle, st: Shared, pc: Arc<PcVoice>, stop: Arc<AtomicBool>, co
             heard: None,
             follow,
         };
-        tauri::async_runtime::spawn(run_turn(app, st, pc, req));
+        tauri::async_runtime::spawn(run_turn(app, st, pc, Job::Turn(req)));
     });
 }
 
+/// 回すもの：声のやりとりか、作業の知らせの読み上げ（voice/ask.rs）
+enum Job {
+    Turn(TurnRequest),
+    Announce(String),
+}
+
+/// 作業の知らせを読み上げる。やりとりの途中なら終わるまで待つ（2 分まで。待ちきれなければ読まない。知らせは画面に残る）
+async fn announce(app: AppHandle, st: Shared, text: String) {
+    let pc = app.state::<Arc<PcVoice>>().inner().clone();
+    for _ in 0..240 {
+        let listening = pc.listening.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        if !(st.voice().busy() || pc.player.busy(0) || listening) {
+            run_turn(app, st, pc, Job::Announce(text)).await;
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    tracing::info!("声: やりとりが続いていたので、知らせを読み上げませんでした");
+}
+
 /// やりとりを進め、返ってきた声を順に流す
-async fn run_turn(app: AppHandle, st: Shared, pc: Arc<PcVoice>, req: TurnRequest) {
+async fn run_turn(app: AppHandle, st: Shared, pc: Arc<PcVoice>, job: Job) {
     // やりとりの途中に話しかけられたら割り込めるよう、マイクを見張る（呼びかけを入れていなくても）
     let v = st.settings().voice;
     if v.enabled && v.barge_in {
@@ -196,7 +224,13 @@ async fn run_turn(app: AppHandle, st: Shared, pc: Arc<PcVoice>, req: TurnRequest
     }
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Out>(64);
     let st2 = st.clone();
-    tokio::spawn(async move { flow::turn(&st2, req, tx).await });
+    let announcing = matches!(job, Job::Announce(_));
+    tokio::spawn(async move {
+        match job {
+            Job::Turn(req) => flow::turn(&st2, req, tx).await,
+            Job::Announce(text) => flow::announce_turn(&st2, text, tx).await,
+        }
+    });
     let epoch = pc.player.epoch();
     let mut heard = false;
     let mut spoke = false;
@@ -225,9 +259,10 @@ async fn run_turn(app: AppHandle, st: Shared, pc: Arc<PcVoice>, req: TurnRequest
             _ => {}
         }
     }
-    // 答え終わったら、続けて少しの間聞く（名前を呼ばなくても話を続けられる）
+    // 答え終わったら、続けて少しの間聞く（名前を呼ばなくても話を続けられる）。知らせで問いかけたときは、答えを聞く
     let v = st.settings().voice;
-    if !(heard && spoke && v.enabled && v.follow_up) {
+    let asked = announcing && st.voice().pending_ask().is_some();
+    if !(spoke && v.enabled && (asked || heard && v.follow_up)) {
         return;
     }
     for _ in 0..1200 {
@@ -449,7 +484,7 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
             heard: Some(rest),
             follow: false,
         };
-        run_turn(app, st, pc, req).await;
+        run_turn(app, st, pc, Job::Turn(req)).await;
     }
 }
 
@@ -639,5 +674,5 @@ fn open_output(queue: Queue) -> Result<(cpal::Stream, u32), String> {
 
 /// 呼びかけを待つときの区切り方（「アルタイル、」のあとの間で切らないよう、話し終わりの待ちより長め）
 fn wake_ep(st: &Shared) -> Endpointer {
-    Endpointer::with(st.settings().voice.end_silence_ms.max(audio::WAKE_SILENCE_MS), audio::START_WAIT_MS)
+    Endpointer::with(st.settings().voice.end_silence_ms.max(audio::WAKE_SILENCE_MS), audio::START_WAIT_MS).strict()
 }

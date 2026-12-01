@@ -166,9 +166,9 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     let p = task("一覧に並べ替えを足す", &web, "plan", 6, 300)?;
     s.set_task_plan(
         &p.id,
-        "1. 変えるファイル\n   - src/list.ts（並べ替えの関数を足す）\n   - src/list.test.ts（並べ替えの試験を足す）\n\
-         2. 手順\n   - 名前・日付・大きさで並べ替える関数を作る\n   - 一覧の頭の行を押すと並びが変わるようにする\n\
-         3. 確かめ方\n   - npm run check が通ること\n4. 気になること\n   - 同じ名前のときの順は、日付の新しい順にします",
+        "## 計画（まだファイルは変更しません）\n\n### 1. 変えるファイル\n- `src/list.ts`（並べ替えの関数を足す）\n- `src/list.test.ts`（並べ替えの試験を足す）\n\n\
+         ### 2. 手順\n1. 名前・日付・大きさで並べ替える関数を作る\n   ```\n   sortBy(items, \"date\")\n   ```\n2. 一覧の頭の行を押すと並びが変わるようにする\n\n\
+         ### 3. 確かめ方\n- `npm run check` が通ること\n\n### 4. 気になること\n同じ名前のときの順は、**日付の新しい順**にします。",
     )?;
     s.add_task_event(&p.id, "plan.ready", &json!({ "chars": 180 }))?;
     let k = task("古い設定を読めるようにする", &tool, "stuck", 64, 300)?;

@@ -156,6 +156,7 @@ pub async fn answer_plan(app: &Shared, id: &str, approve: bool, note: Option<&st
     if t.status != "plan" {
         return Err(WorkError::Refused("この作業は計画の承認待ちではありません".into()));
     }
+    let _ = app.store.read_task_approval_notices(id, crate::now_ms());
     let note = note.map(str::trim).filter(|n| !n.is_empty());
     if note.is_some_and(|n| n.chars().count() > 5000) {
         return Err(WorkError::Refused("一言は 5,000 文字までにしてください".into()));

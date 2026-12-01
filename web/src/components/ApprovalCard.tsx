@@ -32,12 +32,12 @@ export function ApprovalCard({
   if (hidden) return null;
 
   const detail = approvalDetail(approval.body);
-  const answer = (reply: "once" | "reject") => {
+  const answer = (reply: "once" | "always" | "reject") => {
     const message = reply === "reject" ? reason.trim() || undefined : undefined;
     onHide(approval.id, true);
     setRejecting(false);
     toast({
-      text: reply === "once" ? "1 回だけ許しました" : "断りました",
+      text: reply === "once" ? "1 回だけ許しました" : reply === "always" ? "許しました。このリポジトリでは次から聞きません" : "断りました",
       undo: () => onHide(approval.id, false),
       done: () => {
         api(`/api/approvals/${approval.id}`, { method: "POST", body: { reply, message } })
@@ -94,6 +94,11 @@ export function ApprovalCard({
             <button type="button" className="btn primary" onClick={() => answer("once")}>
               1 回だけ許す
             </button>
+            {approval.kind === "bash" && (
+              <button type="button" className="btn" title="このリポジトリでは、同じコマンドを次の作業から聞かずに許します（設定の「リポジトリ」で外せます）" onClick={() => answer("always")}>
+                今後も許す
+              </button>
+            )}
             <button type="button" className="btn danger" onClick={() => setRejecting(true)}>
               断る
             </button>

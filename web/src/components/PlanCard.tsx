@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api } from "../lib/api";
 import type { TaskDetail, TaskEvent } from "../lib/types";
 import { MODELS } from "../screens/Work";
+import { Markdown } from "./Markdown";
 import { useToast } from "./Toast";
 
 function message(e: unknown): string {
@@ -34,7 +35,7 @@ export function PlanCard({ task, onDone }: { task: TaskDetail; onDone: () => voi
       </div>
       <p className="approval-q">この計画で進めてよいですか？</p>
       <div className="plan-text" tabIndex={0} role="region" aria-label="計画">
-        {task.plan}
+        <Markdown text={task.plan} />
       </div>
       {revising && (
         <label className="approval-reason">

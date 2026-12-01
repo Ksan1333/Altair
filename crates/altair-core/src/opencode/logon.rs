@@ -36,7 +36,10 @@ pub fn user_env(user: &str, password: &str) -> std::io::Result<Vec<(OsString, Os
     // SAFETY: token はここで 1 度だけ閉じる
     unsafe { CloseHandle(token) };
     if ok == 0 || block.is_null() {
-        return Err(std::io::Error::last_os_error());
+        // ログオンは通ったが、そのユーザーの環境を読めない（プロフィールの読み込みの具合で「アクセスが拒否されました」になる。
+        // 2026-12-01、OpenCode を起こしたあとの確認のコマンドで起きた）。PC 全体の変数とそのユーザーのプロフィールの場所から組み立てる
+        tracing::info!("作業用ユーザーの環境を読めないので、組み立てます（{}）", std::io::Error::last_os_error());
+        return Ok(super::env::fallback_user_env(user, std::env::vars_os()));
     }
     // 環境の塊は「名前=値\0名前=値\0\0」の UTF-16
     let mut out = Vec::new();

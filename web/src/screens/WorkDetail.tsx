@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { Icon } from "../components/Icon";
+import { Markdown } from "../components/Markdown";
 import { Menu, useMenu } from "../components/Menu";
 import { MergeCard, PlanCard, QueuedCard, StuckCard } from "../components/PlanCard";
 import { Stage, StageNames } from "../components/Stage";
@@ -270,7 +271,7 @@ function Log({ events, goal, plan }: { events: TaskEvent[]; goal: string; plan: 
       {plan && (
         <>
           <h3>計画</h3>
-          <p className="goal">{plan}</p>
+          <Markdown text={plan} />
         </>
       )}
     </div>

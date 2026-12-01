@@ -83,6 +83,14 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// 作業の承認待ちの知らせを読んだことにする（計画・コマンド・取り込みに答えたら。2026-12-01 に「承認したのに急ぎの知らせが消えない」と言われた）
+    pub fn read_task_approval_notices(&self, task_id: &str, at_ms: i64) -> Result<usize> {
+        Ok(self.conn().execute(
+            "UPDATE notifications SET read_ms = ?1 WHERE read_ms IS NULL AND kind = 'approval' AND link = ?2",
+            rusqlite::params![at_ms, format!("#/work/{task_id}")],
+        )?)
+    }
+
     pub fn unread_notices(&self) -> Result<i64> {
         Ok(self.conn().query_row("SELECT COUNT(*) FROM notifications WHERE read_ms IS NULL", [], |r| r.get(0))?)
     }
@@ -161,6 +169,17 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 答えた作業の承認待ちの知らせだけを読んだことにする() {
+        let s = Store::open_in_memory().unwrap();
+        s.add_notice(1000, "approval", "計画の承認待ち", "x", "k1", true, "#/work/a", "sent").unwrap();
+        s.add_notice(1100, "result", "失敗しました", "x", "k2", true, "#/work/a", "sent").unwrap();
+        s.add_notice(1200, "approval", "承認待ち", "x", "k3", true, "#/work/b", "sent").unwrap();
+        assert_eq!(s.read_task_approval_notices("a", 2000).unwrap(), 1);
+        let left: Vec<String> = s.notices(10).unwrap().into_iter().filter(|n| n.read_ms.is_none()).map(|n| n.title).collect();
+        assert_eq!(left, ["承認待ち", "失敗しました"]);
+    }
 
     #[test]
     fn 履歴と既読と宛先() {
