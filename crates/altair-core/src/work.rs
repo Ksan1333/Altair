@@ -275,6 +275,16 @@ async fn prepare_and_prompt(app: &AppState, oc: &crate::opencode::OpenCode, repo
             let _ = app.store.add_task_event(&task.id, "deps.failed", &json!({ "message": e }));
         }
     }
+    // 作業用ユーザーで動かすときは、pnpm をリポジトリが指定する版にそろえる（依存を入れたあとなら、持ち主の置き場にその版がある）
+    if app.work_user().is_some()
+        && let Some(bin) = work_root.parent().map(crate::opencode::work_layout::bin_dir)
+    {
+        match deps::match_pnpm(&wt, &bin) {
+            Ok(true) => tracing::info!("作業の場所の pnpm を {} にしました", deps::pnpm_version(&wt).unwrap_or_default()),
+            Ok(false) => {}
+            Err(e) => tracing::warn!("作業の場所の pnpm をそろえられません: {e}"),
+        }
+    }
     let client = oc.ensure().await?;
     oc.watch(&dir).await?;
     let mut allow = repo.allow_commands.clone();

@@ -120,6 +120,8 @@ pub fn child_env(parent: impl IntoIterator<Item = (OsString, OsString)>, plan: &
         for k in ["NO_PROXY", "no_proxy"] {
             set(k, "127.0.0.1,localhost".as_ref());
         }
+        // pnpm に、リポジトリが指定する版（packageManager）を取りに行かせない。版は Altair が作業の場所に写す（work/deps.rs）
+        set("npm_config_manage_package_manager_versions", "false".as_ref());
     }
     if let Some(dir) = plan.bin_dir {
         prepend_path(&mut env, dir);

@@ -721,7 +721,7 @@ M3 も区切りごとに commit・push する。
 | DeepSeek の使い方 | API に直接（安い・記録が残る）／ OpenCode Go 経由（記録が残らない・量に上限） | M0 |
 | OpenCode に設定を渡す方法 | 決めた：Altair 専用の設定を `OPENCODE_CONFIG_CONTENT` で渡し、リポジトリの設定は読ませない（6 章） | 済み（M0） |
 | 共通ルール（AgentRules）を外部のモデルに送るか | 決めた：送る（2026-12-01 ユーザー）。作業のとき、外部のモデルにも共通ルールを渡す（M2 で入れる） | 済み（M1） |
-| OpenCode とエージェントのコマンドを外へ出すか | モデルへの中継のほかへは出さない（依存の取得は Altair が作業の前に行う。2026-12-01 から：worktree を作ったあと、pnpm-lock.yaml なら `pnpm install --frozen-lockfile --ignore-scripts --package-import-method=copy`、package-lock.json なら `npm ci --ignore-scripts` を持ち主の権限で流す（`work/deps.rs`）。持ち主の AppData にある pnpm.exe は作業の場所の bin に写す。確認の出力が UTF-8 でなければコンソールの文字コードで読む。プロキシーに従わないものがあるので、ファイアウォールか作業の隔離で止める。11 章）／出してよい／リポジトリごとに決める | M2 |
+| OpenCode とエージェントのコマンドを外へ出すか | モデルへの中継のほかへは出さない（依存の取得は Altair が作業の前に行う。2026-12-01 から：worktree を作ったあと、pnpm-lock.yaml なら `pnpm install --frozen-lockfile --ignore-scripts --package-import-method=copy`、package-lock.json なら `npm ci --ignore-scripts` を持ち主の権限で流す（`work/deps.rs`）。作業用ユーザーの pnpm は、リポジトリの packageManager が指定する版（持ち主の pnpm が取ってきたもの）を作業の場所の bin に写してそろえ、pnpm に自分で版を取りに行かせない（`npm_config_manage_package_manager_versions=false`）。確認の出力が UTF-8 でなければコンソールの文字コードで読む。プロキシーに従わないものがあるので、ファイアウォールか作業の隔離で止める。11 章）／出してよい／リポジトリごとに決める | M2 |
 | Vega から OpenCode の Web 画面を開くか | 開かない（Vega だけで見る）／内蔵サーバーを通して開く（外からの入り口は 1 つのまま。パスワードは内蔵サーバーが付けるが、OpenCode の「常に許可」も押せてしまう） | M2 |
 | 月の予算・1 作業の上限 | 5,000 円・300 円（仮） | M1 |
 | 仕事のコードがこの PC にあるか | 決めた：ない（2026-12-01 ユーザー）。「ローカルだけ」のフォルダーは今は登録しない。持ち込むことになったら登録する | 済み（M1） |

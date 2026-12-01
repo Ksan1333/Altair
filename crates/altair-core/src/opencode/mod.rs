@@ -165,8 +165,9 @@ pub fn sync_owner_tools(to: &Path) -> std::io::Result<bool> {
     let Ok(meta) = std::fs::metadata(&src) else { return Ok(false) };
     std::fs::create_dir_all(to)?;
     let dst = to.join("pnpm.exe");
-    let same = std::fs::metadata(&dst).is_ok_and(|m| m.len() == meta.len() && m.modified().ok() >= meta.modified().ok());
-    if same {
+    // もうあれば写さない（作業の前に、リポジトリが指定する版に入れ替えている。work/deps.rs）
+    let _ = meta;
+    if dst.is_file() {
         return Ok(false);
     }
     std::fs::copy(&src, &dst)?;
