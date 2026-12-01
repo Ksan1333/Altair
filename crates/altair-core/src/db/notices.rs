@@ -148,6 +148,16 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// その時刻からの、その種類の作業の記録の数（朝のまとめ）
+    pub fn task_events_since(&self, since_ms: i64, kinds: &[&str]) -> Result<i64> {
+        let c = self.conn();
+        let mut n = 0;
+        for k in kinds {
+            n += c.query_row("SELECT COUNT(*) FROM task_events WHERE at_ms >= ?1 AND kind = ?2", params![since_ms, k], |r| r.get::<_, i64>(0))?;
+        }
+        Ok(n)
+    }
+
     pub fn last_task_event_id(&self) -> Result<i64> {
         Ok(self.conn().query_row("SELECT COALESCE(MAX(id), 0) FROM task_events", [], |r| r.get(0))?)
     }

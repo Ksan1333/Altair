@@ -213,6 +213,10 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     // 知らせの履歴（M2-4）
     let min = 60_000;
     s.add_notice(now - 300 * min, "result", "終わりました：ボタンの色をそろえる", "push しました（3f2a9c1）", "s1", false, "", "summarized")?;
+    // 先回りの知らせ（架空。M4-2）
+    s.add_notice(now - 260 * min, "summary", "朝のまとめ", "夜の知らせ 1 件・終わった作業 2・承認待ち 1・昨日 38 円（今月 4012 円）・Release まだ 1", "s5", false, "#/settings/notify", "sent")?;
+    s.add_notice(now - 250 * min, "release", "Release がまだです：sample-app", "v1.2.0 のあとに commit が 4 個あります（いちばん古いのは 5 日前）", "s6", false, "#/settings/repos", "sent")?;
+    s.add_notice(now - 240 * min, "tidy", "片づけ忘れ：sample-tool", "commit していない変更 2 ファイルが 3 日以上そのままです", "s7", false, "#/settings/repos", "sent")?;
     s.add_notice(now - 200 * min, "budget", "月の予算の 80% を超えました", "今月 4012 円 / 5000 円", "s2", false, "#/spend", "sent")?;
     s.add_notice(now - 40 * min, "result", "止めて聞いています：テストを毎回流す", "GitHub Actions のワークフローが変わっています", "s3", true, &format!("#/work/{}", wf.id), "sent")?;
     s.add_notice(now - 3 * min, "approval", "取り込みの承認待ち：ボタンの文言をそろえる", "確認が通りました。取り込むか決めてください", "s4", true, &format!("#/work/{}", rv.id), "sent")?;

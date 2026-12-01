@@ -97,11 +97,13 @@ pub struct Notify {
     pub night_to: u8,
     /// DeepSeek の残高がこれ（ドル）を下回ったら知らせる
     pub balance_floor_usd: f64,
+    /// 朝のまとめを出す時（日本時間。M4-2）。期限の知らせもこの時を過ぎてから出す
+    pub morning_hour: u8,
 }
 
 impl Default for Notify {
     fn default() -> Self {
-        Self { muted: Vec::new(), daily_max: 10, night_from: 23, night_to: 7, balance_floor_usd: 5.0 }
+        Self { muted: Vec::new(), daily_max: 10, night_from: 23, night_to: 7, balance_floor_usd: 5.0, morning_hour: 8 }
     }
 }
 

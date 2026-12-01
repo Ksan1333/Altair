@@ -1,4 +1,4 @@
-// 知らせ（仕様書 8 章。M2-4）：履歴（開いたら既読）・種類ごとに「もう知らせない」・夜と 1 日の数・残高の額・Vega の Web Push の登録
+// 知らせ（仕様書 8 章。M2-4・M4-2）：履歴（開いたら既読。1 つずつ「もう知らせない」）・種類ごとに「もう知らせない」・夜と 1 日の数・朝のまとめの時刻・残高の額・Vega の Web Push の登録
 import { useEffect, useState } from "react";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
@@ -24,6 +24,8 @@ export interface NotifySettings {
   nightFrom: number;
   nightTo: number;
   balanceFloorUsd: number;
+  /** 朝のまとめを出す時（日本時間） */
+  morningHour: number;
 }
 
 interface NoticeList {
@@ -42,7 +44,7 @@ const STATE_NOTE: Record<string, string> = { night: "夜なので朝にまとめ
 
 /** ホームに出す、読んでいない知らせ（なければ何も出さない） */
 export function RecentNotices({ max }: { max: number }) {
-  const { data } = useData<NoticeList>("/api/notices", 60_000);
+  const { data, reload } = useData<NoticeList>("/api/notices", 60_000);
   const unread = (data?.items ?? []).filter((n) => n.readMs == null).slice(0, max);
   if (!data || unread.length === 0) return null;
   return (
@@ -51,12 +53,26 @@ export function RecentNotices({ max }: { max: number }) {
         <h2 id="h-notices">知らせ</h2>
         <a href="#/settings/notify">すべて見る（{data.unread} 件）</a>
       </div>
-      <NoticeRows items={unread} />
+      <NoticeRows items={unread} list={data} onChanged={reload} />
     </section>
   );
 }
 
-function NoticeRows({ items }: { items: NoticeItem[] }) {
+/** 知らせの種類を止める（知らせ 1 つの「もう知らせない」） */
+function useMuteKind(list: NoticeList, onChanged: () => void) {
+  const toast = useToast();
+  return (kind: string) => {
+    const label = list.kinds.find((k) => k.kind === kind)?.label ?? kind;
+    api("/api/notices/settings", { method: "PUT", body: { ...list.settings, muted: [...list.settings.muted, kind] } })
+      .then(() => toast({ text: `「${label}」はもう知らせません（設定の「知らせる種類」で戻せます）` }))
+      .catch((e: unknown) => toast({ text: message(e) }))
+      .finally(onChanged);
+  };
+}
+
+function NoticeRows({ items, list, onChanged }: { items: NoticeItem[]; list: NoticeList; onChanged: () => void }) {
+  const mute = useMuteKind(list, onChanged);
+  const can = (kind: string) => list.kinds.some((k) => k.kind === kind) && !list.settings.muted.includes(kind);
   return (
     <ul className="rows notices">
       {items.map((n) => (
@@ -74,6 +90,11 @@ function NoticeRows({ items }: { items: NoticeItem[] }) {
             </span>
             <span className="sub">{ago(n.atMs)}</span>
           </a>
+          {can(n.kind) && (
+            <button type="button" className="link mute" onClick={() => mute(n.kind)}>
+              もう知らせない
+            </button>
+          )}
         </li>
       ))}
     </ul>
@@ -186,7 +207,7 @@ export function NoticeSettings() {
             試しに送る
           </button>
         </div>
-        {data.items.length === 0 ? <p className="sub">まだ知らせはありません。</p> : <NoticeRows items={data.items} />}
+        {data.items.length === 0 ? <p className="sub">まだ知らせはありません。</p> : <NoticeRows items={data.items} list={data} onChanged={reload} />}
       </section>
       {live.vega && <PushSetting subscribed={data.subscribed} onDone={reload} />}
       <section className="section" aria-labelledby="h-kinds">
@@ -215,6 +236,11 @@ export function NoticeSettings() {
           <span>時から</span>
           <input type="number" min={0} max={23} value={s.nightTo} aria-label="夜の終わり（時）" onChange={(e) => save({ ...s, nightTo: num(e.target.value, 0, 23) })} />
           <span>時まで</span>
+        </label>
+        <label className="field-inline">
+          <span>朝のまとめを出す時刻（期限の知らせもこの時刻から）</span>
+          <input type="number" min={0} max={23} value={s.morningHour} aria-label="朝のまとめの時（時）" onChange={(e) => save({ ...s, morningHour: num(e.target.value, 0, 23) })} />
+          <span>時</span>
         </label>
         <label className="field-inline">
           <span>DeepSeek の残高がこれを下回ったら知らせる（ドル）</span>

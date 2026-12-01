@@ -66,11 +66,15 @@ async fn うるさくしない決まり() {
     let items = st.store.notices(10).unwrap();
     assert_eq!(items[0].state, "sent");
     assert_eq!(items[1].state, "night");
-    // 朝に 1 つにまとめる
-    morning(&st, at(7) + DAY_MS).await;
+    // 朝（既定 8 時）に 1 つにまとめる。7 時はまだ出さない。1 日 1 回
+    ahead::tick(&st, at(7) + DAY_MS).await;
+    assert_eq!(st.store.night_notices().unwrap(), 1);
+    ahead::tick(&st, at(8) + DAY_MS).await;
     let items = st.store.notices(10).unwrap();
-    assert_eq!((items[0].kind.as_str(), items[0].body.as_str()), ("summary", "1 件あります。Altair で見てください"));
+    assert_eq!((items[0].kind.as_str(), items[0].title.as_str(), items[0].body.as_str()), ("summary", "朝のまとめ", "夜の知らせ 1 件・昨日 0 円（今月 0 円）"));
     assert_eq!(st.store.night_notices().unwrap(), 0);
+    ahead::tick(&st, at(9) + DAY_MS).await;
+    assert_eq!(st.store.notices(10).unwrap().iter().filter(|n| n.kind == "summary").count(), 1);
     // 1 日の数を超えたら履歴だけ（急ぎは数えない）
     st.update_settings(|s| s.notify.daily_max = 2).unwrap();
     let day = at(12) + 2 * DAY_MS;
@@ -88,6 +92,8 @@ async fn 見張りは起動前の記録を知らせず_そのあとの記録をp
     let got = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
     let g = got.clone();
     st.on_toast(move |n| g.lock().unwrap().push(n.title.clone()));
+    // 朝のまとめはここでは見ない
+    st.update_settings(|s| s.notify.muted = vec!["summary".into()]).unwrap();
     let t = task(&st, "[題名]");
     st.store.add_task_event(&t.id, "plan.ready", &Value::Null).unwrap();
     scan(&st, at(12)).await;

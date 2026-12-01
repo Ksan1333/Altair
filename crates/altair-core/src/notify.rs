@@ -6,6 +6,7 @@
 //! - 経路：PC は Windows の通知（窓の側が入れる）。Vega は Web Push（題名と 1 行だけ。コードや差分は入れない）。
 //!   PC を操作中（最後の入力から 2 分以内）なら Vega には送らない
 
+pub mod ahead;
 pub mod push;
 
 use crate::server::{AppState, Shared};
@@ -21,7 +22,16 @@ const PC_ACTIVE_MS: u64 = 2 * 60 * 1000;
 const BALANCE_EVERY_MS: i64 = HOUR_MS;
 
 /// 知らせの種類（設定の「もう知らせない」の単位）
-pub const KINDS: &[(&str, &str)] = &[("approval", "承認待ち"), ("result", "作業の結果"), ("budget", "予算"), ("balance", "DeepSeek の残高")];
+pub const KINDS: &[(&str, &str)] = &[
+    ("approval", "承認待ち"),
+    ("result", "作業の結果"),
+    ("budget", "予算"),
+    ("balance", "DeepSeek の残高"),
+    ("release", "Release 忘れ"),
+    ("tidy", "片づけ忘れ"),
+    ("due", "タスクの期限"),
+    ("summary", "朝のまとめ"),
+];
 
 /// 出したい知らせ
 #[derive(Debug, Clone, PartialEq)]
@@ -78,6 +88,14 @@ pub struct Watch {
     /// 読んだ作業の記録の最後の id（None なら、まだ読んでいない＝起動前の記録は知らせない）
     pub last_event: Option<i64>,
     pub last_balance_ms: i64,
+    /// clone を最後に読んだ時刻（M4-2）
+    pub last_git_ms: i64,
+    /// 最後に読んだとき Release がまだだったリポジトリ（朝のまとめに入れる）
+    pub releases: Vec<String>,
+    /// 朝のまとめを出した日（日本時間の 0 時）
+    pub morning_day: Option<i64>,
+    /// 朝のまとめの読み上げ（その日・文）。PC を最初にさわったときに読む
+    pub morning_speech: Option<(i64, String)>,
 }
 
 /// 知らせの置き場（AppState が持つ）
@@ -253,7 +271,7 @@ pub async fn scan(app: &Shared, now: i64) {
         }
     }
     budget(app, now).await;
-    morning(app, now).await;
+    ahead::tick(app, now).await;
     let due = {
         let mut w = app.notifier().watch.lock().unwrap_or_else(|e| e.into_inner());
         let due = now - w.last_balance_ms >= BALANCE_EVERY_MS;
@@ -296,22 +314,6 @@ async fn budget(app: &Shared, now: i64) {
             let n = Notice::new("budget", format!("作業の上限に近づいています：{}", t.title), format!("{} 円 / {limit} 円", used.round() as i64), format!("task80:{}", t.id));
             send(app, n.once_ever().link(format!("#/work/{}", t.id)), now).await;
         }
-    }
-}
-
-/// 朝：夜に取っておいた知らせを 1 つにまとめて出す
-async fn morning(app: &Shared, now: i64) {
-    let s = app.settings().notify;
-    if is_night(hour_jst(now), s.night_from, s.night_to) {
-        return;
-    }
-    let n = app.store.night_notices().unwrap_or(0);
-    if n == 0 || app.store.summarize_night().is_err() {
-        return;
-    }
-    let notice = Notice::new("summary", "夜のあいだの知らせ", format!("{n} 件あります。Altair で見てください"), format!("morning:{}", crate::clock::ymd(now, JST_MS))).link("#/notices");
-    if app.store.add_notice(now, "summary", &notice.title, &notice.body, &notice.key, false, &notice.link, "sent").is_ok() {
-        deliver(app, &notice).await;
     }
 }
 

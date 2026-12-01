@@ -2209,6 +2209,20 @@ code.select {
   font-size: var(--text-caption);
   font-weight: 700;
 }
+/* 知らせ 1 つの「もう知らせない」（M4-2）：時刻の右に小さく */
+.notices > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+.notices > li > .row-link {
+  flex: 1;
+  min-width: 0;
+}
+.notices button.mute {
+  flex: none;
+  margin: 0;
+}
 
 /* 承認の画面（M2-6） */
 .waiting-item + .waiting-item {

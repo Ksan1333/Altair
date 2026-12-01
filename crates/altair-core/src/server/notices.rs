@@ -36,7 +36,7 @@ pub async fn put_settings(caller: Caller, State(st): State<Shared>, Json(mut bod
     body.muted.retain(|k| KINDS.iter().any(|(n, _)| n == k));
     body.muted.sort();
     body.muted.dedup();
-    if body.night_from > 23 || body.night_to > 23 {
+    if body.night_from > 23 || body.night_to > 23 || body.morning_hour > 23 {
         return Err(ApiError::bad_request("夜の時刻は 0〜23 時で入れてください"));
     }
     if !(body.balance_floor_usd.is_finite() && (0.0..=10_000.0).contains(&body.balance_floor_usd)) {
