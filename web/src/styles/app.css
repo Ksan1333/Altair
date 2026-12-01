@@ -1455,7 +1455,8 @@ code.select {
   }
 }
 .dial-disc {
-  fill: var(--dial-disc);
+  /* 昼はてっぺんから地平線へ色を変える（夜は同じ色。Home.tsx の disc-sky） */
+  fill: url(#disc-sky);
   stroke: var(--disc-text);
   stroke-opacity: 0.4;
 }

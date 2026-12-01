@@ -128,6 +128,9 @@
   --dial-ring: #0A12338C;
   --dial-disc: #050A1CE0;
   --dial-line: #E9EDF5;
+  /* 夜は円盤を同じ色で塗る（昼だけ、てっぺんから地平線へ色を変える） */
+  --dial-zenith: #050A1CE0;
+  --dial-horizon: #050A1CE0;
 }
 [data-style="sky"][data-theme="light"] {
   --bg: #ECEFF5;
@@ -146,15 +149,19 @@
   --shadow-float: 0 8px 24px rgba(13, 19, 34, 0.16);
   --disc: #0D1322;
   --disc-text: #E9EDF5;
-  --disc-sub: #A2ABBD;
+  --disc-sub: #C9D2E3;
   --disc-line: #26304A;
   --disc-star: #3A4560;
   --busy: #4D5669;
   --on-disc-accent: #0B1220;
   /* 明るい表示：環は昼の雲を 70%、円盤は夕暮れの深い青を 94%（昼の空に開いた夜空の窓）、環の線は背景の星図の色を濃くしたもの */
-  --dial-ring: #F6F9FDB3;
+  --dial-ring: #DDF2FAC7;
   --dial-disc: #1B2D50F0;
   --dial-line: #7F97B8;
+  /* 昼の円盤は下から見上げた天球（2026-12-01 ユーザーの希望）：まん中（てっぺん）は宇宙を感じる深い青、縁（地平線）へ明るい青。
+     縁でも円盤の文字 7.9:1・補助の文字 6.0:1。その外の時刻の環が水色の地平線 */
+  --dial-zenith: #0B1C46;
+  --dial-horizon: #1E4687;
 }
 
 /* ---------- 差し色：アイコンの星の色（PC は Altair の星、Vega は Vega の星） ---------- */
@@ -186,6 +193,9 @@
   --star-altair: var(--star-altair-on-light);
   --star-vega: var(--star-vega-on-light);
   --cosmos-base: #E3EEF9;
+  /* 昼の空：上はてっぺんに近い淡い青、下は地平線の水色（どちらの上でも、文字・差し色の文字が 4.5:1 を保つ） */
+  --cosmos-zenith: #E2EEFA;
+  --cosmos-horizon: #D9F1FA;
   --cosmos-cloud: #F6F9FD;
   --cosmos-ink: #A3B8D2;
   --cosmos-moon: #FBFCFE;

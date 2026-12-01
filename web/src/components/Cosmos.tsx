@@ -2,7 +2,7 @@
 // 背景は PC の窓と Vega の両方、BGM は PC の窓だけ。窓が隠れる・最小化すると BGM を止め、戻ると流し直す。
 import { useEffect, useRef } from "react";
 import { Ambience } from "../lib/ambience";
-import { startCosmos, type CosmosHandle } from "../lib/cosmos";
+import { startCosmos, type CosmosHandle, type SkyCenter } from "../lib/cosmos";
 import { useVoice, type VoiceState } from "../lib/voice";
 
 /** 声の様子ごとの針の勢い */
@@ -15,11 +15,16 @@ export function Cosmos({ motion }: { motion: boolean }) {
   const voice = useVoice();
 
   useEffect(() => handle.current?.setEnergy(ENERGY[voice.state] ?? 0), [voice.state]);
-  // 「アルタイル」と呼びかけられたら一度大きく揺らす
+  // 「アルタイル」と呼びかけられたら一度大きく揺らす。昼の天球の中心はホームの早見盤から知らされる
   useEffect(() => {
     const onWake = () => handle.current?.kick();
+    const onCenter = (e: Event) => handle.current?.setCenter((e as CustomEvent<SkyCenter | null>).detail ?? null);
     window.addEventListener("altair:wake", onWake);
-    return () => window.removeEventListener("altair:wake", onWake);
+    window.addEventListener("altair:sky-center", onCenter);
+    return () => {
+      window.removeEventListener("altair:wake", onWake);
+      window.removeEventListener("altair:sky-center", onCenter);
+    };
   }, []);
 
   useEffect(() => {

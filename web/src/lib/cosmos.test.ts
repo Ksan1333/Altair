@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BELL_PARTIALS, CRYSTAL_PARTIALS, CRYSTAL_SCALE, DARK_SCALE, masterGain } from "./ambience";
-import { CRATERS, chartGeometry, cloudDensity, floaterAt, makeFloaters, makeNeedles, makeStars, makeStreaks, moonGeometry, needleAngle, twinkle, valueNoise } from "./cosmos";
+import { CRATERS, chartGeometry, cloudDensity, dayChartGeometry, floaterAt, makeFloaters, makeNeedles, makeStars, makeStreaks, moonGeometry, needleAngle, twinkle, valueNoise } from "./cosmos";
 
 describe("背景の宇宙", () => {
   it("星は画面の広さに合わせて増え、400 で止まり、毎回同じ並びになる", () => {
@@ -131,5 +131,29 @@ describe("宇宙の BGM", () => {
     expect(Math.min(...CRYSTAL_SCALE)).toBeGreaterThan(1000);
     expect(CRYSTAL_PARTIALS[0]).toEqual([1, 1]);
     expect(CRYSTAL_PARTIALS.slice(1).every(([r]) => !Number.isInteger(r))).toBe(true);
+  });
+});
+
+describe("昼の天球", () => {
+  it("星図の円は天球の中心に置き、いちばん外の円まで画面に収める", () => {
+    for (const [w, h, c] of [
+      [1280, 800, { x: 528, y: 410 }],
+      [960, 800, null],
+      [390, 844, { x: 195, y: 290 }],
+    ] as const) {
+      const g = dayChartGeometry(w, h, c);
+      expect(g.cx).toBe(c?.x ?? w / 2);
+      expect(g.cy).toBe(c?.y ?? h / 2);
+      const outer = g.rings[2];
+      // 小さい画面でも 120px より小さくしない（そのときだけはみ出してよい）
+      if (outer > 120) {
+        expect(g.cx - outer).toBeGreaterThanOrEqual(0);
+        expect(g.cx + outer).toBeLessThanOrEqual(w);
+        expect(g.cy - outer).toBeGreaterThanOrEqual(0);
+        expect(g.cy + outer).toBeLessThanOrEqual(h);
+      }
+      expect(g.rings[0]).toBeLessThan(g.rings[1]);
+      expect(g.rings[1]).toBeLessThan(g.rings[2]);
+    }
   });
 });

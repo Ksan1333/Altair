@@ -239,9 +239,37 @@ export function cloudDensity(x: number, y: number, seed = 11): number {
   return shaped * (0.45 + 0.55 * Math.min(1, Math.max(0, y / 3)));
 }
 
+/** 昼の天球の中心（早見盤のまん中。ホームの外では画面のまん中） */
+export interface SkyCenter {
+  x: number;
+  y: number;
+}
+
+/**
+ * 昼の星図の形：夜は画面の上の外にある同じ中心の円を、昼は天球の中心（早見盤のまん中）に置き、
+ * 円の全体が画面に収まる大きさにする（2026-12-01 ユーザーの希望「夜のわっかを昼は全体が見えるように置き、天球に囲まれていることを示して」）
+ */
+export function dayChartGeometry(width: number, height: number, center: SkyCenter | null) {
+  const cx = center?.x ?? width / 2;
+  const cy = center?.y ?? height / 2;
+  // いちばん外の円が画面の端に 8px 残して収まる大きさ（小さい画面でも 120px より小さくしない）
+  const outer = Math.max(120, Math.min(cx, width - cx, cy, height - cy) - 8);
+  return { cx, cy, rings: [0.8, 0.88, 1].map((k) => outer * k), unit: outer };
+}
+
+/** #RRGGBB を 0〜255 の 3 つに */
+function hexRgb(hex: string): [number, number, number] {
+  const m = /^#?([0-9a-f]{6})/i.exec(hex.trim());
+  const n = m ? parseInt(m[1], 16) : 0xb9cbe0;
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
 interface Colors {
   base: string;
   cloud: string;
+  /** 昼の空：上（てっぺんに近い所）と下（地平線に近い所） */
+  zenith: string;
+  horizon: string;
   ink: string;
   moon: string;
   crater: string;
@@ -255,6 +283,8 @@ function readColors(): Colors {
   return {
     base: v("--cosmos-base", "#0A1233"),
     cloud: v("--cosmos-cloud", "#18265A"),
+    zenith: v("--cosmos-zenith", v("--cosmos-base", "#E3EEF9")),
+    horizon: v("--cosmos-horizon", v("--cosmos-base", "#E3EEF9")),
     // 暗い表示は白っぽい文字の色、明るい表示は空に見える淡い青灰色
     ink: dark ? v("--text", "#E9EDF5") : v("--cosmos-ink", "#A3B8D2"),
     moon: v("--cosmos-moon", "#FBFCFE"),
@@ -307,6 +337,8 @@ export interface CosmosHandle {
   setEnergy(target: number): void;
   /** 呼びかけられた：針を一度大きく揺らす */
   kick(): void;
+  /** 昼の天球の中心（null なら画面のまん中） */
+  setCenter(c: SkyCenter | null): void;
   stop(): void;
 }
 
@@ -336,6 +368,8 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
   let energyTarget = 0;
   let kickAt = -1e9;
   let lastDraw = performance.now();
+  let center: SkyCenter | null = null;
+  let moonArt: HTMLCanvasElement | null = null;
 
   const resize = () => {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -347,6 +381,7 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
     stars = makeStars(w, h);
     floaters = makeFloaters(w, h);
     nebula = makeNebula(w, h, colors.cloud);
+    moonArt = null;
   };
 
   const dot = (x: number, y: number, r: number) => {
@@ -383,38 +418,115 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
     ctx.lineWidth = 1;
   };
 
-  /** 昼の月：白い円にクレーター。欠けた面には空の色を重ね、少し透けて見えるようにする */
+  /**
+   * 昼の月（2026-12-01 に「月が低クオリティ」と言われて描き直した）。大きさが変わったときだけ、画面の画素の細かさで 1 枚に描いておく。
+   * 満ちた側の丸い縁と、楕円の欠け際でふくらんだ月（十三夜ほど）にし、欠け際は細い帯で少しずつ空に溶かす。
+   * 海（暗い所）は雑音で形を作った淡い塊、クレーターは影と明るい縁のある小さな丸。昼の月らしく、全体を少し空に透かす。光る縁・ぼかしは使わない
+   */
+  const makeMoon = (r: number): HTMLCanvasElement => {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const size = Math.ceil((r * 2 + 4) * dpr);
+    const c = document.createElement("canvas");
+    c.width = c.height = size;
+    const g = c.getContext("2d");
+    if (!g) return c;
+    g.scale(dpr, dpr);
+    const o = r + 2;
+    // 光っている形：右の丸い縁（半円）と、楕円の欠け際（k が小さいほど満月に近い）
+    const k = 0.42;
+    const lit = new Path2D();
+    lit.arc(o, o, r, -Math.PI / 2, Math.PI / 2);
+    lit.ellipse(o, o, r * k, r, 0, Math.PI / 2, -Math.PI / 2, false);
+    g.save();
+    g.clip(lit);
+    g.fillStyle = colors.moon;
+    g.fillRect(0, 0, o * 2, o * 2);
+    // 海：雑音のしきい値で形を作る（1px ごと）
+    const img = g.getImageData(0, 0, size, size);
+    const [cr, cg, cb] = hexRgb(colors.crater);
+    for (let py = 0; py < size; py++) {
+      for (let px = 0; px < size; px++) {
+        const x = (px / dpr - o) / r;
+        const y = (py / dpr - o) / r;
+        if (x * x + y * y > 1) continue;
+        const n = valueNoise(x * 1.7 + 5, y * 1.7 + 3, 19) * 0.75 + valueNoise(x * 4.2 + 1, y * 4.2 + 9, 23) * 0.25;
+        const q = Math.max(0, Math.min(1, (n - 0.47) / 0.16));
+        const sea = q * q * (3 - 2 * q) * 0.5;
+        // 縁に近いほど少し暗く（丸みが分かるように）
+        const limb = 0.12 * (x * x + y * y);
+        const a = Math.min(0.7, sea + limb);
+        const i = (py * size + px) * 4;
+        if (img.data[i + 3] === 0 || a <= 0) continue;
+        img.data[i] = img.data[i] * (1 - a) + cr * a;
+        img.data[i + 1] = img.data[i + 1] * (1 - a) + cg * a;
+        img.data[i + 2] = img.data[i + 2] * (1 - a) + cb * a;
+      }
+    }
+    g.putImageData(img, 0, 0);
+    // クレーター：影（左上）と明るい縁（右下）
+    for (const [x, y, s] of CRATERS) {
+      const cx = o + x * r;
+      const cy = o + y * r;
+      const rr = s * r * 0.55;
+      g.globalAlpha = 0.45;
+      g.fillStyle = colors.crater;
+      g.beginPath();
+      g.arc(cx, cy, rr, 0, Math.PI * 2);
+      g.fill();
+      g.globalAlpha = 0.8;
+      g.strokeStyle = colors.moon;
+      g.lineWidth = Math.max(0.8, rr * 0.25);
+      g.beginPath();
+      g.arc(cx, cy, rr, Math.PI * 0.1, Math.PI * 0.9);
+      g.stroke();
+    }
+    g.restore();
+    // 欠け際：光っている側の内側に、空の色を細い帯で少しずつ重ねる（くっきりしすぎない）
+    g.save();
+    g.clip(lit);
+    for (let s = 0; s < 6; s++) {
+      g.globalAlpha = 0.09;
+      g.fillStyle = colors.horizon;
+      g.beginPath();
+      g.ellipse(o, o, r * (k + 0.03 * (s + 1)), r, 0, Math.PI / 2, -Math.PI / 2, false);
+      g.arc(o, o, r, -Math.PI / 2, Math.PI / 2, true);
+      g.closePath();
+      g.fill("evenodd");
+    }
+    g.restore();
+    // 照らされた縁：細い線で月の丸さをはっきりさせる（昼の淡い空でも形が分かるように）
+    g.globalAlpha = 0.75;
+    g.strokeStyle = colors.crater;
+    g.lineWidth = 1.1;
+    g.beginPath();
+    g.arc(o, o, r - 0.6, -Math.PI / 2, Math.PI / 2);
+    g.stroke();
+    // 暗い側：空の色が透けて、うっすら丸が分かるだけ
+    g.globalAlpha = 0.16;
+    g.fillStyle = colors.moon;
+    g.beginPath();
+    g.arc(o, o, r, 0, Math.PI * 2);
+    g.fill();
+    g.globalAlpha = 0.5;
+    g.strokeStyle = colors.crater;
+    g.lineWidth = 0.8;
+    g.beginPath();
+    g.arc(o, o, r - 0.4, Math.PI / 2, Math.PI * 1.5);
+    g.stroke();
+    return c;
+  };
+
   const moon = (t: number) => {
     if (!ctx) return;
     const m = moonGeometry(w, h, t);
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
-    ctx.clip();
-    ctx.globalAlpha = 0.92;
-    ctx.fillStyle = colors.moon;
-    ctx.fillRect(m.x - m.r, m.y - m.r, m.r * 2, m.r * 2);
-    ctx.fillStyle = colors.crater;
-    ctx.globalAlpha = 0.7;
-    for (const [cx, cy, cr] of CRATERS) dot(m.x + cx * m.r, m.y + cy * m.r, cr * m.r);
-    // 欠けた面（左から）：空の色が透ける
-    ctx.globalAlpha = 0.7;
-    ctx.fillStyle = colors.base;
-    dot(m.x - m.r * 0.62, m.y + m.r * 0.18, m.r * 1.02);
-    ctx.restore();
-    // 縁：欠けた側もうっすら、照らされた側ははっきり
-    ctx.strokeStyle = colors.crater;
-    ctx.lineWidth = 1;
-    ctx.globalAlpha = 0.35;
-    ctx.beginPath();
-    ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
-    ctx.stroke();
+    if (!moonArt || Math.abs(moonArt.dataset.r ? Number(moonArt.dataset.r) - m.r : 1) > 0.5) {
+      moonArt = makeMoon(m.r);
+      moonArt.dataset.r = String(m.r);
+    }
+    // 昼の月なので少し空に透かす
     ctx.globalAlpha = 0.9;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(m.x, m.y, m.r, -Math.PI * 0.62, Math.PI * 0.32);
-    ctx.stroke();
-    ctx.lineWidth = 1;
+    ctx.drawImage(moonArt, m.x - m.r - 2, m.y - m.r - 2, m.r * 2 + 4, m.r * 2 + 4);
+    ctx.globalAlpha = 1;
   };
 
   const draw = (now: number, still: boolean) => {
@@ -425,8 +537,16 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
     ctx.globalAlpha = 1;
     ctx.clearRect(0, 0, w, h);
 
-    // 地と雲：雲は引き伸ばして柔らかくし、90 秒ほどの周期でゆっくり左右に揺れる
-    ctx.fillStyle = colors.base;
+    // 地と雲：雲は引き伸ばして柔らかくし、90 秒ほどの周期でゆっくり左右に揺れる。
+    // 昼は上から下へ、てっぺんに近い淡い青から地平線の水色へ（文字が 4.5:1 を保つ明るさの中で）
+    if (dark) {
+      ctx.fillStyle = colors.base;
+    } else {
+      const sky = ctx.createLinearGradient(0, 0, 0, h);
+      sky.addColorStop(0, colors.zenith);
+      sky.addColorStop(1, colors.horizon);
+      ctx.fillStyle = sky;
+    }
     ctx.fillRect(0, 0, w, h);
     const ox = 32 + 32 * Math.sin((t / 90) * Math.PI * 2);
     ctx.imageSmoothingEnabled = true;
@@ -454,8 +574,8 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
     ctx.strokeStyle = colors.ink;
     for (const s of streaks) streak(s, t);
 
-    // 星図：同じ中心の円と、ゆっくり回る目盛りの点
-    const g = chartGeometry(w, h);
+    // 星図：同じ中心の円と、ゆっくり回る目盛りの点（昼は天球の中心に、円の全体が見えるように）
+    const g = dark ? chartGeometry(w, h) : dayChartGeometry(w, h, center);
     const turn = ((t % CHART_PERIOD_S) / CHART_PERIOD_S) * Math.PI * 2;
     ctx.strokeStyle = colors.ink;
     ctx.fillStyle = colors.ink;
@@ -478,10 +598,11 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
     energy += (energyTarget - energy) * Math.min(1, dt * 2.5);
     const kickLeft = Math.max(0, 1 - (now - kickAt) / 1200);
     const e = still ? 0 : Math.min(1, energy + kickLeft * 0.8);
-    for (const n of needles) {
-      const a = Math.PI / 2 - needleAngle(n, t, e);
-      const r0 = g.rings[0];
-      const to = g.unit * n.length;
+    needles.forEach((n, i) => {
+      // 夜は上の外の中心から下へ扇に開く。昼は天球の中心から全方向へ（6 本を等しく分け、それぞれの揺れだけを足す）
+      const a = dark ? Math.PI / 2 - needleAngle(n, t, e) : -Math.PI / 2 + (i / needles.length) * Math.PI * 2 + 0.26 + (needleAngle(n, t, e) - n.base) * 1.6;
+      const r0 = dark ? g.rings[0] : g.rings[0] * 0.72;
+      const to = dark ? g.unit * n.length : g.rings[0] + (g.rings[2] - g.rings[0]) * Math.min(1, n.length * 0.75);
       const ex = g.cx + Math.cos(a) * to;
       const ey = g.cy + Math.sin(a) * to;
       ctx.globalAlpha = n.alpha;
@@ -491,7 +612,7 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
       ctx.lineTo(ex, ey);
       ctx.stroke();
       if (n.tip) dot(ex, ey, n.width + 1.2);
-    }
+    });
     ctx.lineWidth = 1;
 
     if (dark) {
@@ -561,6 +682,7 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
     colors = readColors();
     grain = makeGrain(colors.ink);
     nebula = makeNebula(w, h, colors.cloud);
+    moonArt = null;
     if (still()) draw(performance.now(), true);
   });
   watch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-style", "data-icon"] });
@@ -580,6 +702,10 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
     },
     kick() {
       kickAt = performance.now();
+    },
+    setCenter(c) {
+      center = c;
+      if (still()) draw(performance.now(), true);
     },
     stop() {
       cancelAnimationFrame(raf);

@@ -1,5 +1,5 @@
 // ホーム。早見盤（既定。今日の 24 時間の円）とシンプル（一覧）。中身と操作はどちらも同じで、並べ方だけが違う。
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { Icon } from "../components/Icon";
 import { TalkButton } from "../components/TalkButton";
@@ -339,6 +339,13 @@ function SkyDial({ stars, now, size, vega, motion }: { stars: Star[]; now: numbe
       <circle cx={c} cy={c} r={ringOuter} className="dial-ring" />
       <circle cx={c} cy={c} r={ringOuter} className="dial-edge" />
       <circle cx={c} cy={c} r={ringInner} className="dial-edge" />
+      <defs>
+        <radialGradient id="disc-sky">
+          <stop offset="0" style={{ stopColor: "var(--dial-zenith)" }} />
+          <stop offset="0.55" style={{ stopColor: "color-mix(in srgb, var(--dial-zenith), var(--dial-horizon) 40%)" }} />
+          <stop offset="1" style={{ stopColor: "var(--dial-horizon)" }} />
+        </radialGradient>
+      </defs>
       <circle cx={c} cy={c} r={disc} className="dial-disc" />
       {[0.33, 0.66].map((f) => (
         <circle key={f} cx={c} cy={c} r={disc * f} className="dial-decl" />
@@ -427,6 +434,28 @@ function Sun() {
   );
 }
 
+/** 早見盤のまん中を、昼の天球の中心として背景に知らせる（大きさが変わったとき・動かしたときも。離れたら画面のまん中に戻す） */
+function useSkyCenter() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const send = () => {
+      const r = ref.current?.getBoundingClientRect();
+      const detail = r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+      window.dispatchEvent(new CustomEvent("altair:sky-center", { detail }));
+    };
+    send();
+    window.addEventListener("resize", send);
+    // ホームを上下に動かしたときも（.main の中で動く）
+    document.addEventListener("scroll", send, true);
+    return () => {
+      window.removeEventListener("resize", send);
+      document.removeEventListener("scroll", send, true);
+      window.dispatchEvent(new CustomEvent("altair:sky-center", { detail: null }));
+    };
+  }, []);
+  return ref;
+}
+
 /** 「アルタイル」と呼びかけられたら・聞き始めたら（ボタン・ホットキー・続けて聞く）、まん中から盤の縁まで細い輪が 3 つ広がる（1.4 秒） */
 function WakeRipple() {
   const [n, setN] = useState(0);
@@ -474,6 +503,7 @@ function SkyHome() {
   const waiting = waitingCount(live);
   const size = live.vega ? 352 : 552;
   const voice = useVoice();
+  const dialRef = useSkyCenter();
 
   return (
     <div className="page sky">
@@ -488,7 +518,7 @@ function SkyHome() {
       </header>
       <div className="sky-grid">
         <div className="sky-dial">
-          <div className="dial-wrap" data-voice={voice.state} style={{ width: size, height: size }}>
+          <div className="dial-wrap" ref={dialRef} data-voice={voice.state} style={{ width: size, height: size }}>
             <SkyDial stars={stars} now={now} size={size} vega={live.vega} motion={live.look.motion} />
             <WakeRipple />
             <TalkButton className="talk" follow>
