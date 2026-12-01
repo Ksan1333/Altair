@@ -306,6 +306,25 @@ impl Endpointer {
     }
 }
 
+/// 口の開き方：声の大きさを step_ms ごとに 0〜100 にしたもの（いちばん大きい区切りを 100 にする）。
+/// 画面の右下のキャラクターの口を、読み上げに合わせて動かす（2026-12-02 ユーザー希望「リップシンクぽいこと」）
+pub fn mouth_levels(wav: &[u8], step_ms: u32) -> Vec<u8> {
+    let Some(p) = read_wav(wav) else { return Vec::new() };
+    let ch = usize::from(p.channels.max(1));
+    let per = (p.rate as usize * step_ms as usize / 1000).max(1) * ch;
+    let rms: Vec<f32> = p
+        .samples
+        .chunks(per)
+        .map(|c| (c.iter().map(|&s| (f32::from(s) / 32768.0).powi(2)).sum::<f32>() / c.len().max(1) as f32).sqrt())
+        .collect();
+    let top = rms.iter().copied().fold(0.0_f32, f32::max);
+    if top <= 0.0 {
+        return vec![0; rms.len()];
+    }
+    // 小さな息の音では口を開けない（いちばん大きい区切りの 15% より小さければ 0）
+    rms.iter().map(|&r| if r < top * 0.15 { 0 } else { ((r / top) * 100.0).round().clamp(0.0, 100.0) as u8 }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,6 +363,18 @@ mod tests {
         let early = e.speech_so_far();
         assert_eq!(e.push(&tone(1000, 0.0)), Endpoint::Done);
         assert_eq!(early, e.take_speech());
+    }
+
+    #[test]
+    fn 口の開き方は大きい所を_100_にし_小さな息は閉じる() {
+        // 16kHz で 40 ms ずつ：大きい・半分・ごく小さい・無音
+        let mut s: Vec<i16> = Vec::new();
+        for amp in [16_000_i16, 8_000, 1_000, 0] {
+            s.extend((0..640).map(|i| if i % 2 == 0 { amp } else { -amp }));
+        }
+        let lv = mouth_levels(&wav_pcm16(&s, 16_000), 40);
+        assert_eq!(lv, vec![100, 50, 0, 0]);
+        assert!(mouth_levels(b"not a wav", 40).is_empty());
     }
 
     #[test]

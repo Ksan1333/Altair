@@ -65,6 +65,14 @@ shots.push({ name: "pc-home-sky-wake-light", vega: false, size: PC, look: { home
 const CAPTION = "(()=>{const d=(x)=>window.dispatchEvent(new CustomEvent('altair:voice',{detail:x}));d({type:'state',state:'speaking',conversationId:'zz'});d({type:'reply',conversationId:'zz',text:'pnpm install を実行してよいですか？'});})()";
 shots.push({ name: "pc-home-caption", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", eval: CAPTION, wait: 500 });
 shots.push({ name: "pc-home-caption-light", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/", eval: CAPTION, wait: 500 });
+// 右下のキャラクター（絵は声の部品の VOICEVOX から読むので、SHOTS_VOICE のときだけ）。口を開けた所と閉じた所
+const MOUTH = (speaker, level) => `(()=>{const d=(x)=>window.dispatchEvent(new CustomEvent('altair:voice',{detail:x}));d({type:'state',state:'speaking',conversationId:'zz'});d({type:'reply',conversationId:'zz',text:'東京は晴れです。明日の朝は冷えるので、上着を持っていってください。'});d({type:'mouth',speaker:${speaker},atMs:Date.now()-200,stepMs:40,levels:Array(200).fill(${level})});})()`;
+if (voiceDir) {
+  for (const [sp, theme] of [[14, "dark"], [53, "light"]]) {
+    shots.push({ name: `pc-character-${sp}-open`, vega: false, size: PC, look: { home: "sky", icon: "B", theme }, hash: "#/", eval: MOUTH(sp, 100), wait: 900 });
+    shots.push({ name: `pc-character-${sp}-closed`, vega: false, size: PC, look: { home: "sky", icon: "B", theme }, hash: "#/", eval: MOUTH(sp, 0), wait: 900 });
+  }
+}
 shots.push({ name: "vega-home-caption", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", eval: CAPTION, wait: 500 });
 // 会話を下まで読んでも、左の会話の一覧は動かない
 shots.push({ name: "pc-chat-detail-end", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-detail", end: true });

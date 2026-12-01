@@ -172,8 +172,10 @@ if (typeof window !== "undefined") {
       | { type: "done"; conversationId: string | null; text: string; error: string | null }
       | { type: "heard"; conversationId: string | null }
       | { type: "reply"; conversationId: string | null; text: string }
-      | { type: "wake" };
-    if (!d) return;
+      | { type: "wake" }
+      | { type: "mouth" };
+    // 口の動きは右下のキャラクター（Character.tsx）だけが使う
+    if (!d || d.type === "mouth") return;
     // 呼びかけ：早見盤の波と背景の針に知らせる
     if (d.type === "wake") {
       window.dispatchEvent(new Event("altair:wake"));
@@ -190,7 +192,7 @@ if (typeof window !== "undefined") {
     else if (d.type === "heard") set({ conversationId: d.conversationId ?? snap.conversationId, partial: "", version: snap.version + 1 });
     // 返事のここまで：会話の画面に先に出す
     else if (d.type === "reply") set({ conversationId: d.conversationId ?? snap.conversationId, partial: d.text });
-    else set({ state: "idle", conversationId: d.conversationId ?? snap.conversationId, error: d.error ?? "", partial: "", version: snap.version + 1 });
+    else if (d.type === "done") set({ state: "idle", conversationId: d.conversationId ?? snap.conversationId, error: d.error ?? "", partial: "", version: snap.version + 1 });
   });
 }
 

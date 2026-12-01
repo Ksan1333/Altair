@@ -37,12 +37,12 @@ pub fn wake_split(heard: &str) -> Option<String> {
     }
     let exact = NAMES.iter().filter(|n| rest.starts_with(*n)).map(|n| n.chars().count()).max();
     // 1 音だけ違う聞き違い（「アルタイム」「アルカイル」など）も名前とみなす。ア で始まるものだけ（2026-12-01：呼んでも認識しないと言われた）
-    let head: Vec<char> = rest.chars().take(5).collect();
-    let fuzzy = (head.len() == 5 && head[0] == 'ア' && edit_distance(&head, &['ア', 'ル', 'タ', 'イ', 'ル']) <= 1).then_some(5);
+    let head: Vec<char> = rest.chars().take(6).collect();
+    let fuzzy = sounds_like_name(rest);
     // 一覧の名前に当たればそちら（「アルタイ起きてる？」の「起」を名前に含めない）。ただし 1 音違いの 5 文字がカタカナで終わる
     // ときは、そちらが長い名前（「アルタイム」を「アルタイ」＋「ム」にしない）
     let name_len = match (exact, fuzzy) {
-        (Some(e), Some(f)) if e < f && head.get(4).is_some_and(|c| ('ァ'..='ヶ').contains(c)) => f,
+        (Some(e), Some(f)) if e < f && head.get(f - 1).is_some_and(|c| ('ァ'..='ヶ').contains(c)) => f,
         (Some(e), _) => e,
         (None, f) => f?,
     };
@@ -64,13 +64,36 @@ pub fn wake_split(heard: &str) -> Option<String> {
     Some(tail.to_string())
 }
 
+/// 日本語の「ル」は舌を弾く音で、whisper が「ド・ダ・デ・ナ」と聞くことが多い（2026-12-02 の記録：「あなただいる」「アドタイド」
+/// 「あだたいで」と聞き取られて認めなかった）。ラ行・ダ行・ナ行を同じ音、タとダを同じ音とみなす
+fn same_sound(a: char, b: char) -> bool {
+    const R: &str = "ラリルレロダヂヅデドナニヌネノ";
+    const T: &str = "タダトド";
+    a == b || (R.contains(a) && R.contains(b)) || (T.contains(a) && T.contains(b))
+}
+
+/// 先頭が「アルタイル」と聞き違えた形か。そうなら名前に当たる長さ（4〜6 文字）を返す。
+/// ア で始まり、似た音を同じとみなして 1 音までの違いのもの（足す・消す・替える）
+fn sounds_like_name(rest: &str) -> Option<usize> {
+    let name = ['ア', 'ル', 'タ', 'イ', 'ル'];
+    let head: Vec<char> = rest.chars().take(6).collect();
+    if head.first() != Some(&'ア') {
+        return None;
+    }
+    (4..=head.len()).map(|n| (edit_distance_by(&head[..n], &name, same_sound), n)).filter(|(d, _)| *d <= 1).min_by_key(|(d, n)| (*d, std::cmp::Reverse(*n))).map(|(_, n)| n)
+}
+
 /// 文字の並びの違い（足す・消す・替えるの回数）
 fn edit_distance(a: &[char], b: &[char]) -> usize {
+    edit_distance_by(a, b, |x, y| x == y)
+}
+
+fn edit_distance_by(a: &[char], b: &[char], same: impl Fn(char, char) -> bool) -> usize {
     let mut prev: Vec<usize> = (0..=b.len()).collect();
     for (i, ca) in a.iter().enumerate() {
         let mut cur = vec![i + 1];
         for (j, cb) in b.iter().enumerate() {
-            cur.push((prev[j] + usize::from(ca != cb)).min(prev[j + 1] + 1).min(cur[j] + 1));
+            cur.push((prev[j] + usize::from(!same(*ca, *cb))).min(prev[j + 1] + 1).min(cur[j] + 1));
         }
         prev = cur;
     }
@@ -216,6 +239,14 @@ mod tests {
         assert_eq!(wake_split("あるたいむ、明日の天気").as_deref(), Some("明日の天気"));
         assert_eq!(wake_split("アルカイル").as_deref(), Some(""));
         assert_eq!(wake_split("カルタイル"), None);
+        // 「ル」を ド・ダ・ナ と聞き違えたもの（2026-12-02 の記録）
+        assert_eq!(wake_split("あなただいる").as_deref(), Some(""));
+        assert_eq!(wake_split("アドタイド、明日の天気").as_deref(), Some("明日の天気"));
+        assert_eq!(wake_split("あだたいで").as_deref(), Some(""));
+        // ふつうの言葉は呼びかけにしない
+        assert_eq!(wake_split("あなたは誰"), None);
+        assert_eq!(wake_split("あなた、大丈夫"), None);
+        assert_eq!(wake_split("あと大事なこと"), None);
         assert_eq!(wake_split("アルバイト"), None);
         // 近い言葉は頭だけ記録に出す
         assert_eq!(near_wake("歩いる。今日は").as_deref(), None);

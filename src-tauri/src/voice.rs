@@ -263,7 +263,7 @@ async fn run_turn(app: AppHandle, st: Shared, pc: Arc<PcVoice>, job: Job) {
             }
             Out::Audio { wav, .. } => {
                 spoke = true;
-                pc.player.play(wav);
+                speak(&st, &pc, wav);
             }
             _ => {}
         }
@@ -480,7 +480,7 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
     } else if rest.is_empty() {
         // 「はい」と返し、言い終わってから続きを聞く
         if let Ok(w) = st.voice().engines.synthesize("はい", v.speaker, v.speed, v.volume).await {
-            pc.player.play(w);
+            speak(&st, &pc, w);
         }
         for _ in 0..60 {
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -691,6 +691,14 @@ fn capture(stop: &AtomicBool, end_ms: u32, start_wait_ms: u32, ahead: Option<&Sh
     Ok((ep.take_speech(), by_silence))
 }
 
+/// 声を流し、右下のキャラクターの口の動き（40 ms ごとの声の大きさ）を画面に知らせる
+fn speak(st: &Shared, pc: &PcVoice, wav: Vec<u8>) {
+    const STEP_MS: u32 = 40;
+    let levels = audio::mouth_levels(&wav, STEP_MS);
+    let at_ms = pc.player.play(wav);
+    st.voice().emit(altair_core::voice::VoiceEvent::Mouth { speaker: st.settings().voice.speaker, at_ms, step_ms: STEP_MS, levels });
+}
+
 enum Cmd {
     Play(Vec<u8>),
     Stop,
@@ -715,14 +723,16 @@ impl Default for Player {
 }
 
 impl Player {
-    fn play(&self, wav: Vec<u8>) {
+    /// 流す。戻り値は流れ始める見込みの時刻（UNIX ミリ秒）
+    fn play(&self, wav: Vec<u8>) -> i64 {
         // 流し終わる時刻を先に延ばしておく（届いてから流れ始めるまでの間も休むため）
+        let now = altair_core::now_ms();
+        let from = self.busy_until.load(Ordering::Relaxed).max(now);
         if let Some(p) = audio::read_wav(&wav) {
-            let now = altair_core::now_ms();
-            let from = self.busy_until.load(Ordering::Relaxed).max(now);
             self.busy_until.store(from + p.duration_ms() as i64, Ordering::Relaxed);
         }
         let _ = self.tx.send(Cmd::Play(wav));
+        from
     }
 
     fn epoch(&self) -> i64 {

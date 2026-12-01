@@ -399,3 +399,16 @@ mod api {
         assert_eq!(s, StatusCode::NOT_FOUND);
     }
 }
+
+#[test]
+fn キャラクターの絵はそのスタイルのアイコンを持つフォルダーから探す() {
+    let d = tempfile::tempdir().unwrap();
+    let info = d.path().join("voicevox/resources/character_info");
+    for (uuid, icon) in [("a", "14.png"), ("b", "53.png")] {
+        std::fs::create_dir_all(info.join(uuid).join("icons")).unwrap();
+        std::fs::write(info.join(uuid).join("icons").join(icon), "x").unwrap();
+        std::fs::write(info.join(uuid).join("portrait.png"), uuid).unwrap();
+    }
+    assert_eq!(crate::voice::portrait_path(d.path(), 53), Some(info.join("b").join("portrait.png")));
+    assert_eq!(crate::voice::portrait_path(d.path(), 3), None);
+}

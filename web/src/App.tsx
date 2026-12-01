@@ -3,6 +3,7 @@ import { Cosmos, useAmbience } from "./components/Cosmos";
 import { BottomTabs, SideNav } from "./components/Nav";
 import { StatusBar } from "./components/StatusBar";
 import { Caption } from "./components/Caption";
+import { Character } from "./components/Character";
 import { TitleBar } from "./components/TitleBar";
 import { ToastHost } from "./components/Toast";
 import { api, ApiError, type Look, type Me } from "./lib/api";
@@ -164,6 +165,7 @@ function Shell() {
       <SideNav current={key} home={live.look.home} waiting={waiting} />
       <main className="main">{screen}</main>
       <Caption openConversationId={route.name === "chat" ? (route.id ?? null) : null} />
+      <Character />
       <StatusBar />
     </div>
   );

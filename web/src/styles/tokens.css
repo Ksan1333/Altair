@@ -43,6 +43,9 @@
   --void-ring: #F2E4C6;
   --void-text: #C9D1E4;
   --void-line: #3A4466;
+  /* 右下のキャラクターの口（design-system.md「右下のキャラクター」。絵の口の色に合わせ、明るさの設定で変えない） */
+  --character-mouth: #5A2230;
+  --character-mouth-inner: #A8485A;
 }
 
 /* ---------- PC と Vega で違う大きさ ---------- */
