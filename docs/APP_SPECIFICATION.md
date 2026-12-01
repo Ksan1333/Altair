@@ -131,8 +131,8 @@ Max をやめるかは、DeepSeek のキャッシュの命中率を、ふだん�
 | --- | --- | --- | --- |
 | 起動語 | [livekit-wakeword](https://github.com/livekit/livekit-wakeword)（Rust の crate がある。Apache-2.0）で「アルタイル」を学習させる | PC | 日本語は英語より精度が低いと書かれている。誤反応を 1 時間あたりで測ってから使う |
 | 話し終わり | Silero VAD（ONNX） | PC | Rust から動かす |
-| 聞き取り | whisper.cpp の `whisper-server` と kotoba-whisper-v2.0 | PC（既定は CPU） | 速さが足りなければ設定で GPU にする（14 章） |
-| 読み上げ | [VOICEVOX エンジン](https://github.com/VOICEVOX/voicevox_engine)（`127.0.0.1:50021`） | PC | 出力は 24kHz の WAV。5 秒で約 240KB なので、そのまま Vega に送る |
+| 聞き取り | whisper.cpp の `whisper-server` と kotoba-whisper-v2.0（q5_0） | PC（既定は GPU） | CPU では 1 回約 17 秒で間に合わない。GPU で約 0.2 秒（14 章・[m3/results.md](m3/results.md)） |
+| 読み上げ | [VOICEVOX エンジン](https://github.com/VOICEVOX/voicevox_engine)（`127.0.0.1:50021`。CPU の版） | PC | 出力は 24kHz の WAV。5 秒で約 240KB なので、そのまま Vega に送る。合成は音の長さの約 0.3 倍で、1 文目だけは読点でも区切って早く読み始める |
 | 録音と再生（PC） | Rust（cpal・rodio） | PC | 窓を閉じていても聞けるよう、画面ではなく本体で扱う |
 | 録音と再生（スマホ） | Chrome の MediaRecorder（Opus）と Web Audio | スマホ | マイクは HTTPS のページでしか使えないので、`tailscale serve` を通す。PC 側で ffmpeg を使って 16kHz の WAV に直す |
 
@@ -486,6 +486,7 @@ DeepSeek のポリシーでは、集めた個人データは中国で処理・�
 | `.ksanhub\Altair\settings.json` | 料金表の上書き（`prices`。既定の表は `crates/altair-core/src/pricing.rs`）・中国の祝日（`cnHolidays`。既定の表に足す）・予算・レート・OpenCode の場所（`opencodePath`。空なら下の `opencode\bin`）・OpenCode を外へ出すか（`opencodeAllowNet`。既定は出さない。16 章）・作業用ユーザー（`workUser`。空なら持ち主のまま）と作業の場所（`workRoot`。既定 `C:\AltairWork`。`docs/work-user.md`）・通知の時間・ポート・ホットキー・声 |
 | `.ksanhub\Altair\webview` | WebView2 のデータ（共通ルールどおり `data_directory` で指定）。窓は内蔵サーバーの画面を開き、ポートは設定で変わるので、`tauri.conf.json` には書かずに MediaRelay と同じくコードで作る（`src-tauri/src/webview_data.rs`） |
 | `.ksanhub\Altair\opencode` | Altair 専用の OpenCode の設定・データ・キャッシュ（XDG）、フックを止める空のフォルダー（`no-hooks`）、OpenCode の記録（`serve.log`。起動ごとに書き直す）。`bin` に OpenCode（1.19.6）と ripgrep を置く（PATH の前に足す） |
+| `.ksanhub\Altair\voice` | 声の部品（約 2.8GB）：whisper.cpp（`whisper\cuda`・`whisper\x64`）・聞き取りと VAD のモデル（`models`）・VOICEVOX エンジン（`voicevox`）、置いた版（`installed.json`）。`tools/m3/setup-voice.mjs` が決めた版をハッシュで確かめて置く（[m3/results.md](m3/results.md)） |
 | `.ksanhub\Altair\logs` | 動作の記録 `altair.<日付>.log`（日ごと。日付と時刻は UTC。7 日で消す。鍵やトークンらしい語は `***` に伏せる） |
 | `%USERPROFILE%\.altair-work\<リポジトリ>-<作業 ID>` | 作業ごとの git worktree。使い捨てで大きくなるので、データの場所には置かない（KsanHub の移動やバックアップに入れないため）。Windows のパスの長さに備えて名前は短くする |
 
@@ -543,7 +544,7 @@ Remote Control は Pro・Max などの契約でログインしているときだ
 
 ## 14. 性能などの目標
 
-いちばんの制約は GPU の取り合いだ。12GB の GPU を Kiln・ComfyUI と分けるので、声の部品は既定で CPU で動かし、ローカルの LLM は使うときだけ読み込む。
+いちばんの制約は GPU の取り合いだ。12GB の GPU を Kiln・ComfyUI と分けるので、声の部品は聞き取り（約 0.85GB）だけを GPU に置き、ローカルの LLM は使うときだけ読み込む。
 
 | 項目 | 目標 | 確かめ方 |
 | --- | --- | --- |
@@ -556,7 +557,7 @@ Remote Control は Pro・Max などの契約でログインしているときだ
 
 ### GPU と電源
 
-- whisper.cpp・VOICEVOX・起動語は、既定で CPU。速さが足りなければ、設定で whisper.cpp だけ GPU にする
+- whisper.cpp は既定で GPU（CUDA）、VOICEVOX・起動語は CPU。M3-0 で測ると、whisper.cpp は CPU では短い 1 文でも約 17 秒かかり、GPU なら約 0.2 秒（GPU のメモリ約 0.85GB）だった（[m3/results.md](m3/results.md)）。whisper-server は声を使う設定のときだけ起こし、5 分使わなければ止める。GPU の空きが 1GB を切っていたら CPU の版で起こし、遅いと知らせる
 - llama.cpp は、ローカルだけの作業が来たときに起動し、待ちが 5 分続いたら止める。GPU の空きが足りない（`nvidia-smi` で見る）ときは起動せず、その作業を待たせて知らせる
 - 長い作業が動いているあいだは、Windows のスリープを止める（終わったら戻す）。PC が寝ていると Vega も Remote Control も使えない
 - ログインしたら窓を出さずに起動する（`--hidden`、HKCU の Run。MediaRelay と同じ）。二重には起動しない
@@ -630,6 +631,20 @@ M2 も区切りごとに commit・push し、偽のモデルで確かめてか�
 - Altair（持ち主）が worktree の中で動かす git（取り込み・差分の画面・捨てる）は、worktree の `.git` ファイルを読まず、共通のフォルダーの側の `worktrees/<名前>` を `--git-dir` で指す。`.git` ファイルはエージェントがふつうの編集で書き換えられ、コマンドを動かす設定（`core.sshCommand`・`credential.helper` など）入りの別のフォルダーを指させられるため（2026-12-01 の見直し）。`gitdir`（worktree を指し返す）と `commondir` も確かめる。
 - 作業用ユーザーで動かすときは、写しの config を Altair が書いたとおり（置いてよい設定だけ・origin が元のもの）か確かめてから git を動かし、違えば使わない。さらに Altair が権限を閉じる（`acl.rs`）：`repos` は作業用ユーザーが中を見られるが直下に足せない（偽の写しを先回りして置けない）、写しの `config` と worktree の `commondir`・`gitdir` は書き換え・削除を拒む、`worktrees` には足せない。これらは持ち主が作るファイルなので、作業用ユーザーは拒む設定を外せない。
 
+### M3 の進み具合
+
+M3 も区切りごとに commit・push する。
+
+| 区切り | 中身 | 状態 |
+| --- | --- | --- |
+| M3-0 | whisper.cpp と VOICEVOX の準備：決めた版を置く道具と、この PC での速さと聞き取りの正しさ | 済み（2026-12-01。[m3/results.md](m3/results.md)）。`tools/m3/setup-voice.mjs` が whisper.cpp b5907（CUDA と CPU）・kotoba-whisper-v2.0 の q5_0・Silero VAD・VOICEVOX エンジン 0.26.2（CPU）を公式のハッシュで確かめて `.ksanhub\Altair\voice` に置く。`tools/m3/probe-voice.mjs` で測ると、聞き取りは CPU で約 17 秒・GPU で約 0.2 秒なので GPU を既定にした。読み上げは CPU で 1 文 0.7〜1.1 秒、読点までなら約 0.4 秒。話し終わり 0.8 秒と合わせて 1.4 秒で、DeepSeek に約 1.6 秒残る（DeepSeek の時間は M3-6 で測る） |
+| M3-1 | PC で聞き取る：ホットキーで録音し、話し終わりで区切って whisper-server に渡し、会話に文字を入れる | まだ |
+| M3-2 | 1 文ずつ読み上げ：返事を区切りごとに VOICEVOX で合成して流す | まだ |
+| M3-3 | Vega の押して話す | まだ |
+| M3-4 | 声で頼んだ作業を確かめてからタスクにする | まだ |
+| M3-5 | 声の設定（キャラクター・速さ）とクレジット | まだ |
+| M3-6 | 話し終えてから最初の声までを 20 回測る | まだ |
+
 ### リポジトリの準備
 
 - 非公開の `Ksan1333/Altair`（2026-11-29 に作成。既定のブランチは main）。GitHub Actions は無効にしておく（新しいリポジトリは有効で始まる）
@@ -661,7 +676,7 @@ M2 も区切りごとに commit・push し、偽のモデルで確かめてか�
 | OpenCode の API の変更 | Altair が動かなくなる | 版を固定し、自動更新を切る（設定の `autoupdate: false` と環境変数 `OPENCODE_DISABLE_AUTOUPDATE=1`）。つなぎを 1 か所にまとめ、更新の前に偽のモデルで試す（`tools/m0/probe-opencode.mjs`） |
 | 送ったコードの扱い | 非公開のコードが外に残る | 送り先の 3 段階（11 章） |
 | エージェントの暴走・仕込まれた指示 | 思わぬコマンド、思わぬ push、ほかのリポジトリや鍵の読み出し | 権限を最小にし、push は Altair が確かめてから行う。金額と時間の上限。ただし OpenCode の規則は、許したコマンドの中で動くコードには効かない（11 章の「エージェントが動かすコード」。M0 では、断られたコマンドを git のフックから動かす動きが実際にあった）ので、壁は作業の隔離で作る |
-| GPU の取り合い | 声が遅い、Kiln が止まる | 声は CPU、llama.cpp は空きを見てから起動（14 章） |
+| GPU の取り合い | 声が遅い、Kiln が止まる | 聞き取りだけ GPU（約 0.85GB。空きが足りなければ CPU に落とす）、読み上げは CPU、llama.cpp は空きを見てから起動（14 章） |
 | PC が寝ている・落ちている | 外から何もできない | 作業中はスリープを止める。Vega に「PC につながらない」と出す |
 | 作る量が多い | 完成しない | M1・M2 で「頼む・見張る・止める・知らせる」を先に使える形にし、声と記憶はそのあと |
 | 起動語の誤反応 | 勝手に聞き取りを始める | 既定は切。誤反応を測ってから入れる |
