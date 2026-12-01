@@ -427,3 +427,17 @@ fn 頼む文のパスがほかのリポジトリにだけあれば断る() {
     assert_eq!(super::wrong_repo(&ra, "README を直して", &all), None, "パスがなければ断らない");
     assert_eq!(super::wrong_repo(&ra, "new/dir を作って", &all), None, "どこにもないなら新しく作るのかもしれない");
 }
+
+#[test]
+fn 引いた文は計画を省くかの長さに数えない() {
+    use crate::opencode::config::DEFAULT_MODEL;
+    let goal = format!("apps/app の説明「{}」を「{}」に変えてください。", "あ".repeat(60), "い".repeat(60));
+    assert!(!super::needs_plan(true, &goal, DEFAULT_MODEL));
+    assert!(super::needs_plan(true, &"説明を直す".repeat(30), DEFAULT_MODEL));
+}
+
+#[test]
+fn 確認の出力から関係のない_npm_の警告を除く() {
+    let s = "npm warn Unknown env config \"manage-package-manager-versions\". This will stop working\n> check\nok";
+    assert_eq!(crate::opencode::check::strip_noise(s), "> check\nok");
+}

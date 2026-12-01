@@ -223,6 +223,9 @@ pub async fn answer_plan(app: &Shared, id: &str, approve: bool, note: Option<&st
     if note.is_some_and(|n| n.chars().count() > 5000) {
         return Err(WorkError::Refused("一言は 5,000 文字までにしてください".into()));
     }
+    if approve {
+        wait_env(app, id).await?;
+    }
     let (to, agent, text) = if approve {
         ("running", AGENT, approved_request(note))
     } else {
@@ -247,6 +250,30 @@ pub async fn answer_plan(app: &Shared, id: &str, approve: bool, note: Option<&st
         return Err(WorkError::Failed(e));
     }
     Ok(app.store.task(id).map_err(fail)?.unwrap_or(t))
+}
+
+/// 計画と同時に進めている依存の取得と作業の前の確かめが終わるのを待つ（実行の前）。通らずに失敗になっていれば断る。
+/// 計画を始めてから 15 分より前の作業だけ待つ（前の版で始めた作業には確かめの記録がない）
+async fn wait_env(app: &AppState, id: &str) -> Result<(), WorkError> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    loop {
+        let events = app.store.task_events(id).map_err(fail)?;
+        if events.iter().any(|(_, k, _)| k == "preflight") {
+            return Ok(());
+        }
+        let recent = events.iter().rev().find(|(_, k, _)| k == "started").is_some_and(|(at, _, _)| crate::now_ms() - at < 15 * 60_000);
+        if !recent {
+            return Ok(());
+        }
+        let t = app.store.task(id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
+        if t.status == "failed" {
+            return Err(WorkError::Refused(format!("作業の場所の確かめが通らなかったので、進められません。{}", t.result)));
+        }
+        if std::time::Instant::now() > deadline {
+            return Err(WorkError::Refused("依存の取得と作業の前の確かめが 10 分で終わりません。少し待ってからもう一度承認してください".into()));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
 }
 
 /// 実行が終わった：確認のコマンドを回し、次を決める

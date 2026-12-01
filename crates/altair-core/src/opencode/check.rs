@@ -28,6 +28,12 @@ pub struct CheckOutcome {
 
 /// コマンドの出力を文字にする。UTF-8 でなければ、Windows のコンソールの文字コード（日本語なら Shift_JIS）として読む
 /// （cmd の「'pnpm' は、内部コマンドまたは外部コマンド…」が文字化けしていた。2026-12-01）
+/// 確認の出力から、Altair が決めた環境変数のせいで毎回出る関係のない警告を除く（エージェントが読む量を減らす）。
+/// npm は pnpm 向けの `npm_config_manage_package_manager_versions` を知らないので、1 行の警告を出す
+pub fn strip_noise(text: &str) -> String {
+    text.lines().filter(|l| !(l.starts_with("npm warn Unknown env config") && l.contains("manage-package-manager-versions"))).collect::<Vec<_>>().join("\n")
+}
+
 pub fn decode_output(bytes: &[u8]) -> String {
     if let Ok(s) = std::str::from_utf8(bytes) {
         return s.to_string();
@@ -124,7 +130,7 @@ impl OpenCode {
         };
         drop(job);
         let code = if timed_out { None } else { child.exit_code() };
-        let out = decode_output(&tokio::fs::read(log).await.unwrap_or_default());
+        let out = strip_noise(&decode_output(&tokio::fs::read(log).await.unwrap_or_default()));
         let _ = std::fs::remove_file(log);
         Ok((code, timed_out, out))
     }
@@ -140,7 +146,7 @@ async fn run_local(shell: &Path, script_path: &Path, dir: &Path, env_plan: &env:
     #[cfg(windows)]
     let _job = job::Job::kill_on_close().filter(|j| child.raw_handle().is_some_and(|h| j.assign(h)));
     match tokio::time::timeout(CHECK_TIMEOUT, child.wait_with_output()).await {
-        Ok(Ok(out)) => Ok((out.status.code(), false, decode_output(&out.stdout))),
+        Ok(Ok(out)) => Ok((out.status.code(), false, strip_noise(&decode_output(&out.stdout)))),
         Ok(Err(e)) => Err(format!("確認のコマンドの終わりを読めません: {e}")),
         // 時間切れ：child は wait_with_output の中で落とされ（kill_on_drop）、Job が子ごと止める
         Err(_) => Ok((None, true, String::new())),

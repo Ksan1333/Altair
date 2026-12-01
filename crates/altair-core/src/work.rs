@@ -258,7 +258,17 @@ pub fn needs_plan(plan_first: bool, goal: &str, model: &str) -> bool {
     if !plan_first {
         return false;
     }
-    let short = goal.trim().chars().count() <= SHORT_GOAL && goal.trim().lines().count() <= 2;
+    // 「」や "" で引いた文（書き換える前と後の文など）は、頼みの難しさに入れない
+    let mut depth = 0i32;
+    let own: String = goal.trim().chars().filter(|c| {
+        match c {
+            '「' | '『' | '“' => depth += 1,
+            '」' | '』' | '”' => depth = (depth - 1).max(0),
+            _ => return depth == 0,
+        }
+        false
+    }).collect();
+    let short = own.chars().count() <= SHORT_GOAL && goal.trim().lines().count() <= 2;
     !short || model != config::DEFAULT_MODEL
 }
 
@@ -266,7 +276,7 @@ pub fn needs_plan(plan_first: bool, goal: &str, model: &str) -> bool {
 pub const SHORT_GOAL: usize = 100;
 
 /// 作業の worktree を作ってモデルに頼む（今すぐ頼んだときと、予約の時刻が来たとき）
-pub(crate) async fn launch(app: &AppState, id: &str) -> Result<(), String> {
+pub(crate) async fn launch(app: &Shared, id: &str) -> Result<(), String> {
     let task = app.store.task(id).map_err(|e| e.to_string())?.ok_or("作業がありません")?;
     let repo = task.repo_id.as_deref().and_then(|r| app.store.repo(r).ok().flatten()).ok_or("リポジトリが登録されていません")?;
     let oc = app.opencode().ok_or("OpenCode を使えません（Altair の起動を確かめてください）")?;
@@ -276,7 +286,7 @@ pub(crate) async fn launch(app: &AppState, id: &str) -> Result<(), String> {
     prepare_and_prompt(app, &oc, &repo, &task, &work_root, (&provider, &model_id)).await
 }
 
-async fn prepare_and_prompt(app: &AppState, oc: &crate::opencode::OpenCode, repo: &Repo, task: &Task, work_root: &Path, model: (&str, &str)) -> Result<(), String> {
+async fn prepare_and_prompt(app: &Shared, oc: &std::sync::Arc<crate::opencode::OpenCode>, repo: &Repo, task: &Task, work_root: &Path, model: (&str, &str)) -> Result<(), String> {
     let short = short_id(&task.id);
     let wt: PathBuf = work_root.join(format!("{}-{short}", slug(&repo.name)));
     let branch = format!("altair/{short}");
@@ -313,6 +323,39 @@ async fn prepare_and_prompt(app: &AppState, oc: &crate::opencode::OpenCode, repo
         .map_err(|e| format!("worktree を作れません: {e}"))?;
     let dir = wt.to_string_lossy().into_owned();
     app.store.set_task_work(&task.id, &dir, &branch, &base, None).map_err(|e| e.to_string())?;
+    // 依存の取得と作業の前の確かめ。計画のあいだは読むだけなので、計画と同時に進める（1 件 10〜40 秒縮む）。
+    // 計画の承認のあと、実行の前にこれを待つ（flow::wait_env）
+    if task.status == "planning" {
+        let (app2, oc2, repo2, task2, wt2, base2, root2) = (app.clone(), oc.clone(), repo.clone(), task.clone(), wt.clone(), base.clone(), work_root.to_path_buf());
+        tokio::spawn(async move {
+            if let Err(e) = prepare_env(&app2, &oc2, &repo2, &task2, &wt2, &base2, &root2).await {
+                env_failed(&app2, &task2.id, &e).await;
+            }
+        });
+    } else {
+        prepare_env(app, oc, repo, task, &wt, &base, work_root).await?;
+    }
+    let client = oc.ensure().await?;
+    oc.watch(&dir).await?;
+    let session = client.create_session(&dir, &task.title, AGENT, model, Some(config::session_rules(&session_allow(repo)))).await.map_err(|e| e.to_string())?;
+    // 頼む前にセッションを作業に結びつける（最初の呼び出しから作業の金額に入れる）
+    app.store.set_task_work(&task.id, &dir, &branch, &base, Some(&session)).map_err(|e| e.to_string())?;
+    app.store
+        .add_task_event(&task.id, "started", &json!({ "model": format!("{}/{}", model.0, model.1), "branch": branch, "worktree": dir }))
+        .map_err(|e| e.to_string())?;
+    let rules = read_common_rules(app.common_rules().as_deref());
+    let system = system_text(repo, &wt, &branch, rules.as_deref());
+    // 計画中なら、読むだけのエージェントに計画だけを書かせる
+    let (agent, text) = if task.status == "planning" { (PLAN_AGENT, plan_request(&task.goal, &repo.check_command)) } else { (AGENT, task.goal.clone()) };
+    client.prompt_async(&session, &dir, &text, agent, model, Some(&system)).await.map_err(|e| e.to_string())?;
+    tracing::info!("作業 {} を頼みました（{}、{branch}）", task.id, repo.name);
+    Ok(())
+}
+
+/// 依存を入れ、pnpm の版をそろえ、作業の前の確かめをする。終わったら（省いたときも）出来事 preflight が残る
+#[allow(clippy::too_many_arguments)]
+async fn prepare_env(app: &AppState, oc: &crate::opencode::OpenCode, repo: &Repo, task: &Task, wt: &Path, base: &str, work_root: &Path) -> Result<(), String> {
+    let wt = wt.to_path_buf();
     // 依存を入れておく（確認のコマンドが動くように。エージェントのコマンドはネットに出られないので Altair が入れる）
     match deps::install(&wt).await {
         Ok(Some(secs)) => {
@@ -336,22 +379,21 @@ async fn prepare_and_prompt(app: &AppState, oc: &crate::opencode::OpenCode, repo
             Err(e) => tracing::warn!("作業の場所の pnpm をそろえられません: {e}"),
         }
     }
-    preflight(app, oc, repo, task, &wt, &base).await?;
-    let client = oc.ensure().await?;
-    oc.watch(&dir).await?;
-    let session = client.create_session(&dir, &task.title, AGENT, model, Some(config::session_rules(&session_allow(repo)))).await.map_err(|e| e.to_string())?;
-    // 頼む前にセッションを作業に結びつける（最初の呼び出しから作業の金額に入れる）
-    app.store.set_task_work(&task.id, &dir, &branch, &base, Some(&session)).map_err(|e| e.to_string())?;
-    app.store
-        .add_task_event(&task.id, "started", &json!({ "model": format!("{}/{}", model.0, model.1), "branch": branch, "worktree": dir }))
-        .map_err(|e| e.to_string())?;
-    let rules = read_common_rules(app.common_rules().as_deref());
-    let system = system_text(repo, &wt, &branch, rules.as_deref());
-    // 計画中なら、読むだけのエージェントに計画だけを書かせる
-    let (agent, text) = if task.status == "planning" { (PLAN_AGENT, plan_request(&task.goal, &repo.check_command)) } else { (AGENT, task.goal.clone()) };
-    client.prompt_async(&session, &dir, &text, agent, model, Some(&system)).await.map_err(|e| e.to_string())?;
-    tracing::info!("作業 {} を頼みました（{}、{branch}）", task.id, repo.name);
-    Ok(())
+    preflight(app, oc, repo, task, &wt, base).await
+}
+
+/// 計画と同時に進めた確かめが通らなかった：計画を止めて失敗にする（お金は計画の分だけ）
+async fn env_failed(app: &AppState, id: &str, message: &str) {
+    tracing::warn!("作業 {id} の作業の場所の確かめが通りません: {message}");
+    if app.store.set_task_status(id, "failed", &["planning", "plan"], Some(message)).unwrap_or(false) {
+        let _ = app.store.add_task_event(id, "failed", &json!({ "message": message }));
+        if let (Ok(Some(t)), Some(oc)) = (app.store.task(id), app.opencode())
+            && let (Some(s), Some(d)) = (t.oc_session, t.worktree)
+            && let Ok(c) = oc.ensure().await
+        {
+            let _ = c.abort(&s, &d).await;
+        }
+    }
 }
 
 /// セッションで聞かずに許すコマンド：リポジトリで覚えたものと確認のコマンド
