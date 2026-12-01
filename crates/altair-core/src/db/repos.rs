@@ -52,6 +52,20 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Repo> {
 }
 
 impl Store {
+    /// 覚えてはいけなかった「今後も許す」を消す（起動のときに呼ぶ）。消した数を返す
+    pub fn prune_allow_commands(&self) -> Result<usize> {
+        let mut n = 0;
+        for mut r in self.repos()? {
+            let before = r.allow_commands.len();
+            r.allow_commands.retain(|c| !crate::opencode::config::harmful_allow(c));
+            if r.allow_commands.len() != before {
+                n += before - r.allow_commands.len();
+                self.update_repo(&r)?;
+            }
+        }
+        Ok(n)
+    }
+
     pub fn repos(&self) -> Result<Vec<Repo>> {
         let c = self.conn();
         let mut st = c.prepare(&format!("SELECT {COLS} FROM repos ORDER BY name, id"))?;

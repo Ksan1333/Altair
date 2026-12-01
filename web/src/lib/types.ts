@@ -63,6 +63,8 @@ export interface Approval {
   body: { command?: string; patterns?: string[]; directory?: string; [k: string]: unknown };
   status: string;
   createdMs: number;
+  /** 「今後も許す」を出してよいか（覚えてよいコマンドだけ） */
+  rememberable?: boolean;
 }
 
 export interface AgentStatus {

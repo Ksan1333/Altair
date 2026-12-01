@@ -95,6 +95,23 @@ pub enum Next {
     Stuck,
 }
 
+/// 確認が落ちたのが、コードではなく作業の場所（道具・ネット・権限）のせいか。そうなら理由を返す。
+/// エージェントに直させると、権限を変えたり道具を探したりして承認が続く（2026-12-01 に 1 つの作業で 27 回）ので、すぐ止めて聞く
+pub fn environment_problem(output: &str) -> Option<&'static str> {
+    let o = output.to_lowercase();
+    let any = |words: &[&str]| words.iter().any(|w| o.contains(&w.to_lowercase()));
+    if any(&["内部コマンドまたは外部コマンド", "is not recognized as an internal or external command", "command not found", "コマンドが見つかりません"]) {
+        return Some("tool");
+    }
+    if any(&["os error 10061", "econnrefused", "enotfound", "getaddrinfo", "etimedout", "failed to fetch", "tunnel error", "network request failed"]) {
+        return Some("network");
+    }
+    if any(&["permission denied", "eperm", "eacces", "アクセスが拒否されました", "dubious ownership"]) {
+        return Some("permission");
+    }
+    None
+}
+
 /// 確認の結果と、それまで続けて落ちた回数から、次と新しい回数を決める
 pub fn next_after_check(passed: bool, fails_before: i64) -> (Next, i64) {
     if passed {
@@ -201,6 +218,11 @@ pub(super) async fn check_and_next(app: Shared, id: String) {
             super::merge::start(&app, &id).await;
         }
         Next::Stuck => {
+            super::limits::to_stuck(&app, &id, super::limits::Why::Check, &["checking"]);
+        }
+        Next::Fix if let Some(kind) = environment_problem(&out.tail) => {
+            tracing::warn!("作業 {id} の確認が作業の場所のせいで落ちました（{kind}）。直させずに止めて聞きます");
+            let _ = app.store.add_task_event(&id, "check.env", &json!({ "kind": kind }));
             super::limits::to_stuck(&app, &id, super::limits::Why::Check, &["checking"]);
         }
         Next::Fix => {

@@ -25,6 +25,8 @@ pub struct Approval {
     pub decided_ms: Option<i64>,
     /// 答えた端末の名前（PC の窓は「この PC」。OpenCode に直接答えられたら "opencode"）
     pub decided_by: Option<String>,
+    /// 「今後も許す」を出してよいか（コマンドで、覚えてよいものだけ）
+    pub rememberable: bool,
 }
 
 const COLS: &str = "id, task_id, oc_session, request_id, kind, body, status, created_ms, decided_ms, decided_by";
@@ -42,6 +44,11 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Approval> {
         created_ms: r.get(7)?,
         decided_ms: r.get(8)?,
         decided_by: r.get(9)?,
+        rememberable: false,
+    })
+    .map(|mut a| {
+        a.rememberable = a.kind == "bash" && crate::opencode::command_to_remember(&a.body).is_some();
+        a
     })
 }
 

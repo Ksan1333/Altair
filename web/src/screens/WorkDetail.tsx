@@ -217,6 +217,7 @@ const EVENT_TEXT: Record<string, string> = {
   stopped: "止めました",
   discarded: "捨てました（worktree を消しました）",
   "plan.ready": "計画ができました",
+  "check.env": "作業の場所のせいで確認が落ちたので、直させずに止めました",
   deps: "依存を入れました",
   "deps.failed": "依存を入れられませんでした",
   interrupted: "中断しました",

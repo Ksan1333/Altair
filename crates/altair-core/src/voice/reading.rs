@@ -45,6 +45,11 @@ const WORDS: &[(&str, &str)] = &[
     ("md", "エムディー"),
 ];
 
+/// 言葉の読み（表にあれば）
+pub fn reading_of(word: &str) -> Option<&'static str> {
+    WORDS.iter().find(|(w, _)| w.eq_ignore_ascii_case(word)).map(|(_, r)| *r)
+}
+
 /// コマンドとみなす頭の語（2 語以上続いたら「このコマンド」と読む）
 const COMMANDS: &[&str] = &["npm", "pnpm", "npx", "corepack", "git", "gh", "cargo", "node", "yarn", "python", "pip", "dotnet", "make", "bash", "sh", "cmd", "powershell", "rustup", "tauri"];
 

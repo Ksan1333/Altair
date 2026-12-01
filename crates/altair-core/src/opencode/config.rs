@@ -101,10 +101,48 @@ pub fn plan_permission(webfetch: &str) -> Value {
 /// 作業（セッション）だけの規則（`POST /session` の `permission`。PermissionRule の配列）。
 /// リポジトリに登録したコマンドを許し、そのあとに断るものをもう一度置く（後の規則が勝つので、
 /// 登録したコマンドが `git *` のように広くても、push などは断ったままにする）
+/// コマンドの頭の道具の名前（パスと .exe を除き、小文字）
+fn tool_of(cmd: &str) -> String {
+    let first = cmd.split_whitespace().next().unwrap_or("");
+    first.rsplit(['/', '\\']).next().unwrap_or(first).trim_end_matches(".exe").to_ascii_lowercase()
+}
+
+/// 許すコマンドに入っていてはいけないもの（2026-12-01：環境を直そうとしたエージェントの `icacls "C:/…"`・`rm -f .npmrc; ls …` が
+/// 「今後も許す」で覚えられてしまった）。区切り・書き出し・環境変数の付いたもの・絶対パス入り・権限を変える道具・消す道具。
+/// 持ち主が設定で書いた `git *` などは消さないよう、ここは狭くする
+pub fn harmful_allow(cmd: &str) -> bool {
+    let c = cmd.trim();
+    if [";", ">", "`", "$(", ":/", ":\\", "/c/", "~/"].iter().any(|s| c.contains(s)) {
+        return true;
+    }
+    if c.split_whitespace().next().is_some_and(|w| w.contains('=')) {
+        return true;
+    }
+    const HARMFUL: &[&str] = &["icacls", "cacls", "attrib", "takeown", "rm", "rmdir", "rd", "del", "erase", "chmod", "chown", "printf", "echo", "tee", "setx", "reg", "sudo", "runas", "corepack"];
+    HARMFUL.contains(&tool_of(c).as_str())
+}
+
+/// 「今後も許す」で覚えてよいコマンドか。単純な 1 つのコマンドだけ（つないだもの・シェル・git・ネットの道具は覚えない）
+pub fn rememberable(cmd: &str) -> bool {
+    let c = cmd.trim();
+    if c.is_empty() || c.chars().count() > 200 || c.contains('\n') || harmful_allow(c) {
+        return false;
+    }
+    if ALWAYS_DENY.iter().any(|d| c == *d || c.starts_with(&format!("{d} "))) {
+        return false;
+    }
+    if ["&&", "||", "|", "<"].iter().any(|s| c.contains(s)) {
+        return false;
+    }
+    const BROAD: &[&str] = &["git", "gh", "cmd", "powershell", "pwsh", "bash", "sh", "curl", "wget", "mv", "move", "cp", "copy", "xcopy", "robocopy", "npx", "pnpx", "dlx"];
+    !BROAD.contains(&tool_of(c).as_str())
+}
+
 pub fn session_rules(allow_commands: &[String]) -> Value {
     let mut rules = Vec::new();
     let rule = |permission: &str, pattern: String, action: &str| json!({ "permission": permission, "pattern": pattern, "action": action });
-    for c in allow_commands {
+    // 前に覚えた危ないものは使わない（起動のときに消すが、念のため）
+    for c in allow_commands.iter().filter(|c| !harmful_allow(c)) {
         rules.push(rule("bash", c.clone(), "allow"));
         rules.push(rule("bash", format!("{c} *"), "allow"));
     }
@@ -157,6 +195,29 @@ pub fn opencode_config(providers: &[ProviderLink], model: &str, instructions: &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 今後も許すのは_単純なコマンドだけ() {
+        for ok in ["npm run build", "pnpm --version", "cargo test", "node --version"] {
+            assert!(rememberable(ok), "{ok}");
+        }
+        for ng in [
+            r#"icacls "C:/AltairWork/repos/x/worktrees/a/commondir""#,
+            "rm -f .npmrc; ls -la .npmrc 2>&1",
+            "pnpm --version > out.txt",
+            "GIT_COMMON_DIR=x git status",
+            "corepack enable",
+            "attrib +r config",
+            "ls /c/Users/Default/bin",
+            "git push origin main",
+            "",
+        ] {
+            assert!(!rememberable(ng), "{ng}");
+        }
+        // 前に覚えた危ないものは、規則に入れない
+        let rules = session_rules(&["npm run build".into(), "rm -f .npmrc; ls".into()]).to_string();
+        assert!(rules.contains("npm run build") && !rules.contains(".npmrc"));
+    }
 
     #[test]
     fn 規則は聞くを先に_断るを最後に置く() {

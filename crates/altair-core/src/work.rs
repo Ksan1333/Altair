@@ -111,7 +111,10 @@ pub fn system_text(repo: &Repo, worktree: &Path, branch: &str, common_rules: Opt
          - 変更が終わったら git add と git commit をしてください。push・tag・Release はしません（Altair が確かめてから取り込みます）。\n\
          - .git の中（フック・設定）は書き換えないでください。\n\
          - 最初に、下に写した「持ち主の全プロジェクト共通のルール」と「このリポジトリの AGENTS.md」を読み、必ず従ってください。\
-         計画もその決まりに沿って書きます。AGENTS.md が指す文書（仕様書など）が worktree の中にあれば、それも読んでください。\n",
+         計画もその決まりに沿って書きます。AGENTS.md が指す文書（仕様書など）が worktree の中にあれば、それも読んでください。\n\
+         - 道具（node・pnpm・git など）が見つからない、ネットにつながらない、権限がないなど、作業の場所がおかしくて進めないときは、\
+         自分で直そうとしないでください（権限を変える・設定ファイルを作る・道具を入れる・別の場所を探す、をしない）。\
+         何が起きたかを短く書いて止まります。直すのは Altair と持ち主です。\n",
         worktree.display()
     );
     if !repo.check_command.trim().is_empty() {
@@ -247,6 +250,10 @@ async fn prepare_and_prompt(app: &AppState, oc: &crate::opencode::OpenCode, repo
             crate::git::ensure_mirror(&src, &mirror).map_err(|e| e.to_string())?;
             if let Some(u) = user.as_deref() {
                 crate::acl::seal_mirror(&mirror, u)?;
+                // 前の版で閉じた worktree（作業用ユーザーの git が読めなくなっていた）も付け直す
+                if let Err(e) = crate::acl::reseal_worktrees(&mirror, u) {
+                    tracing::warn!("前の worktree の権限を直せません: {e}");
+                }
             }
         }
         let base = crate::git::add_worktree(&mirror, &default_branch, &wt2, &branch2).map_err(|e| e.to_string())?;

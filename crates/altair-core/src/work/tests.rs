@@ -147,6 +147,11 @@ fn 確認に続けて2回落ちたら止めて聞き_通れば数え直す() {
     assert_eq!(next_after_check(false, 0), (Next::Fix, 1));
     assert_eq!(next_after_check(false, 1), (Next::Stuck, 2));
     assert_eq!(next_after_check(true, 1), (Next::Done, 0));
+    // 作業の場所のせいで落ちたら、直させずに止めて聞く
+    assert_eq!(flow::environment_problem("'pnpm' は、内部コマンドまたは外部コマンド、操作可能なプログラム…"), Some("tool"));
+    assert_eq!(flow::environment_problem("Failed to fetch metadata … tcp connect error: (os error 10061)"), Some("network"));
+    assert_eq!(flow::environment_problem("fatal: failed to read …/commondir: Permission denied"), Some("permission"));
+    assert_eq!(flow::environment_problem("src/a.ts(3,1): error TS2304: Cannot find name 'x'."), None);
 }
 
 #[test]

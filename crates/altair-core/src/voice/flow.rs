@@ -169,12 +169,31 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
         return;
     }
 
-    // 作業の提案への答えか
-    if hub.proposal(&conv.id).is_some() {
-        match intent::answer_of(&text) {
+    // 作業の提案への答えか（問いかけの直後だけ）
+    if let Some(p) = hub.proposal(&conv.id)
+        && crate::now_ms() - p.created_ms > intent::PROPOSAL_TTL_MS
+    {
+        hub.set_proposal(&conv.id, None);
+    }
+    if let Some(p) = hub.proposal(&conv.id) {
+        // リポジトリが決まっていなければ、名前を言われたらそれで頼む
+        let repos = open_repos(app);
+        let named = if p.repo_id.is_none() { intent::repo_in_text(&text, &repos).map(|r| r.id.clone()) } else { None };
+        let answer = if named.is_some() { Answer::Yes } else { intent::answer_of(&text) };
+        match answer {
+            Answer::Yes if p.repo_id.is_none() && named.is_none() => {
+                // 「画面で選んで」と繰り返さず、声で聞く（2026-12-01 に同じ失敗の返事が 4 回続いた）
+                let names: Vec<&str> = repos.iter().map(|r| r.name.as_str()).collect();
+                let reply = format!("どのリポジトリの作業ですか？{}のどれかを言ってください。", names.join("、"));
+                let message = fixed_reply(app, Some(&conv.id), &reply, &tx, started, &mut timing).await;
+                let _ = tx.send(Out::Done { message, proposal: Some(p), task: None, timing }).await;
+                finish(Some(&conv.id), &text, None);
+                return;
+            }
             Answer::Yes => {
-                let (reply, task) = match accept(app, &conv.id, None).await {
+                let (reply, task) = match accept(app, &conv.id, named).await {
                     Ok(t) => (format!("作業「{}」を頼みました。{}", t.title, if app.settings().plan_first { "計画ができたら知らせます。" } else { "終わったら知らせます。" }), Some(t)),
+                    // 提案は残す（画面の「頼む」で選び直せる。3 分で消える）
                     Err(e) => (format!("頼めませんでした。{e}"), None),
                 };
                 let message = fixed_reply(app, Some(&conv.id), &reply, &tx, started, &mut timing).await;
@@ -294,6 +313,13 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
         }
         m.text = clean;
         proposal = intent::parse_marker(&mark, &repos, crate::now_ms());
+        // もう頼んだ作業と同じ提案は捨てる（2026-12-01 に、雑談の返事がもう一度出した提案で、同じ作業がもう 1 つできた）
+        if let Some(p) = &proposal
+            && intent::already_requested(p, &app.store.tasks(None, None).unwrap_or_default(), crate::now_ms())
+        {
+            tracing::info!("声: もう頼んだ作業と同じ提案なので捨てました（{}）", p.title);
+            proposal = None;
+        }
         hub.set_proposal(&conv.id, proposal.clone());
     }
     hub.record(timing.clone());

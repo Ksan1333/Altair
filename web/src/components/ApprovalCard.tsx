@@ -94,7 +94,7 @@ export function ApprovalCard({
             <button type="button" className="btn primary" onClick={() => answer("once")}>
               1 回だけ許す
             </button>
-            {approval.kind === "bash" && (
+            {approval.kind === "bash" && approval.rememberable && (
               <button type="button" className="btn" title="このリポジトリでは、同じコマンドを次の作業から聞かずに許します（設定の「リポジトリ」で外せます）" onClick={() => answer("always")}>
                 今後も許す
               </button>

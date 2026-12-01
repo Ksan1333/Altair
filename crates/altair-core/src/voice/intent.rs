@@ -37,6 +37,29 @@ pub fn parse_marker(marker: &str, repos: &[Repo], now_ms: i64) -> Option<Proposa
     Some(Proposal { repo_id: repo.map(|r| r.id.clone()), repo_name: repo.map(|r| r.name.clone()).unwrap_or(repo_name), title, goal, created_ms: now_ms })
 }
 
+/// 提案に答えられる長さ（問いかけの直後だけ。2026-12-01 に、10 分前の提案が別の「はい」で作業になった）
+pub const PROPOSAL_TTL_MS: i64 = 3 * 60_000;
+
+/// 聞き取った文に出てくるリポジトリ（名前か読み。1 つに決まるときだけ）
+pub fn repo_in_text<'a>(text: &str, repos: &'a [Repo]) -> Option<&'a Repo> {
+    let t = text.to_lowercase();
+    let hits: Vec<&Repo> = repos
+        .iter()
+        .filter(|r| {
+            let name = r.name.to_lowercase();
+            t.contains(&name) || super::reading::reading_of(&r.name).is_some_and(|k| text.contains(k) || text.contains(k.trim_end_matches('ウ')))
+        })
+        .collect();
+    (hits.len() == 1).then(|| hits[0])
+}
+
+/// 提案と同じ作業（同じリポジトリ・同じ題名）を、もう頼んであるか（1 時間以内で、失敗・捨てたものは除く）
+pub fn already_requested(p: &Proposal, tasks: &[crate::db::Task], now_ms: i64) -> bool {
+    tasks.iter().any(|t| {
+        t.repo_id.is_some() && t.repo_id == p.repo_id && t.title == p.title && now_ms - t.created_ms < 3_600_000 && !matches!(t.status.as_str(), "failed" | "discarded")
+    })
+}
+
 /// 提案への答え
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
@@ -93,6 +116,19 @@ pub fn asks_back(reply: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 名前か読みでリポジトリを選び_同じ作業は二度頼まない() {
+        let repos = [repo("r1", "Basho"), repo("r2", "AgentRules")];
+        assert_eq!(repo_in_text("バショウのほう", &repos).map(|r| r.id.as_str()), Some("r1"));
+        assert_eq!(repo_in_text("basho で", &repos).map(|r| r.id.as_str()), Some("r1"));
+        assert_eq!(repo_in_text("はい", &repos), None);
+        let p = Proposal { repo_id: Some("r1".into()), repo_name: "Basho".into(), title: "README末尾に署名追加".into(), goal: String::new(), created_ms: 0 };
+        let t = crate::db::Task { repo_id: Some("r1".into()), title: "README末尾に署名追加".into(), status: "running".into(), created_ms: 1_000, ..Default::default() };
+        assert!(already_requested(&p, std::slice::from_ref(&t), 60_000));
+        assert!(!already_requested(&p, &[crate::db::Task { status: "failed".into(), ..t.clone() }], 60_000));
+        assert!(!already_requested(&p, std::slice::from_ref(&t), 2 * 3_600_000));
+    }
 
     #[test]
     fn 問いかけで終わった返事だけ続けて聞く() {

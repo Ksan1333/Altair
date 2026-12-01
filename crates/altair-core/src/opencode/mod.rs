@@ -197,13 +197,7 @@ pub enum Reply {
 /// 「今後も許す」で、リポジトリの許すコマンドに足す形（コマンドそのもの。断るもの・空・長すぎるものは足さない）
 pub fn command_to_remember(body: &serde_json::Value) -> Option<String> {
     let c = body.get("command").and_then(serde_json::Value::as_str)?.trim();
-    if c.is_empty() || c.chars().count() > 200 || c.contains('\n') {
-        return None;
-    }
-    if config::ALWAYS_DENY.iter().any(|d| c == *d || c.starts_with(&format!("{d} "))) {
-        return None;
-    }
-    Some(c.to_string())
+    config::rememberable(c).then(|| c.to_string())
 }
 
 #[derive(Debug, PartialEq, Eq)]

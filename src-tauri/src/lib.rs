@@ -151,6 +151,11 @@ fn start_core(data_dir: &Path, user_home: &Path) -> Result<Ctx, String> {
     state.set_common_rules(Some(home::common_rules(user_home)));
     // 前に動いていた作業は、OpenCode も止まっているので中断にする。見張り（時間の上限・作業中はスリープさせない）を始める
     altair_core::work::interrupt_orphans(&state);
+    match state.store.prune_allow_commands() {
+        Ok(0) => {}
+        Ok(n) => tracing::info!("覚えてはいけなかった「今後も許す」を {n} 個消しました"),
+        Err(e) => tracing::warn!("「今後も許す」を確かめられません: {e}"),
+    }
     tauri::async_runtime::spawn(altair_core::work::watch(std::sync::Arc::downgrade(&state), altair_core::power::KeepAwake::start()));
     // 声の部品（whisper.cpp・VOICEVOX）は使うときに起こし、5 分使わなければ止める
     state.voice().engines.set_dir(Some(data_dir.join("voice")));
