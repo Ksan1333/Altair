@@ -134,6 +134,7 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
     if (detail.data && !busy) setMessages(detail.data.messages);
   }, [detail.data, busy]);
 
+  // 新しい文が来たら、いちばん下まで送る（送る欄は下に固定なので、その上に最後の文が来る）
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
   }, [messages.length, streaming, v.partial]);
@@ -247,7 +248,7 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
           </li>
         )}
       </ol>
-      <div ref={endRef} />
+      <div ref={endRef} className="thread-end" />
       {id && !detail.data && !detail.error && <p className="sub">読み込んでいます…</p>}
       {detail.error && (
         <p className="error" role="alert">

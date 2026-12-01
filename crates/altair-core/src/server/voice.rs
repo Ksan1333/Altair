@@ -157,16 +157,6 @@ pub struct Preview {
     text: Option<String>,
 }
 
-/// 選んでいる声のキャラクターの絵（右下に出す）。選べる声のほかは断る
-pub async fn portrait(_caller: Caller, State(st): State<Shared>, Path(speaker): Path<u32>) -> ApiResult<Response> {
-    if !crate::settings::SPEAKERS.iter().any(|(id, _)| *id == speaker) {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "voice", "その声の絵はありません"));
-    }
-    let path = st.voice().engines.dir().and_then(|d| crate::voice::portrait_path(&d, speaker)).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "voice", "VOICEVOX の絵が見つかりません"))?;
-    let png = tokio::fs::read(&path).await.map_err(|e| ApiError::new(StatusCode::NOT_FOUND, "voice", e.to_string()))?;
-    Ok(([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "private, max-age=86400")], png).into_response())
-}
-
 pub async fn preview(_caller: Caller, State(st): State<Shared>, Json(p): Json<Preview>) -> ApiResult<Response> {
     let v = st.settings().voice;
     let speaker = p.speaker.unwrap_or(v.speaker);
