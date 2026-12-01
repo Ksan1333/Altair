@@ -6,6 +6,7 @@
 //! - 起動できないとき（DB が壊れている・ポートが使われているなど）は、理由を出して終わる。DB には何も書かない
 
 mod caption;
+mod other_audio;
 mod voice;
 mod webview_data;
 
@@ -84,6 +85,8 @@ pub fn run() {
             build_tray(app.handle())?;
             // 声（M3）：ホットキー・録音・再生
             voice::setup(app.handle(), &state)?;
+            // BGM：ほかのアプリが音を出したら止める
+            other_audio::watch(app.handle());
             tracing::info!("Altair {} を起動しました（トレイまで {} ms）", altair_core::VERSION, started.elapsed().as_millis());
             if !hidden {
                 show_main(app.handle())?;

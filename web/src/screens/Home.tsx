@@ -1,4 +1,5 @@
 // ホーム。早見盤（既定。今日の 24 時間の円）とシンプル（一覧）。中身と操作はどちらも同じで、並べ方だけが違う。
+import { useEffect, useState } from "react";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { Icon } from "../components/Icon";
 import { TalkButton } from "../components/TalkButton";
@@ -409,6 +410,41 @@ function SkyDial({ stars, now, size, vega, motion }: { stars: Star[]; now: numbe
   );
 }
 
+/** 早見盤のまん中の太陽（話すボタンの中身）。丸い核に天文の太陽の記号（輪と点）、まわりに長短 16 本の光の線 */
+function Sun() {
+  const rays = Array.from({ length: 16 }, (_, i) => {
+    const a = (i / 16) * Math.PI * 2;
+    const r1 = i % 2 === 0 ? 41 : 37;
+    return <line key={i} x1={44 + Math.cos(a) * 32} y1={44 + Math.sin(a) * 32} x2={44 + Math.cos(a) * r1} y2={44 + Math.sin(a) * r1} />;
+  });
+  return (
+    <svg className="sun" viewBox="0 0 88 88" aria-hidden="true">
+      <g className="sun-rays">{rays}</g>
+      <circle className="sun-core" cx="44" cy="44" r="26" />
+      <circle className="sun-mark" cx="44" cy="44" r="15" />
+      <circle className="sun-dot" cx="44" cy="44" r="3.5" />
+    </svg>
+  );
+}
+
+/** 「アルタイル」と呼びかけられたら、まん中から盤の縁まで細い輪が 3 つ広がる（1.4 秒） */
+function WakeRipple() {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const onWake = () => setN((x) => x + 1);
+    window.addEventListener("altair:wake", onWake);
+    return () => window.removeEventListener("altair:wake", onWake);
+  }, []);
+  if (n === 0) return null;
+  return (
+    <svg key={n} className="wake-ripple" viewBox="0 0 100 100" aria-hidden="true">
+      {[0, 1, 2].map((i) => (
+        <circle key={i} cx="50" cy="50" r="50" style={{ animationDelay: `${i * 180}ms` }} />
+      ))}
+    </svg>
+  );
+}
+
 function SkyHome() {
   const live = useLive();
   const spend = useData<Spend>("/api/spend", 30000);
@@ -433,6 +469,7 @@ function SkyHome() {
   ];
   const waiting = waitingCount(live);
   const size = live.vega ? 352 : 552;
+  const voice = useVoice();
 
   return (
     <div className="page sky">
@@ -447,13 +484,11 @@ function SkyHome() {
       </header>
       <div className="sky-grid">
         <div className="sky-dial">
-          <div className="dial-wrap" style={{ width: size, height: size }}>
+          <div className="dial-wrap" data-voice={voice.state} style={{ width: size, height: size }}>
             <SkyDial stars={stars} now={now} size={size} vega={live.vega} motion={live.look.motion} />
+            <WakeRipple />
             <TalkButton className="talk" follow>
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-                <rect x="9" y="3" width="6" height="11" rx="3" />
-                <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
-              </svg>
+              <Sun />
             </TalkButton>
           </div>
           <VoiceLine />

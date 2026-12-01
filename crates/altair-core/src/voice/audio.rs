@@ -6,8 +6,12 @@
 
 /// 聞き取り（whisper.cpp）に渡す音の速さ
 pub const STT_RATE: u32 = 16_000;
-/// 話し終わりとみなす無音の長さ（仕様書 5 章）
-pub const END_SILENCE_MS: u32 = 800;
+/// 話し終わりとみなす無音の長さの既定（仕様書 5 章。設定の「話し終わりの待ち」で 0.6〜2.0 秒に変えられる。2026-12-01 に「話している途中で話し始める」と言われて 0.8 秒から 1.0 秒にした）
+pub const END_SILENCE_MS: u32 = 1_000;
+/// 呼びかけを待つときの区切りの無音（「アルタイル、」のあとの間で切らないよう、少し長くする）
+pub const WAKE_SILENCE_MS: u32 = 1_300;
+/// 返事のあとに続けて聞くとき、話し始めるのを待つ長さ
+pub const FOLLOW_WAIT_MS: u32 = 6_000;
 /// 1 回に録る長さの上限
 pub const MAX_SPEECH_MS: u32 = 30_000;
 /// 話しかけてから、話し始めるのを待つ長さ
@@ -143,6 +147,10 @@ pub struct Endpointer {
     kept: Vec<f32>,
     /// 話し始める前の 0.3 秒（頭の音を切らないため）
     pre: std::collections::VecDeque<f32>,
+    /// 話し終わりとみなす無音の長さ
+    end_ms: u32,
+    /// 話し始めるのを待つ長さ
+    start_wait_ms: u32,
 }
 
 const FRAME: usize = (STT_RATE / 50) as usize; // 20ms
@@ -163,7 +171,16 @@ impl Default for Endpointer {
             speech_ms: 0,
             kept: Vec::new(),
             pre: std::collections::VecDeque::with_capacity(PRE_ROLL),
+            end_ms: END_SILENCE_MS,
+            start_wait_ms: START_WAIT_MS,
         }
+    }
+}
+
+impl Endpointer {
+    /// 話し終わりの無音（ミリ秒。600〜2000 に収める）と、話し始めるのを待つ長さを決めて作る
+    pub fn with(end_ms: u32, start_wait_ms: u32) -> Self {
+        Self { end_ms: end_ms.clamp(600, 2_000), start_wait_ms, ..Self::default() }
     }
 }
 
@@ -213,7 +230,7 @@ impl Endpointer {
                 self.silence_ms += 20;
                 self.floor = self.floor * 0.95 + rms * 0.05;
             }
-            if self.silence_ms >= END_SILENCE_MS {
+            if self.silence_ms >= self.end_ms {
                 // 終わりの無音は 0.3 秒だけ残す
                 let cut = ((self.silence_ms - 300) as usize * STT_RATE as usize / 1000).min(self.kept.len());
                 self.kept.truncate(self.kept.len() - cut);
@@ -235,7 +252,7 @@ impl Endpointer {
                 self.loud_frames = 0;
                 self.floor = self.floor * 0.9 + rms * 0.1;
             }
-            if self.elapsed_ms >= START_WAIT_MS {
+            if self.elapsed_ms >= self.start_wait_ms {
                 return Endpoint::NoSpeech;
             }
         }
@@ -288,13 +305,23 @@ mod tests {
     }
 
     #[test]
-    fn 話して_0_8_秒黙ったら終わり() {
-        let mut e = Endpointer::default();
+    fn 話して_決めた長さだけ黙ったら終わり() {
+        let mut e = Endpointer::with(800, START_WAIT_MS);
         assert_eq!(e.push(&tone(500, 0.0)), Endpoint::Listening);
         assert_eq!(e.push(&tone(1500, 0.3)), Endpoint::Listening);
         assert!(e.speaking());
         assert_eq!(e.push(&tone(700, 0.0)), Endpoint::Listening, "0.7 秒ではまだ");
         assert_eq!(e.push(&tone(200, 0.0)), Endpoint::Done);
+        // 既定の 1.0 秒なら、0.9 秒の間では切らない（話している途中の間）
+        let mut d = Endpointer::default();
+        d.push(&tone(500, 0.0));
+        d.push(&tone(1000, 0.3));
+        assert_eq!(d.push(&tone(900, 0.0)), Endpoint::Listening);
+        assert_eq!(d.push(&tone(1000, 0.3)), Endpoint::Listening, "続けて話せば続く");
+        assert_eq!(d.push(&tone(1000, 0.0)), Endpoint::Done);
+        // 返事のあとに続けて聞くときは、6 秒で待つのをやめる
+        let mut f = Endpointer::with(1000, FOLLOW_WAIT_MS);
+        assert_eq!(f.push(&tone(FOLLOW_WAIT_MS, 0.0)), Endpoint::NoSpeech);
         let speech = e.take_speech();
         // 頭の 0.3 秒 ＋ 声 1.5 秒 ＋ 終わりの 0.3 秒くらい
         let ms = speech.len() as u32 * 1000 / STT_RATE;

@@ -3,11 +3,24 @@
 import { useEffect, useRef } from "react";
 import { Ambience } from "../lib/ambience";
 import { startCosmos, type CosmosHandle } from "../lib/cosmos";
+import { useVoice, type VoiceState } from "../lib/voice";
+
+/** 声の様子ごとの針の勢い */
+const ENERGY: Record<VoiceState, number> = { idle: 0, listening: 0.6, hearing: 0.9, thinking: 1, speaking: 0.75 };
 
 export function Cosmos({ motion }: { motion: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const handle = useRef<CosmosHandle | null>(null);
   const first = useRef(motion);
+  const voice = useVoice();
+
+  useEffect(() => handle.current?.setEnergy(ENERGY[voice.state] ?? 0), [voice.state]);
+  // 「アルタイル」と呼びかけられたら一度大きく揺らす
+  useEffect(() => {
+    const onWake = () => handle.current?.kick();
+    window.addEventListener("altair:wake", onWake);
+    return () => window.removeEventListener("altair:wake", onWake);
+  }, []);
 
   useEffect(() => {
     if (!canvas.current) return;
@@ -31,13 +44,15 @@ export function useAmbience(enabled: boolean, volume: number) {
   const shown = useRef(true);
   // ブラックホールの向こうでセイレーンの歌が流れている間は止める
   const siren = useRef(false);
+  // ほかのアプリが音を出している間も止める（本体が見張って知らせる。src-tauri/src/other_audio.rs）
+  const others = useRef(false);
 
   useEffect(() => {
     if (!enabled) return;
     const a = new Ambience();
     amb.current = a;
     const sync = () => {
-      if (shown.current && !siren.current && !document.hidden && vol.current > 0) a.play(vol.current);
+      if (shown.current && !siren.current && !others.current && !document.hidden && vol.current > 0) a.play(vol.current);
       else a.pause();
     };
     const onSiren = (e: Event) => {
@@ -45,6 +60,11 @@ export function useAmbience(enabled: boolean, volume: number) {
       sync();
     };
     window.addEventListener("altair:siren", onSiren);
+    const onOthers = (e: Event) => {
+      others.current = (e as CustomEvent<boolean>).detail === true;
+      sync();
+    };
+    window.addEventListener("altair:otheraudio", onOthers);
     // 窓（Tauri）からの「最小化した・戻った」
     const onShown = (e: Event) => {
       shown.current = (e as CustomEvent<boolean>).detail !== false;
@@ -56,6 +76,7 @@ export function useAmbience(enabled: boolean, volume: number) {
     return () => {
       window.removeEventListener("altair:shown", onShown);
       window.removeEventListener("altair:siren", onSiren);
+      window.removeEventListener("altair:otheraudio", onOthers);
       document.removeEventListener("visibilitychange", sync);
       a.close();
       amb.current = null;
@@ -66,6 +87,6 @@ export function useAmbience(enabled: boolean, volume: number) {
     const a = amb.current;
     if (!a) return;
     if (volume <= 0) a.pause();
-    else if (shown.current && !siren.current && !document.hidden) a.play(volume);
+    else if (shown.current && !siren.current && !others.current && !document.hidden) a.play(volume);
   }, [volume]);
 }

@@ -57,6 +57,18 @@ describe("背景の宇宙", () => {
         expect(Math.abs(needleAngle(n, t + 1 / 30) - a)).toBeLessThan(0.05);
       }
       expect(hi - lo).toBeGreaterThan(n.swing * 0.3);
+      // 声のやりとりの間（勢い 1）は大きく速く揺れるが、30° を超えず、1 こまでとびはねない
+      let moved = 0;
+      for (let t = 0; t < 60; t += 1 / 30) {
+        const a = needleAngle(n, t, 1);
+        const b = needleAngle(n, t + 1 / 30, 1);
+        expect(Math.abs(a - n.base)).toBeLessThan(0.52);
+        expect(Math.abs(b - a)).toBeLessThan(0.06);
+        moved += Math.abs(b - a);
+      }
+      let calm = 0;
+      for (let t = 0; t < 60; t += 1 / 30) calm += Math.abs(needleAngle(n, t + 1 / 30) - needleAngle(n, t));
+      expect(moved).toBeGreaterThan(calm * 3);
     }
   });
 

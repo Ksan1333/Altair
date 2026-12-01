@@ -171,10 +171,15 @@ export function valueNoise(x: number, y: number, seed = 11): number {
 /**
  * 針の向き（真下から、ラジアン）。なめらかな乱数で決まった向きへ寄り、その上で小さく震える
  */
-export function needleAngle(n: Needle, t: number): number {
+export function needleAngle(n: Needle, t: number, energy = 0): number {
   const wander = (valueNoise(t * n.rate, 0.5, n.seed) - 0.5) * 2 * n.swing;
   const tremor = Math.sin(t * (2.1 + n.rate * 6) + n.seed) * 0.004;
-  return n.base + wander + tremor;
+  if (energy <= 0) return n.base + wander + tremor;
+  // 声のやりとりの間は活発に：速い揺れを重ね、震えも大きくする（energy は 0〜1。なめらかに上げ下げするので跳ばない）
+  const e = Math.min(1, energy);
+  const busy = (valueNoise(t * (0.9 + n.rate * 4), 2.5, n.seed) - 0.5) * 2 * (0.08 + n.swing);
+  const shiver = Math.sin(t * (7 + n.rate * 20) + n.seed * 3) * 0.012;
+  return n.base + wander + tremor + e * (busy + shiver);
 }
 
 /** 星の明るさ（0〜1）。ゆっくり上下し、消えきらない */
@@ -298,6 +303,10 @@ function makeNebula(w: number, h: number, color: string): HTMLCanvasElement {
 export interface CosmosHandle {
   /** 動かすか（false なら止まった 1 枚を描く） */
   setMoving(moving: boolean): void;
+  /** 声のやりとりの勢い（0〜1）。針の揺れが活発になる */
+  setEnergy(target: number): void;
+  /** 呼びかけられた：針を一度大きく揺らす */
+  kick(): void;
   stop(): void;
 }
 
@@ -322,6 +331,11 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
   let scratch: { x: number; until: number; tilt: number } | null = null;
   let nextScratch = performance.now() + 6000;
   const t0 = performance.now();
+  // 針の勢い：目標へ 1 秒ほどで寄せる。呼びかけの一揺れは 1.2 秒で消える
+  let energy = 0;
+  let energyTarget = 0;
+  let kickAt = -1e9;
+  let lastDraw = performance.now();
 
   const resize = () => {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -458,9 +472,14 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
       dot(g.cx + Math.cos(a) * g.rings[1], g.cy + Math.sin(a) * g.rings[1], 1.8);
     }
 
-    // 針：内側の円から外へ。1 本ずつランダムに揺れる
+    // 針：内側の円から外へ。1 本ずつランダムに揺れる（声のやりとりの間は活発に）
+    const dt = Math.min(0.1, (now - lastDraw) / 1000);
+    lastDraw = now;
+    energy += (energyTarget - energy) * Math.min(1, dt * 2.5);
+    const kickLeft = Math.max(0, 1 - (now - kickAt) / 1200);
+    const e = still ? 0 : Math.min(1, energy + kickLeft * 0.8);
     for (const n of needles) {
-      const a = Math.PI / 2 - needleAngle(n, t);
+      const a = Math.PI / 2 - needleAngle(n, t, e);
       const r0 = g.rings[0];
       const to = g.unit * n.length;
       const ex = g.cx + Math.cos(a) * to;
@@ -555,6 +574,12 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
       if (m === want) return;
       want = m;
       restart();
+    },
+    setEnergy(target) {
+      energyTarget = Math.max(0, Math.min(1, target));
+    },
+    kick() {
+      kickAt = performance.now();
     },
     stop() {
       cancelAnimationFrame(raf);

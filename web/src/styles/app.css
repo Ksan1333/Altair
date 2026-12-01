@@ -1518,8 +1518,9 @@ code.select {
   transform: translate(-50%, -50%);
   border-radius: 50%;
   border: 0;
-  background: var(--accent-disc);
-  color: var(--on-disc-accent);
+  padding: 0;
+  background: transparent;
+  color: var(--accent-disc);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -1528,6 +1529,91 @@ code.select {
 [data-surface="vega"] .talk {
   width: 64px;
   height: 64px;
+}
+/* まん中の太陽（2026-12-01 に「マイクがダサい。太陽とかは？」と言われて替えた）。光の線は 2 分で 1 周し、
+   聞いている間は声の大きさで伸び、考えている間は速く回る。光る影・ぼかしは使わない */
+.sun {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.sun-rays {
+  stroke: var(--accent-disc);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  transform-box: view-box;
+  transform-origin: 44px 44px;
+  animation: sun-turn 120s linear infinite;
+  transition: scale 150ms linear;
+}
+.sun-core {
+  fill: var(--accent-disc);
+}
+.sun-mark {
+  fill: none;
+  stroke: var(--on-disc-accent);
+  stroke-width: 1.4;
+  opacity: 0.55;
+}
+.sun-dot {
+  fill: var(--on-disc-accent);
+}
+.talk:hover .sun-rays {
+  stroke-width: 2.2;
+}
+.talk.listening .sun-rays {
+  scale: calc(1.06 + var(--ring-k, 0.5) * 0.14);
+}
+.dial-wrap[data-voice="hearing"] .sun-rays,
+.dial-wrap[data-voice="thinking"] .sun-rays {
+  animation-duration: 8s;
+}
+.dial-wrap[data-voice="speaking"] .sun-rays {
+  animation-duration: 30s;
+}
+@keyframes sun-turn {
+  to {
+    rotate: 360deg;
+  }
+}
+/* 呼びかけの波：まん中から盤の縁まで細い輪が 3 つ、180ms ずつずれて広がる */
+.wake-ripple {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.wake-ripple circle {
+  fill: none;
+  stroke: var(--accent-disc);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  transform-box: view-box;
+  transform-origin: 50px 50px;
+  opacity: 0;
+  animation: wake-ripple 1400ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+@keyframes wake-ripple {
+  from {
+    scale: 0.16;
+    opacity: 0.9;
+  }
+  to {
+    scale: 1;
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sun-rays {
+    animation: none;
+    transition: none;
+  }
+  .wake-ripple {
+    display: none;
+  }
 }
 .legend {
   margin-top: var(--space-4);
@@ -1879,7 +1965,6 @@ code.select {
 
 /* ---------- 声（M3） ---------- */
 /* マイクの輪：声の大きさで 0〜8px 広がる（design-system.md の「動き」。PC は録音中に 4px） */
-.talk.listening,
 .talk-fab.listening,
 .talk-inline.listening {
   box-shadow: 0 0 0 var(--ring, 0px) var(--accent);
@@ -1918,7 +2003,7 @@ code.select {
   font-size: var(--text-caption);
 }
 @media (prefers-reduced-motion: reduce) {
-  .talk.listening,
+  .talk.listening .sun-rays,
   .talk-fab.listening,
   .talk-inline.listening {
     transition: none;

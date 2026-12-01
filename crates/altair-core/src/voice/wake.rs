@@ -44,9 +44,42 @@ pub fn wake_split(heard: &str) -> Option<String> {
     Some(tail.to_string())
 }
 
+/// 比べる用の形（カタカナ・大文字にし、空白と句読点を除く）
+fn norm(s: &str) -> String {
+    s.chars()
+        .filter(|c| !(c.is_whitespace() || "、。，．,.!?！？「」『』…〜~-・".contains(*c)))
+        .map(|c| match c {
+            'ぁ'..='ゖ' => char::from_u32(c as u32 + 0x60).unwrap_or(c),
+            'a'..='z' => c.to_ascii_uppercase(),
+            _ => c,
+        })
+        .collect()
+}
+
+/// 読み上げの途中に聞こえた声が、Altair が自分で言ったことを拾っただけか（スピーカーの音がマイクに入る）。
+/// 聞こえた文の頭 6 文字が、読み上げた文の中にあれば自分の声とみなす
+pub fn is_echo(heard: &str, said: &str) -> bool {
+    let h = norm(heard);
+    let s = norm(said);
+    if h.is_empty() || s.is_empty() {
+        return false;
+    }
+    let head: String = h.chars().take(6).collect();
+    s.contains(&head)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 読み上げた文を拾っただけなら自分の声とみなす() {
+        let said = "アルタイルです。明日の東京は晴れで、最高気温は 15 度です。";
+        assert!(is_echo("あるたいるです 明日の東京は", said));
+        assert!(is_echo("最高気温は15度です", said));
+        assert!(!is_echo("アルタイル、ちょっと待って", said));
+        assert!(!is_echo("アルタイル", ""));
+    }
 
     #[test]
     fn 先頭の名前で呼びかけを見分け_続きを取り出す() {

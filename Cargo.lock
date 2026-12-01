@@ -148,6 +148,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tokio",
  "tracing",
+ "windows",
  "windows-sys 0.61.2",
 ]
 

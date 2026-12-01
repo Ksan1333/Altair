@@ -61,12 +61,14 @@ pub struct VoicePatch {
     warm_on_open: Option<bool>,
     keep_warm: Option<bool>,
     wake_word: Option<bool>,
+    end_silence_ms: Option<u32>,
+    follow_up: Option<bool>,
 }
 
 pub async fn put_settings(caller: Caller, State(st): State<Shared>, Json(p): Json<VoicePatch>) -> ApiResult<Json<Value>> {
     let owner = caller.is_owner();
-    if !owner && (p.enabled.is_some() || p.hotkey.is_some() || p.gpu.is_some() || p.warm_on_open.is_some() || p.keep_warm.is_some() || p.wake_word.is_some()) {
-        return Err(ApiError::forbidden("声を入れる・ホットキー・GPU・部品の起こし方・呼びかけは PC の Altair の窓からだけ変えられます"));
+    if !owner && (p.enabled.is_some() || p.hotkey.is_some() || p.gpu.is_some() || p.warm_on_open.is_some() || p.keep_warm.is_some() || p.wake_word.is_some() || p.end_silence_ms.is_some() || p.follow_up.is_some()) {
+        return Err(ApiError::forbidden("声を入れる・ホットキー・GPU・部品の起こし方・呼びかけ・PC のマイクの聞き方は PC の Altair の窓からだけ変えられます"));
     }
     // 空のホットキーは「使わない」
     if let Some(h) = &p.hotkey
@@ -99,6 +101,12 @@ pub async fn put_settings(caller: Caller, State(st): State<Shared>, Json(p): Jso
         }
         if let Some(x) = p.wake_word {
             v.wake_word = x;
+        }
+        if let Some(x) = p.end_silence_ms {
+            v.end_silence_ms = x;
+        }
+        if let Some(x) = p.follow_up {
+            v.follow_up = x;
         }
         if let Some(x) = p.keep_warm {
             v.keep_warm = x;
@@ -193,6 +201,7 @@ pub async fn turn(caller: Caller, State(st): State<Shared>, Query(q): Query<Turn
         wav: body.to_vec(),
         end_wait_ms: 0,
         heard: None,
+        follow: false,
     };
     let (tx, mut rx) = mpsc::channel::<Out>(64);
     let (out_tx, out_rx) = mpsc::channel::<Bytes>(64);

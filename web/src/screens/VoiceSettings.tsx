@@ -23,6 +23,7 @@ export function VoiceSettingsView() {
   // null は「まだ読んでいない」（空の文字は「ホットキーを使わない」）
   const [hotkey, setHotkey] = useState<string | null>(null);
   const [speed, setSpeed] = useState<number | null>(null);
+  const [endMs, setEndMs] = useState<number | null>(null);
   const [trying, setTrying] = useState(false);
 
   useEffect(() => {
@@ -155,14 +156,33 @@ export function VoiceSettingsView() {
               {s.hotkeyError}
             </p>
           )}
+          <p className="sub">押すと聞き始め、下の「話し終わりの待ち」だけ黙ると区切ります。聞いている間にもう一度押すと、そこで区切ります。窓を閉じていても使えます。空にするとホットキーを使いません（話すボタンで話しかけます）。</p>
+          <label className="volume">
+            <span>話し終わりの待ち</span>
+            <input
+              type="range"
+              min={600}
+              max={2000}
+              step={100}
+              value={endMs ?? s.settings.endSilenceMs}
+              onChange={(e) => setEndMs(Number(e.target.value))}
+              onPointerUp={() => endMs != null && void save({ endSilenceMs: endMs })}
+              onKeyUp={() => endMs != null && void save({ endSilenceMs: endMs })}
+            />
+            <span className="sub">{((endMs ?? s.settings.endSilenceMs) / 1000).toFixed(1)} 秒</span>
+          </label>
+          <p className="sub">これだけ黙ると話し終わりとみなします。話している途中で答え始めてしまうなら長くし、答えが遅いと感じたら短くします（呼びかけを待つときは 1.3 秒より短くしません）。</p>
+          <label className="radio">
+            <input type="checkbox" checked={s.settings.followUp} onChange={(e) => void save({ followUp: e.target.checked })} />
+            答え終わったら、続けて 6 秒聞く（名前を呼ばずに話を続けられます。話さなければ黙って待つのをやめます）
+          </label>
           <label className="radio">
             <input type="checkbox" checked={s.settings.wakeWord} disabled={!s.settings.enabled} onChange={(e) => void save({ wakeWord: e.target.checked })} />
             「アルタイル」と呼びかけて話しかける（「アルタイル、明日の天気は？」のように続けて言うか、「アルタイル」と呼んで「はい」のあとに話します）
           </label>
           <p className="sub">
-            入れている間はマイクを開いたままにし、話し声を PC の中で聞き取って名前を探します。名前で始まらない声は、その場で捨てます（残さず、外にも送りません）。聞き取りの部品は起こしたままになります。トレイのメニューからも切れます。
+            入れている間はマイクを開いたままにし、話し声を PC の中で聞き取って名前を探します。名前で始まらない声は、その場で捨てます（残さず、外にも送りません）。Altair が答えている途中でも、「アルタイル」と呼ぶと読み上げを止めて聞きます。聞き取りの部品は起こしたままになります。トレイのメニューからも切れます。
           </p>
-          <p className="sub">押すと聞き始め、0.8 秒黙ると区切ります。聞いている間にもう一度押すと、そこで区切ります。窓を閉じていても使えます。空にするとホットキーを使いません（話すボタンで話しかけます）。</p>
           <label className="radio">
             <input type="checkbox" checked={s.settings.warmOnOpen} onChange={(e) => void save({ warmOnOpen: e.target.checked })} />
             画面を開いたら声の部品を先に起こす（ホームや会話を開いたとき・Vega でボタンに触れたとき。話し始めてから起こすより数秒速く答えます）

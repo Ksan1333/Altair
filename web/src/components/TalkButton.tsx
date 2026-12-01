@@ -65,7 +65,8 @@ export function TalkButton({
         : "話しかける";
 
   const ring = listening ? Math.round((live.vega ? v.level : 0.5) * 8) : 0;
-  const style = { "--ring": `${ring}px` } as CSSProperties;
+  // --ring-k は 0〜1（早見盤の太陽の光の線を伸ばす）
+  const style = { "--ring": `${ring}px`, "--ring-k": ring / 8 } as CSSProperties;
 
   if (!enabled) {
     return (

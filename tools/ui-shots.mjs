@@ -55,6 +55,10 @@ for (const s of screens) {
   shots.push({ name: `vega-${s.replace("/", "-")}`, vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "dark" }, hash: `#/${s}`, full: true });
 }
 // 設定の「見た目」のいちばん下（背景と音）
+// 呼びかけを聞いた直後（早見盤の波が広がる途中・背景の針が大きく揺れる・太陽は考えている）
+const WAKE = "window.dispatchEvent(new CustomEvent('altair:voice',{detail:{type:'state',state:'thinking',conversationId:null}}));window.dispatchEvent(new CustomEvent('altair:voice',{detail:{type:'wake'}}))";
+shots.push({ name: "pc-home-sky-wake", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", eval: WAKE, wait: 450 });
+shots.push({ name: "pc-home-sky-wake-light", vega: false, size: PC, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/", eval: WAKE, wait: 700 });
 shots.push({ name: "pc-settings-look-end", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/look", end: true });
 // 設定の画面のブラックホールを押して、向こうの宇宙を開いたところ（明るい表示でも暗い宇宙）
 shots.push({ name: "pc-settings-look-light", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/settings/look" });
@@ -194,6 +198,11 @@ try {
     await sleep(100);
     await send("Page.navigate", { url: `${base}/${hash}` });
     await sleep(1500);
+    // 本体からの知らせを真似る（呼びかけの波・考えている間の太陽）。wait ミリ秒後の途中の絵を撮る
+    if (s.eval) {
+      await send("Runtime.evaluate", { expression: s.eval });
+      await sleep(s.wait ?? 500);
+    }
     if (s.click) {
       await send("Runtime.evaluate", { expression: `document.querySelector(${JSON.stringify(s.click)}).click()` });
       await sleep(1200);

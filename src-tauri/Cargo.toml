@@ -40,3 +40,5 @@ serde_json.workspace = true
 # タイトルバーの色（DWMWA_CAPTION_COLOR。Windows 11）と、起動できないときの知らせ（MessageBoxW）
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging"] }
+# BGM：ほかのアプリが音を出しているか（WASAPI のセッション）
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }

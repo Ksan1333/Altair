@@ -108,6 +108,11 @@ fn register_hotkey(app: &AppHandle, st: &Shared, v: &Voice) {
 
 /// 話しかける：録音中なら区切り、そうでなければ（読み上げを止めて）録音を始める
 fn toggle(app: &AppHandle, conversation: Option<String>) {
+    listen(app, conversation, false);
+}
+
+/// 録音を始める（録音中なら区切る）。follow は返事のあとに続けて聞くとき（6 秒話さなければ黙ってやめる）
+fn listen(app: &AppHandle, conversation: Option<String>, follow: bool) {
     let Some(ctx) = app.try_state::<crate::Ctx>() else { return };
     let st = ctx.state.clone();
     if !st.settings().voice.enabled {
@@ -117,18 +122,24 @@ fn toggle(app: &AppHandle, conversation: Option<String>) {
     {
         let mut slot = pc.listening.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(flag) = slot.as_ref() {
-            flag.store(true, Ordering::Relaxed);
+            if !follow {
+                flag.store(true, Ordering::Relaxed);
+            }
             return;
+        }
+        // 考えている・読み上げている途中なら割り込む
+        if st.voice().busy() || pc.player.busy(0) {
+            st.voice().interrupt();
         }
         pc.player.stop();
         let flag = Arc::new(AtomicBool::new(false));
         *slot = Some(flag.clone());
         drop(slot);
-        start(st, pc.clone(), flag, conversation);
+        start(app.clone(), st, pc.clone(), flag, conversation, follow);
     }
 }
 
-fn start(st: Shared, pc: Arc<PcVoice>, stop: Arc<AtomicBool>, conversation: Option<String>) {
+fn start(app: AppHandle, st: Shared, pc: Arc<PcVoice>, stop: Arc<AtomicBool>, conversation: Option<String>, follow: bool) {
     let conversation = conversation.or_else(|| st.voice().pc_conversation());
     st.voice().state("listening", conversation.as_deref());
     // 録っている間に、聞き取りと読み上げの部品を起こしておく
@@ -137,8 +148,9 @@ fn start(st: Shared, pc: Arc<PcVoice>, stop: Arc<AtomicBool>, conversation: Opti
         let gpu = warm.settings().voice.gpu;
         warm.voice().engines.warm(gpu).await;
     });
+    let end_ms = st.settings().voice.end_silence_ms;
     std::thread::spawn(move || {
-        let got = capture(&stop);
+        let got = capture(&stop, end_ms, if follow { audio::FOLLOW_WAIT_MS } else { audio::START_WAIT_MS });
         *pc.listening.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let (speech, by_silence) = match got {
             Ok(x) => x,
@@ -151,10 +163,11 @@ fn start(st: Shared, pc: Arc<PcVoice>, stop: Arc<AtomicBool>, conversation: Opti
         };
         if speech.is_empty() {
             st.voice().state("idle", conversation.as_deref());
+            // 続けて聞いていたときは、話さなければ黙ってやめる
             st.voice().emit(altair_core::voice::VoiceEvent::Done {
                 conversation_id: conversation,
                 text: String::new(),
-                error: Some("声が聞こえませんでした".into()),
+                error: (!follow).then(|| "声が聞こえませんでした".into()),
             });
             return;
         }
@@ -164,23 +177,56 @@ fn start(st: Shared, pc: Arc<PcVoice>, stop: Arc<AtomicBool>, conversation: Opti
             origin: "pc".into(),
             model: None,
             wav,
-            end_wait_ms: if by_silence { i64::from(audio::END_SILENCE_MS) } else { 0 },
+            end_wait_ms: if by_silence { i64::from(end_ms) } else { 0 },
             heard: None,
+            follow,
         };
-        tauri::async_runtime::spawn(run_turn(st, pc, req));
+        tauri::async_runtime::spawn(run_turn(app, st, pc, req));
     });
 }
 
 /// やりとりを進め、返ってきた声を順に流す
-async fn run_turn(st: Shared, pc: Arc<PcVoice>, req: TurnRequest) {
+async fn run_turn(app: AppHandle, st: Shared, pc: Arc<PcVoice>, req: TurnRequest) {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Out>(64);
     let st2 = st.clone();
     tokio::spawn(async move { flow::turn(&st2, req, tx).await });
+    let epoch = pc.player.epoch();
+    let mut heard = false;
+    let mut spoke = false;
     while let Some(o) = rx.recv().await {
-        if let Out::Audio { wav, .. } = o {
-            pc.player.play(wav);
+        // 止められた（割り込まれた）ら、このやりとりの残りの声は流さない
+        if pc.player.epoch() != epoch {
+            return;
+        }
+        match o {
+            Out::Heard { text, .. } => heard = !text.trim().is_empty(),
+            Out::Audio { wav, .. } => {
+                spoke = true;
+                pc.player.play(wav);
+            }
+            _ => {}
         }
     }
+    // 答え終わったら、続けて少しの間聞く（名前を呼ばなくても話を続けられる）
+    let v = st.settings().voice;
+    if !(heard && spoke && v.enabled && v.follow_up) {
+        return;
+    }
+    for _ in 0..1200 {
+        if pc.player.epoch() != epoch {
+            return;
+        }
+        if !pc.player.busy(0) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // スピーカーの残りの音を拾わないよう、少し置いてから
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    if pc.player.epoch() != epoch || st.voice().busy() || pc.player.busy(0) {
+        return;
+    }
+    listen(&app, None, true);
 }
 
 /// トレイの説明：聞いている・呼びかけを待っている・ふだん
@@ -261,29 +307,29 @@ fn wake_loop(app: AppHandle, st: Shared, pc: Arc<PcVoice>, run: Arc<AtomicBool>)
                 continue;
             }
         };
-        let mut ep = Endpointer::default();
+        let mut ep = wake_ep(&st);
         while run.load(Ordering::Relaxed) {
             let chunk = match rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(c) => c,
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             };
+            // 録音・聞き取りの間だけ休む。考えている・読み上げている間も聞き、呼びかけられたら割り込む
             let paused = checking.load(Ordering::Relaxed)
                 || pc.listening.lock().unwrap_or_else(|e| e.into_inner()).is_some()
-                || st.voice().busy()
-                || pc.player.busy(800);
+                || matches!(st.voice().current().as_str(), "listening" | "hearing");
             if paused {
-                ep = Endpointer::default();
+                ep = wake_ep(&st);
                 continue;
             }
             let mono = audio::downmix(&chunk, channels);
             match ep.push(&audio::resample(&mono, rate, audio::STT_RATE)) {
                 Endpoint::Listening => {}
                 // 話さないまま時間がたったら、周りの音を測り直して待ち続ける
-                Endpoint::NoSpeech => ep = Endpointer::default(),
+                Endpoint::NoSpeech => ep = wake_ep(&st),
                 Endpoint::Done | Endpoint::TooLong => {
                     let speech = ep.take_speech();
-                    ep = Endpointer::default();
+                    ep = wake_ep(&st);
                     // 0.3 秒より短いものは物音とみなす
                     if speech.len() < audio::STT_RATE as usize * 3 / 10 {
                         continue;
@@ -314,8 +360,22 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
     let Ok((text, _)) = st.voice().engines.transcribe(wav, v.gpu).await else { return };
     let stt_ms = t.elapsed().as_millis() as i64;
     let Some(rest) = altair_core::voice::wake::wake_split(&text) else { return };
-    tracing::info!("声: 呼びかけを聞きました（続き {} 文字）", rest.chars().count());
-    if rest.is_empty() {
+    // 考えている・読み上げている途中なら割り込む。ただし自分の声を拾っただけなら無視する
+    let barge = st.voice().busy() || pc.player.busy(0);
+    if barge && altair_core::voice::wake::is_echo(&text, &st.voice().said()) {
+        return;
+    }
+    tracing::info!("声: 呼びかけを聞きました（続き {} 文字{}）", rest.chars().count(), if barge { "・割り込み" } else { "" });
+    // 画面の早見盤を波打たせる
+    st.voice().emit(altair_core::voice::VoiceEvent::Wake);
+    if barge {
+        st.voice().interrupt();
+        pc.player.stop();
+    }
+    if rest.is_empty() && barge {
+        // 割り込んだときは「はい」を言わず、すぐ聞く
+        toggle(&app, None);
+    } else if rest.is_empty() {
         // 「はい」と返し、言い終わってから続きを聞く
         if let Ok(w) = st.voice().engines.synthesize("はい", v.speaker, v.speed).await {
             pc.player.play(w);
@@ -334,10 +394,11 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
             origin: "pc".into(),
             model: None,
             wav: Vec::new(),
-            end_wait_ms: i64::from(audio::END_SILENCE_MS) + stt_ms,
+            end_wait_ms: i64::from(v.end_silence_ms.max(audio::WAKE_SILENCE_MS)) + stt_ms,
             heard: Some(rest),
+            follow: false,
         };
-        run_turn(st, pc, req).await;
+        run_turn(app, st, pc, req).await;
     }
 }
 
@@ -376,10 +437,10 @@ fn open_input() -> Result<Input, String> {
 }
 
 /// 既定のマイクで録り、話し終わりか区切りの旗まで待つ。戻り値は 16kHz・モノラルの声と、無音で区切ったか
-fn capture(stop: &AtomicBool) -> Result<(Vec<f32>, bool), String> {
+fn capture(stop: &AtomicBool, end_ms: u32, start_wait_ms: u32) -> Result<(Vec<f32>, bool), String> {
     let (stream, rate, channels, rx) = open_input()?;
-    let mut ep = Endpointer::default();
-    let deadline = Instant::now() + Duration::from_millis(u64::from(audio::MAX_SPEECH_MS + audio::START_WAIT_MS + 2_000));
+    let mut ep = Endpointer::with(end_ms, start_wait_ms);
+    let deadline = Instant::now() + Duration::from_millis(u64::from(audio::MAX_SPEECH_MS + start_wait_ms + 2_000));
     let by_silence = loop {
         if stop.load(Ordering::Relaxed) || Instant::now() > deadline {
             break false;
@@ -407,6 +468,8 @@ struct Player {
     tx: mpsc::Sender<Cmd>,
     /// 流し終わる見込みの時刻（UNIX ミリ秒）。呼びかけを待つのを、その間休む
     busy_until: Arc<AtomicI64>,
+    /// 止めた回数（止める前のやりとりの声を流さないため）
+    epoch: AtomicI64,
 }
 
 impl Default for Player {
@@ -414,7 +477,7 @@ impl Default for Player {
         let (tx, rx) = mpsc::channel::<Cmd>();
         let busy_until = Arc::new(AtomicI64::new(0));
         std::thread::spawn(move || play_loop(rx));
-        Self { tx, busy_until }
+        Self { tx, busy_until, epoch: AtomicI64::new(0) }
     }
 }
 
@@ -429,7 +492,12 @@ impl Player {
         let _ = self.tx.send(Cmd::Play(wav));
     }
 
+    fn epoch(&self) -> i64 {
+        self.epoch.load(Ordering::SeqCst)
+    }
+
     fn stop(&self) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
         self.busy_until.store(0, Ordering::Relaxed);
         let _ = self.tx.send(Cmd::Stop);
     }
@@ -516,4 +584,9 @@ fn open_output(queue: Queue) -> Result<(cpal::Stream, u32), String> {
     .map_err(|e| e.to_string())?;
     stream.play().map_err(|e| e.to_string())?;
     Ok((stream, rate))
+}
+
+/// 呼びかけを待つときの区切り方（「アルタイル、」のあとの間で切らないよう、話し終わりの待ちより長め）
+fn wake_ep(st: &Shared) -> Endpointer {
+    Endpointer::with(st.settings().voice.end_silence_ms.max(audio::WAKE_SILENCE_MS), audio::START_WAIT_MS)
 }

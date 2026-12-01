@@ -16,6 +16,8 @@ export interface VoiceSettings {
   warmOnOpen: boolean;
   keepWarm: boolean;
   wakeWord: boolean;
+  endSilenceMs: number;
+  followUp: boolean;
 }
 
 export interface VoiceProposal {
@@ -164,8 +166,14 @@ if (typeof window !== "undefined") {
   window.addEventListener("altair:voice", (e) => {
     const d = (e as CustomEvent).detail as
       | { type: "state"; state: VoiceState; conversationId: string | null }
-      | { type: "done"; conversationId: string | null; text: string; error: string | null };
+      | { type: "done"; conversationId: string | null; text: string; error: string | null }
+      | { type: "wake" };
     if (!d) return;
+    // 呼びかけ：早見盤の波と背景の針に知らせる
+    if (d.type === "wake") {
+      window.dispatchEvent(new Event("altair:wake"));
+      return;
+    }
     // Vega の録音・再生をしているときは、そちらの様子を優先する
     if (rec || playing) return;
     if (d.type === "state") set({ state: d.state, conversationId: d.conversationId ?? snap.conversationId, error: "" });

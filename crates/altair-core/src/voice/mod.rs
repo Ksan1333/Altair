@@ -54,6 +54,8 @@ pub enum VoiceEvent {
     State { state: String, conversation_id: Option<String> },
     /// やりとりが終わった（会話を読み直す）。text は聞き取った文
     Done { conversation_id: Option<String>, text: String, error: Option<String> },
+    /// 「アルタイル」と呼びかけられた（早見盤を波打たせる）
+    Wake,
 }
 
 /// PC で話しかける（録音を始める）関数。会話の ID があればその会話に続ける
@@ -81,6 +83,10 @@ pub struct VoiceHub {
     hotkey_error: Mutex<Option<String>>,
     /// 今の様子（idle・listening・hearing・thinking・speaking）
     current: Mutex<String>,
+    /// やりとりの番号。割り込まれたら進め、前のやりとりは様子を出さず、読み上げもやめる
+    turn_gen: std::sync::atomic::AtomicU64,
+    /// いまのやりとりで読み上げた文（呼びかけを待つとき、自分の声を拾っただけかを見分ける）
+    said: Mutex<String>,
 }
 
 const TIMINGS_MAX: usize = 50;
@@ -101,6 +107,8 @@ impl Default for VoiceHub {
             pc_conversation: Mutex::default(),
             hotkey_error: Mutex::default(),
             current: Mutex::default(),
+            turn_gen: std::sync::atomic::AtomicU64::new(0),
+            said: Mutex::default(),
         }
     }
 }
@@ -123,10 +131,51 @@ impl VoiceHub {
         self.emit(VoiceEvent::State { state: state.into(), conversation_id: conversation_id.map(Into::into) });
     }
 
-    /// 声のやりとりの途中か（聞いている・考えている・話している）。呼びかけを待つのを休む
+    /// 声のやりとりの途中か（聞いている・考えている・話している）
     pub fn busy(&self) -> bool {
         let s = lock(&self.current);
         !s.is_empty() && s.as_str() != "idle"
+    }
+
+    /// 今の様子（idle・listening・hearing・thinking・speaking。まだ何もなければ空）
+    pub fn current(&self) -> String {
+        lock(&self.current).clone()
+    }
+
+    /// やりとりを始める（番号を返す）
+    pub fn begin_turn(&self) -> u64 {
+        lock(&self.said).clear();
+        self.turn_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+    }
+
+    /// 今のやりとりに割り込む（考えている・話している途中で話しかけられた）。前のやりとりは様子を出さず、残りを読み上げない
+    pub fn interrupt(&self) {
+        self.turn_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        lock(&self.said).clear();
+    }
+
+    /// 今のやりとりの番号
+    pub fn current_gen(&self) -> u64 {
+        self.turn_gen.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// そのやりとりがまだ割り込まれていないか
+    pub fn live(&self, generation: u64) -> bool {
+        self.turn_gen.load(std::sync::atomic::Ordering::SeqCst) == generation
+    }
+
+    /// 読み上げた文を覚える（最後の 600 文字まで）
+    pub fn note_said(&self, text: &str) {
+        let mut s = lock(&self.said);
+        s.push_str(text);
+        let n = s.chars().count();
+        if n > 600 {
+            *s = s.chars().skip(n - 600).collect();
+        }
+    }
+
+    pub fn said(&self) -> String {
+        lock(&self.said).clone()
     }
 
     pub fn on_listen(&self, f: impl Fn(Option<String>) + Send + Sync + 'static) {

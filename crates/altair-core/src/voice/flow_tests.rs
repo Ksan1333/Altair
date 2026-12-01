@@ -86,7 +86,7 @@ fn speech_wav() -> Vec<u8> {
 
 async fn run(st: &Shared, conversation_id: Option<String>) -> Vec<Out> {
     let (tx, mut rx) = mpsc::channel(256);
-    flow::turn(st, TurnRequest { conversation_id, origin: "pc".into(), model: None, wav: speech_wav(), end_wait_ms: 800, heard: None }, tx).await;
+    flow::turn(st, TurnRequest { conversation_id, origin: "pc".into(), model: None, wav: speech_wav(), end_wait_ms: 800, heard: None, follow: false }, tx).await;
     let mut out = Vec::new();
     while let Ok(o) = rx.try_recv() {
         out.push(o);

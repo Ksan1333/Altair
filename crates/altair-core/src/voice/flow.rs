@@ -30,6 +30,8 @@ pub struct TurnRequest {
     pub end_wait_ms: i64,
     /// もう聞き取ってある文（呼びかけに続けて言ったこと）。あれば wav は使わない
     pub heard: Option<String>,
+    /// 返事のあとに続けて聞いた声か。聞き取れなければ「聞き取れませんでした」と言わずに黙って終える（物音で話し続けないため）
+    pub follow: bool,
 }
 
 /// やりとりの途中で送るもの（PC は流し、Vega には SSE で送る）
@@ -81,10 +83,14 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
     let started = Instant::now();
     let mut timing = TurnTiming { origin: req.origin.clone(), at_ms: crate::now_ms(), end_wait_ms: req.end_wait_ms, ..Default::default() };
     let conv_hint = req.conversation_id.clone();
+    let generation = hub.begin_turn();
     hub.state("hearing", conv_hint.as_deref());
+    // 割り込まれたやりとりは、終わっても様子を出さない（次のやりとりの様子を消さないため）
     let finish = |conv: Option<&str>, text: &str, error: Option<String>| {
-        hub.state("idle", conv);
-        hub.emit(super::VoiceEvent::Done { conversation_id: conv.map(Into::into), text: text.into(), error });
+        if hub.live(generation) {
+            hub.state("idle", conv);
+            hub.emit(super::VoiceEvent::Done { conversation_id: conv.map(Into::into), text: text.into(), error });
+        }
     };
 
     // 聞き取りの間に、読み上げの部品も起こしておく
@@ -121,6 +127,12 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
             }
         }
     };
+    if text.is_empty() && req.follow {
+        let _ = tx.send(Out::Heard { conversation: None, message: None, text: String::new() }).await;
+        let _ = tx.send(Out::Done { message: None, proposal: None, task: None, timing }).await;
+        finish(conv_hint.as_deref(), "", None);
+        return;
+    }
     if text.is_empty() {
         let _ = tx.send(Out::Heard { conversation: None, message: None, text: String::new() }).await;
         fixed_reply(app, None, "聞き取れませんでした。もう一度どうぞ。", &tx, started, &mut timing).await;
@@ -170,14 +182,16 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
         }
     }
 
-    hub.state("thinking", Some(&conv.id));
+    if hub.live(generation) {
+        hub.state("thinking", Some(&conv.id));
+    }
     let repos = open_repos(app);
     let extra = intent::voice_system(&repos);
     let (ev_tx, mut ev_rx) = mpsc::channel::<Event>(64);
     let (app2, id2, model2) = (app.clone(), conv.id.clone(), req.model.clone());
     let making = tokio::spawn(async move { chat::reply_with(&app2, &id2, model2.as_deref(), Some(&extra), ev_tx).await });
     let (say_tx, say_rx) = mpsc::channel::<String>(64);
-    let speaking = tokio::spawn(speak(app.clone(), vs.speaker, vs.speed, say_rx, tx.clone(), started, req.end_wait_ms, conv.id.clone()));
+    let speaking = tokio::spawn(speak(app.clone(), vs.speaker, vs.speed, say_rx, tx.clone(), started, req.end_wait_ms, conv.id.clone(), generation));
 
     let after_stt = Instant::now();
     let mut filter = MarkerFilter::default();
@@ -287,7 +301,8 @@ async fn fixed_reply(app: &Shared, conv: Option<&str>, text: &str, tx: &mpsc::Se
     let _ = tx.send(Out::Delta(text.into())).await;
     let (say_tx, say_rx) = mpsc::channel::<String>(1);
     let vs = app.settings().voice;
-    let h = tokio::spawn(speak(app.clone(), vs.speaker, vs.speed, say_rx, tx.clone(), started, timing.end_wait_ms, conv.unwrap_or("").to_string()));
+    let generation = app.voice().current_gen();
+    let h = tokio::spawn(speak(app.clone(), vs.speaker, vs.speed, say_rx, tx.clone(), started, timing.end_wait_ms, conv.unwrap_or("").to_string(), generation));
     let _ = say_tx.send(text.into()).await;
     drop(say_tx);
     let (first_tts, first_audio) = h.await.unwrap_or((None, None));
@@ -301,10 +316,11 @@ async fn fixed_reply(app: &Shared, conv: Option<&str>, text: &str, tx: &mpsc::Se
 /// 区切りを順に合成して送る。戻り値は最初の区切りの合成の時間と、話し終えてから最初の声までの時間
 // 読み上げの係が使うものをそのまま受け取る（ここだけで使う）
 #[allow(clippy::too_many_arguments)]
-async fn speak(app: Shared, speaker: u32, speed: f32, mut rx: mpsc::Receiver<String>, tx: mpsc::Sender<Out>, started: Instant, end_wait_ms: i64, conv: String) -> (Option<i64>, Option<i64>) {
+async fn speak(app: Shared, speaker: u32, speed: f32, mut rx: mpsc::Receiver<String>, tx: mpsc::Sender<Out>, started: Instant, end_wait_ms: i64, conv: String, generation: u64) -> (Option<i64>, Option<i64>) {
     let (mut seq, mut first_tts, mut first_audio, mut failed) = (0u32, None, None, false);
     while let Some(text) = rx.recv().await {
-        if failed {
+        // 割り込まれたら、残りは読み上げない（文字は会話に残る）
+        if failed || !app.voice().live(generation) {
             continue;
         }
         let t = Instant::now();
@@ -313,8 +329,11 @@ async fn speak(app: Shared, speaker: u32, speed: f32, mut rx: mpsc::Receiver<Str
                 if first_tts.is_none() {
                     first_tts = Some(t.elapsed().as_millis() as i64);
                     first_audio = Some(end_wait_ms + started.elapsed().as_millis() as i64);
-                    app.voice().state("speaking", (!conv.is_empty()).then_some(conv.as_str()));
+                    if app.voice().live(generation) {
+                        app.voice().state("speaking", (!conv.is_empty()).then_some(conv.as_str()));
+                    }
                 }
+                app.voice().note_said(&text);
                 let _ = tx.send(Out::Audio { seq, text, wav }).await;
                 seq += 1;
             }
