@@ -192,6 +192,11 @@ export async function pcListen(conversationId?: string): Promise<void> {
   }
 }
 
+/** PC の窓で開いている会話を本体に知らせる（ホットキー・呼びかけ・続けて聞くの声をその会話に続ける） */
+export function focusConversation(conversationId: string): void {
+  void api("/api/voice/focus", { method: "POST", body: { conversationId } }).catch(() => undefined);
+}
+
 export async function stopSpeaking(): Promise<void> {
   stopPlayback();
   if (!rec) await api("/api/voice/stop", { method: "POST" }).catch(() => undefined);

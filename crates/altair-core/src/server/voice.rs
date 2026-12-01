@@ -240,6 +240,17 @@ pub async fn listen(_o: Owner, State(st): State<Shared>, body: Option<Json<Liste
     Ok(StatusCode::ACCEPTED)
 }
 
+/// PC の窓で開いている会話を知らせる（ホットキー・呼びかけ・続けて聞くは、その会話に続ける）。
+/// 2026-12-01：会話の画面を開いていても、声は前に話した別の会話に入って画面が変わらなかった
+pub async fn focus(_o: Owner, State(st): State<Shared>, Json(l): Json<Listen>) -> ApiResult<StatusCode> {
+    let Some(id) = l.conversation_id else { return Ok(StatusCode::NO_CONTENT) };
+    if st.store.conversation(&id).map_err(ApiError::internal)?.is_none() {
+        return Err(ApiError::not_found("その会話はありません"));
+    }
+    st.voice().set_pc_conversation(&id);
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// 部品を先に起こす（画面を開いたとき・Vega でボタンに触れたとき）。設定で切っていれば何もしない
 pub async fn warm(_caller: Caller, State(st): State<Shared>) -> StatusCode {
     let v = st.settings().voice;

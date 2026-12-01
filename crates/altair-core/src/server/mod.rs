@@ -322,6 +322,7 @@ pub fn router(state: Shared) -> Router {
         // 30 秒の 16kHz・モノラルは約 1MB。少し余裕を持たせる
         .route("/api/voice/turn", post(voice::turn).layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)))
         .route("/api/voice/listen", post(voice::listen))
+        .route("/api/voice/focus", post(voice::focus))
         .route("/api/voice/stop", post(voice::stop))
         .route("/api/voice/warm", post(voice::warm))
         .route("/api/voice/proposals/{id}", post(voice::answer_proposal))

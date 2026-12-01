@@ -427,14 +427,18 @@ function Sun() {
   );
 }
 
-/** 「アルタイル」と呼びかけられたら、まん中から盤の縁まで細い輪が 3 つ広がる（1.4 秒） */
+/** 「アルタイル」と呼びかけられたら・聞き始めたら（ボタン・ホットキー・続けて聞く）、まん中から盤の縁まで細い輪が 3 つ広がる（1.4 秒） */
 function WakeRipple() {
   const [n, setN] = useState(0);
+  const v = useVoice();
   useEffect(() => {
     const onWake = () => setN((x) => x + 1);
     window.addEventListener("altair:wake", onWake);
     return () => window.removeEventListener("altair:wake", onWake);
   }, []);
+  useEffect(() => {
+    if (v.state === "listening") setN((x) => x + 1);
+  }, [v.state]);
   if (n === 0) return null;
   return (
     <svg key={n} className="wake-ripple" viewBox="0 0 100 100" aria-hidden="true">

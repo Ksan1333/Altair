@@ -13,7 +13,7 @@ import { useLive } from "../lib/live";
 import { go } from "../lib/route";
 import type { Repo } from "../lib/types";
 import { useData } from "../lib/useData";
-import { answerProposal, creditOf, STATE_LABEL, useVoice, type VoiceProposal } from "../lib/voice";
+import { answerProposal, creditOf, focusConversation, STATE_LABEL, useVoice, type VoiceProposal } from "../lib/voice";
 import { MODELS, requestNewWork } from "./Work";
 
 const MODEL_KEY = "altair.chat.model";
@@ -138,16 +138,21 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
     endRef.current?.scrollIntoView({ block: "end" });
   }, [messages.length, streaming, v.partial]);
 
-  // 声のやりとりが進んだら（聞き取った・終わった）、この会話を読み直す
+  // PC の窓で開いた会話に、ホットキー・呼びかけの声を続ける
+  useEffect(() => {
+    if (id && !live.vega) focusConversation(id);
+  }, [id, live.vega]);
+
+  // 声のやりとりが進んだら（聞き取って考え始めた・話し始めた・終わった）、この会話を読み直す
   const reloadDetail = detail.reload;
   useEffect(() => {
-    if (v.version === 0) return;
-    if (id && v.conversationId === id) {
-      reloadDetail();
-      onChanged();
-    }
-    // 版が変わったときだけ読み直す
-  }, [v.version]);
+    if (v.version === 0 && v.state === "idle") return;
+    if (v.state === "listening" || v.state === "hearing") return;
+    if (id && v.conversationId === id) reloadDetail();
+    // 一覧（題・新しい会話）も読み直す
+    onChanged();
+    // 版と様子が変わったときだけ読み直す
+  }, [v.version, v.state]);
 
   const send = async (e?: FormEvent) => {
     e?.preventDefault();

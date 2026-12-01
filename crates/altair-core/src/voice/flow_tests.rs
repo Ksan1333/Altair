@@ -321,6 +321,20 @@ mod api {
     }
 
     #[tokio::test]
+    async fn 窓で開いている会話に声を続ける() {
+        let (st, _) = env().await;
+        let token = vega_token(&st);
+        let c = st.store.add_conversation("開いている会話", "pc").unwrap();
+        let (s, _) = call(&st, "POST", "/api/voice/focus", Some(&token), js(json!({ "conversationId": c.id })), "application/json").await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "Vega からは変えない");
+        let (s, _) = call(&st, "POST", "/api/voice/focus", None, js(json!({ "conversationId": "nope" })), "application/json").await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        let (s, _) = call(&st, "POST", "/api/voice/focus", None, js(json!({ "conversationId": c.id })), "application/json").await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        assert_eq!(st.voice().pc_conversation().as_deref(), Some(c.id.as_str()));
+    }
+
+    #[tokio::test]
     async fn ホットキーは空で使わないにでき_部品の起こし方は窓からだけ変えられ_付けられない理由を出す() {
         let (st, _) = env().await;
         let token = vega_token(&st);

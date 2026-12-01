@@ -41,7 +41,7 @@ pub fn watch(app: &AppHandle) {
             let next = now_on || last_heard.elapsed() < Duration::from_secs(3);
             if next != playing {
                 playing = next;
-                if let Some(w) = app.get_webview_window("main") {
+                if let Some(w) = app.get_webview_window(crate::webview_data::MAIN) {
                     let _ = w.eval(format!("window.dispatchEvent(new CustomEvent('altair:otheraudio',{{detail:{playing}}}))"));
                 }
             }

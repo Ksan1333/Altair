@@ -17,6 +17,20 @@ use tokio::sync::Mutex;
 
 /// 聞き取りのモデル（M3-0 で決めた）
 pub const STT_MODEL: &str = "ggml-kotoba-whisper-v2.0-q5_0.bin";
+/// 声のあるところだけを聞き取りに回す Silero VAD（tools/m3/setup-voice.mjs が置く）
+pub const VAD_MODEL: &str = "ggml-silero-v6.2.0.bin";
+
+/// whisper-server に渡す VAD の引数（モデルがなければ付けない）。
+/// whisper は雑音やほぼ無音の音から「ごめん」「ごちそう」などの言葉を作ってしまうので、声のない区切りは聞き取らずに空にする
+/// （2026-12-01。続けて聞く 6 秒の間に、黙っていても「ごめん」と話したことになった）。
+/// 短い返事（「うん」「いいえ」）を落とさないよう、感度は高め（閾値 0.15・最短 30ms・前後に 250ms 足す）にした。
+/// 合成の声と作った雑音で比べると、雑音 4 種はどれも空になり、短い返事 5 つはどれも残った
+pub fn vad_args(model: &Path) -> Vec<String> {
+    if !model.is_file() {
+        return Vec::new();
+    }
+    ["--vad", "-vm", &model.to_string_lossy(), "-vt", "0.15", "-vspd", "30", "-vp", "250"].map(String::from).to_vec()
+}
 /// GPU で起こすのに要る空き（MB）。whisper-server は約 0.85GB 使う
 const GPU_FREE_MB: u64 = 1024;
 /// 使わなければ止めるまで
@@ -185,6 +199,7 @@ impl Engines {
         if !gpu {
             args.push("-ng".into());
         }
+        args.extend(vad_args(&dir.join("models").join(VAD_MODEL)));
         let url = format!("http://127.0.0.1:{port}");
         let p = spawn(&exe_dir.join("whisper-server.exe"), &args, &exe_dir, &dir.join("whisper.log"), url.clone(), gpu)?;
         *slot = Some(p);
@@ -396,6 +411,18 @@ pub fn clean_transcript(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vad_のモデルがあれば_声のない区切りを聞き取らない引数を付ける() {
+        let d = tempfile::tempdir().unwrap();
+        let m = d.path().join(VAD_MODEL);
+        assert!(vad_args(&m).is_empty(), "モデルがなければ付けない");
+        std::fs::write(&m, b"x").unwrap();
+        let a = vad_args(&m);
+        assert_eq!(a[0], "--vad");
+        assert!(a.windows(2).any(|w| w[0] == "-vm" && w[1] == m.to_string_lossy()));
+        assert!(a.windows(2).any(|w| w[0] == "-vt" && w[1] == "0.15"));
+    }
 
     #[test]
     fn 無音への決まり文句は聞き取れなかったことにする() {

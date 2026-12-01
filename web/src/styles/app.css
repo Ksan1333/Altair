@@ -1102,6 +1102,13 @@ a.sb-item:hover {
   gap: var(--space-6);
   align-items: start;
 }
+/* 会話を読み進めても、左の会話の一覧は動かさない（一覧が長ければ一覧の中だけで動かす。2026-12-01 ユーザーの希望） */
+.chat-split > .chat-list {
+  position: sticky;
+  top: var(--space-4);
+  max-height: calc(100vh - 32px - 28px - var(--space-8));
+  overflow-y: auto;
+}
 .chat-list {
   display: flex;
   flex-direction: column;
