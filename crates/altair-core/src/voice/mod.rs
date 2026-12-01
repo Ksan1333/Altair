@@ -62,9 +62,16 @@ pub enum VoiceEvent {
     Heard { conversation_id: Option<String> },
     /// 返事のここまで（読み上げより先に、会話の画面に出す。PC だけ。2026-12-01 に「会話がリアルタイムで反映されない」と言われた）
     Reply { conversation_id: Option<String>, text: String },
-    /// 読み上げる声の口の開き方（右下の案内役の口の差分。PC だけ）。at_ms（UNIX ミリ秒）から step_ms ごとに 0〜100
+    /// 読み上げる声の口の開き方（右下のキャラクターの口の差分。PC だけ）。at_ms（UNIX ミリ秒）から step_ms ごとに 0〜100
     Mouth { speaker: u32, at_ms: i64, step_ms: u32, levels: Vec<u8> },
 }
+/// VOICEVOX のキャラクターの絵（character_info の、そのスタイルのアイコンを持つフォルダーの portrait.png）。
+/// 絵は入れた VOICEVOX のものを読むだけで、git にも Altair の配布物にも入れない
+pub fn portrait_path(voice_dir: &std::path::Path, speaker: u32) -> Option<std::path::PathBuf> {
+    let info = voice_dir.join("voicevox").join("resources").join("character_info");
+    std::fs::read_dir(info).ok()?.flatten().map(|e| e.path()).find(|d| d.join("icons").join(format!("{speaker}.png")).is_file()).map(|d| d.join("portrait.png")).filter(|p| p.is_file())
+}
+
 
 
 /// PC で話しかける（録音を始める）関数。会話の ID があればその会話に続ける

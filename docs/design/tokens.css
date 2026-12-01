@@ -43,14 +43,6 @@
   --void-ring: #F2E4C6;
   --void-text: #C9D1E4;
   --void-line: #3A4466;
-  /* 右下の案内役（design-system.md「右下の案内役」。星の絵の色で、明るさの設定で変えない） */
-  --character-body: #FCE3A4;
-  --character-line: #8A5A2B;
-  --character-shine: #FFFDF5;
-  --character-eye: #3A2A3E;
-  --character-cheek: #F28B8B;
-  --character-mouth: #7A2E3E;
-  --character-mouth-inner: #E57F8A;
 }
 
 /* ---------- PC と Vega で違う大きさ ---------- */

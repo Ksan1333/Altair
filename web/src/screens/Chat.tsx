@@ -209,6 +209,7 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
 
   return (
     <div className="thread">
+      <div className="thread-scroll">
       <ol className="messages" aria-live="polite">
         {messages.map((m) => (
           <li key={m.id} className={`msg msg-${m.role}${m.status === "error" ? " msg-error" : ""}`}>
@@ -271,6 +272,7 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
           {v.error}
         </p>
       )}
+      </div>
       <form className="composer" onSubmit={send}>
         <textarea
           aria-label="Altair に話すこと"

@@ -1236,52 +1236,44 @@ button.link {
 [data-surface="vega"] button.link {
   min-height: 48px;
 }
-/* 送る欄は画面の下に固定する（会話が伸びても見失わない。2026-12-02 ユーザーの希望） */
+/* 送る欄は画面の下に置き、会話の中身だけを動かす（2026-12-02 ユーザーの希望。欄を面で囲まない） */
 .composer {
-  position: sticky;
-  bottom: 0;
-  z-index: 5;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  margin-bottom: calc(-1 * var(--space-8));
-  padding: var(--space-3) 0 var(--space-4);
-  background: var(--bg);
-  border-top: 1px solid var(--line);
+  padding-top: var(--space-3);
 }
-[data-surface="vega"] .composer {
-  bottom: calc(80px + env(safe-area-inset-bottom));
-  margin-bottom: 0;
-}
-/* 会話が短くても送る欄は画面の下に置く（ページを画面の高さまで伸ばし、欄を下へ押しやる） */
+/* 会話の画面は窓の高さに合わせ、送る欄の上の会話だけを動かす */
 .app.pc .chat-page {
-  min-height: 100%;
+  height: 100%;
+  padding-bottom: var(--space-4);
 }
 .app.vega .chat-page {
-  min-height: calc(100dvh - 80px - env(safe-area-inset-bottom));
+  height: calc(100dvh - 80px - env(safe-area-inset-bottom));
+  padding-bottom: var(--space-3);
+}
+.chat-page.chat-split {
+  grid-template-rows: minmax(0, 1fr);
 }
 .chat-page.chat-split > .chat-list {
   align-self: start;
-}
-.chat-split {
-  align-items: stretch;
 }
 .chat-page .chat-main,
 .chat-page:not(.chat-split) {
   display: flex;
   flex-direction: column;
+  min-height: 0;
 }
 .chat-page .thread {
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
-.chat-page .composer {
-  margin-top: auto;
-}
-/* 最後の文が送る欄に隠れないように、末尾の目印に欄の高さぶんの余白をとる */
-.thread-end {
-  scroll-margin-bottom: 200px;
+.thread-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 .composer textarea {
   width: 100%;
@@ -2190,7 +2182,7 @@ code.select {
   min-height: 48px;
 }
 
-/* ---------- 右下の案内役（Character.tsx。design-system.md「右下の案内役」） ---------- */
+/* ---------- 右下のキャラクター（Character.tsx。design-system.md「右下のキャラクター」） ---------- */
 .character {
   position: fixed;
   right: var(--space-6);
@@ -2203,127 +2195,42 @@ code.select {
   pointer-events: none;
   animation: toast-in var(--dur-arrive) var(--ease-arrive);
 }
-.character-svg {
-  display: block;
-  overflow: visible;
+.character-frame {
+  position: relative;
+  overflow: hidden;
+  /* 下は背景へ溶かす（枠で囲まない） */
+  -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent);
+  mask-image: linear-gradient(to bottom, #000 72%, transparent);
+  transform-origin: 50% 100%;
+  transition: transform var(--dur-arrive) var(--ease-arrive);
 }
-.character.motion .ch-body {
-  animation: ch-float 3.2s ease-in-out infinite;
+/* 聞いている間は少し前へ、考えている間は少し傾ける */
+.character.motion[data-state="listening"] .character-frame,
+.character.motion[data-state="hearing"] .character-frame {
+  transform: scale(1.03);
 }
-.character.motion[data-state="speaking"] .ch-body {
-  animation-duration: 1.6s;
+.character.motion[data-state="thinking"] .character-frame {
+  transform: rotate(-2deg);
 }
-@keyframes ch-float {
+.character.motion[data-state="speaking"] .character-frame {
+  animation: ch-bob 1.4s ease-in-out infinite;
+}
+@keyframes ch-bob {
   0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-5px); }
+  50% { transform: translateY(-2px); }
 }
-.ch-outline {
-  fill: var(--character-line);
-  stroke: var(--character-line);
-  stroke-width: 26;
-  stroke-linejoin: round;
+.character-img {
+  position: absolute;
+  max-width: none;
+  user-select: none;
+  visibility: hidden;
 }
-.ch-fill {
-  fill: var(--character-body);
-  stroke: var(--character-body);
-  stroke-width: 20;
-  stroke-linejoin: round;
+/* 口の差分：今の 1 枚だけ見せる */
+.character[data-mouth="closed"] .m-closed,
+.character[data-mouth="half"] .m-half,
+.character[data-mouth="open"] .m-open {
+  visibility: visible;
 }
-.ch-shine {
-  fill: var(--character-shine);
-  opacity: 0.8;
-}
-.ch-cheek {
-  fill: var(--character-cheek);
-  opacity: 0.55;
-}
-.ch-eye {
-  fill: var(--character-eye);
-}
-.ch-eye-hi {
-  fill: var(--character-shine);
-}
-.ch-lid,
-.ch-mouth-closed {
-  fill: none;
-  stroke: var(--character-eye);
-  stroke-width: 3;
-  stroke-linecap: round;
-}
-.ch-mouth-in {
-  fill: var(--character-mouth);
-  stroke: var(--character-eye);
-  stroke-width: 2;
-  stroke-linejoin: round;
-}
-.ch-tongue {
-  fill: var(--character-mouth-inner);
-}
-.ch-ring {
-  fill: none;
-  stroke: var(--accent);
-  stroke-width: 5;
-  stroke-linecap: round;
-}
-.ch-ring.back {
-  opacity: 0.55;
-}
-.ch-sparkle {
-  fill: var(--character-body);
-}
-.character.motion .ch-sparkle {
-  animation: ch-twinkle 2.4s ease-in-out infinite;
-}
-.character.motion .ch-sparkle.s2 { animation-delay: 0.8s; }
-.character.motion .ch-sparkle.s3 { animation-delay: 1.6s; }
-@keyframes ch-twinkle {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.25; }
-}
-.ch-think circle {
-  fill: var(--accent);
-}
-.ch-listen path {
-  fill: none;
-  stroke: var(--accent);
-  stroke-width: 4;
-  stroke-linecap: round;
-}
-.character.motion .ch-think circle {
-  animation: ch-twinkle 1.2s ease-in-out infinite;
-}
-.character.motion .ch-think circle:nth-child(2) { animation-delay: 0.2s; }
-.character.motion .ch-think circle:nth-child(3) { animation-delay: 0.4s; }
-.character.motion .ch-listen path {
-  animation: ch-twinkle 1s ease-in-out infinite;
-}
-.character.motion .ch-listen path:nth-child(2) { animation-delay: 0.25s; }
-/* 差分の切り替え：既定は目の開き・口の閉じ */
-.ch-eyes-wide, .ch-eyes-up, .ch-eyes-closed,
-.ch-mouth-half, .ch-mouth-open,
-.ch-think, .ch-listen {
-  display: none;
-}
-.character[data-state="listening"] .ch-eyes-open,
-.character[data-state="hearing"] .ch-eyes-open { display: none; }
-.character[data-state="listening"] .ch-eyes-wide,
-.character[data-state="hearing"] .ch-eyes-wide { display: inline; }
-.character[data-state="listening"] .ch-listen,
-.character[data-state="hearing"] .ch-listen { display: inline; }
-.character[data-state="thinking"] .ch-eyes-open { display: none; }
-.character[data-state="thinking"] .ch-eyes-up { display: inline; }
-.character[data-state="thinking"] .ch-think { display: inline; }
-.character[data-state="listening"] .ch-sparkles,
-.character[data-state="hearing"] .ch-sparkles,
-.character[data-state="thinking"] .ch-sparkles { display: none; }
-.character[data-blink="1"] .ch-eyes-open,
-.character[data-blink="1"] .ch-eyes-wide,
-.character[data-blink="1"] .ch-eyes-up { display: none; }
-.character[data-blink="1"] .ch-eyes-closed { display: inline; }
-.character[data-mouth="half"] .ch-mouth-closed,
-.character[data-mouth="open"] .ch-mouth-closed { display: none; }
-.character[data-mouth="half"] .ch-mouth-half { display: inline; }
-.character[data-mouth="open"] .ch-mouth-open { display: inline; }
 .character-credit {
   font-size: var(--text-caption);
   color: var(--sub);
@@ -2335,7 +2242,7 @@ code.select {
 [data-theme="light"] .page-head,
 [data-theme="light"] .section,
 [data-theme="light"] .chat-list,
-[data-theme="light"] .thread,
+[data-theme="light"] .thread-scroll,
 [data-theme="light"] .legend,
 [data-theme="light"] .voice-line,
 [data-theme="light"] .crumbs,
@@ -2352,7 +2259,7 @@ code.select {
 [data-surface="vega"][data-theme="light"] .page-head,
 [data-surface="vega"][data-theme="light"] .section,
 [data-surface="vega"][data-theme="light"] .chat-list,
-[data-surface="vega"][data-theme="light"] .thread,
+[data-surface="vega"][data-theme="light"] .thread-scroll,
 [data-surface="vega"][data-theme="light"] .legend,
 [data-surface="vega"][data-theme="light"] .voice-line,
 [data-surface="vega"][data-theme="light"] .crumbs,
