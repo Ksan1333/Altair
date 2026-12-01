@@ -110,6 +110,9 @@ pub fn system_text(repo: &Repo, worktree: &Path, branch: &str, common_rules: Opt
          - 作業の場所は git の worktree「{}」（ブランチ {branch}）の中だけです。その外のファイルは読み書きしないでください。\n\
          - 変更が終わったら git add と git commit をしてください。push・tag・Release はしません（Altair が確かめてから取り込みます）。\n\
          - .git の中（フック・設定）は書き換えないでください。\n\
+         - ファイルを読む・探す・直すときは read・grep・glob・edit・write の道具を使い、シェルのコマンド（printf や echo の書き込み・\
+         sed -i・od など）を使わないでください。シェルのコマンドは持ち主の承認が要り、待たせてしまいます。改行の形（CRLF）は edit の道具が\
+         そのまま保つので、調べなくてかまいません。シェルは git と確認のコマンドを動かすときだけにします。\n\
          - 最初に、下に写した「持ち主の全プロジェクト共通のルール」と「このリポジトリの AGENTS.md」を読み、必ず従ってください。\
          計画もその決まりに沿って書きます。AGENTS.md が指す文書（仕様書など）が worktree の中にあれば、それも読んでください。\n\
          - 道具（node・pnpm・git など）が見つからない、ネットにつながらない、権限がないなど、作業の場所がおかしくて進めないときは、\

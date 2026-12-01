@@ -5,11 +5,13 @@
 use serde_json::{Map, Value, json};
 
 /// git の読み書きのうち、worktree の中で許すもの（push・tag はしない）
-pub const GIT_ALLOW: &[&str] = &["git status", "git diff", "git log", "git show", "git add", "git commit", "git restore", "git rev-parse"];
+pub const GIT_ALLOW: &[&str] = &["git status", "git diff", "git log", "git show", "git add", "git commit", "git restore", "git rev-parse", "git branch --show-current", "git ls-files", "git blame", "git grep"];
 /// 聞かずに許すもの（2026-12-01 に「コマンドをいちいち承認するのが面倒」と言われた）：版を見る・中を見る・テストや確認を回す。
 /// 作業用ユーザーで worktree の中だけで動き、push などは下の ALWAYS_DENY が後から断る。入れる（install）・ネットにつなぐものは聞く
 pub const SAFE_ALLOW: &[&str] = &[
     "pwd", "ls", "dir", "cat", "head", "tail", "wc", "which", "where", "echo",
+    // 中を見るだけのもの（2026-12-01 の試しで、1 行の作業に od・file・grep などの承認を 6 回聞いた）
+    "grep", "rg", "od", "file", "stat", "sort", "uniq", "cut", "tr", "diff", "xxd", "basename", "dirname",
     "node --version", "npm --version", "pnpm --version", "git --version", "cargo --version", "rustc --version", "python --version",
     "npm test", "npm run test", "npm run check", "npm run lint", "npm run build", "npm run typecheck",
     "pnpm test", "pnpm check", "pnpm lint", "pnpm build", "pnpm typecheck", "pnpm run test", "pnpm run check", "pnpm run lint", "pnpm run build", "pnpm run typecheck",
