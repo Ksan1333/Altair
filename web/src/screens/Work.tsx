@@ -22,6 +22,8 @@ export function requestNewWork(fill?: { title: string; goal: string }) {
   window.dispatchEvent(new Event("altair:new-work"));
 }
 
+const LAST_REPO = "altair.work.lastRepo";
+
 export const MODELS: { id: string; label: string }[] = [
   { id: "deepseek/deepseek-flash", label: "DeepSeek（ふだん）" },
   { id: "deepseek/deepseek-v4-pro", label: "DeepSeek Pro（難しい作業）" },
@@ -166,7 +168,12 @@ function NewWork({ onClose }: { onClose: () => void }) {
   const toast = useToast();
   const repos = useData<{ repos: Repo[] }>("/api/repos");
   const list = repos.data?.repos ?? [];
-  const [repoId, setRepoId] = useState("");
+  // 前に頼んだリポジトリを覚えておく（並びの先頭のまま違うリポジトリに頼んでしまったため。2026-12-01）
+  const [repoId, setRepoIdState] = useState(() => localStorage.getItem(LAST_REPO) ?? "");
+  const setRepoId = (id: string) => {
+    setRepoIdState(id);
+    localStorage.setItem(LAST_REPO, id);
+  };
   const [title, setTitle] = useState(() => prefill?.title ?? "");
   const [goal, setGoal] = useState(() => {
     const g = prefill?.goal ?? "";
@@ -178,7 +185,7 @@ function NewWork({ onClose }: { onClose: () => void }) {
   const [startAt, setStartAt] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const repo = list.find((r) => r.id === (repoId || list[0]?.id));
+  const repo = list.find((r) => r.id === repoId) ?? list[0];
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();

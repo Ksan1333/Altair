@@ -398,3 +398,32 @@ fn 引き継ぎには頼みと様子と確認の出力と次を書く() {
     assert!(s.contains("README を直す") && s.contains("abc 直した") && s.contains("error: x") && s.ends_with("直してください"));
     assert!(!super::flow::handoff_text("a", "b", Some("  "), "c").contains("確認のコマンドの出力"));
 }
+
+#[test]
+fn 頼む文のパスがほかのリポジトリにだけあれば断る() {
+    assert_eq!(super::paths_in("packages/shared の timeline.ts で、a/b.ts を直す。https://x"), vec!["packages/shared", "a/b.ts"]);
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::create_dir_all(b.path().join("packages/shared")).unwrap();
+    let repo = |id: &str, name: &str, p: &std::path::Path| crate::db::Repo {
+        id: id.into(),
+        name: name.into(),
+        path: p.to_string_lossy().into(),
+        default_branch: "main".into(),
+        check_command: String::new(),
+        allow_commands: vec![],
+        push_mode: "review".into(),
+        destination: "open".into(),
+        show_diff: true,
+        needs_release: false,
+        server_paths: vec![],
+        created_ms: 0,
+        updated_ms: 0,
+    };
+    let (ra, rb) = (repo("a", "Rules", a.path()), repo("b", "App", b.path()));
+    let all = [ra.clone(), rb.clone()];
+    let why = super::wrong_repo(&ra, "packages/shared のテストを足して", &all).unwrap();
+    assert!(why.contains("App にあります"), "{why}");
+    assert_eq!(super::wrong_repo(&rb, "packages/shared のテストを足して", &all), None);
+    assert_eq!(super::wrong_repo(&ra, "README を直して", &all), None, "パスがなければ断らない");
+    assert_eq!(super::wrong_repo(&ra, "new/dir を作って", &all), None, "どこにもないなら新しく作るのかもしれない");
+}

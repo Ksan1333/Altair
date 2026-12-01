@@ -168,6 +168,9 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
     if goal.is_empty() || goal.chars().count() > 20_000 {
         return Err(WorkError::Refused("頼むことは 1〜20,000 文字で入れてください".into()));
     }
+    if let Some(why) = wrong_repo(&repo, goal, &store.repos().map_err(fail)?) {
+        return Err(WorkError::Refused(why));
+    }
     let settings = app.settings();
     let model = check_model(app, &repo, req.model.as_deref().map(str::trim).filter(|m| !m.is_empty()).unwrap_or(config::DEFAULT_MODEL))?;
     let (provider, model_id) = model.split_once('/').unwrap_or_default();
@@ -228,6 +231,25 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
             Err(WorkError::Failed(message))
         }
     }
+}
+
+/// 頼む文に出てくるパス（`packages/shared` のように / を含むもの）
+pub fn paths_in(goal: &str) -> Vec<String> {
+    goal.split(|c: char| !(c.is_ascii_alphanumeric() || "/._-@".contains(c)))
+        .map(|w| w.trim_matches(|c| c == '.' || c == '/'))
+        .filter(|w| w.contains('/') && w.chars().any(|c| c.is_ascii_alphabetic()) && !w.contains("//"))
+        .map(str::to_string)
+        .collect()
+}
+
+/// 頼む文のパスが選んだリポジトリになく、ほかの登録したリポジトリにあるなら、断る理由（お金を使う前に気づく）
+pub fn wrong_repo(repo: &Repo, goal: &str, repos: &[Repo]) -> Option<String> {
+    let paths = paths_in(goal);
+    if paths.is_empty() || paths.iter().any(|p| Path::new(&repo.path).join(p).exists()) {
+        return None;
+    }
+    let other = repos.iter().find(|r| r.id != repo.id && paths.iter().any(|p| Path::new(&r.path).join(p).exists()))?;
+    Some(format!("「{}」は {} にはなく、{} にあります。リポジトリを {} にして頼んでください", paths[0], repo.name, other.name, other.name))
 }
 
 /// 計画の段を置くか。設定で書かせないなら置かない。短い頼み（100 文字まで・2 行まで）は省く
@@ -445,6 +467,19 @@ fn on_idle(app: &Shared, task_id: &str) -> crate::Result<bool> {
             Ok(true)
         }
         "running" | "approval" => {
+            // 何も変えずに終わったら、完了ではなく失敗にする（2026-12-01：違うリポジトリに頼み、モデルが「ここにはない」と止まったのに完了になった）
+            let unchanged = match (t.repo_id.as_deref().and_then(|r| s.repo(r).ok().flatten()), t.worktree.as_deref(), t.base_commit.as_deref()) {
+                (Some(repo), Some(dir), Some(base)) => worktree_of(app, &repo, Path::new(dir)).ok().and_then(|wt| crate::git::changed_files(&wt, base).ok()).is_some_and(|f| f.is_empty()),
+                _ => false,
+            };
+            if unchanged {
+                let msg = "モデルは何も変えずに終わりました（頼んだ場所がこのリポジトリにない・もうできている、など）。作業の詳しい画面でモデルの返事を見て、頼み直してください";
+                let moved = s.set_task_status(task_id, "failed", &["running", "approval"], Some(msg))?;
+                if moved {
+                    let _ = s.add_task_event(task_id, "failed", &serde_json::json!({ "message": msg, "unchanged": true }));
+                }
+                return Ok(moved);
+            }
             let has_check = t.repo_id.as_deref().and_then(|r| s.repo(r).ok().flatten()).is_some_and(|r| !r.check_command.trim().is_empty());
             if !has_check {
                 // 確認のコマンドがないリポジトリは、モデルが終わったら終わり（Altair は確かめていないと書く）
