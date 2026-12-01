@@ -12,6 +12,13 @@ pub const SAFE_ALLOW: &[&str] = &[
     "pwd", "ls", "dir", "cat", "head", "tail", "wc", "which", "where", "echo",
     // 中を見るだけのもの（2026-12-01 の試しで、1 行の作業に od・file・grep などの承認を 6 回聞いた）
     "grep", "rg", "od", "file", "stat", "sort", "uniq", "cut", "tr", "diff", "xxd", "basename", "dirname",
+    // パッケージを絞ってテスト・確認を回す（2026-12-01 の試しで pnpm --filter @basho/api test に承認を聞いた）。
+    // 作業用ユーザーで worktree の中だけ・ネットに出られないので、間に何が入っても外には届かない
+    "pnpm --filter * test", "pnpm --filter * run test", "pnpm --filter * check", "pnpm --filter * run check",
+    "pnpm --filter * typecheck", "pnpm --filter * run typecheck", "pnpm --filter * lint", "pnpm --filter * run lint",
+    "pnpm -F * test", "pnpm -F * run test", "pnpm -F * typecheck", "pnpm -F * run typecheck",
+    "npm test --workspace *", "npm run test --workspace *", "npx vitest run", "npx vitest --run", "npx tsc --noEmit",
+    "npm run check:changed",
     "node --version", "npm --version", "pnpm --version", "git --version", "cargo --version", "rustc --version", "python --version",
     "npm test", "npm run test", "npm run check", "npm run lint", "npm run build", "npm run typecheck",
     "pnpm test", "pnpm check", "pnpm lint", "pnpm build", "pnpm typecheck", "pnpm run test", "pnpm run check", "pnpm run lint", "pnpm run build", "pnpm run typecheck",
