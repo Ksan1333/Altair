@@ -13,6 +13,7 @@
 //! - [`tailscale`]：自分のログイン名と `tailscale serve`（Vega の入り口の 8443）
 //! - [`opencode`]：OpenCode（1.19.6）を子プロセスで動かし、V1 の API と出来事の流れでつなぐ。承認の記録
 
+pub mod acl;
 pub mod chat;
 pub mod clock;
 pub mod credential;

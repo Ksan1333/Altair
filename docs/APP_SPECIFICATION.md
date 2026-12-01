@@ -627,6 +627,8 @@ M2 も区切りごとに commit・push し、偽のモデルで確かめてか�
 - 設定の `workUser` があれば、作業の場所（`workRoot`）の `bin` に OpenCode と ripgrep を写し（変わったものだけ）、`opencode` を OpenCode の場所にし、`altair.work-user` の合言葉で `LogonUserW`・`CreateEnvironmentBlock`（そのユーザーの環境変数に、今と同じ決めたものを重ねる）・`CreateProcessWithLogonW`（止めた形で起こし、Job に入れてから動かす）で起こす。出力は cmd のリダイレクトで `serve.log` に書かせ、起動の行を読む。版の確かめは持ち主のまま写した exe で行う（`crates/altair-core/src/opencode/logon.rs`）。
 - リポジトリは、頼むたびに Altair（持ち主）が `<workRoot>\repos\<リポジトリの ID>` の bare の写しを作るか新しくし（origin は元の clone の origin。元の手元のブランチも取り込む）、`<workRoot>\wt` に worktree を作る（`git::ensure_mirror`）。push は M2-3 で、Altair がこの写しから行う。
 - git は両方で `safe.directory=*`（持ち主の違う worktree を断らせない）。フックを止める決まりはそのまま。
+- Altair（持ち主）が worktree の中で動かす git（取り込み・差分の画面・捨てる）は、worktree の `.git` ファイルを読まず、共通のフォルダーの側の `worktrees/<名前>` を `--git-dir` で指す。`.git` ファイルはエージェントがふつうの編集で書き換えられ、コマンドを動かす設定（`core.sshCommand`・`credential.helper` など）入りの別のフォルダーを指させられるため（2026-12-01 の見直し）。`gitdir`（worktree を指し返す）と `commondir` も確かめる。
+- 作業用ユーザーで動かすときは、写しの config を Altair が書いたとおり（置いてよい設定だけ・origin が元のもの）か確かめてから git を動かし、違えば使わない。さらに Altair が権限を閉じる（`acl.rs`）：`repos` は作業用ユーザーが中を見られるが直下に足せない（偽の写しを先回りして置けない）、写しの `config` と worktree の `commondir`・`gitdir` は書き換え・削除を拒む、`worktrees` には足せない。これらは持ち主が作るファイルなので、作業用ユーザーは拒む設定を外せない。
 
 ### リポジトリの準備
 

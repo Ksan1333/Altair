@@ -77,6 +77,22 @@ fn cut_text(text: &str, max: usize) -> String {
 }
 
 /// worktree を作る元：作業用ユーザーで動かすときは作業の場所の中の写し（`<作業の場所>\repos\<リポジトリの ID>`）、そうでなければ元のリポジトリ
+/// 作業の worktree を、Altair が決めた git のフォルダーで扱う。作業用ユーザーの写しなら、config を確かめてから
+pub(crate) fn worktree_of(app: &AppState, repo: &Repo, dir: &Path) -> Result<crate::git::Wt, String> {
+    let common = checked_source(app, repo)?;
+    let common = if app.mirror_root().is_some() { common } else { crate::git::common_dir(&common).map_err(|e| e.to_string())? };
+    crate::git::worktree(&common, dir).map_err(|e| e.to_string())
+}
+
+/// 持ち主の Altair が git を動かすリポジトリ。作業用ユーザーの写しなら、config を書き換えられていないか確かめる
+pub(crate) fn checked_source(app: &AppState, repo: &Repo) -> Result<PathBuf, String> {
+    let path = source_repo(app, repo);
+    if app.mirror_root().is_some() {
+        crate::git::check_mirror_config(&path, &crate::git::mirror_origin(Path::new(&repo.path))).map_err(|e| e.to_string())?;
+    }
+    Ok(path)
+}
+
 pub fn source_repo(app: &AppState, repo: &Repo) -> PathBuf {
     match app.mirror_root() {
         Some(root) => root.join(&repo.id),
@@ -213,12 +229,26 @@ async fn prepare_and_prompt(app: &AppState, oc: &crate::opencode::OpenCode, repo
     std::fs::create_dir_all(work_root).map_err(|e| format!("作業の場所を作れません: {e}"))?;
     let (src, mirror) = (PathBuf::from(&repo.path), source_repo(app, repo));
     let (default_branch, wt2, branch2) = (repo.default_branch.clone(), wt.clone(), branch.clone());
-    let base = tokio::task::spawn_blocking(move || {
-        // 作業用ユーザーで動かすときは、作業の場所の中の写しを新しくしてから、そこから作る
+    let user = app.work_user();
+    let base = tokio::task::spawn_blocking(move || -> Result<String, String> {
+        // 作業用ユーザーで動かすときは、作業の場所の中の写しを新しくしてから、そこから作る。
+        // 写しの config と worktree の git のフォルダーは、作業用ユーザーが書き換えられないように閉じる（acl.rs）
         if mirror != src {
-            crate::git::ensure_mirror(&src, &mirror)?;
+            if let (Some(u), Some(root)) = (user.as_deref(), mirror.parent()) {
+                crate::acl::seal_mirrors_root(root, u)?;
+            }
+            crate::git::ensure_mirror(&src, &mirror).map_err(|e| e.to_string())?;
+            if let Some(u) = user.as_deref() {
+                crate::acl::seal_mirror(&mirror, u)?;
+            }
         }
-        crate::git::add_worktree(&mirror, &default_branch, &wt2, &branch2)
+        let base = crate::git::add_worktree(&mirror, &default_branch, &wt2, &branch2).map_err(|e| e.to_string())?;
+        if mirror != src
+            && let (Some(u), Some(name)) = (user.as_deref(), wt2.file_name())
+        {
+            crate::acl::seal_worktree(&mirror, &name.to_string_lossy(), u)?;
+        }
+        Ok(base)
     })
         .await
         .map_err(|e| e.to_string())?
@@ -359,7 +389,7 @@ pub async fn discard(app: &Shared, task_id: &str) -> Result<Task, WorkError> {
     }
     let repo = t.repo_id.as_deref().and_then(|id| app.store.repo(id).ok().flatten());
     if let (Some(repo), Some(wt), Some(branch)) = (repo, t.worktree.clone(), t.branch.clone()) {
-        let path = source_repo(app, &repo);
+        let path = checked_source(app, &repo).map_err(WorkError::Failed)?;
         tokio::task::spawn_blocking(move || crate::git::remove_worktree(&path, Path::new(&wt), &branch))
             .await
             .map_err(|e| WorkError::Failed(e.to_string()))?

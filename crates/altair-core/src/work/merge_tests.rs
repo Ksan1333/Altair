@@ -17,6 +17,7 @@ struct Repos {
     _dir: tempfile::TempDir,
     origin: PathBuf,
     wt: PathBuf,
+    w: git::Wt,
     other: PathBuf,
     base: String,
 }
@@ -32,7 +33,8 @@ fn repos() -> Repos {
     let base = git::add_worktree(&repo, "main", &wt, "altair/m1").unwrap();
     let other = dir.path().join("other");
     git::run(dir.path(), &["clone", "--quiet", &origin.to_string_lossy(), &other.to_string_lossy()]).unwrap();
-    Repos { _dir: dir, origin, wt, other, base }
+    let w = git::worktree(&git::common_dir(&repo).unwrap(), &wt).unwrap();
+    Repos { _dir: dir, origin, wt, w, other, base }
 }
 
 fn origin_head(r: &Repos) -> String {
@@ -44,16 +46,16 @@ fn コミットしてpushし_originとそろう() {
     let r = repos();
     // モデルがコミットしなかった変更は Altair がコミットする
     std::fs::write(r.wt.join("new.txt"), "a\n").unwrap();
-    assert_eq!(prepare(&r.wt, "main", &r.base, "[題名]", "t1", false).unwrap(), Prepared::Ready { rebased: false });
+    assert_eq!(prepare(&r.w, "main", &r.base, "[題名]", "t1", false).unwrap(), Prepared::Ready { rebased: false });
     assert!(git::run(&r.wt, &["status", "--porcelain"]).unwrap().trim().is_empty());
-    let head = push(&r.wt, "main").unwrap();
+    let head = push(&r.w, "main").unwrap();
     assert_eq!(origin_head(&r), head);
 }
 
 #[test]
 fn 変更がなければ取り込まない() {
     let r = repos();
-    assert_eq!(prepare(&r.wt, "main", &r.base, "t", "t1", false).unwrap(), Prepared::Nothing);
+    assert_eq!(prepare(&r.w, "main", &r.base, "t", "t1", false).unwrap(), Prepared::Nothing);
 }
 
 #[test]
@@ -64,8 +66,8 @@ fn originが進んでいたらrebaseしてからpushする() {
     git::run(&r.other, &["push", "--quiet", "origin", "main"]).unwrap();
     std::fs::write(r.wt.join("mine.txt"), "m\n").unwrap();
     commit(&r.wt, "作業の変更");
-    assert_eq!(prepare(&r.wt, "main", &r.base, "t", "t1", false).unwrap(), Prepared::Ready { rebased: true });
-    let head = push(&r.wt, "main").unwrap();
+    assert_eq!(prepare(&r.w, "main", &r.base, "t", "t1", false).unwrap(), Prepared::Ready { rebased: true });
+    let head = push(&r.w, "main").unwrap();
     assert_eq!(origin_head(&r), head);
     assert!(r.wt.join("other.txt").is_file() && r.wt.join("mine.txt").is_file());
 }
@@ -79,7 +81,7 @@ fn 衝突したらrebaseをやめて止める() {
     let before = origin_head(&r);
     std::fs::write(r.wt.join("README.md"), "# 作業\n").unwrap();
     commit(&r.wt, "作業の変更");
-    assert_eq!(prepare(&r.wt, "main", &r.base, "t", "t1", false).unwrap(), Prepared::Blocked(Blocked::Conflict(vec!["README.md".into()])));
+    assert_eq!(prepare(&r.w, "main", &r.base, "t", "t1", false).unwrap(), Prepared::Blocked(Blocked::Conflict(vec!["README.md".into()])));
     // rebase の途中で残さない
     assert!(git::run(&r.wt, &["status", "--porcelain"]).unwrap().trim().is_empty());
     assert_eq!(origin_head(&r), before);
@@ -92,11 +94,11 @@ fn ワークフローが変わっていたらpushしない() {
     std::fs::write(r.wt.join(".github/workflows/ci.yml"), "on: push\n").unwrap();
     commit(&r.wt, "ワークフロー");
     assert_eq!(
-        prepare(&r.wt, "main", &r.base, "t", "t1", false).unwrap(),
+        prepare(&r.w, "main", &r.base, "t", "t1", false).unwrap(),
         Prepared::Blocked(Blocked::Workflow(vec![".github/workflows/ci.yml".into()]))
     );
     // 持ち主が見て取り込むと決めたら通す
-    assert_eq!(prepare(&r.wt, "main", &r.base, "t", "t1", true).unwrap(), Prepared::Ready { rebased: false });
+    assert_eq!(prepare(&r.w, "main", &r.base, "t", "t1", true).unwrap(), Prepared::Ready { rebased: false });
     assert!(is_workflow(".GitHub/Workflows/x.yml") && !is_workflow("docs/.github/workflows/x.yml"));
 }
 
@@ -149,7 +151,7 @@ fn ワークフローを名前を変えて外へ出しても拾う() {
     let base = git::run(&r.wt, &["rev-parse", "HEAD"]).unwrap().trim().to_string();
     git::run(&r.wt, &["mv", ".github/workflows/ci.yml", "old-ci.yml"]).unwrap();
     commit(&r.wt, "外へ出す");
-    assert!(matches!(prepare(&r.wt, "main", &base, "t", "t1", false).unwrap(), Prepared::Blocked(Blocked::Workflow(_))));
+    assert!(matches!(prepare(&r.w, "main", &base, "t", "t1", false).unwrap(), Prepared::Blocked(Blocked::Workflow(_))));
 }
 
 #[tokio::test]
@@ -192,5 +194,6 @@ fn originがなければ止める() {
     let wt = dir.path().join("wt");
     let base = git::add_worktree(&repo, "main", &wt, "altair/m1").unwrap();
     std::fs::write(wt.join("x.txt"), "x").unwrap();
+    let wt = git::worktree(&git::common_dir(&repo).unwrap(), &wt).unwrap();
     assert!(matches!(prepare(&wt, "main", &base, "t", "t1", false).unwrap(), Prepared::Blocked(Blocked::Push(_))));
 }

@@ -38,8 +38,8 @@ pub enum Prepared {
     Blocked(Blocked),
 }
 
-fn g(dir: &Path, args: &[&str]) -> Result<String, String> {
-    git::run(dir, args).map_err(|e| e.to_string())
+fn g(wt: &git::Wt, args: &[&str]) -> Result<String, String> {
+    git::run_wt(wt, args).map_err(|e| e.to_string())
 }
 
 /// ワークフローのファイルか（`.github/workflows/` の下）
@@ -48,7 +48,7 @@ pub fn is_workflow(path: &str) -> bool {
 }
 
 /// コミットし、origin の既定のブランチに rebase し、ワークフローを確かめる（push はしない）
-pub fn prepare(wt: &Path, default_branch: &str, base: &str, title: &str, task_id: &str, allow_workflow: bool) -> Result<Prepared, String> {
+pub fn prepare(wt: &git::Wt, default_branch: &str, base: &str, title: &str, task_id: &str, allow_workflow: bool) -> Result<Prepared, String> {
     // 2. まだコミットしていない変更
     if !g(wt, &["status", "--porcelain"])?.trim().is_empty() {
         g(wt, &["add", "-A"])?;
@@ -85,7 +85,7 @@ pub fn prepare(wt: &Path, default_branch: &str, base: &str, title: &str, task_id
 }
 
 /// push して、リモートの先頭が手元の HEAD とそろったか確かめる。返すのは push したコミット
-pub fn push(wt: &Path, default_branch: &str) -> Result<String, Blocked> {
+pub fn push(wt: &git::Wt, default_branch: &str) -> Result<String, Blocked> {
     let head = g(wt, &["rev-parse", "HEAD"]).map_err(Blocked::Push)?.trim().to_string();
     g(wt, &["push", "--quiet", "origin", &format!("HEAD:refs/heads/{default_branch}")]).map_err(|e| Blocked::Push(format!("push できません: {e}")))?;
     let remote = g(wt, &["ls-remote", "origin", &format!("refs/heads/{default_branch}")]).map_err(Blocked::Push)?;
@@ -152,7 +152,9 @@ async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Re
     let t = app.store.task(id).map_err(|e| e.to_string())?.ok_or("作業がありません")?;
     let repo = repo_of(app, &t).ok_or("リポジトリが見つかりません")?;
     let (Some(wt), Some(base)) = (t.worktree.clone(), t.base_commit.clone()) else { return Err("worktree がありません".into()) };
-    let (wt, branch, title, tid) = (PathBuf::from(wt), repo.default_branch.clone(), t.title.clone(), t.id.clone());
+    // worktree の .git ファイルは読まず、Altair が決めた git のフォルダーで動かす（作業用ユーザーの写しは config も確かめる）
+    let wt = super::worktree_of(app, &repo, &PathBuf::from(wt))?;
+    let (branch, title, tid) = (repo.default_branch.clone(), t.title.clone(), t.id.clone());
     let (wt2, branch2) = (wt.clone(), branch.clone());
     let allow_workflow = allow_workflow || app.store.task_events(id).unwrap_or_default().iter().any(|(_, k, _)| k == "merge.workflow_ok");
     let prepared = tokio::task::spawn_blocking(move || prepare(&wt2, &branch2, &base, &title, &tid, allow_workflow)).await.map_err(|e| e.to_string())??;
@@ -171,7 +173,7 @@ async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Re
     // 元が進んでいたら、rebase した中身でもう一度確かめる
     if rebased && !repo.check_command.trim().is_empty() {
         let oc = app.opencode().ok_or("OpenCode を使えません")?;
-        let out = oc.run_check(&wt, &repo.check_command).await?;
+        let out = oc.run_check(&wt.dir, &repo.check_command).await?;
         let _ = app.store.add_task_event(id, "check", &json!({ "command": repo.check_command, "passed": out.passed, "code": out.code, "timedOut": out.timed_out, "secs": out.secs, "tail": crate::opencode::check::tail(&out.tail, 2000), "afterRebase": true }));
         if !out.passed {
             stuck(app, id, &Blocked::CheckAfterRebase(format!("終了コード {}", out.code.map_or("不明".into(), |c| c.to_string()))));
@@ -196,7 +198,7 @@ async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Re
             return Ok(());
         }
     };
-    finish(app, &t, &repo, &wt, &head).await;
+    finish(app, &t, &repo, &wt.dir, &head).await;
     Ok(())
 }
 

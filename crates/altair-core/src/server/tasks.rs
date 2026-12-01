@@ -100,6 +100,12 @@ fn find(st: &AppState, id: &str) -> ApiResult<Task> {
     st.store.task(id)?.ok_or_else(|| ApiError::not_found("その作業はありません"))
 }
 
+/// 作業の worktree を、Altair が決めた git のフォルダーで扱う（.git ファイルは読まない）
+fn worktree_of(st: &AppState, t: &Task, wt: &str) -> Option<git::Wt> {
+    let repo = t.repo_id.as_deref().and_then(|r| st.store.repo(r).ok().flatten())?;
+    crate::work::worktree_of(st, &repo, &PathBuf::from(wt)).map_err(|e| tracing::warn!("作業 {} の worktree: {e}", t.id)).ok()
+}
+
 /// 詳しい画面：作業・使った量とキャッシュの命中率・記録・その作業の承認待ち・変えたファイル
 pub async fn detail(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     let t = find(&st, &id)?;
@@ -107,10 +113,13 @@ pub async fn detail(_caller: Caller, State(st): State<Shared>, Path(id): Path<St
     let events: Vec<Value> = st.store.task_events(&id)?.into_iter().map(|(at, kind, body)| json!({ "atMs": at, "kind": kind, "body": body })).collect();
     let approvals: Vec<_> = st.store.pending_approvals()?.into_iter().filter(|a| a.task_id.as_deref() == Some(id.as_str())).collect();
     let files = match (&t.worktree, &t.base_commit) {
-        (Some(wt), Some(base)) if PathBuf::from(wt).is_dir() => {
-            let (wt, base) = (PathBuf::from(wt), base.clone());
-            tokio::task::spawn_blocking(move || git::changed_files(&wt, &base)).await.ok().and_then(Result::ok)
-        }
+        (Some(wt), Some(base)) if PathBuf::from(wt).is_dir() => match worktree_of(&st, &t, wt) {
+            Some(w) => {
+                let base = base.clone();
+                tokio::task::spawn_blocking(move || git::changed_files(&w, &base)).await.ok().and_then(Result::ok)
+            }
+            None => None,
+        },
         _ => None,
     };
     let mut v = view(&st, &t);
@@ -142,7 +151,8 @@ pub async fn diff(_caller: Caller, State(st): State<Shared>, Path(id): Path<Stri
         return Err(ApiError::not_found("この作業には worktree がありません"));
     };
     let path = q.path.clone();
-    let text = tokio::task::spawn_blocking(move || git::file_diff(&PathBuf::from(wt), &base, &path))
+    let w = worktree_of(&st, &t, &wt).ok_or_else(|| ApiError::not_found("この作業の worktree を確かめられません"))?;
+    let text = tokio::task::spawn_blocking(move || git::file_diff(&w, &base, &path))
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string()))?
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "git", e.to_string()))?;

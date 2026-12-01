@@ -135,6 +135,7 @@ fn start_core(data_dir: &Path, user_home: &Path) -> Result<Ctx, String> {
     let plan = opencode::LaunchPlan::production(data_dir, &s.opencode_path, s.opencode_allow_net, &relay, work_user);
     state.set_opencode(Some(opencode::OpenCode::new(&state, plan)));
     state.set_mirror_root(work_user.map(|(_, w)| opencode::work_layout::mirrors(w)));
+    state.set_work_user(work_user.map(|(u, _)| u.to_string()));
     state.set_work_root(match work_user {
         Some((_, w)) => opencode::work_layout::worktrees(w),
         None => home::work_root(user_home),

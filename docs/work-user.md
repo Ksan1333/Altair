@@ -59,6 +59,8 @@ icacls "$env:USERPROFILE"
 | `C:\AltairWork\repos\<リポジトリの ID>` | リポジトリの写し（bare）。頼むたびに、元のリポジトリのブランチと origin の最新を取り込む |
 | `C:\AltairWork\wt\<リポジトリ>-<8 文字>` | 作業ごとの worktree（ブランチ `altair/<8 文字>`） |
 
+`C:\AltairWork\repos` の権限は Altair が閉じる（作業用ユーザーは中を見られるが、直下に足せない）。写しの `config` と worktree の `commondir`・`gitdir` も、作業用ユーザーからは書き換えられないようにする。Altair が持ち主として動かす fetch・push に、作業用ユーザーが書いた設定のコマンドを動かさせないため。写しの config に Altair が書いていない設定があると「写しの設定に、Altair が書いていないもの」と出て止まる。そのときはその写し（`C:\AltairWork\repos\<ID>`）を消してから頼み直す。
+
 うまく起きないときは `C:\AltairWork\opencode\serve.log` と Altair の記録（`%USERPROFILE%\.ksanhub\Altair\logs`）を見る。
 ログオンできないときは「作業用ユーザー（altair-work）でログオンできません」と作業の失敗の理由に出る（合言葉の入れ間違いが多い。鍵の置き場で入れ直す）。
 

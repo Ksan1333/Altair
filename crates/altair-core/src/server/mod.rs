@@ -63,6 +63,7 @@ pub struct AppState {
     common_rules: RwLock<Option<PathBuf>>,
     /// 作業用ユーザーで動かすとき、リポジトリの写しの置き場（`<作業の場所>\repos`）。None なら元のリポジトリから worktree を作る
     mirror_root: RwLock<Option<PathBuf>>,
+    work_user: RwLock<Option<String>>,
     /// 知らせ（PC の通知の入れ口と見張りの覚え。M2-4）
     notifier: crate::notify::Notifier,
 }
@@ -89,6 +90,7 @@ impl AppState {
             keys: RwLock::new(crate::keys::default_store()),
             common_rules: RwLock::new(None),
             mirror_root: RwLock::new(None),
+            work_user: RwLock::new(None),
             notifier: crate::notify::Notifier::default(),
         })
     }
@@ -191,6 +193,15 @@ pub fn notifier(&self) -> &crate::notify::Notifier {
 
     pub fn mirror_root(&self) -> Option<PathBuf> {
         self.mirror_root.read().unwrap().clone()
+    }
+
+    /// 作業用ユーザーの名前（写しの権限を閉じるのに使う）
+    pub fn set_work_user(&self, user: Option<String>) {
+        *self.work_user.write().unwrap() = user;
+    }
+
+    pub fn work_user(&self) -> Option<String> {
+        self.work_user.read().unwrap().clone()
     }
 
     pub fn common_rules(&self) -> Option<PathBuf> {
