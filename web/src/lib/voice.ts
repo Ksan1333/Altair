@@ -395,6 +395,19 @@ export async function saveVoiceSettings(p: Partial<VoiceSettings>): Promise<Voic
 
 /** 選んだ声で試しに読む */
 export async function previewVoice(speaker: number, speed: number): Promise<void> {
+  // <audio> と blob: の URL は画面の CSP（media-src は 'self' だけ）で止まるので、Vega の返事と同じく Web Audio で鳴らす。
+  // 押した直後に作っておく（ブラウザーは操作のあとでないと音を出させない）
+  const ctx = new AudioContext();
+  void ctx.resume();
+  try {
+    await playPreview(ctx, speaker, speed);
+  } catch (e) {
+    void ctx.close();
+    throw e;
+  }
+}
+
+async function playPreview(ctx: AudioContext, speaker: number, speed: number): Promise<void> {
   const res = await fetch("/api/voice/preview", {
     method: "POST",
     headers: { "X-Altair": "1", "Content-Type": "application/json" },
@@ -411,10 +424,16 @@ export async function previewVoice(speaker: number, speed: number): Promise<void
     }
     throw new ApiError(res.status, "voice", message);
   }
-  const url = URL.createObjectURL(await res.blob());
-  const audio = new Audio(url);
-  audio.onended = () => URL.revokeObjectURL(url);
-  await audio.play();
+  const buf = await ctx.decodeAudioData(await res.arrayBuffer());
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  src.connect(ctx.destination);
+  // 鳴り終わるまで待つ（その間ボタンは「読んでいます…」）
+  await new Promise<void>((resolve) => {
+    src.onended = () => resolve();
+    src.start();
+  });
+  void ctx.close();
 }
 
 export async function answerProposal(conversationId: string, accept: boolean, repoId?: string): Promise<Task | null> {
