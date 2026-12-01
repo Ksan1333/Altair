@@ -455,7 +455,16 @@ impl OpenCode {
             return Err(format!("OpenCode の版が {version} です。Altair は {OPENCODE_VERSION} だけで動かします（API が版ごとに変わるため）"));
         }
 
-        let log_path = p.root.join("serve.log");
+        // 記録は起動ごとに別の名前にする（同じ名前だと、ほかの OpenCode が書いた起動の行を読んで、違う相手につなぐことがある。
+        // 2026-12-01 に試しと本物の Altair が同時に動き、相手の 4096 番につないで 401 になった）。前の記録は消す（使っていれば消えない）
+        for e in std::fs::read_dir(&p.root).into_iter().flatten().flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n.starts_with("serve") && n.ends_with(".log") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+        let tag: String = crate::server::auth::new_secret().chars().filter(char::is_ascii_alphanumeric).take(8).collect();
+        let log_path = p.root.join(format!("serve-{tag}.log"));
         let (child, url) = match &p.run_as {
             None => self.spawn_local(&vars, &log_path).await?,
             #[cfg(windows)]

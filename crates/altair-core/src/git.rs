@@ -251,6 +251,12 @@ pub fn remove_worktree(repo: &Path, path: &Path, branch: &str) -> GitResult<()> 
         // （remove_dir_all はリンクの先へは入らない）
         std::fs::remove_dir_all(path).map_err(|e| GitError::Spawn(format!("{} を消せません: {e}", path.display())))?;
     }
+    // git が消したと言っても、深い node_modules などが残ることがある（2026-12-01 に捨てた作業のフォルダーが 9 個残っていた）
+    if path.exists()
+        && let Err(e) = std::fs::remove_dir_all(path)
+    {
+        tracing::warn!("{} の残りを消せません: {e}", path.display());
+    }
     if !path.exists() {
         let _ = run(repo, &["worktree", "prune"]);
     }
