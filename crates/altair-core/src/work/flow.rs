@@ -24,7 +24,8 @@ pub fn plan_request(goal: &str, check_command: &str) -> String {
     format!(
         "次の依頼の計画だけを書いてください。まだファイルは変えません（今のあなたは読むことしかできません）。\n\
          持ち主が計画を読んで承認してから、変更に進みます。\n\
-         計画は、system に写した共通のルールとこのリポジトリの AGENTS.md の決まりに沿って書いてください。\n\n\
+         計画は、system に写した共通のルールとこのリポジトリの AGENTS.md の決まりに沿って書いてください。\n\
+         承認のあと手を動かすのは別のモデルです。調べ直さずに進められるよう、変える場所（ファイル・関数名・どこに何を書くか）を具体的に書いてください。\n\n\
          書くこと：\n1. 変えるファイル\n2. 手順\n3. {check}\n4. 気になること（あれば）\n\n# 依頼\n\n{}",
         goal.trim()
     )
@@ -136,6 +137,49 @@ pub(super) async fn prompt(app: &AppState, task: &Task, agent: &str, text: &str)
     client.prompt_async(session, dir, text, agent, (provider, model_id), Some(&system)).await.map_err(|e| e.to_string())
 }
 
+/// 新しい OpenCode のセッションで続きを頼む。前のやりとりは持ち越さず、worktree の今の様子（git）から書いた引き継ぎだけを渡す
+/// （2026-12-01：上のモデルでやり直したとき、前の 13〜16 万トークンを毎回送り直して 1 回 0.19 ドルかかった）
+pub(super) async fn prompt_fresh(app: &AppState, task: &Task, agent: &str, text: &str, check_tail: Option<&str>) -> Result<(), String> {
+    let repo = task.repo_id.as_deref().and_then(|id| app.store.repo(id).ok().flatten()).ok_or("リポジトリが見つかりません")?;
+    let (Some(dir), Some(branch), Some(base)) = (&task.worktree, &task.branch, &task.base_commit) else {
+        return Err("この作業には worktree がありません".into());
+    };
+    let (provider, model_id) = task.model.split_once('/').ok_or("モデルの形が正しくありません")?;
+    let progress = super::worktree_of(app, &repo, Path::new(dir)).map(|wt| progress_text(&wt, base)).unwrap_or_default();
+    let oc = app.opencode().ok_or("OpenCode を使えません")?;
+    let client = oc.ensure().await?;
+    oc.watch(dir).await?;
+    let session = client
+        .create_session(dir, &task.title, agent, (provider, model_id), Some(crate::opencode::config::session_rules(&super::session_allow(&repo))))
+        .await
+        .map_err(|e| e.to_string())?;
+    app.store.set_task_work(&task.id, dir, branch, base, Some(&session)).map_err(|e| e.to_string())?;
+    let rules = read_common_rules(app.common_rules().as_deref());
+    let system = system_text(&repo, Path::new(dir), branch, rules.as_deref());
+    let body = handoff_text(&task.goal, &progress, check_tail, text);
+    client.prompt_async(&session, dir, &body, agent, (provider, model_id), Some(&system)).await.map_err(|e| e.to_string())
+}
+
+/// worktree の今の様子：元からの commit と、まだ commit していない変更
+fn progress_text(wt: &crate::git::Wt, base: &str) -> String {
+    let range = format!("{base}..HEAD");
+    let log = crate::git::run_wt(wt, &["log", "--oneline", &range]).unwrap_or_default();
+    let stat = crate::git::run_wt(wt, &["diff", "--stat", base]).unwrap_or_default();
+    let status = crate::git::run_wt(wt, &["status", "--short"]).unwrap_or_default();
+    let cut = |s: &str| s.trim().chars().take(3000).collect::<String>();
+    format!("元からの commit:\n{}\n\n元からの変更（commit していないものも含む）:\n{}\n\ngit status:\n{}", cut(&log), cut(&stat), cut(&status))
+}
+
+/// 新しいセッションへの引き継ぎの文
+pub fn handoff_text(goal: &str, progress: &str, check_tail: Option<&str>, next: &str) -> String {
+    let mut s = format!("# 頼まれている作業\n\n{}\n\n# ここまでの様子（前のセッションの続きです。worktree にそのまま残っています）\n\n{}\n", goal.trim(), progress.trim());
+    if let Some(t) = check_tail.map(str::trim).filter(|t| !t.is_empty()) {
+        s.push_str(&format!("\n# 最後の確認のコマンドの出力（終わりの部分）\n\n```\n{t}\n```\n"));
+    }
+    s.push_str(&format!("\n# 次にしてほしいこと\n\n{}", next.trim()));
+    s
+}
+
 /// 失敗にする（理由を記録に残す）
 fn failed(app: &AppState, id: &str, message: &str) {
     tracing::warn!("作業 {id} が失敗しました: {message}");
@@ -189,6 +233,15 @@ pub async fn answer_plan(app: &Shared, id: &str, approve: bool, note: Option<&st
         return Err(WorkError::Refused("この作業は計画の承認待ちではありません".into()));
     }
     let _ = app.store.add_task_event(id, if approve { "plan.approved" } else { "plan.revise" }, &json!({ "note": note }));
+    // 上のモデルは計画だけ。手を動かすのは普段の安いモデル（計画が詳しければ足りる。上のモデルは 1 回が数倍高い）
+    let t = if approve && t.model != crate::opencode::config::DEFAULT_MODEL {
+        let cheap = crate::opencode::config::DEFAULT_MODEL;
+        app.store.set_task_model(id, cheap).map_err(fail)?;
+        let _ = app.store.add_task_event(id, "model.switch", &json!({ "from": t.model, "to": cheap }));
+        app.store.task(id).map_err(fail)?.unwrap_or(t)
+    } else {
+        t
+    };
     if let Err(e) = prompt(app, &t, agent, &text).await {
         failed(app, id, &e);
         return Err(WorkError::Failed(e));
@@ -203,12 +256,21 @@ pub(super) async fn check_and_next(app: Shared, id: String) {
     let command = repo.map(|r| r.check_command.trim().to_string()).unwrap_or_default();
     let Some(dir) = t.worktree.clone() else { return failed(&app, &id, "worktree がありません") };
     let Some(oc) = app.opencode() else { return failed(&app, &id, "OpenCode を使えません") };
-    tracing::info!("作業 {id} の確認のコマンドを回します");
-    let out = match oc.run_check(Path::new(&dir), &command).await {
-        Ok(o) => o,
-        Err(e) => return failed(&app, &id, &e),
+    let skip = can_skip_check(&app, &t, Path::new(&dir));
+    let out = if skip {
+        tracing::info!("作業 {id} は文書だけの変更で、元のコードの確認は通っているので、確認のコマンドを省きます");
+        CheckOutcome { passed: true, code: Some(0), timed_out: false, tail: String::new(), secs: 0 }
+    } else {
+        tracing::info!("作業 {id} の確認のコマンドを回します");
+        match oc.run_check(Path::new(&dir), &command).await {
+            Ok(o) => o,
+            Err(e) => return failed(&app, &id, &e),
+        }
     };
-    let ev = json!({ "command": command, "passed": out.passed, "code": out.code, "timedOut": out.timed_out, "secs": out.secs, "tail": crate::opencode::check::tail(&out.tail, 2000) });
+    let mut ev = json!({ "command": command, "passed": out.passed, "code": out.code, "timedOut": out.timed_out, "secs": out.secs, "tail": crate::opencode::check::tail(&out.tail, 2000) });
+    if skip {
+        ev["skipped"] = json!(true);
+    }
     let _ = app.store.add_task_event(&id, "check", &ev);
     let (next, fails) = next_after_check(out.passed, t.check_fails);
     let _ = app.store.set_check_fails(&id, fails);
@@ -236,6 +298,54 @@ pub(super) async fn check_and_next(app: Shared, id: String) {
     }
 }
 
+/// 文書だけ（.md・.txt など）の変更なら確認のコマンドを省けるか：作業の前の確かめが通っていて（元のコードは通る）、
+/// 確認が文書を見ない（Rust の doc テスト・prettier・markdownlint などがない）とき。1 回 20〜30 秒かかる確認を省く
+fn can_skip_check(app: &AppState, t: &Task, dir: &Path) -> bool {
+    let base_ok = app.store.task_events(&t.id).unwrap_or_default().iter().any(|(_, k, b)| k == "preflight" && b["passed"] == true);
+    if !base_ok {
+        return false;
+    }
+    let Some(repo) = t.repo_id.as_deref().and_then(|r| app.store.repo(r).ok().flatten()) else { return false };
+    let Some(base) = t.base_commit.as_deref() else { return false };
+    let Ok(wt) = super::worktree_of(app, &repo, dir) else { return false };
+    let Ok(files) = crate::git::changed_files(&wt, base) else { return false };
+    let paths: Vec<String> = files.into_iter().map(|c| c.path).collect();
+    docs_only(&paths) && !checks_docs(dir, &repo.check_command)
+}
+
+/// 変えたファイルが全部文書か
+pub fn docs_only(paths: &[String]) -> bool {
+    !paths.is_empty() && paths.iter().all(|p| [".md", ".markdown", ".txt", ".rst"].iter().any(|e| p.to_lowercase().ends_with(e)))
+}
+
+/// 確認が文書を見ているかもしれないか（見ていそうなら省かない）
+pub fn checks_docs(dir: &Path, check_command: &str) -> bool {
+    const TOOLS: [&str; 7] = ["prettier", "markdownlint", "remark", "textlint", "cspell", "vale", "doctest"];
+    if dir.join("Cargo.toml").is_file() || TOOLS.iter().any(|w| check_command.contains(w)) {
+        return true;
+    }
+    // ルートと 1〜2 段下の package.json・設定ファイル
+    let mut texts = Vec::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    for sub in ["apps", "packages", "services", "libs"] {
+        for e in std::fs::read_dir(dir.join(sub)).into_iter().flatten().flatten() {
+            dirs.push(e.path());
+        }
+    }
+    for d in &dirs {
+        if let Ok(t) = std::fs::read_to_string(d.join("package.json")) {
+            texts.push(t);
+        }
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            let n = e.file_name().to_string_lossy().to_lowercase();
+            if n.contains("prettier") || n.contains("markdownlint") || n.contains("textlint") || n.contains("cspell") || n.starts_with(".remarkrc") {
+                return true;
+            }
+        }
+    }
+    texts.iter().any(|t| TOOLS.iter().any(|w| t.contains(w)))
+}
+
 /// 止めて聞いた作業を、上のモデル（か同じモデル）でやり直す
 pub async fn retry(app: &Shared, id: &str, model: Option<&str>) -> Result<Task, WorkError> {
     let t = app.store.task(id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
@@ -251,7 +361,8 @@ pub async fn retry(app: &Shared, id: &str, model: Option<&str>) -> Result<Task, 
     app.store.set_check_fails(id, 0).map_err(fail)?;
     let _ = app.store.add_task_event(id, "retry", &json!({ "model": model }));
     let t = app.store.task(id).map_err(fail)?.unwrap_or(t);
-    if let Err(e) = prompt(app, &t, AGENT, &retry_request(&repo.check_command)).await {
+    let tail = app.store.task_events(id).unwrap_or_default().iter().rev().find(|(_, k, _)| k == "check").and_then(|(_, _, b)| b["tail"].as_str().map(str::to_string));
+    if let Err(e) = prompt_fresh(app, &t, AGENT, &retry_request(&repo.check_command), tail.as_deref()).await {
         failed(app, id, &e);
         return Err(WorkError::Failed(e));
     }

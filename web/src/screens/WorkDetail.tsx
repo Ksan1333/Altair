@@ -234,14 +234,17 @@ const EVENT_TEXT: Record<string, string> = {
   "merge.blocked": "取り込めませんでした",
   "merge.nothing": "取り込むものはありませんでした",
   merged: "push しました",
-  retry: "やり直しました",
+  retry: "やり直しました（新しいセッションで、ここまでの様子を引き継いで）",
+  "model.switch": "計画のあとは普段のモデルで進めます",
 };
 
 export function eventText(e: TaskEvent): string {
   if (e.kind === "preflight") {
-    const c = e.body as { passed?: boolean; secs?: number } | null;
+    const c = e.body as { passed?: boolean; secs?: number; cached?: boolean } | null;
+    if (c?.cached) return "作業の前の確かめは、同じ元のコードで前に通っているので省きました";
     return `作業の前の確かめ（git と確認のコマンド）が${c?.passed ? "通りました" : "通りませんでした"}${c?.secs != null ? `（${c.secs} 秒）` : ""}`;
   }
+  if (e.kind === "check" && (e.body as { skipped?: boolean } | null)?.skipped) return "文書だけの変更なので、確認のコマンドを省きました";
   if (e.kind === "check") {
     const c = e.body as { passed?: boolean; code?: number | null; timedOut?: boolean; secs?: number } | null;
     const how = c?.passed ? "通りました" : c?.timedOut ? "時間切れで止めました" : `落ちました（終了コード ${c?.code ?? "不明"}）`;

@@ -259,9 +259,13 @@ pub async fn resume(app: &Shared, id: &str, limit_yen: Option<i64>, limit_min: O
         return Err(WorkError::Refused("再開できる状態ではなくなりました".into()));
     }
     let _ = app.store.add_task_event(id, "resumed", &json!({ "to": to, "limitYen": limit_yen, "limitMin": limit_min }));
-    if let Some(agent) = agent
-        && let Err(e) = prompt(app, &t, agent, text).await
-    {
+    // 実行の続きは新しいセッションで（前のやりとりを送り直さない）。計画の続きは短いので同じセッションで
+    let sent = match agent {
+        Some(a) if a == AGENT => super::flow::prompt_fresh(app, &t, a, text, None).await,
+        Some(a) => prompt(app, &t, a, text).await,
+        None => Ok(()),
+    };
+    if let Err(e) = sent {
         let _ = app.store.set_task_status(id, "interrupted", &[], Some(&e));
         return Err(WorkError::Failed(e));
     }

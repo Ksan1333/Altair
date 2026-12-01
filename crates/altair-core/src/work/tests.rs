@@ -363,3 +363,38 @@ fn 作業の前の確かめは_git_の書き込みと確認のコマンドを続
     assert!(c.starts_with("git status") && c.contains("git write-tree") && c.ends_with("&& npm run check"));
     assert!(!super::preflight_command("  ").contains("&&  "));
 }
+
+#[test]
+fn 短い頼みは計画を省き_上のモデルなら計画だけ書かせる() {
+    use crate::opencode::config::DEFAULT_MODEL;
+    assert!(!super::needs_plan(true, "README の末尾に 1 行足す", DEFAULT_MODEL));
+    assert!(super::needs_plan(true, "README の末尾に 1 行足す", "deepseek/deepseek-v4-pro"));
+    assert!(super::needs_plan(true, &"長い頼み".repeat(40), DEFAULT_MODEL));
+    assert!(super::needs_plan(true, "1 行目\n2 行目\n3 行目", DEFAULT_MODEL));
+    assert!(!super::needs_plan(false, &"長い頼み".repeat(40), "deepseek/deepseek-v4-pro"));
+}
+
+#[test]
+fn 文書だけの変更は確認を省けるが_文書を見る確認なら省かない() {
+    use super::flow::{checks_docs, docs_only};
+    assert!(docs_only(&["README.md".into(), "docs/a.TXT".into()]));
+    assert!(!docs_only(&["README.md".into(), "src/a.ts".into()]));
+    assert!(!docs_only(&[]));
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("package.json"), r#"{"scripts":{"check":"tsc"}}"#).unwrap();
+    assert!(!checks_docs(d.path(), "npm run check"));
+    assert!(checks_docs(d.path(), "npx prettier --check ."));
+    std::fs::create_dir_all(d.path().join("apps/web")).unwrap();
+    std::fs::write(d.path().join("apps/web/.prettierrc"), "{}").unwrap();
+    assert!(checks_docs(d.path(), "npm run check"));
+    let r = tempfile::tempdir().unwrap();
+    std::fs::write(r.path().join("Cargo.toml"), "").unwrap();
+    assert!(checks_docs(r.path(), "cargo test"), "Rust は README を doc テストにできる");
+}
+
+#[test]
+fn 引き継ぎには頼みと様子と確認の出力と次を書く() {
+    let s = super::flow::handoff_text("README を直す", "元からの commit:\nabc 直した", Some("error: x"), "直してください");
+    assert!(s.contains("README を直す") && s.contains("abc 直した") && s.contains("error: x") && s.ends_with("直してください"));
+    assert!(!super::flow::handoff_text("a", "b", Some("  "), "c").contains("確認のコマンドの出力"));
+}

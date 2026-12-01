@@ -82,7 +82,8 @@ pub async fn tick(app: &Shared, now: i64) -> usize {
 
 /// 順番待ちを始める。始めたら true
 async fn begin(app: &Shared, id: &str) -> bool {
-    let status = if app.settings().plan_first { "planning" } else { "running" };
+    let Ok(Some(t)) = app.store.task(id) else { return false };
+    let status = if super::needs_plan(app.settings().plan_first, &t.goal, &t.model) { "planning" } else { "running" };
     if !app.store.set_task_status(id, status, &["queued"], Some("")).unwrap_or(false) {
         return false;
     }

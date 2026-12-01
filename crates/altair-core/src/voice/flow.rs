@@ -207,7 +207,14 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
             }
             Answer::Yes => {
                 let (reply, task) = match accept(app, &conv.id, named).await {
-                    Ok(t) => (format!("作業「{}」を頼みました。{}", t.title, if app.settings().plan_first { "計画ができたら知らせます。" } else { "終わったら知らせます。" }), Some(t)),
+                    Ok(t) => {
+                        let then = match t.status.as_str() {
+                            "queued" => format!("今は料金が高い時間帯なので、{}。", t.result),
+                            "planning" => "計画ができたら知らせます。".to_string(),
+                            _ => "終わったら知らせます。".to_string(),
+                        };
+                        (format!("作業「{}」を頼みました。{then}", t.title), Some(t))
+                    }
                     // 提案は残す（画面の「頼む」で選び直せる。3 分で消える）
                     Err(e) => (format!("頼めませんでした。{e}"), None),
                 };

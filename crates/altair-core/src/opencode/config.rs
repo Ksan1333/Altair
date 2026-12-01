@@ -24,6 +24,10 @@ pub const ALWAYS_DENY: &[&str] = &["git push", "git tag", "gh release", "gh work
 /// `*` は `/` も含めて何にでも合う。下の層の `.git` も断る（M1 の最初に確かめた。`tools/m0/probe-shell.mjs`）
 pub const EDIT_DENY: &[&str] = &[".git", ".git/*", "*/.git", "*/.git/*"];
 
+/// OpenCode に見せる文脈の大きさ（これに近づくと要約する）と、1 回の出力の上限
+pub const CONTEXT_LIMIT: u32 = 96_000;
+pub const OUTPUT_LIMIT: u32 = 8_192;
+
 /// 普段のモデル（「プロバイダー/モデル」）。作業ごとのモデルは頼むときに渡す
 pub const DEFAULT_MODEL: &str = "deepseek/deepseek-flash";
 
@@ -163,12 +167,21 @@ pub fn opencode_config(providers: &[ProviderLink], model: &str, instructions: &[
     let permission = permission(webfetch);
     let mut provider = Map::new();
     for p in providers {
-        provider.insert(p.id.clone(), json!({ "options": { "baseURL": p.base_url, "apiKey": p.api_key } }));
+        // 文脈の大きさを小さめに見せて、早めに要約させる（DeepSeek は 100 万トークンまで受けるので、そのままだと要約しないまま
+        // 毎回 6.5〜16 万トークンを送り直していた。2026-12-01 の記録）
+        let models: Map<String, Value> = crate::pricing::default_prices()
+            .keys()
+            .filter_map(|k| k.strip_prefix(&format!("{}/", p.id)).map(str::to_string))
+            .map(|m| (m, json!({ "limit": { "context": CONTEXT_LIMIT, "output": OUTPUT_LIMIT } })))
+            .collect();
+        provider.insert(p.id.clone(), json!({ "options": { "baseURL": p.base_url, "apiKey": p.api_key }, "models": models }));
     }
     json!({
         "$schema": "https://opencode.ai/config.json",
         "autoupdate": false,
         "share": "disabled",
+        // 文脈が大きくなったら要約し、古い道具の出力は捨てる（送り直す量を減らす）
+        "compaction": { "auto": true, "prune": true },
         // 差分は Altair が git で出すので、OpenCode に写し（snapshot）を作らせない（M0。probe-followup.mjs）
         "snapshot": false,
         "model": model,
@@ -256,6 +269,8 @@ mod tests {
         let links = [ProviderLink { id: "deepseek".into(), base_url: "http://127.0.0.1:5000/deepseek".into(), api_key: "token".into() }];
         let c = opencode_config(&links, DEFAULT_MODEL, &[], "ask");
         assert_eq!(c["provider"]["deepseek"]["options"]["baseURL"], "http://127.0.0.1:5000/deepseek");
+        assert_eq!(c["provider"]["deepseek"]["models"]["deepseek-flash"]["limit"]["context"], CONTEXT_LIMIT);
+        assert_eq!(c["compaction"]["prune"], true);
         assert_eq!(c["enabled_providers"], json!(["deepseek"]));
         assert_eq!(c["default_agent"], "altair");
         assert_eq!(c["snapshot"], false);

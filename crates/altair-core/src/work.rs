@@ -181,15 +181,21 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
     {
         return Err(WorkError::Refused("時間の上限は 1〜1,440 分で入れてください".into()));
     }
-    let _ = (provider, model_id);
+    // 混む時間帯（DeepSeek は料金が 2 倍）なら、空き時間帯まで待つ
+    let start = if req.start == Start::Now && settings.avoid_peak && provider == "deepseek" && crate::pricing::is_deepseek_peak(crate::now_ms(), &settings.cn_holidays) {
+        Start::OffPeak
+    } else {
+        req.start
+    };
+    let _ = model_id;
     // 始める時刻（今すぐでなければ順番待ちで置き、見張りが時刻に始める）
-    let at = start_time(req.start, crate::now_ms(), &settings.cn_holidays).map_err(WorkError::Refused)?;
+    let at = start_time(start, crate::now_ms(), &settings.cn_holidays).map_err(WorkError::Refused)?;
     if at.is_none() && app.opencode().is_none() {
         return Err(WorkError::Refused("OpenCode を使えません（Altair の起動を確かめてください）".into()));
     }
-    let status = match (at, settings.plan_first) {
+    let status = match (at, needs_plan(settings.plan_first, goal, &model)) {
         (Some(_), _) => "queued",
-        // 計画を先に書かせる（設定の planFirst。既定は書かせる）
+        // 計画を先に書かせる（設定の planFirst。既定は書かせる。短い頼みは省く）
         (None, true) => "planning",
         (None, false) => "running",
     };
@@ -204,12 +210,12 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
             limit_yen: Some(req.limit_yen.unwrap_or(i64::from(settings.budget.task_yen))),
             limit_min: Some(req.limit_min.unwrap_or(i64::from(settings.budget.task_min))),
             start_at_ms: at,
-            result: at.map(|t| sched::queued_text(t, req.start == Start::OffPeak)).unwrap_or_default(),
+            result: at.map(|t| sched::queued_text(t, start == Start::OffPeak)).unwrap_or_default(),
             ..Default::default()
         })
         .map_err(fail)?;
     if let Some(t) = at {
-        let _ = store.add_task_event(&task.id, "scheduled", &json!({ "atMs": t, "offPeak": req.start == Start::OffPeak }));
+        let _ = store.add_task_event(&task.id, "scheduled", &json!({ "atMs": t, "offPeak": start == Start::OffPeak }));
         tracing::info!("作業 {} を予約しました", task.id);
         return Ok(task);
     }
@@ -223,6 +229,19 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
         }
     }
 }
+
+/// 計画の段を置くか。設定で書かせないなら置かない。短い頼み（100 文字まで・2 行まで）は省く
+/// （計画の呼び出しと承認の手間が 1 回ずつ減る）。ただし上のモデルを選んだときは、計画だけを上のモデルで書くので置く
+pub fn needs_plan(plan_first: bool, goal: &str, model: &str) -> bool {
+    if !plan_first {
+        return false;
+    }
+    let short = goal.trim().chars().count() <= SHORT_GOAL && goal.trim().lines().count() <= 2;
+    !short || model != config::DEFAULT_MODEL
+}
+
+/// 計画を省く頼みの長さ（文字）
+pub const SHORT_GOAL: usize = 100;
 
 /// 作業の worktree を作ってモデルに頼む（今すぐ頼んだときと、予約の時刻が来たとき）
 pub(crate) async fn launch(app: &AppState, id: &str) -> Result<(), String> {
@@ -298,11 +317,7 @@ async fn prepare_and_prompt(app: &AppState, oc: &crate::opencode::OpenCode, repo
     preflight(app, oc, repo, task, &wt, &base).await?;
     let client = oc.ensure().await?;
     oc.watch(&dir).await?;
-    let mut allow = repo.allow_commands.clone();
-    if !repo.check_command.trim().is_empty() {
-        allow.push(repo.check_command.trim().to_string());
-    }
-    let session = client.create_session(&dir, &task.title, AGENT, model, Some(config::session_rules(&allow))).await.map_err(|e| e.to_string())?;
+    let session = client.create_session(&dir, &task.title, AGENT, model, Some(config::session_rules(&session_allow(repo)))).await.map_err(|e| e.to_string())?;
     // 頼む前にセッションを作業に結びつける（最初の呼び出しから作業の金額に入れる）
     app.store.set_task_work(&task.id, &dir, &branch, &base, Some(&session)).map_err(|e| e.to_string())?;
     app.store
@@ -315,6 +330,15 @@ async fn prepare_and_prompt(app: &AppState, oc: &crate::opencode::OpenCode, repo
     client.prompt_async(&session, &dir, &text, agent, model, Some(&system)).await.map_err(|e| e.to_string())?;
     tracing::info!("作業 {} を頼みました（{}、{branch}）", task.id, repo.name);
     Ok(())
+}
+
+/// セッションで聞かずに許すコマンド：リポジトリで覚えたものと確認のコマンド
+pub(crate) fn session_allow(repo: &Repo) -> Vec<String> {
+    let mut allow = repo.allow_commands.clone();
+    if !repo.check_command.trim().is_empty() {
+        allow.push(repo.check_command.trim().to_string());
+    }
+    allow
 }
 
 /// 作業の前の健康診断で通った「リポジトリ:元のコミット」（同じ元なら 2 回目からは省く）
@@ -330,7 +354,16 @@ pub fn preflight_command(check: &str) -> String {
 /// 通らなければ、エージェントを起こさずに失敗にする（2026-12-01 に、壊れた場所でエージェントが 2 時間・0.66 ドル使って原因を探した）
 async fn preflight(app: &AppState, oc: &crate::opencode::OpenCode, repo: &Repo, task: &Task, wt: &Path, base: &str) -> Result<(), String> {
     let key = format!("{}:{base}", repo.id);
-    if PREFLIGHT_OK.lock().is_ok_and(|v| v.contains(&key)) {
+    // 同じリポジトリの同じ元のコミットで前に通っていれば省く（Altair を起動し直しても DB の記録で分かる）
+    let passed_before = PREFLIGHT_OK.lock().is_ok_and(|v| v.contains(&key))
+        || app.store.tasks(Some("altair"), None).unwrap_or_default().iter().any(|o| {
+            o.id != task.id
+                && o.repo_id.as_deref() == Some(repo.id.as_str())
+                && o.base_commit.as_deref() == Some(base)
+                && app.store.task_events(&o.id).unwrap_or_default().iter().any(|(_, k, b)| k == "preflight" && b["passed"] == true)
+        });
+    if passed_before {
+        let _ = app.store.add_task_event(&task.id, "preflight", &json!({ "passed": true, "cached": true }));
         return Ok(());
     }
     let out = oc.run_check(wt, &preflight_command(&repo.check_command)).await?;
