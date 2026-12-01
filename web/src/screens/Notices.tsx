@@ -124,7 +124,7 @@ function PushSetting({ subscribed, onDone }: { subscribed: boolean; onDone: () =
   };
   return (
     <section className="section" aria-labelledby="h-push">
-      <h2 id="h-push">この端末に届ける</h2>
+      <h3 id="h-push">この端末に届ける</h3>
       {!can ? (
         <p className="sub">この画面では通知を受け取れません。Tailscale の入り口（https）から開き、ホーム画面に足してから登録してください。</p>
       ) : (
@@ -181,7 +181,7 @@ export function NoticeSettings() {
     <>
       <section className="section" aria-labelledby="h-history">
         <div className="section-head">
-          <h2 id="h-history">これまでの知らせ</h2>
+          <h3 id="h-history">これまでの知らせ</h3>
           <button type="button" className="btn" onClick={test}>
             試しに送る
           </button>
@@ -190,7 +190,7 @@ export function NoticeSettings() {
       </section>
       {live.vega && <PushSetting subscribed={data.subscribed} onDone={reload} />}
       <section className="section" aria-labelledby="h-kinds">
-        <h2 id="h-kinds">知らせる種類</h2>
+        <h3 id="h-kinds">知らせる種類</h3>
         {data.kinds.map((k) => (
           <label key={k.kind} className="radio">
             <input
@@ -204,7 +204,7 @@ export function NoticeSettings() {
         <p className="sub">外したものは、もう知らせません（履歴にも残しません）。</p>
       </section>
       <section className="section" aria-labelledby="h-quiet">
-        <h2 id="h-quiet">うるさくしない</h2>
+        <h3 id="h-quiet">うるさくしない</h3>
         <label className="field-inline">
           <span>1 日に知らせる数（急ぎは数えない）</span>
           <input type="number" min={0} max={100} value={s.dailyMax} onChange={(e) => save({ ...s, dailyMax: num(e.target.value, 0, 100) })} />

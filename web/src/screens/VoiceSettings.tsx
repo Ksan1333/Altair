@@ -64,7 +64,7 @@ export function VoiceSettingsView() {
   return (
     <>
       <section className="section" aria-labelledby="h-voice">
-        <h2 id="h-voice">声で話す</h2>
+        <h3 id="h-voice">声で話す</h3>
         {!s.ready && (
           <p className="sub">
             声の部品（whisper.cpp・VOICEVOX、約 2.8GB）がまだ置かれていません。
@@ -80,16 +80,16 @@ export function VoiceSettingsView() {
         {owner ? (
           <label className="radio">
             <input type="checkbox" checked={s.settings.enabled} disabled={!s.ready} onChange={(e) => void save({ enabled: e.target.checked })} />
-            声を使う（ホットキーと話すボタン。聞き取りと読み上げはこの PC の中で行い、外の AI に送るのは文字だけです）
+            声を使う
           </label>
         ) : (
-          <p>{s.settings.enabled ? "声を使っています。ホームのまん中のボタンを押している間に話してください。" : "声は切ってあります。PC の Altair の設定の「声」で入れられます。"}</p>
+          <p>{s.settings.enabled ? "声を使っています。ホームのまん中のボタンを押している間に話してください。" : "声は切ってあります。PC の Altair で入れられます。"}</p>
         )}
-        <p className="sub">録った声は聞き取ったら捨て、会話には文字だけを残します。</p>
+        <p className="sub">聞き取りと読み上げはこの PC の中で行います。外の AI に送るのは文字だけで、録った声は残しません。</p>
       </section>
 
       <section className="section" aria-labelledby="h-voice-who">
-        <h2 id="h-voice-who">キャラクターと速さ</h2>
+        <h3 id="h-voice-who">キャラクターと速さ</h3>
         <label className="field">
           <span>キャラクター</span>
           {/* 選べる声は 2 つだけ（2026-12-01 ユーザー決定。altair-core の settings::SPEAKERS と同じ） */}
@@ -146,12 +146,11 @@ export function VoiceSettingsView() {
           </button>
         </div>
         <p className="credit">声：{creditOf(s)}</p>
-        <p className="sub">VOICEVOX のキャラクターの声を、それぞれの規約に従って使います。実在の人の声は真似しません。</p>
       </section>
 
       {owner && (
         <section className="section" aria-labelledby="h-voice-pc">
-          <h2 id="h-voice-pc">この PC</h2>
+          <h3 id="h-voice-pc">聞き方（この PC）</h3>
           <form
             className="inline-form"
             onSubmit={(e) => {
@@ -173,7 +172,6 @@ export function VoiceSettingsView() {
               {s.hotkeyError}
             </p>
           )}
-          <p className="sub">押すと聞き始め、下の「話し終わりの待ち」だけ黙ると区切ります。聞いている間にもう一度押すと、そこで区切ります。窓を閉じていても使えます。空にするとホットキーを使いません（話すボタンで話しかけます）。</p>
           <label className="volume">
             <span>話し終わりの待ち</span>
             <input
@@ -188,33 +186,45 @@ export function VoiceSettingsView() {
             />
             <span className="sub">{((endMs ?? s.settings.endSilenceMs) / 1000).toFixed(1)} 秒</span>
           </label>
-          <p className="sub">これだけ黙ると話し終わりとみなします。話している途中で答え始めてしまうなら長くし、答えが遅いと感じたら短くします（呼びかけを待つときは 1.5 秒より短くしません）。</p>
+          <label className="radio">
+            <input type="checkbox" checked={s.settings.wakeWord} disabled={!s.settings.enabled} onChange={(e) => void save({ wakeWord: e.target.checked })} />
+            「アルタイル」と呼びかけて話しかける
+          </label>
           <label className="radio">
             <input type="checkbox" checked={s.settings.followUp} onChange={(e) => void save({ followUp: e.target.checked })} />
-            Altair が問いかけで答え終わったら、続けて 6 秒聞く（名前を呼ばずに答えられます。会話が終わる返事のあとは聞きません。話さなければ黙って待つのをやめます）
+            問いかけで答えたら、続けて 6 秒聞く
           </label>
           <label className="radio">
             <input type="checkbox" checked={s.settings.bargeIn} onChange={(e) => void save({ bargeIn: e.target.checked })} />
-            Altair が考えている・話している途中に話しかけたら、名前を呼ばなくても止めて聞く（やりとりの間だけマイクを開き、Altair 自身の声は捨てます。スピーカーの音を拾って止まるなら切るか、ヘッドホンを使います）
+            話している途中でも、話しかけたら止めて聞く
           </label>
+          <details className="more">
+            <summary>詳しく</summary>
+            <ul className="sub">
+              <li>ホットキー：押すと聞き始め、黙ると区切ります。聞いている間にもう一度押すとそこで区切ります。空にすると使いません。</li>
+              <li>話し終わりの待ち：途中で答え始めるなら長く、答えが遅いなら短くします（呼びかけを待つときは 1.5 秒以上）。</li>
+              <li>呼びかけ：マイクを開いたまま PC の中で名前を探し、名前で始まらない声はその場で捨てます。答えている途中でも呼ぶと止めて聞きます。トレイからも切れます。</li>
+              <li>続けて聞く：会話が終わる返事のあとは聞きません。</li>
+              <li>止めて聞く：やりとりの間だけマイクを開きます。スピーカーの音で止まるなら切るか、ヘッドホンを使います。</li>
+            </ul>
+          </details>
+        </section>
+      )}
+
+      {owner && (
+        <section className="section" aria-labelledby="h-voice-parts">
+          <h3 id="h-voice-parts">声の部品</h3>
           <label className="radio">
-            <input type="checkbox" checked={s.settings.wakeWord} disabled={!s.settings.enabled} onChange={(e) => void save({ wakeWord: e.target.checked })} />
-            「アルタイル」と呼びかけて話しかける（「アルタイル、明日の天気は？」のように続けて言うか、「アルタイル」と呼んで「はい」のあとに話します）
+            <input type="checkbox" checked={s.settings.gpu} onChange={(e) => void save({ gpu: e.target.checked })} />
+            聞き取りを GPU で動かす（切ると 1 回 10 秒以上）
           </label>
-          <p className="sub">
-            入れている間はマイクを開いたままにし、話し声を PC の中で聞き取って名前を探します。名前で始まらない声は、その場で捨てます（残さず、外にも送りません）。Altair が答えている途中でも、「アルタイル」と呼ぶと読み上げを止めて聞きます（上の「止めて聞く」を入れていれば、名前がなくても）。聞き取りの部品は起こしたままになります。トレイのメニューからも切れます。
-          </p>
           <label className="radio">
             <input type="checkbox" checked={s.settings.warmOnOpen} onChange={(e) => void save({ warmOnOpen: e.target.checked })} />
-            画面を開いたら声の部品を先に起こす（ホームや会話を開いたとき・Vega でボタンに触れたとき。話し始めてから起こすより数秒速く答えます）
+            画面を開いたら先に起こす（数秒速く答えます）
           </label>
           <label className="radio">
             <input type="checkbox" checked={s.settings.keepWarm} onChange={(e) => void save({ keepWarm: e.target.checked })} />
-            声の部品を起こしたままにする（いつでもすぐ答えます。GPU を約 0.85GB、メモリを約 1GB 使い続けます）
-          </label>
-          <label className="radio">
-            <input type="checkbox" checked={s.settings.gpu} onChange={(e) => void save({ gpu: e.target.checked })} />
-            聞き取りを GPU で動かす（切ると CPU で、1 回に 10 秒以上かかります。GPU の空きが 1GB を切っているときも CPU で動かします）
+            起こしたままにする（GPU 約 0.85GB・メモリ約 1GB を使い続けます）
           </label>
           <dl className="facts">
             <dt>聞き取り</dt>
@@ -222,18 +232,21 @@ export function VoiceSettingsView() {
             <dt>読み上げ</dt>
             <dd>{s.engines.voicevox ? "動いています" : "止めています（話しかけると起動します）"}</dd>
           </dl>
-          <p className="sub">{s.settings.keepWarm ? "起こしたままにしています（止めません）。" : "5 分使わなければ止めて、GPU とメモリを空けます。"}</p>
+          <p className="sub">{s.settings.keepWarm ? "起こしたままにしています。" : "5 分使わなければ止めます。"}</p>
         </section>
       )}
 
       <section className="section" aria-labelledby="h-voice-time">
-        <h2 id="h-voice-time">話し終えてから最初の声まで</h2>
+        <h3 id="h-voice-time">答えの速さ</h3>
         {s.median.count === 0 ? (
-          <p className="sub">まだ測っていません。声で話すと、ここに出ます（Altair を起動し直すと消えます）。</p>
+          <p className="sub">声で話すと、話し終えてから最初の声までの時間がここに出ます。</p>
         ) : (
-          <>
+          <details className="more">
+            <summary>
+              中央値 PC {seconds(s.median.pc)}・Vega {seconds(s.median.vega)}（{s.median.count} 回）
+            </summary>
             <p>
-              中央値は PC で <strong>{seconds(s.median.pc)}</strong>、Vega で <strong>{seconds(s.median.vega)}</strong> です（目標は PC 3 秒・Vega 5 秒。{s.median.count} 回）。
+              目標は PC 3 秒・Vega 5 秒です。
             </p>
             <table className="table">
               <thead>
@@ -257,8 +270,8 @@ export function VoiceSettingsView() {
                 ))}
               </tbody>
             </table>
-            <p className="sub">PC は無音の 0.8 秒を含みます。Vega は声が PC に届いてからの時間で、スマホから送る時間は入りません。</p>
-          </>
+            <p className="sub">PC は無音の 0.8 秒を含みます。Vega は声が PC に届いてからの時間です。</p>
+          </details>
         )}
       </section>
     </>

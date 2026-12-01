@@ -537,6 +537,54 @@ a.sb-item:hover {
 .section > h2 {
   margin-bottom: var(--space-2);
 }
+/* 設定は 1 ページ：項目（見た目・声 など）の大きな見出しの下に、これまでのセクションを並べる */
+/* PC は左に項目の名前を縦に並べて止めておき（動かしても見える）、右に中身 */
+.app.pc .settings-page {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  column-gap: var(--space-8);
+  align-items: start;
+}
+.app.pc .settings-page > .page-head {
+  grid-column: 1 / -1;
+}
+.app.pc .settings-toc {
+  position: sticky;
+  top: var(--space-6);
+  flex-direction: column;
+  gap: 0;
+  border-bottom: 0;
+  border-left: 1px solid var(--line);
+  margin: var(--space-6) 0 0;
+}
+.app.pc .settings-toc > a {
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 0;
+  border-left: 3px solid transparent;
+  margin: 0 0 0 -1px;
+}
+.app.pc .settings-toc > .on {
+  border-left-color: var(--accent);
+}
+.settings-body > .settings-group:first-child {
+  padding-top: var(--space-6);
+}
+.settings-group {
+  padding-top: var(--space-6);
+  scroll-margin-top: var(--space-4);
+}
+.settings-group + .settings-group {
+  border-top: 1px solid var(--line);
+  margin-top: var(--space-2);
+}
+.settings-group > .group-title {
+  font-size: var(--text-title);
+  margin-bottom: var(--space-4);
+}
+.section > h3 {
+  font-size: var(--text-section);
+  margin: 0 0 var(--space-2);
+}
 .section-head {
   display: flex;
   justify-content: space-between;
@@ -2240,6 +2288,8 @@ code.select {
    昼の空はてっぺんが宇宙の黒を宿した青になるので、地に直接乗る文字の塊を淡い水色の面に乗せる。
    面は影の広がりで外へ 12px 広げ、並び（余白・位置）は暗い表示と変えない */
 [data-theme="light"] .page-head,
+[data-theme="light"] .group-title,
+[data-theme="light"] .tabs-inline,
 [data-theme="light"] .section,
 [data-theme="light"] .chat-list,
 [data-theme="light"] .thread-scroll,
@@ -2257,6 +2307,8 @@ code.select {
 }
 /* Vega は左右の余白が 16px なので、面の広げ方を 8px にする */
 [data-surface="vega"][data-theme="light"] .page-head,
+[data-surface="vega"][data-theme="light"] .group-title,
+[data-surface="vega"][data-theme="light"] .tabs-inline,
 [data-surface="vega"][data-theme="light"] .section,
 [data-surface="vega"][data-theme="light"] .chat-list,
 [data-surface="vega"][data-theme="light"] .thread-scroll,
@@ -2265,4 +2317,27 @@ code.select {
 [data-surface="vega"][data-theme="light"] .crumbs,
 [data-surface="vega"][data-theme="light"] .more-waiting {
   box-shadow: 0 0 0 var(--space-2) var(--sky-panel);
+}
+
+/* 「詳しく」：説明をたたんでおく（設定の声など。2026-12-02 ユーザーの希望「文字が多すぎて見にくい」） */
+details.more {
+  margin-top: var(--space-2);
+}
+details.more > summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: var(--text-caption);
+  width: fit-content;
+}
+[data-surface="vega"] details.more > summary {
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+}
+details.more > ul {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+}
+details.more li + li {
+  margin-top: var(--space-1);
 }

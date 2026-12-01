@@ -1,5 +1,6 @@
-// 設定：見た目・端末と Vega・リポジトリ・エージェント。ペアリングの番号・tailscale serve・リポジトリの登録は PC の窓だけ。
-import { useEffect, useRef, useState, type FormEvent } from "react";
+// 設定：見た目・知らせ・声・端末と Vega・リポジトリ・エージェントを 1 ページに並べ、上の項目の名前で飛ぶ
+// （2026-12-02 ユーザーの希望「設定が見にくい。1 ページにまとめるとか」）。ペアリングの番号・tailscale serve・リポジトリの登録は PC の窓だけ。
+import { useEffect, useRef, useState, type ComponentType, type FormEvent } from "react";
 import { BlackHole } from "../components/BlackHole";
 import { useToast } from "../components/Toast";
 import { api, type AppIcon, type HomeLook, type Look, type ThemeSetting } from "../lib/api";
@@ -20,30 +21,97 @@ const SECTIONS: { key: SettingsSection; label: string }[] = [
   { key: "agent", label: "エージェント" },
 ];
 
-export function Settings({ section = "look" }: { section?: SettingsSection }) {
-  const label = SECTIONS.find((s) => s.key === section)?.label ?? "";
+const BODIES: Record<SettingsSection, ComponentType> = {
+  look: LookSettings,
+  notify: NoticeSettings,
+  voice: VoiceSettingsView,
+  devices: DeviceSettings,
+  repos: RepoSettings,
+  agent: AgentSettings,
+};
+
+/** 項目の場所（ページの中の印） */
+const anchor = (s: SettingsSection) => `set-${s}`;
+
+export function Settings({ section }: { section?: SettingsSection }) {
+  const [current, setCurrent] = useState<SettingsSection>(section ?? "look");
+  const jump = (s: SettingsSection) => document.getElementById(anchor(s))?.scrollIntoView({ block: "start", behavior: "smooth" });
+
+  // #/settings/voice のように開いたら、その項目まで動かす（上の項目が読み込みで伸びるので、1 秒の間は合わせ直す）
+  useEffect(() => {
+    if (!section) return;
+    setCurrent(section);
+    const go = () => document.getElementById(anchor(section))?.scrollIntoView({ block: "start" });
+    go();
+    const timers = [150, 400, 900].map((ms) => window.setTimeout(go, ms));
+    // 自分で動かし始めたら合わせ直さない
+    const stop = () => timers.forEach((t) => window.clearTimeout(t));
+    window.addEventListener("wheel", stop, { once: true });
+    window.addEventListener("touchstart", stop, { once: true });
+    window.addEventListener("keydown", stop, { once: true });
+    return () => {
+      stop();
+      window.removeEventListener("wheel", stop);
+      window.removeEventListener("touchstart", stop);
+      window.removeEventListener("keydown", stop);
+    };
+  }, [section]);
+
+  // 読んでいる項目を上の名前で示す
+  useEffect(() => {
+    const seen = new Map<string, boolean>();
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) seen.set(e.target.id, e.isIntersecting);
+        const top = SECTIONS.find((s) => seen.get(anchor(s.key)));
+        if (top) setCurrent(top.key);
+      },
+      { rootMargin: "0px 0px -70% 0px" },
+    );
+    for (const s of SECTIONS) {
+      const el = document.getElementById(anchor(s.key));
+      if (el) io.observe(el);
+    }
+    return () => io.disconnect();
+  }, []);
+
   return (
-    <div className="page">
+    <div className="page settings-page">
       <header className="page-head">
-        <div>
-          <p className="sub eyebrow">設定</p>
-          <h1>{label}</h1>
-        </div>
+        <h1>設定</h1>
         <BlackHole />
       </header>
-      <nav className="tabs-inline" aria-label="設定の項目">
+      <nav className="tabs-inline settings-toc" aria-label="設定の項目">
         {SECTIONS.map((s) => (
-          <a key={s.key} href={routeHash({ name: "settings", section: s.key })} className={s.key === section ? "on" : undefined} aria-current={s.key === section ? "page" : undefined}>
+          <a
+            key={s.key}
+            href={routeHash({ name: "settings", section: s.key })}
+            className={s.key === current ? "on" : undefined}
+            aria-current={s.key === current ? "location" : undefined}
+            onClick={(e) => {
+              e.preventDefault();
+              history.replaceState(null, "", routeHash({ name: "settings", section: s.key }));
+              setCurrent(s.key);
+              jump(s.key);
+            }}
+          >
             {s.label}
           </a>
         ))}
       </nav>
-      {section === "look" && <LookSettings />}
-      {section === "notify" && <NoticeSettings />}
-      {section === "voice" && <VoiceSettingsView />}
-      {section === "devices" && <DeviceSettings />}
-      {section === "repos" && <RepoSettings />}
-      {section === "agent" && <AgentSettings />}
+      <div className="settings-body">
+      {SECTIONS.map((s) => {
+        const Body = BODIES[s.key];
+        return (
+          <section key={s.key} id={anchor(s.key)} className="settings-group" aria-labelledby={`h-${anchor(s.key)}`}>
+            <h2 id={`h-${anchor(s.key)}`} className="group-title">
+              {s.label}
+            </h2>
+            <Body />
+          </section>
+        );
+      })}
+      </div>
     </div>
   );
 }
@@ -97,7 +165,7 @@ function LookSettings() {
   return (
     <>
       <section className="section" aria-labelledby="h-home">
-        <h2 id="h-home">ホームの見た目</h2>
+        <h3 id="h-home">ホームの見た目</h3>
         <p className="sub">どちらでも、承認・作業・支出の中身と操作は同じです。</p>
         <div className="choices two" role="radiogroup" aria-labelledby="h-home">
           {homes.map((h) => (
@@ -115,7 +183,7 @@ function LookSettings() {
         </div>
       </section>
       <section className="section" aria-labelledby="h-icon">
-        <h2 id="h-icon">アイコン</h2>
+        <h3 id="h-icon">アイコン</h3>
         <p className="sub">窓・トレイと、Vega の画面とホーム画面のアイコンが変わります。差し色もアイコンの星の色に変わります。</p>
         <div className="choices three" role="radiogroup" aria-labelledby="h-icon">
           {icons.map((i) => (
@@ -138,7 +206,7 @@ function LookSettings() {
         <p className="sub">Vega のホーム画面のアイコンは、Chrome が確かめてから入れ替えます（すぐ変えたいときは、ホーム画面から消して足し直します）。</p>
       </section>
       <section className="section" aria-labelledby="h-theme">
-        <h2 id="h-theme">明るさ</h2>
+        <h3 id="h-theme">明るさ</h3>
         <div className="radios" role="radiogroup" aria-labelledby="h-theme">
           {themes.map((t) => (
             <label key={t.v} className="radio">
@@ -149,7 +217,7 @@ function LookSettings() {
         </div>
       </section>
       <section className="section" aria-labelledby="h-cosmos">
-        <h2 id="h-cosmos">背景と音</h2>
+        <h3 id="h-cosmos">背景と音</h3>
         <label className="radio">
           <input type="checkbox" checked={look.motion} onChange={(e) => save({ ...look, motion: e.target.checked })} />
           背景の宇宙をゆっくり動かす
@@ -208,7 +276,7 @@ function DeviceSettings() {
       {!live.vega && <PairingCode onPaired={devices.reload} />}
       {!live.vega && <TailscaleBox />}
       <section className="section">
-        <h2>つないでいる端末</h2>
+        <h3>つないでいる端末</h3>
         {list.length === 0 ? (
           <p className="sub">まだありません。</p>
         ) : (
@@ -273,7 +341,7 @@ function PairingCode({ onPaired }: { onPaired: () => void }) {
   };
   return (
     <section className="section">
-      <h2>スマホとつなぐ（ペアリング）</h2>
+      <h3>スマホとつなぐ（ペアリング）</h3>
       <p className="sub">スマホの Chrome で Vega を開き、ここに出る 6 桁の番号を入れます。番号は 5 分・1 回だけ使えます。</p>
       {code && left > 0 ? (
         <div className="pair-code">
@@ -313,7 +381,7 @@ function TailscaleBox() {
   };
   return (
     <section className="section">
-      <h2>Vega の入り口（Tailscale）</h2>
+      <h3>Vega の入り口（Tailscale）</h3>
       {!t ? (
         <p className="sub">{ts.error ? ts.error.message : "Tailscale の様子を読んでいます"}</p>
       ) : !t.installed ? (
@@ -372,7 +440,7 @@ function RepoSettings() {
     <>
       {live.vega && <p className="sub">リポジトリの登録と変更は、PC の Altair の窓から行います。</p>}
       <section className="section">
-        <h2>登録したリポジトリ</h2>
+        <h3>登録したリポジトリ</h3>
         {list.length === 0 ? (
           <p className="sub">まだありません。</p>
         ) : (
@@ -517,7 +585,7 @@ function AddRepo({ onAdded }: { onAdded: () => void }) {
 
   return (
     <section className="section">
-      <h2>リポジトリを登録する</h2>
+      <h3>リポジトリを登録する</h3>
       {!found ? (
         <form className="inline-form" onSubmit={look}>
           <input aria-label="リポジトリのフォルダー" className="grow" value={path} onChange={(e) => setPath(e.target.value)} placeholder="C:\Users\[名前]\Documents\[リポジトリ]" />
@@ -619,7 +687,7 @@ function AgentSettings() {
   const state = a?.status.state ?? "stopped";
   return (
     <section className="section">
-      <h2>OpenCode</h2>
+      <h3>OpenCode</h3>
       <dl className="facts">
         <dt>版</dt>
         <dd>{a?.version ?? "—"}</dd>
