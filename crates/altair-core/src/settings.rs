@@ -105,6 +105,40 @@ impl Default for Notify {
     }
 }
 
+/// 声（5 章。M3）。部品は `.ksanhub\Altair\voice`（`tools/m3/setup-voice.mjs` で置く）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Voice {
+    /// 声を使うか（既定は切。入れると PC のホットキーが効き、部品を使うときに起こす）
+    pub enabled: bool,
+    /// VOICEVOX のスタイルの番号（既定 3＝ずんだもん（ノーマル））
+    pub speaker: u32,
+    /// 話す速さ（0.5〜2.0）
+    pub speed: f32,
+    /// PC で話しかけるホットキー（Tauri の書き方。例 "Ctrl+Alt+Space"）
+    pub hotkey: String,
+    /// 聞き取りを GPU で動かすか（既定は入。CPU では 1 回約 17 秒かかる。M3-0）
+    pub gpu: bool,
+}
+
+impl Default for Voice {
+    fn default() -> Self {
+        Self { enabled: false, speaker: 3, speed: 1.0, hotkey: "Ctrl+Alt+Space".into(), gpu: true }
+    }
+}
+
+impl Voice {
+    /// 受け取った値を使える範囲にそろえる
+    pub fn clamped(mut self) -> Self {
+        self.speed = if self.speed.is_finite() { self.speed.clamp(0.5, 2.0) } else { 1.0 };
+        self.hotkey = self.hotkey.trim().to_string();
+        if self.hotkey.is_empty() {
+            self.hotkey = Self::default().hotkey;
+        }
+        self
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -131,6 +165,7 @@ pub struct Settings {
     /// 作業を頼んだら、先に計画を書かせて承認を待つか（7 章。慣れたら false で省ける）
     pub plan_first: bool,
     pub notify: Notify,
+    pub voice: Voice,
 }
 
 impl Default for Settings {
@@ -148,6 +183,7 @@ impl Default for Settings {
             work_root: r"C:\AltairWork".into(),
             plan_first: true,
             notify: Notify::default(),
+            voice: Voice::default(),
         }
     }
 }
@@ -224,5 +260,13 @@ mod tests {
         let path = dir.path().join("settings.json");
         std::fs::write(&path, "{ こわれている").unwrap();
         assert!(Settings::load(&path).is_err());
+    }
+
+    #[test]
+    fn 声の既定は切で_速さは範囲にそろえる() {
+        let v = Settings::default().voice;
+        assert_eq!((v.enabled, v.speaker, v.speed, v.hotkey.as_str(), v.gpu), (false, 3, 1.0, "Ctrl+Alt+Space", true));
+        assert_eq!(Voice { speed: 9.0, hotkey: "  ".into(), ..Default::default() }.clamped(), Voice { speed: 2.0, ..Default::default() });
+        assert_eq!(Voice { speed: f32::NAN, ..Default::default() }.clamped().speed, 1.0);
     }
 }

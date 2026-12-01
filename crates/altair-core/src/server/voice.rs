@@ -1,0 +1,240 @@
+//! 声の API（仕様書 5 章。M3）。PC の窓と Vega の両方から使える（入れる・ホットキー・GPU は PC の窓だけ）。
+//!
+//! - `GET /api/voice`：設定・部品が置いてあるか・動いているか・クレジット・測った時間
+//! - `PUT /api/voice/settings`：声の設定（Vega からはキャラクターと速さだけ）
+//! - `GET /api/voice/speakers`：VOICEVOX のキャラクター（VOICEVOX を起こす）
+//! - `POST /api/voice/preview`：選んだ声で試しに読む（`audio/wav`）
+//! - `POST /api/voice/turn?conversationId=&model=`：録った声（WAV）を送り、返事を流す（`text/event-stream`。1 行ずつ `data: {"type": …}`）：
+//!   `heard`（聞き取った文と記録したひとこと）→ `delta`（返事の続き）・`audio`（区切りの声。WAV を base64）… → `done`
+//! - `POST /api/voice/listen`・`POST /api/voice/stop`：PC で話しかける・PC で流している声を止める（PC の窓だけ）
+//! - `POST /api/voice/proposals/{会話}`：声で頼まれた作業の提案に答える（`accept` と、選び直したリポジトリ）
+
+use super::auth::{Caller, Owner};
+use super::{ApiError, ApiResult, Shared};
+use crate::settings::Voice;
+use crate::voice::flow::{self, Out, TurnRequest};
+use crate::voice::median;
+use axum::Json;
+use axum::body::{Body, Bytes};
+use axum::extract::{Path, Query, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use base64::Engine as _;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+fn credit(st: &Shared, speaker: u32) -> Value {
+    match st.voice().character(speaker) {
+        Some((name, style)) => json!({ "name": name, "style": style, "credit": format!("VOICEVOX:{name}") }),
+        None => Value::Null,
+    }
+}
+
+pub async fn status(caller: Caller, State(st): State<Shared>) -> ApiResult<Json<Value>> {
+    let v = st.settings().voice;
+    let installed = st.voice().engines.installed();
+    let timings = st.voice().timings();
+    let first: Vec<i64> = timings.iter().filter_map(|t| t.first_audio_ms).collect();
+    let by = |o: &str| median(timings.iter().filter(|t| t.origin == o).filter_map(|t| t.first_audio_ms).collect());
+    Ok(Json(json!({
+        "settings": v,
+        "installed": installed,
+        "ready": installed.ready(),
+        "engines": st.voice().engines.status().await,
+        "character": credit(&st, v.speaker),
+        "owner": caller.is_owner(),
+        "timings": timings.iter().take(20).collect::<Vec<_>>(),
+        "median": { "count": first.len(), "firstAudioMs": median(first), "pc": by("pc"), "vega": by("vega") },
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoicePatch {
+    enabled: Option<bool>,
+    speaker: Option<u32>,
+    speed: Option<f32>,
+    hotkey: Option<String>,
+    gpu: Option<bool>,
+}
+
+pub async fn put_settings(caller: Caller, State(st): State<Shared>, Json(p): Json<VoicePatch>) -> ApiResult<Json<Value>> {
+    let owner = caller.is_owner();
+    if !owner && (p.enabled.is_some() || p.hotkey.is_some() || p.gpu.is_some()) {
+        return Err(ApiError::forbidden("声を入れる・ホットキー・GPU は PC の Altair の窓からだけ変えられます"));
+    }
+    if let Some(h) = &p.hotkey
+        && (h.trim().is_empty() || h.chars().count() > 40)
+    {
+        return Err(ApiError::bad_request("ホットキーは「Ctrl+Alt+Space」のように書いてください"));
+    }
+    if p.enabled == Some(true) && !st.voice().engines.installed().ready() {
+        return Err(ApiError::bad_request("声の部品が置かれていません。tools/m3/setup-voice.mjs で置いてから入れてください"));
+    }
+    let next = st.update_settings(|s| {
+        let mut v: Voice = s.voice.clone();
+        if let Some(x) = p.enabled {
+            v.enabled = x;
+        }
+        if let Some(x) = p.speaker {
+            v.speaker = x;
+        }
+        if let Some(x) = p.speed {
+            v.speed = x;
+        }
+        if let Some(x) = p.hotkey {
+            v.hotkey = x;
+        }
+        if let Some(x) = p.gpu {
+            v.gpu = x;
+        }
+        s.voice = v.clamped();
+    })?;
+    if !next.voice.enabled {
+        st.voice().engines.stop_all().await;
+    }
+    st.voice().settings_changed(&next.voice);
+    Ok(Json(json!({ "settings": next.voice })))
+}
+
+pub async fn speakers(_caller: Caller, State(st): State<Shared>) -> ApiResult<Json<Value>> {
+    let list = st.voice().engines.speakers().await.map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, "voice", e))?;
+    st.voice().remember_names(&list);
+    // 画面に要るのは名前とスタイルだけ
+    let out: Vec<Value> = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|sp| {
+            let styles: Vec<Value> = sp["styles"].as_array().into_iter().flatten().map(|s| json!({ "id": s["id"], "name": s["name"] })).collect();
+            json!({ "name": sp["name"], "styles": styles })
+        })
+        .collect();
+    Ok(Json(json!({ "speakers": out })))
+}
+
+#[derive(Deserialize)]
+pub struct Preview {
+    speaker: Option<u32>,
+    speed: Option<f32>,
+    text: Option<String>,
+}
+
+pub async fn preview(_caller: Caller, State(st): State<Shared>, Json(p): Json<Preview>) -> ApiResult<Response> {
+    let v = st.settings().voice;
+    let speaker = p.speaker.unwrap_or(v.speaker);
+    let speed = Voice { speed: p.speed.unwrap_or(v.speed), ..v }.clamped().speed;
+    let text: String = p.text.as_deref().map(str::trim).filter(|t| !t.is_empty()).unwrap_or("こんにちは。Altair です。この声で話します。").chars().take(100).collect();
+    let wav = st.voice().engines.synthesize(&text, speaker, speed).await.map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, "voice", e))?;
+    Ok(([(header::CONTENT_TYPE, "audio/wav"), (header::CACHE_CONTROL, "no-store")], wav).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnQuery {
+    conversation_id: Option<String>,
+    model: Option<String>,
+}
+
+fn sse(v: &Value) -> Bytes {
+    Bytes::from(format!("data: {v}\n\n"))
+}
+
+fn out_json(st: &Shared, o: Out) -> Value {
+    let msg = |m: &crate::db::Message| super::chat::message_view(st, m);
+    match o {
+        Out::Heard { conversation, message, text } => json!({ "type": "heard", "conversation": conversation, "message": message.as_ref().map(msg), "text": text }),
+        Out::Delta(t) => json!({ "type": "delta", "text": t }),
+        Out::Audio { seq, text, wav } => json!({ "type": "audio", "seq": seq, "text": text, "wav": base64::engine::general_purpose::STANDARD.encode(wav) }),
+        Out::Done { message, proposal, task, timing } => json!({ "type": "done", "message": message.as_ref().map(msg), "proposal": proposal, "task": task, "timing": timing }),
+        Out::Error(m) => json!({ "type": "error", "message": m }),
+    }
+}
+
+/// Vega の「押して話す」：録った声を受けて、返事を流す。押して話すので、話し終わりの待ちはない（離した時が話し終わり）
+pub async fn turn(caller: Caller, State(st): State<Shared>, Query(q): Query<TurnQuery>, body: Bytes) -> ApiResult<Response> {
+    if !st.settings().voice.enabled {
+        return Err(ApiError::bad_request("声は切ってあります。PC の Altair の設定の「声」で入れてください"));
+    }
+    if body.is_empty() {
+        return Err(ApiError::bad_request("声が届きませんでした"));
+    }
+    if let Some(id) = q.conversation_id.as_deref()
+        && st.store.conversation(id)?.is_none()
+    {
+        return Err(ApiError::not_found("その会話はありません"));
+    }
+    tracing::info!("{} から声（{} バイト）", caller.name(), body.len());
+    let req = TurnRequest {
+        conversation_id: q.conversation_id,
+        origin: if caller.is_owner() { "pc".into() } else { "vega".into() },
+        model: q.model,
+        wav: body.to_vec(),
+        end_wait_ms: 0,
+    };
+    let (tx, mut rx) = mpsc::channel::<Out>(64);
+    let (out_tx, out_rx) = mpsc::channel::<Bytes>(64);
+    let st2 = st.clone();
+    // やりとりは画面と切り離す（画面が切れても最後まで作って会話に残す）
+    tokio::spawn(async move { flow::turn(&st2, req, tx).await });
+    tokio::spawn(async move {
+        let mut open = true;
+        while let Some(o) = rx.recv().await {
+            if open && out_tx.send(sse(&out_json(&st, o))).await.is_err() {
+                open = false;
+            }
+        }
+    });
+    let body = Body::from_stream(futures_util::stream::unfold(out_rx, |mut rx| async move {
+        rx.recv().await.map(|b| (Ok::<_, std::convert::Infallible>(b), rx))
+    }));
+    Ok(([(header::CONTENT_TYPE, "text/event-stream"), (header::CACHE_CONTROL, "no-cache")], body).into_response())
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Listen {
+    conversation_id: Option<String>,
+}
+
+/// PC で話しかける（ホットキーと同じ。もう録音中なら、そこで区切る）
+pub async fn listen(_o: Owner, State(st): State<Shared>, body: Option<Json<Listen>>) -> ApiResult<StatusCode> {
+    if !st.settings().voice.enabled {
+        return Err(ApiError::bad_request("声は切ってあります。設定の「声」で入れてください"));
+    }
+    let l = body.map(|Json(l)| l).unwrap_or_default();
+    if !st.voice().listen(l.conversation_id) {
+        return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "voice", "PC のマイクを使えません（窓なしで動いています）"));
+    }
+    Ok(StatusCode::ACCEPTED)
+}
+
+pub async fn stop(_o: Owner, State(st): State<Shared>) -> StatusCode {
+    st.voice().stop_speaking();
+    StatusCode::NO_CONTENT
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposalAnswer {
+    accept: bool,
+    repo_id: Option<String>,
+}
+
+pub async fn answer_proposal(caller: Caller, State(st): State<Shared>, Path(id): Path<String>, Json(a): Json<ProposalAnswer>) -> ApiResult<Json<Value>> {
+    if st.store.conversation(&id)?.is_none() {
+        return Err(ApiError::not_found("その会話はありません"));
+    }
+    if !a.accept {
+        if !flow::decline(&st, &id) {
+            return Err(ApiError::not_found("答えを待っている作業の提案はありません"));
+        }
+        st.store.add_message(&id, "assistant", "作業の提案をやめました。", None, None, "ok")?;
+        return Ok(Json(json!({ "task": null })));
+    }
+    tracing::info!("{} が声の作業の提案を受けました", caller.name());
+    let task = flow::accept(&st, &id, a.repo_id).await.map_err(ApiError::bad_request)?;
+    st.store.add_message(&id, "assistant", &format!("作業「{}」を頼みました。", task.title), None, None, "ok")?;
+    Ok(Json(json!({ "task": task })))
+}

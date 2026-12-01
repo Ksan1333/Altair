@@ -1,0 +1,330 @@
+//! 音の下ごしらえ（Tauri に依存しない。録音そのものは src-tauri）：WAV の読み書き・16kHz への変換・話し終わりの見分け。
+//!
+//! 話し終わりは音の大きさで見分ける（M3-1 で決めた）。whisper.cpp の Silero VAD は送ったファイルの中の無音を除くだけで、
+//! 録りながら区切りを決める用ではないため。周りの音の大きさ（床）を覚え、それより十分大きい音が続いたら話し始め、
+//! 話し始めてから無音が 0.8 秒続いたら話し終わりとする。
+
+/// 聞き取り（whisper.cpp）に渡す音の速さ
+pub const STT_RATE: u32 = 16_000;
+/// 話し終わりとみなす無音の長さ（仕様書 5 章）
+pub const END_SILENCE_MS: u32 = 800;
+/// 1 回に録る長さの上限
+pub const MAX_SPEECH_MS: u32 = 30_000;
+/// 話しかけてから、話し始めるのを待つ長さ
+pub const START_WAIT_MS: u32 = 8_000;
+
+/// 16bit・モノラルの WAV にする
+pub fn wav_pcm16(samples: &[i16], rate: u32) -> Vec<u8> {
+    let data_len = (samples.len() * 2) as u32;
+    let mut out = Vec::with_capacity(44 + data_len as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&1u16.to_le_bytes()); // モノラル
+    out.extend_from_slice(&rate.to_le_bytes());
+    out.extend_from_slice(&(rate * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    for s in samples {
+        out.extend_from_slice(&s.to_le_bytes());
+    }
+    out
+}
+
+/// 読んだ WAV（16bit の PCM だけ）
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pcm {
+    pub rate: u32,
+    pub channels: u16,
+    /// チャンネルを交互に並べたもの
+    pub samples: Vec<i16>,
+}
+
+impl Pcm {
+    /// 長さ（ミリ秒）
+    pub fn duration_ms(&self) -> u64 {
+        if self.rate == 0 || self.channels == 0 {
+            return 0;
+        }
+        self.samples.len() as u64 * 1000 / (u64::from(self.rate) * u64::from(self.channels))
+    }
+}
+
+/// 16bit の PCM の WAV を読む。ほかの形なら None
+pub fn read_wav(bytes: &[u8]) -> Option<Pcm> {
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return None;
+    }
+    let mut pos = 12;
+    let (mut rate, mut channels, mut bits) = (0u32, 0u16, 0u16);
+    while pos + 8 <= bytes.len() {
+        let id = &bytes[pos..pos + 4];
+        let len = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().ok()?) as usize;
+        let body = pos + 8;
+        let end = body.checked_add(len)?.min(bytes.len());
+        if id == b"fmt " && end - body >= 16 {
+            let fmt = u16::from_le_bytes([bytes[body], bytes[body + 1]]);
+            channels = u16::from_le_bytes([bytes[body + 2], bytes[body + 3]]);
+            rate = u32::from_le_bytes(bytes[body + 4..body + 8].try_into().ok()?);
+            bits = u16::from_le_bytes([bytes[body + 14], bytes[body + 15]]);
+            if fmt != 1 && fmt != 0xFFFE {
+                return None;
+            }
+        } else if id == b"data" {
+            if bits != 16 || channels == 0 || rate == 0 {
+                return None;
+            }
+            let samples = bytes[body..end].as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c)).collect();
+            return Some(Pcm { rate, channels, samples });
+        }
+        pos = body + len + (len & 1);
+    }
+    None
+}
+
+/// チャンネルを混ぜてモノラルにする（f32 は -1〜1）
+pub fn downmix(interleaved: &[f32], channels: u16) -> Vec<f32> {
+    let ch = usize::from(channels.max(1));
+    interleaved.chunks(ch).map(|f| f.iter().sum::<f32>() / f.len() as f32).collect()
+}
+
+/// 速さを変える（線形の補間。声の聞き取りには足りる）
+pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
+    if from == to || input.is_empty() || from == 0 || to == 0 {
+        return input.to_vec();
+    }
+    let n = (input.len() as u64 * u64::from(to) / u64::from(from)) as usize;
+    let step = f64::from(from) / f64::from(to);
+    (0..n)
+        .map(|i| {
+            let x = i as f64 * step;
+            let j = x.floor() as usize;
+            let t = (x - j as f64) as f32;
+            let a = input[j.min(input.len() - 1)];
+            let b = input[(j + 1).min(input.len() - 1)];
+            a + (b - a) * t
+        })
+        .collect()
+}
+
+pub fn to_i16(samples: &[f32]) -> Vec<i16> {
+    samples.iter().map(|s| (s.clamp(-1.0, 1.0) * 32767.0) as i16).collect()
+}
+
+/// 話し終わりを見分けた結果
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Endpoint {
+    /// まだ録る
+    Listening,
+    /// 話し終わった（話し始めから終わりまでを使う）
+    Done,
+    /// 話し始めないまま待ちきれなかった
+    NoSpeech,
+    /// 長すぎたので切った（そこまでを使う）
+    TooLong,
+}
+
+/// 16kHz・モノラルの音を 20ms ずつ受けて、話し始めと話し終わりを決める
+#[derive(Debug, Clone)]
+pub struct Endpointer {
+    frame: Vec<f32>,
+    /// 周りの音の大きさ（RMS）。静かなときに少しずつ合わせる
+    floor: f32,
+    loud_frames: u32,
+    speaking: bool,
+    silence_ms: u32,
+    elapsed_ms: u32,
+    speech_ms: u32,
+    /// 録った音（話し始める少し前から）
+    kept: Vec<f32>,
+    /// 話し始める前の 0.3 秒（頭の音を切らないため）
+    pre: std::collections::VecDeque<f32>,
+}
+
+const FRAME: usize = (STT_RATE / 50) as usize; // 20ms
+const PRE_ROLL: usize = (STT_RATE * 3 / 10) as usize;
+/// これより小さい音は、床がどれほど静かでも声とみなさない
+const MIN_SPEECH_RMS: f32 = 0.012;
+const CALIBRATE_MS: u32 = 200;
+
+impl Default for Endpointer {
+    fn default() -> Self {
+        Self {
+            frame: Vec::with_capacity(FRAME),
+            floor: 0.004,
+            loud_frames: 0,
+            speaking: false,
+            silence_ms: 0,
+            elapsed_ms: 0,
+            speech_ms: 0,
+            kept: Vec::new(),
+            pre: std::collections::VecDeque::with_capacity(PRE_ROLL),
+        }
+    }
+}
+
+impl Endpointer {
+    pub fn speaking(&self) -> bool {
+        self.speaking
+    }
+
+    /// 今の音の大きさの目安（0〜1。画面のメーター用）
+    pub fn level(&self) -> f32 {
+        self.floor
+    }
+
+    /// 16kHz・モノラルの音を足す
+    pub fn push(&mut self, samples: &[f32]) -> Endpoint {
+        for &s in samples {
+            self.frame.push(s);
+            if self.frame.len() == FRAME {
+                let r = self.on_frame();
+                if r != Endpoint::Listening {
+                    return r;
+                }
+            }
+        }
+        Endpoint::Listening
+    }
+
+    fn on_frame(&mut self) -> Endpoint {
+        let frame = std::mem::take(&mut self.frame);
+        let rms = (frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32).sqrt();
+        self.elapsed_ms += 20;
+        // 初めの 0.2 秒は周りの音を測るだけ（そのあいだの最も静かな 20ms を床にする。頭の声は前の 0.3 秒として残る）
+        if self.elapsed_ms <= CALIBRATE_MS {
+            self.floor = if self.elapsed_ms == 20 { rms } else { self.floor.min(rms) }.max(0.002);
+            self.keep_pre(&frame);
+            self.frame = frame;
+            self.frame.clear();
+            return Endpoint::Listening;
+        }
+        let loud = rms > (self.floor * 3.0).max(MIN_SPEECH_RMS);
+        if self.speaking {
+            self.kept.extend_from_slice(&frame);
+            self.speech_ms += 20;
+            if loud {
+                self.silence_ms = 0;
+            } else {
+                self.silence_ms += 20;
+                self.floor = self.floor * 0.95 + rms * 0.05;
+            }
+            if self.silence_ms >= END_SILENCE_MS {
+                // 終わりの無音は 0.3 秒だけ残す
+                let cut = ((self.silence_ms - 300) as usize * STT_RATE as usize / 1000).min(self.kept.len());
+                self.kept.truncate(self.kept.len() - cut);
+                return Endpoint::Done;
+            }
+            if self.speech_ms >= MAX_SPEECH_MS {
+                return Endpoint::TooLong;
+            }
+        } else {
+            self.keep_pre(&frame);
+            if loud {
+                self.loud_frames += 1;
+                // 60ms 続いたら話し始め（短い物音では始めない）
+                if self.loud_frames >= 3 {
+                    self.speaking = true;
+                    self.kept.extend(self.pre.drain(..));
+                }
+            } else {
+                self.loud_frames = 0;
+                self.floor = self.floor * 0.9 + rms * 0.1;
+            }
+            if self.elapsed_ms >= START_WAIT_MS {
+                return Endpoint::NoSpeech;
+            }
+        }
+        self.frame = frame;
+        self.frame.clear();
+        Endpoint::Listening
+    }
+
+    fn keep_pre(&mut self, frame: &[f32]) {
+        for &s in frame {
+            if self.pre.len() == PRE_ROLL {
+                self.pre.pop_front();
+            }
+            self.pre.push_back(s);
+        }
+    }
+
+    /// 録った声（16kHz・モノラル）。話し始めていなければ空
+    pub fn take_speech(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.kept)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tone(ms: u32, amp: f32) -> Vec<f32> {
+        (0..STT_RATE * ms / 1000).map(|i| amp * (i as f32 * 0.07).sin()).collect()
+    }
+
+    #[test]
+    fn wav_を書いて読み戻せる() {
+        let s: Vec<i16> = vec![0, 1000, -1000, i16::MAX, i16::MIN];
+        let wav = wav_pcm16(&s, 16_000);
+        assert_eq!(wav.len(), 44 + 10);
+        let p = read_wav(&wav).unwrap();
+        assert_eq!((p.rate, p.channels, p.samples), (16_000, 1, s));
+        assert!(read_wav(b"RIFF0000WAVEjunk").is_none());
+        assert!(read_wav(b"not a wav").is_none());
+    }
+
+    #[test]
+    fn 速さの変換とモノラル() {
+        let x: Vec<f32> = (0..48_000).map(|i| i as f32).collect();
+        let y = resample(&x, 48_000, 16_000);
+        assert_eq!(y.len(), 16_000);
+        assert!((y[100] - 300.0).abs() < 1e-3);
+        assert_eq!(downmix(&[1.0, 0.0, 0.5, 0.5], 2), vec![0.5, 0.5]);
+    }
+
+    #[test]
+    fn 話して_0_8_秒黙ったら終わり() {
+        let mut e = Endpointer::default();
+        assert_eq!(e.push(&tone(500, 0.0)), Endpoint::Listening);
+        assert_eq!(e.push(&tone(1500, 0.3)), Endpoint::Listening);
+        assert!(e.speaking());
+        assert_eq!(e.push(&tone(700, 0.0)), Endpoint::Listening, "0.7 秒ではまだ");
+        assert_eq!(e.push(&tone(200, 0.0)), Endpoint::Done);
+        let speech = e.take_speech();
+        // 頭の 0.3 秒 ＋ 声 1.5 秒 ＋ 終わりの 0.3 秒くらい
+        let ms = speech.len() as u32 * 1000 / STT_RATE;
+        assert!((1900..=2300).contains(&ms), "{ms} ms");
+    }
+
+    #[test]
+    fn 短い物音では話し始めず_黙ったままなら待ちきれない() {
+        let mut e = Endpointer::default();
+        assert_eq!(e.push(&tone(300, 0.0)), Endpoint::Listening);
+        assert_eq!(e.push(&tone(40, 0.5)), Endpoint::Listening);
+        assert!(!e.speaking());
+        assert_eq!(e.push(&tone(START_WAIT_MS, 0.0)), Endpoint::NoSpeech);
+        assert!(e.take_speech().is_empty());
+    }
+
+    #[test]
+    fn 長すぎたら切る() {
+        let mut e = Endpointer::default();
+        assert_eq!(e.push(&tone(300, 0.0)), Endpoint::Listening);
+        assert_eq!(e.push(&tone(MAX_SPEECH_MS + 1000, 0.3)), Endpoint::TooLong);
+    }
+
+    #[test]
+    fn 周りがうるさければ床が上がり_同じくらいの音では始めない() {
+        let mut e = Endpointer::default();
+        let noise: Vec<f32> = (0..STT_RATE * 2).map(|i| if i % 2 == 0 { 0.02 } else { -0.02 }).collect();
+        assert_eq!(e.push(&noise), Endpoint::Listening);
+        assert!(!e.speaking(), "床 {:.4}", e.level());
+        assert_eq!(e.push(&tone(300, 0.4)), Endpoint::Listening);
+        assert!(e.speaking());
+    }
+}

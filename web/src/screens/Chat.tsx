@@ -1,16 +1,19 @@
 // 会話（仕様書 10 章「会話」）。文字で話し、返事は流しながら出す。モデルを選べ、話した内容から作業を頼める。
 // PC は左に会話の一覧・右に中身。Vega は一覧と中身を別の画面にする（#/chat と #/chat/<id>）。
-// 声（押して話す）は M3、使った記憶と覚えたことは M4。
+// 声（M3）：入れていれば送る欄の横に話すボタン。声で頼まれた作業の提案は「頼む・やめる」で答えられる。使った記憶と覚えたことは M4。
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Icon } from "../components/Icon";
 import { Menu, useMenu } from "../components/Menu";
+import { TalkButton, useVoiceStatus } from "../components/TalkButton";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
 import { say, type ChatMessage, type Conversation } from "../lib/chat";
 import { ago, clock, yen } from "../lib/format";
 import { useLive } from "../lib/live";
 import { go } from "../lib/route";
+import type { Repo } from "../lib/types";
 import { useData } from "../lib/useData";
+import { answerProposal, creditOf, STATE_LABEL, useVoice, type VoiceProposal } from "../lib/voice";
 import { MODELS, requestNewWork } from "./Work";
 
 const MODEL_KEY = "altair.chat.model";
@@ -58,7 +61,7 @@ export function Chat({ id }: { id?: string }) {
               <span className="chat-title">{c.title}</span>
               <span className="sub">
                 {ago(c.updatedMs)}
-                {c.origin === "vega" ? "・スマホ" : ""}
+                {c.origin === "vega" ? "・スマホ" : c.origin === "voice" ? "・声" : ""}
               </span>
             </a>
           </li>
@@ -112,7 +115,11 @@ export function Chat({ id }: { id?: string }) {
 
 function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conversation) => void; onChanged: () => void }) {
   const live = useLive();
-  const detail = useData<{ conversation: Conversation; messages: ChatMessage[] }>(id ? `/api/conversations/${id}` : null);
+  const detail = useData<{ conversation: Conversation; messages: ChatMessage[]; proposal: VoiceProposal | null }>(id ? `/api/conversations/${id}` : null);
+  const voiceStatus = useVoiceStatus();
+  const voiceOn = voiceStatus.data?.settings.enabled ?? false;
+  const v = useVoice();
+  const voiceHere = v.state !== "idle" && (v.conversationId === (id ?? null) || (!id && !v.conversationId));
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [streaming, setStreaming] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -127,7 +134,18 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
-  }, [messages.length, streaming]);
+  }, [messages.length, streaming, v.partial]);
+
+  // 声のやりとりが進んだら（聞き取った・終わった）、この会話を読み直す
+  const reloadDetail = detail.reload;
+  useEffect(() => {
+    if (v.version === 0) return;
+    if (id && v.conversationId === id) {
+      reloadDetail();
+      onChanged();
+    }
+    // 版が変わったときだけ読み直す
+  }, [v.version]);
 
   const send = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -195,6 +213,15 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
             )}
           </li>
         ))}
+        {!busy && voiceHere && v.partial && (
+          <li className="msg msg-assistant">
+            <div className="msg-head">
+              <span className="msg-who">Altair</span>
+              <span className="sub">{STATE_LABEL[v.state]}</span>
+            </div>
+            <p className="msg-text">{v.partial}</p>
+          </li>
+        )}
         {busy && (
           <li className="msg msg-assistant">
             <div className="msg-head">
@@ -217,6 +244,17 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
           {error}
         </p>
       )}
+      {id && detail.data?.proposal && <ProposalCard conversationId={id} proposal={detail.data.proposal} onDone={() => { detail.reload(); onChanged(); }} />}
+      {voiceHere && !v.partial && (
+        <p className="voice-line sub" role="status">
+          {STATE_LABEL[v.state]}
+        </p>
+      )}
+      {v.error && v.state === "idle" && (v.conversationId === (id ?? null) || !id) && (
+        <p className="error" role="alert">
+          {v.error}
+        </p>
+      )}
       <form className="composer" onSubmit={send}>
         <textarea
           aria-label="Altair に話すこと"
@@ -236,11 +274,73 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
               </option>
             ))}
           </select>
+          {voiceOn && (
+            <TalkButton className="btn talk-inline" conversationId={id} model={model} follow={!id}>
+              <Icon name="mic" />
+              {live.vega ? "押して話す" : "話す"}
+            </TalkButton>
+          )}
           <button type="submit" className="btn primary" disabled={busy || !text.trim()}>
             送る
           </button>
         </div>
       </form>
+      {voiceOn && <p className="credit sub">声：{creditOf(voiceStatus.data)}</p>}
     </div>
+  );
+}
+
+/** 声で頼まれた作業の提案（VOICE-04）。声で「はい」と言うか、ここで「頼む」を押すと作業になる */
+function ProposalCard({ conversationId, proposal, onDone }: { conversationId: string; proposal: VoiceProposal; onDone: () => void }) {
+  const toast = useToast();
+  const repos = useData<{ repos: Repo[] }>(proposal.repoId ? null : "/api/repos");
+  const [repoId, setRepoId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const answer = (accept: boolean) => {
+    setBusy(true);
+    answerProposal(conversationId, accept, accept && !proposal.repoId ? repoId : undefined)
+      .then((t) => {
+        toast({ text: t ? `作業「${t.title}」を頼みました` : "作業の提案をやめました" });
+        if (t) go({ name: "work-detail", id: t.id });
+        onDone();
+      })
+      .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
+      .finally(() => setBusy(false));
+  };
+  const choices = (repos.data?.repos ?? []).filter((r) => r.destination !== "local");
+  return (
+    <section className="approval" aria-label="作業の提案">
+      <div className="approval-head">
+        <span className="approval-tag">作業の提案</span>
+        <span className="sub">声で頼まれました</span>
+      </div>
+      <p className="approval-q">「{proposal.title}」を作業として頼みますか？</p>
+      <p className="sub approval-why">
+        {proposal.repoId ? `リポジトリ：${proposal.repoName}。` : ""}
+        {proposal.goal}
+      </p>
+      {!proposal.repoId && (
+        <label className="field">
+          <span>リポジトリ</span>
+          <select value={repoId} onChange={(e) => setRepoId(e.target.value)}>
+            <option value="">選んでください</option>
+            {choices.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <div className="approval-actions">
+        <button type="button" className="btn primary" disabled={busy || (!proposal.repoId && !repoId)} onClick={() => answer(true)}>
+          頼む
+        </button>
+        <button type="button" className="btn" disabled={busy} onClick={() => answer(false)}>
+          やめる
+        </button>
+      </div>
+      <p className="sub">声で「はい」「いいえ」と答えても同じです。</p>
+    </section>
   );
 }

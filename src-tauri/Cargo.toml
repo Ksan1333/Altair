@@ -29,8 +29,13 @@ tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-single-instance = "2"
 # Windows の通知（トースト。仕様書 8 章。M2-4）
 tauri-plugin-notification = "2"
+# 声（M3）：PC で話しかけるホットキーと、マイクの録音・スピーカーへの再生（窓を閉じていても使えるよう本体で扱う）
+tauri-plugin-global-shortcut = "2"
+cpal = "0.18"
 altair-core = { path = "../crates/altair-core" }
 tracing.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
 
 # タイトルバーの色（DWMWA_CAPTION_COLOR。Windows 11）と、起動できないときの知らせ（MessageBoxW）
 [target.'cfg(windows)'.dependencies]

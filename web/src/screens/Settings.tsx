@@ -9,10 +9,12 @@ import { routeHash, type SettingsSection } from "../lib/route";
 import type { Device, Repo, TailscaleInfo } from "../lib/types";
 import { useData } from "../lib/useData";
 import { NoticeSettings } from "./Notices";
+import { VoiceSettingsView } from "./VoiceSettings";
 
 const SECTIONS: { key: SettingsSection; label: string }[] = [
   { key: "look", label: "見た目" },
   { key: "notify", label: "知らせ" },
+  { key: "voice", label: "声" },
   { key: "devices", label: "端末と Vega" },
   { key: "repos", label: "リポジトリ" },
   { key: "agent", label: "エージェント" },
@@ -38,6 +40,7 @@ export function Settings({ section = "look" }: { section?: SettingsSection }) {
       </nav>
       {section === "look" && <LookSettings />}
       {section === "notify" && <NoticeSettings />}
+      {section === "voice" && <VoiceSettingsView />}
       {section === "devices" && <DeviceSettings />}
       {section === "repos" && <RepoSettings />}
       {section === "agent" && <AgentSettings />}

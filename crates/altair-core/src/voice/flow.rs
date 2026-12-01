@@ -1,0 +1,322 @@
+//! 1 回の声のやりとり（仕様書 5 章の流れの 3〜5）：聞き取る → 返事を作る → 区切りごとに読み上げる。
+//!
+//! - 返事は文字の会話と同じく中継に直接頼み（[`crate::chat::reply_with`]）、声の決まり（2〜3 文・作業の提案の印）を足す
+//! - 返事の区切りができたら、続きを待たずに VOICEVOX で合成して送る（VOICE-03）。合成は順に 1 つずつ
+//! - 作業の提案に「はい」と答えたら作業を頼み、「いいえ」ならやめる（VOICE-04）
+//! - 録音は残さない（聞き取ったらこの関数の中で捨てる。残すのは文字だけ）
+
+use super::audio;
+use super::intent::{self, Answer, Proposal};
+use super::split::{MarkerFilter, Splitter};
+use super::TurnTiming;
+use crate::chat::{self, Event};
+use crate::db::{Conversation, Message, Repo, Task};
+use crate::server::Shared;
+use crate::work::{self, EditRequest, Start};
+use tokio::sync::mpsc;
+use tokio::time::Instant;
+
+/// 1 回のやりとりの頼み
+pub struct TurnRequest {
+    /// 続ける会話（なければ新しく始める）
+    pub conversation_id: Option<String>,
+    /// pc・vega
+    pub origin: String,
+    /// 「プロバイダー/モデル」（なければ既定）
+    pub model: Option<String>,
+    /// 録った声（16bit の PCM の WAV。16kHz・モノラルでなければ直す）
+    pub wav: Vec<u8>,
+    /// 話し終わりを待った時間（PC は無音の 0.8 秒）。最初の声までの時間に足す
+    pub end_wait_ms: i64,
+}
+
+/// やりとりの途中で送るもの（PC は流し、Vega には SSE で送る）
+#[derive(Debug)]
+// 1 回のやりとりで数十個しか流れないので、Done が大きくても箱に入れない
+#[allow(clippy::large_enum_variant)]
+pub enum Out {
+    /// 聞き取った（text が空なら聞き取れなかった）
+    Heard { conversation: Option<Conversation>, message: Option<Message>, text: String },
+    /// 返事の続き（作業の提案の印は抜いてある）
+    Delta(String),
+    /// 読み上げの区切りの声（24kHz の WAV）
+    Audio { seq: u32, text: String, wav: Vec<u8> },
+    /// 終わり
+    Done { message: Option<Message>, proposal: Option<Proposal>, task: Option<Task>, timing: TurnTiming },
+    /// 途中の失敗（画面に出す。やりとりは Done まで続く）
+    Error(String),
+}
+
+/// 録った声を聞き取りに渡せる形（16kHz・モノラルの WAV）にする
+pub fn normalize(wav: &[u8]) -> Result<Vec<u8>, String> {
+    let pcm = audio::read_wav(wav).ok_or("声は WAV（16bit の PCM）で送ってください")?;
+    let ms = pcm.duration_ms();
+    if ms < 300 {
+        return Err("短すぎて聞き取れません。もう少し長く話してください".into());
+    }
+    if ms > u64::from(audio::MAX_SPEECH_MS) + 1_000 {
+        return Err("長すぎます。1 回に話せるのは 30 秒までです".into());
+    }
+    if pcm.rate == audio::STT_RATE && pcm.channels == 1 {
+        return Ok(audio::wav_pcm16(&pcm.samples, audio::STT_RATE));
+    }
+    let f: Vec<f32> = pcm.samples.iter().map(|&s| f32::from(s) / 32768.0).collect();
+    let mono = audio::downmix(&f, pcm.channels);
+    Ok(audio::wav_pcm16(&audio::to_i16(&audio::resample(&mono, pcm.rate, audio::STT_RATE)), audio::STT_RATE))
+}
+
+/// 外部のモデルに名前を渡してよいリポジトリ（送り先が「ローカルだけ」のものは除く）
+fn open_repos(app: &Shared) -> Vec<Repo> {
+    app.store.repos().unwrap_or_default().into_iter().filter(|r| r.destination != "local").collect()
+}
+
+/// 1 回のやりとり。途中は tx に送る（受け手が切れても最後まで作って残す）
+pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
+    let hub = app.voice();
+    let vs = app.settings().voice;
+    let started = Instant::now();
+    let mut timing = TurnTiming { origin: req.origin.clone(), at_ms: crate::now_ms(), end_wait_ms: req.end_wait_ms, ..Default::default() };
+    let conv_hint = req.conversation_id.clone();
+    hub.state("hearing", conv_hint.as_deref());
+    let finish = |conv: Option<&str>, text: &str, error: Option<String>| {
+        hub.state("idle", conv);
+        hub.emit(super::VoiceEvent::Done { conversation_id: conv.map(Into::into), text: text.into(), error });
+    };
+
+    let wav = match normalize(&req.wav) {
+        Ok(w) => w,
+        Err(e) => {
+            let _ = tx.send(Out::Error(e.clone())).await;
+            let _ = tx.send(Out::Done { message: None, proposal: None, task: None, timing }).await;
+            finish(conv_hint.as_deref(), "", Some(e));
+            return;
+        }
+    };
+    drop(req.wav);
+    // 聞き取りの間に、読み上げの部品も起こしておく
+    let warm = app.clone();
+    tokio::spawn(async move { warm.voice().engines.warm_tts().await });
+    let t = Instant::now();
+    let heard = hub.engines.transcribe(wav, vs.gpu).await;
+    timing.stt_ms = t.elapsed().as_millis() as i64;
+    let text = match heard {
+        Ok((text, gpu)) => {
+            timing.gpu = gpu;
+            text
+        }
+        Err(e) => {
+            let _ = tx.send(Out::Error(e.clone())).await;
+            let _ = tx.send(Out::Done { message: None, proposal: None, task: None, timing }).await;
+            finish(conv_hint.as_deref(), "", Some(e));
+            return;
+        }
+    };
+    if text.is_empty() {
+        let _ = tx.send(Out::Heard { conversation: None, message: None, text: String::new() }).await;
+        fixed_reply(app, None, "聞き取れませんでした。もう一度どうぞ。", &tx, started, &mut timing).await;
+        let _ = tx.send(Out::Done { message: None, proposal: None, task: None, timing }).await;
+        finish(conv_hint.as_deref(), "", None);
+        return;
+    }
+
+    let conv = match conversation(app, req.conversation_id.as_deref(), &text) {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = tx.send(Out::Error(e.clone())).await;
+            let _ = tx.send(Out::Done { message: None, proposal: None, task: None, timing }).await;
+            finish(conv_hint.as_deref(), &text, Some(e));
+            return;
+        }
+    };
+    if req.origin == "pc" {
+        hub.set_pc_conversation(&conv.id);
+    }
+    let mine = app.store.add_message(&conv.id, "user", &text, None, None, "ok").ok();
+    let _ = tx.send(Out::Heard { conversation: Some(conv.clone()), message: mine, text: text.clone() }).await;
+
+    // 作業の提案への答えか
+    if hub.proposal(&conv.id).is_some() {
+        match intent::answer_of(&text) {
+            Answer::Yes => {
+                let (reply, task) = match accept(app, &conv.id, None).await {
+                    Ok(t) => (format!("作業「{}」を頼みました。{}", t.title, if app.settings().plan_first { "計画ができたら知らせます。" } else { "終わったら知らせます。" }), Some(t)),
+                    Err(e) => (format!("頼めませんでした。{e}"), None),
+                };
+                let message = fixed_reply(app, Some(&conv.id), &reply, &tx, started, &mut timing).await;
+                let proposal = hub.proposal(&conv.id);
+                let _ = tx.send(Out::Done { message, proposal, task, timing }).await;
+                finish(Some(&conv.id), &text, None);
+                return;
+            }
+            Answer::No => {
+                hub.set_proposal(&conv.id, None);
+                let message = fixed_reply(app, Some(&conv.id), "分かりました。やめておきます。", &tx, started, &mut timing).await;
+                let _ = tx.send(Out::Done { message, proposal: None, task: None, timing }).await;
+                finish(Some(&conv.id), &text, None);
+                return;
+            }
+            // ほかの話をしたら、提案は捨てる
+            Answer::Other => hub.set_proposal(&conv.id, None),
+        }
+    }
+
+    hub.state("thinking", Some(&conv.id));
+    let repos = open_repos(app);
+    let extra = intent::voice_system(&repos);
+    let (ev_tx, mut ev_rx) = mpsc::channel::<Event>(64);
+    let (app2, id2, model2) = (app.clone(), conv.id.clone(), req.model.clone());
+    let making = tokio::spawn(async move { chat::reply_with(&app2, &id2, model2.as_deref(), Some(&extra), ev_tx).await });
+    let (say_tx, say_rx) = mpsc::channel::<String>(64);
+    let speaking = tokio::spawn(speak(app.clone(), vs.speaker, vs.speed, say_rx, tx.clone(), started, req.end_wait_ms, conv.id.clone()));
+
+    let after_stt = Instant::now();
+    let mut filter = MarkerFilter::default();
+    let mut splitter = Splitter::default();
+    let mut shown = String::new();
+    let mut spoke = false;
+    let mut first_text = None;
+    let mut feed = |v: &str, splitter: &mut Splitter, spoke: &mut bool| -> Vec<String> {
+        let pieces = splitter.push(v);
+        if !pieces.is_empty() && first_text.is_none() {
+            first_text = Some(after_stt.elapsed().as_millis() as i64);
+        }
+        *spoke |= !pieces.is_empty();
+        pieces
+    };
+    while let Some(Event::Delta(d)) = ev_rx.recv().await {
+        let v = filter.push(&d);
+        if v.is_empty() {
+            continue;
+        }
+        shown.push_str(&v);
+        let _ = tx.send(Out::Delta(v.clone())).await;
+        for p in feed(&v, &mut splitter, &mut spoke) {
+            let _ = say_tx.send(p).await;
+        }
+    }
+    let made = making.await;
+    let (rest, marker) = filter.finish();
+    if !rest.is_empty() {
+        shown.push_str(&rest);
+        let _ = tx.send(Out::Delta(rest.clone())).await;
+        for p in feed(&rest, &mut splitter, &mut spoke) {
+            let _ = say_tx.send(p).await;
+        }
+    }
+    for p in splitter.finish() {
+        if first_text.is_none() {
+            first_text = Some(after_stt.elapsed().as_millis() as i64);
+        }
+        spoke = true;
+        let _ = say_tx.send(p).await;
+    }
+    let mut message = match made {
+        Ok(Ok(m)) => Some(m),
+        Ok(Err(e)) => {
+            tracing::error!("声: 返事を記録できません: {e}");
+            None
+        }
+        Err(e) => {
+            tracing::error!("声: 返事を作る仕事が落ちました: {e}");
+            None
+        }
+    };
+    // 返事を作れなかったときは、その理由を読み上げる
+    if !spoke && let Some(m) = message.as_ref().filter(|m| m.status != "ok") {
+        let _ = say_tx.send(m.text.clone()).await;
+    }
+    drop(say_tx);
+    let (first_tts, first_audio) = speaking.await.unwrap_or((None, None));
+    timing.first_text_ms = first_text;
+    timing.first_tts_ms = first_tts;
+    timing.first_audio_ms = first_audio;
+
+    let mut proposal = None;
+    if let Some(mark) = marker
+        && let Some(m) = message.as_mut()
+    {
+        let clean = shown.trim().to_string();
+        if let Err(e) = app.store.set_message_text(m.id, &clean) {
+            tracing::warn!("声: 印を抜いた返事を残せません: {e}");
+        }
+        m.text = clean;
+        proposal = intent::parse_marker(&mark, &repos, crate::now_ms());
+        hub.set_proposal(&conv.id, proposal.clone());
+    }
+    hub.record(timing.clone());
+    let _ = tx.send(Out::Done { message, proposal, task: None, timing }).await;
+    finish(Some(&conv.id), &text, None);
+}
+
+fn conversation(app: &Shared, id: Option<&str>, text: &str) -> Result<Conversation, String> {
+    match id {
+        Some(id) => app.store.conversation(id).map_err(|e| e.to_string())?.ok_or_else(|| "その会話はありません".to_string()),
+        None => app.store.add_conversation(&chat::title_of(text), "voice").map_err(|e| e.to_string()),
+    }
+}
+
+/// 決まった返事を残して読み上げる（会話がなければ残さない）
+async fn fixed_reply(app: &Shared, conv: Option<&str>, text: &str, tx: &mpsc::Sender<Out>, started: Instant, timing: &mut TurnTiming) -> Option<Message> {
+    let message = conv.and_then(|c| app.store.add_message(c, "assistant", text, None, None, "ok").ok());
+    let _ = tx.send(Out::Delta(text.into())).await;
+    let (say_tx, say_rx) = mpsc::channel::<String>(1);
+    let vs = app.settings().voice;
+    let h = tokio::spawn(speak(app.clone(), vs.speaker, vs.speed, say_rx, tx.clone(), started, timing.end_wait_ms, conv.unwrap_or("").to_string()));
+    let _ = say_tx.send(text.into()).await;
+    drop(say_tx);
+    let (first_tts, first_audio) = h.await.unwrap_or((None, None));
+    timing.first_text_ms = Some(0);
+    timing.first_tts_ms = first_tts;
+    timing.first_audio_ms = first_audio;
+    app.voice().record(timing.clone());
+    message
+}
+
+/// 区切りを順に合成して送る。戻り値は最初の区切りの合成の時間と、話し終えてから最初の声までの時間
+// 読み上げの係が使うものをそのまま受け取る（ここだけで使う）
+#[allow(clippy::too_many_arguments)]
+async fn speak(app: Shared, speaker: u32, speed: f32, mut rx: mpsc::Receiver<String>, tx: mpsc::Sender<Out>, started: Instant, end_wait_ms: i64, conv: String) -> (Option<i64>, Option<i64>) {
+    let (mut seq, mut first_tts, mut first_audio, mut failed) = (0u32, None, None, false);
+    while let Some(text) = rx.recv().await {
+        if failed {
+            continue;
+        }
+        let t = Instant::now();
+        match app.voice().engines.synthesize(&text, speaker, speed).await {
+            Ok(wav) => {
+                if first_tts.is_none() {
+                    first_tts = Some(t.elapsed().as_millis() as i64);
+                    first_audio = Some(end_wait_ms + started.elapsed().as_millis() as i64);
+                    app.voice().state("speaking", (!conv.is_empty()).then_some(conv.as_str()));
+                }
+                let _ = tx.send(Out::Audio { seq, text, wav }).await;
+                seq += 1;
+            }
+            Err(e) => {
+                failed = true;
+                let _ = tx.send(Out::Error(format!("読み上げられません。{e}"))).await;
+            }
+        }
+    }
+    (first_tts, first_audio)
+}
+
+/// 答えを待っている提案を作業にする（声の「はい」と、画面の「頼む」）。リポジトリは渡したものか、提案のもの
+pub async fn accept(app: &Shared, conversation_id: &str, repo_id: Option<String>) -> Result<Task, String> {
+    let hub = app.voice();
+    let p = hub.proposal(conversation_id).ok_or("答えを待っている作業の提案はありません")?;
+    let repo_id = repo_id.or(p.repo_id.clone()).ok_or("どのリポジトリの作業か分からないので、画面で選んでください")?;
+    let task = work::start_edit(app, EditRequest { repo_id, title: p.title.clone(), goal: p.goal.clone(), model: None, limit_yen: None, limit_min: None, start: Start::Now })
+        .await
+        .map_err(|e| e.to_string())?;
+    hub.set_proposal(conversation_id, None);
+    tracing::info!("声: 会話 {conversation_id} の提案を作業 {} にしました", task.id);
+    Ok(task)
+}
+
+/// 提案を断る（画面の「やめる」）
+pub fn decline(app: &Shared, conversation_id: &str) -> bool {
+    let had = app.voice().proposal(conversation_id).is_some();
+    app.voice().set_proposal(conversation_id, None);
+    had
+}

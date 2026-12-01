@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-fn message_view(st: &AppState, m: &Message) -> Value {
+pub(super) fn message_view(st: &AppState, m: &Message) -> Value {
     let rate = st.settings().yen_per_usd;
     let mut v = serde_json::to_value(m).unwrap_or(Value::Null);
     // 会話の 1 回は 1 円よりずっと小さいことが多いので、0.0001 円まで残す（画面は「1 円未満」と出す）
@@ -37,7 +37,9 @@ pub async fn list(_caller: Caller, State(st): State<Shared>) -> ApiResult<Json<V
 pub async fn detail(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     let c = st.store.conversation(&id)?.ok_or_else(|| ApiError::not_found("その会話はありません"))?;
     let messages: Vec<Value> = st.store.messages(&id)?.iter().map(|m| message_view(&st, m)).collect();
-    Ok(Json(json!({ "conversation": c, "messages": messages })))
+    // 声で頼まれて、答えを待っている作業の提案（M3-4）
+    let proposal = st.voice().proposal(&id);
+    Ok(Json(json!({ "conversation": c, "messages": messages, "proposal": proposal })))
 }
 
 #[derive(Deserialize)]

@@ -13,8 +13,8 @@ export type Route =
   | { name: "more" }
   | { name: "approvals" };
 
-export type SettingsSection = "look" | "notify" | "devices" | "repos" | "agent";
-const SECTIONS: SettingsSection[] = ["look", "notify", "devices", "repos", "agent"];
+export type SettingsSection = "look" | "notify" | "voice" | "devices" | "repos" | "agent";
+const SECTIONS: SettingsSection[] = ["look", "notify", "voice", "devices", "repos", "agent"];
 
 /** ナビの項目（どれを選んだ形にするか） */
 export type NavKey = "home" | "chat" | "work" | "tasks" | "spend" | "memory" | "settings" | "more";

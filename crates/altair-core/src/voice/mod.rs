@@ -1,0 +1,256 @@
+//! 声で会話する（仕様書 5 章。M3）。聞き取りと読み上げは PC の中で行い、外の AI に送るのは文字だけ。
+//!
+//! - [`audio`]：WAV・16kHz への変換・話し終わりの見分け（録音そのものは src-tauri）
+//! - [`engines`]：whisper-server と VOICEVOX を子プロセスで動かす
+//! - [`split`]：返事を読み上げの区切りに分ける（1 文目は読点でも区切る）
+//! - [`intent`]：声で頼んだ作業を確かめてからタスクにする
+//! - [`flow`]：1 回の声のやりとり（聞き取る → 返事を作る → 1 文ずつ読み上げる）
+//!
+//! PC はホットキー（既定 Ctrl+Alt+Space）か会話の画面の「話す」で、src-tauri が録音して [`flow::turn`] に渡し、声を流す。
+//! Vega は「押して話す」で、ブラウザーが 16kHz の WAV にして `POST /api/voice/turn` に送り、声を受け取って流す。
+
+pub mod audio;
+pub mod engines;
+pub mod flow;
+pub mod intent;
+pub mod split;
+
+#[cfg(test)]
+mod flow_tests;
+
+use intent::Proposal;
+use serde::Serialize;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, RwLock};
+use tokio::sync::broadcast;
+
+/// 1 回のやりとりにかかった時間（M3-6 で 20 回測る）
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnTiming {
+    /// どこから（pc・vega）
+    pub origin: String,
+    pub at_ms: i64,
+    /// 話し終わりを待った時間（PC は無音の 0.8 秒。Vega は押して話すので 0）
+    pub end_wait_ms: i64,
+    /// 聞き取り
+    pub stt_ms: i64,
+    /// 聞き取りを GPU でしたか
+    pub gpu: bool,
+    /// 聞き取りが終わってから、返事の最初の区切りができるまで
+    pub first_text_ms: Option<i64>,
+    /// 最初の区切りを合成するのにかかった時間
+    pub first_tts_ms: Option<i64>,
+    /// 話し終えてから最初の声ができるまで（話し終わりの待ちを含む）
+    pub first_audio_ms: Option<i64>,
+}
+
+/// PC の窓に知らせる声の様子
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase", tag = "type")]
+pub enum VoiceEvent {
+    /// listening（録音中）・hearing（聞き取り中）・thinking（返事を作っている）・speaking（読み上げ中）・idle
+    State { state: String, conversation_id: Option<String> },
+    /// やりとりが終わった（会話を読み直す）。text は聞き取った文
+    Done { conversation_id: Option<String>, text: String, error: Option<String> },
+}
+
+/// PC で話しかける（録音を始める）関数。会話の ID があればその会話に続ける
+pub type ListenHook = Arc<dyn Fn(Option<String>) + Send + Sync>;
+/// PC で流している声を止める関数
+pub type StopHook = Arc<dyn Fn() + Send + Sync>;
+/// 声の設定が変わったら呼ぶ関数（ホットキーを付け直す）
+pub type SettingsHook = Arc<dyn Fn(&crate::settings::Voice) + Send + Sync>;
+
+/// 声の状態（AppState が 1 つ持つ）
+pub struct VoiceHub {
+    pub engines: engines::Engines,
+    /// 会話ごとに、答えを待っている作業の提案
+    proposals: Mutex<HashMap<String, Proposal>>,
+    timings: Mutex<VecDeque<TurnTiming>>,
+    events: broadcast::Sender<VoiceEvent>,
+    listen: RwLock<Option<ListenHook>>,
+    stop: RwLock<Option<StopHook>>,
+    settings_hook: RwLock<Option<SettingsHook>>,
+    /// VOICEVOX のスタイルの番号 → キャラクターの名前（クレジットに出す）
+    names: Mutex<HashMap<u32, (String, String)>>,
+    /// PC で続けている声の会話と、最後に話した時刻（10 分あいたら新しい会話にする）
+    pc_conversation: Mutex<Option<(String, i64)>>,
+}
+
+const TIMINGS_MAX: usize = 50;
+/// PC の声の会話を続ける間
+const PC_CONTINUE_MS: i64 = 10 * 60 * 1000;
+
+impl Default for VoiceHub {
+    fn default() -> Self {
+        Self {
+            engines: engines::Engines::default(),
+            proposals: Mutex::default(),
+            timings: Mutex::default(),
+            events: broadcast::channel(64).0,
+            listen: RwLock::default(),
+            stop: RwLock::default(),
+            settings_hook: RwLock::default(),
+            names: Mutex::default(),
+            pc_conversation: Mutex::default(),
+        }
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl VoiceHub {
+    pub fn subscribe(&self) -> broadcast::Receiver<VoiceEvent> {
+        self.events.subscribe()
+    }
+
+    pub fn emit(&self, e: VoiceEvent) {
+        let _ = self.events.send(e);
+    }
+
+    pub fn state(&self, state: &str, conversation_id: Option<&str>) {
+        self.emit(VoiceEvent::State { state: state.into(), conversation_id: conversation_id.map(Into::into) });
+    }
+
+    pub fn on_listen(&self, f: impl Fn(Option<String>) + Send + Sync + 'static) {
+        *self.listen.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
+    }
+
+    /// PC で話しかける（窓がなければ false）
+    pub fn listen(&self, conversation_id: Option<String>) -> bool {
+        let hook = self.listen.read().unwrap_or_else(|e| e.into_inner()).clone();
+        hook.map(|f| f(conversation_id)).is_some()
+    }
+
+    pub fn on_stop(&self, f: impl Fn() + Send + Sync + 'static) {
+        *self.stop.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
+    }
+
+    pub fn stop_speaking(&self) {
+        if let Some(f) = self.stop.read().unwrap_or_else(|e| e.into_inner()).clone() {
+            f();
+        }
+    }
+
+    pub fn on_settings(&self, f: impl Fn(&crate::settings::Voice) + Send + Sync + 'static) {
+        *self.settings_hook.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
+    }
+
+    pub fn settings_changed(&self, v: &crate::settings::Voice) {
+        if let Some(f) = self.settings_hook.read().unwrap_or_else(|e| e.into_inner()).clone() {
+            f(v);
+        }
+    }
+
+    pub fn proposal(&self, conversation_id: &str) -> Option<Proposal> {
+        lock(&self.proposals).get(conversation_id).cloned()
+    }
+
+    pub fn set_proposal(&self, conversation_id: &str, p: Option<Proposal>) {
+        let mut m = lock(&self.proposals);
+        match p {
+            Some(p) => m.insert(conversation_id.into(), p),
+            None => m.remove(conversation_id),
+        };
+    }
+
+    pub fn record(&self, t: TurnTiming) {
+        tracing::info!(
+            "声: {} 聞き取り {} ms（{}）・最初の区切りまで {:?} ms・合成 {:?} ms・話し終えてから最初の声まで {:?} ms",
+            t.origin,
+            t.stt_ms,
+            if t.gpu { "GPU" } else { "CPU" },
+            t.first_text_ms,
+            t.first_tts_ms,
+            t.first_audio_ms
+        );
+        let mut q = lock(&self.timings);
+        if q.len() == TIMINGS_MAX {
+            q.pop_front();
+        }
+        q.push_back(t);
+    }
+
+    /// 新しい順
+    pub fn timings(&self) -> Vec<TurnTiming> {
+        lock(&self.timings).iter().rev().cloned().collect()
+    }
+
+    pub fn remember_names(&self, speakers: &serde_json::Value) {
+        let mut m = lock(&self.names);
+        for sp in speakers.as_array().into_iter().flatten() {
+            let name = sp["name"].as_str().unwrap_or("").to_string();
+            for st in sp["styles"].as_array().into_iter().flatten() {
+                if let Some(id) = st["id"].as_u64() {
+                    m.insert(id as u32, (name.clone(), st["name"].as_str().unwrap_or("").to_string()));
+                }
+            }
+        }
+    }
+
+    /// スタイルの番号のキャラクターの名前（まだ知らなければ None）
+    pub fn character(&self, speaker: u32) -> Option<(String, String)> {
+        lock(&self.names).get(&speaker).cloned()
+    }
+
+    /// PC で続ける声の会話（10 分以内に話していれば、その会話）
+    pub fn pc_conversation(&self) -> Option<String> {
+        lock(&self.pc_conversation).as_ref().filter(|(_, at)| crate::now_ms() - at < PC_CONTINUE_MS).map(|(id, _)| id.clone())
+    }
+
+    pub fn set_pc_conversation(&self, id: &str) {
+        *lock(&self.pc_conversation) = Some((id.into(), crate::now_ms()));
+    }
+}
+
+/// 中央値（測った値の真ん中。偶数なら小さい方）
+pub fn median(mut xs: Vec<i64>) -> Option<i64> {
+    xs.sort_unstable();
+    (!xs.is_empty()).then(|| xs[(xs.len() - 1) / 2])
+}
+
+/// 声の部品の見張り：5 分使わなければ止める（30 秒ごと）
+pub async fn watch(app: std::sync::Weak<crate::server::AppState>) {
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        let Some(app) = app.upgrade() else { return };
+        app.voice().engines.stop_idle(engines::IDLE_MS).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 中央値と時間の記録は新しい順で_50_件まで() {
+        assert_eq!(median(vec![]), None);
+        assert_eq!(median(vec![5, 1, 3]), Some(3));
+        assert_eq!(median(vec![4, 1, 3, 2]), Some(2));
+        let h = VoiceHub::default();
+        for i in 0..60 {
+            h.record(TurnTiming { stt_ms: i, ..Default::default() });
+        }
+        let t = h.timings();
+        assert_eq!((t.len(), t[0].stt_ms, t[49].stt_ms), (50, 59, 10));
+    }
+
+    #[test]
+    fn キャラクターの名前を覚えてクレジットに使う() {
+        let h = VoiceHub::default();
+        assert_eq!(h.character(3), None);
+        h.remember_names(&serde_json::json!([{ "name": "ずんだもん", "styles": [{ "id": 3, "name": "ノーマル" }, { "id": 1, "name": "あまあま" }] }]));
+        assert_eq!(h.character(1), Some(("ずんだもん".into(), "あまあま".into())));
+    }
+
+    #[test]
+    fn pc_の声の会話は続けて使える() {
+        let h = VoiceHub::default();
+        assert_eq!(h.pc_conversation(), None);
+        h.set_pc_conversation("c1");
+        assert_eq!(h.pc_conversation().as_deref(), Some("c1"));
+    }
+}

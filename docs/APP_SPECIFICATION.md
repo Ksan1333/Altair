@@ -121,20 +121,22 @@ Max をやめるかは、DeepSeek のキャッシュの命中率を、ふだん�
 流れ
 
 1. 話しかける：PC はホットキー（既定は Ctrl+Alt+Space、仮）か起動語「アルタイル」。Vega は「押して話す」ボタン
-2. 話し終わりを決める：無音が 0.8 秒続いたら区切る（Silero VAD）
+2. 話し終わりを決める：PC は無音が 0.8 秒続いたら区切る（音の大きさで見分ける。M3-1）。Vega は離したら区切る
 3. 聞き取る：whisper.cpp と日本語向けの [kotoba-whisper-v2.0](https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0-ggml)
 4. 返事を作る：会話は OpenCode を通さず DeepSeek を直接呼ぶ（速さのため）。答えは 2〜3 文に絞らせる。開発の頼みごとだと分かったら、タスクにしてよいか声で聞く
 5. 読み上げる：VOICEVOX。1 文できたらすぐ合成して流し、続きはその間に作る
 6. 割り込む：読み上げ中に話しかけたら、読み上げを止めて 1 に戻る
 
+返事の作り：声の会話はふつうの会話と同じ表に残し（`origin` は `voice`）、返事は 2〜3 文・コードは画面に出して読まない。開発の頼みごとだと分かったら、モデルは返事の最後に `[[作業|リポジトリ名|題名|頼む中身]]` の印を付ける。Altair は印を画面と読み上げから抜いて「作業の提案」として持ち、「頼みますか？」と聞く。「はい」と声で答えるか画面の「頼む」で作業にし、「いいえ」か「やめる」で消す（VOICE-04。送り先が「ローカルだけ」のリポジトリはモデルに名前を見せない）
+
 | 部品 | 使うもの | 動く場所 | 注意 |
 | --- | --- | --- | --- |
 | 起動語 | [livekit-wakeword](https://github.com/livekit/livekit-wakeword)（Rust の crate がある。Apache-2.0）で「アルタイル」を学習させる | PC | 日本語は英語より精度が低いと書かれている。誤反応を 1 時間あたりで測ってから使う |
-| 話し終わり | Silero VAD（ONNX） | PC | Rust から動かす |
+| 話し終わり | 音の大きさ（`voice/audio.rs` の `Endpointer`） | PC | 最初の 0.2 秒でまわりの音の大きさを測り、それより十分大きい 20ms が 3 つ続いたら話し始め、0.8 秒黙ったら区切る（30 秒まで。8 秒話さなければやめる）。Silero VAD（ONNX）は ONNX の実行部を足すほどの差がないので使わない（M3-1） |
 | 聞き取り | whisper.cpp の `whisper-server` と kotoba-whisper-v2.0（q5_0） | PC（既定は GPU） | CPU では 1 回約 17 秒で間に合わない。GPU で約 0.2 秒（14 章・[m3/results.md](m3/results.md)） |
 | 読み上げ | [VOICEVOX エンジン](https://github.com/VOICEVOX/voicevox_engine)（`127.0.0.1:50021`。CPU の版） | PC | 出力は 24kHz の WAV。5 秒で約 240KB なので、そのまま Vega に送る。合成は音の長さの約 0.3 倍で、1 文目だけは読点でも区切って早く読み始める |
-| 録音と再生（PC） | Rust（cpal・rodio） | PC | 窓を閉じていても聞けるよう、画面ではなく本体で扱う |
-| 録音と再生（スマホ） | Chrome の MediaRecorder（Opus）と Web Audio | スマホ | マイクは HTTPS のページでしか使えないので、`tailscale serve` を通す。PC 側で ffmpeg を使って 16kHz の WAV に直す |
+| 録音と再生（PC） | Rust（cpal） | PC | 窓を閉じていても聞けるよう、画面ではなく本体（`src-tauri/src/voice.rs`）で扱う。ホットキーは tauri-plugin-global-shortcut。再生は既定の出力を開き、3 秒何も流さなければ閉じる |
+| 録音と再生（スマホ） | Web Audio（マイクの音をそのまま受け取る） | スマホ | マイクは HTTPS のページでしか使えないので、`tailscale serve` を通す。ブラウザーで 16kHz・モノラルの WAV に直して送るので、PC に ffmpeg は要らない（MediaRecorder の Opus を PC で直す案はやめた。M3-3） |
 
 | ID | できること | 段階 |
 | --- | --- | --- |
@@ -483,7 +485,7 @@ DeepSeek のポリシーでは、集めた個人データは中国で処理・�
 | 場所 | 中身 |
 | --- | --- |
 | `.ksanhub\Altair\altair.db` | すべての表（下）。WAL。版は `PRAGMA user_version` で持ち、起動時に順に上げる |
-| `.ksanhub\Altair\settings.json` | 料金表の上書き（`prices`。既定の表は `crates/altair-core/src/pricing.rs`）・中国の祝日（`cnHolidays`。既定の表に足す）・予算・レート・OpenCode の場所（`opencodePath`。空なら下の `opencode\bin`）・OpenCode を外へ出すか（`opencodeAllowNet`。既定は出さない。16 章）・作業用ユーザー（`workUser`。空なら持ち主のまま）と作業の場所（`workRoot`。既定 `C:\AltairWork`。`docs/work-user.md`）・通知の時間・ポート・ホットキー・声 |
+| `.ksanhub\Altair\settings.json` | 料金表の上書き（`prices`。既定の表は `crates/altair-core/src/pricing.rs`）・中国の祝日（`cnHolidays`。既定の表に足す）・予算・レート・OpenCode の場所（`opencodePath`。空なら下の `opencode\bin`）・OpenCode を外へ出すか（`opencodeAllowNet`。既定は出さない。16 章）・作業用ユーザー（`workUser`。空なら持ち主のまま）と作業の場所（`workRoot`。既定 `C:\AltairWork`。`docs/work-user.md`）・通知の時間・ポート・声（`voice`：`enabled`（既定は切）・`speaker`（VOICEVOX の話者の番号。既定 3）・`speed`（0.5〜2.0）・`hotkey`（既定 `Ctrl+Alt+Space`）・`gpu`（既定は入）） |
 | `.ksanhub\Altair\webview` | WebView2 のデータ（共通ルールどおり `data_directory` で指定）。窓は内蔵サーバーの画面を開き、ポートは設定で変わるので、`tauri.conf.json` には書かずに MediaRelay と同じくコードで作る（`src-tauri/src/webview_data.rs`） |
 | `.ksanhub\Altair\opencode` | Altair 専用の OpenCode の設定・データ・キャッシュ（XDG）、フックを止める空のフォルダー（`no-hooks`）、OpenCode の記録（`serve.log`。起動ごとに書き直す）。`bin` に OpenCode（1.19.6）と ripgrep を置く（PATH の前に足す） |
 | `.ksanhub\Altair\voice` | 声の部品（約 2.8GB）：whisper.cpp（`whisper\cuda`・`whisper\x64`）・聞き取りと VAD のモデル（`models`）・VOICEVOX エンジン（`voicevox`）、置いた版（`installed.json`）。`tools/m3/setup-voice.mjs` が決めた版をハッシュで確かめて置く（[m3/results.md](m3/results.md)） |
@@ -548,7 +550,7 @@ Remote Control は Pro・Max などの契約でログインしているときだ
 
 | 項目 | 目標 | 確かめ方 |
 | --- | --- | --- |
-| 声：話し終えてから最初の声まで（PC） | 3 秒以内 | M3 で 20 回測り、中央値を見る |
+| 声：話し終えてから最初の声まで（PC） | 3 秒以内 | M3 で 20 回測り、中央値を見る（`tools/m3/probe-m3.mjs`。アプリでも毎回測り、設定の「声」に中央値を出す） |
 | 声：同じ（Vega、外から） | 5 秒以内 | 同上 |
 | 文字の会話：送ってから最初の文字まで | 2 秒以内（DeepSeek） | 記録に時間を残して集計する |
 | 起動してトレイに出るまで | 3 秒以内（子プロセスはそのあとに立ち上げる） | 起動の記録 |
@@ -638,12 +640,12 @@ M3 も区切りごとに commit・push する。
 | 区切り | 中身 | 状態 |
 | --- | --- | --- |
 | M3-0 | whisper.cpp と VOICEVOX の準備：決めた版を置く道具と、この PC での速さと聞き取りの正しさ | 済み（2026-12-01。[m3/results.md](m3/results.md)）。`tools/m3/setup-voice.mjs` が whisper.cpp b5907（CUDA と CPU）・kotoba-whisper-v2.0 の q5_0・Silero VAD・VOICEVOX エンジン 0.26.2（CPU）を公式のハッシュで確かめて `.ksanhub\Altair\voice` に置く。`tools/m3/probe-voice.mjs` で測ると、聞き取りは CPU で約 17 秒・GPU で約 0.2 秒なので GPU を既定にした。読み上げは CPU で 1 文 0.7〜1.1 秒、読点までなら約 0.4 秒。話し終わり 0.8 秒と合わせて 1.4 秒で、DeepSeek に約 1.6 秒残る（DeepSeek の時間は M3-6 で測る） |
-| M3-1 | PC で聞き取る：ホットキーで録音し、話し終わりで区切って whisper-server に渡し、会話に文字を入れる | まだ |
-| M3-2 | 1 文ずつ読み上げ：返事を区切りごとに VOICEVOX で合成して流す | まだ |
-| M3-3 | Vega の押して話す | まだ |
-| M3-4 | 声で頼んだ作業を確かめてからタスクにする | まだ |
-| M3-5 | 声の設定（キャラクター・速さ）とクレジット | まだ |
-| M3-6 | 話し終えてから最初の声までを 20 回測る | まだ |
+| M3-1 | PC で聞き取る：ホットキーで録音し、話し終わりで区切って whisper-server に渡し、会話に文字を入れる | 済み（2026-12-01。本物のマイクとホットキーでは未確認）。`altair-core` の `voice`（Tauri に依存しない）に、部品の起動（使うときに空いているポートで起こし、Windows の Job に入れ、5 分使わなければ止める。GPU の空きが 1GB を切っていれば CPU の版）・聞き取り（whisper-server の `/inference`。無音のときに出る決まり文句は捨てる）・話し終わり（音の大きさ）。`src-tauri` はホットキー（設定の `voice.hotkey`。声を入れているときだけ登録）と cpal の録音。録音中にもう一度押すとそこで区切る。声の会話は 10 分以内なら続きとして同じ会話に入る。様子（聞いている・考えている・話している）は窓とトレイの説明に出す |
+| M3-2 | 1 文ずつ読み上げ：返事を区切りごとに VOICEVOX で合成して流す | 済み（2026-12-01。本物のスピーカーでの再生は未確認）。返事の流れを `voice/split.rs` で区切る（1 つ目だけは前に 3 文字以上あれば読点でも区切る。コードは読まず「コードは画面に出しました。」と 1 回だけ言う）。合成は順番に 1 つずつ行い、できた順に流す。読み上げ中に話しかけると止める |
+| M3-3 | Vega の押して話す | 済み（2026-12-01。スマホの本物のマイクでは未確認）。ホームのまん中のボタン（シンプルは右下の丸いボタン）と会話の送る欄の「押して話す」を、押している間だけ録る。声の大きさでマイクの輪が 0〜8px 広がる。離したら 16kHz の WAV にして `POST /api/voice/turn`（4MB まで）に送り、聞き取った文字・返事の文字・区切りごとの声（base64 の WAV）を SSE で受けて順に流す。PC の窓から同じボタンを押すと、本体のマイクで聞く（`POST /api/voice/listen`） |
+| M3-4 | 声で頼んだ作業を確かめてからタスクにする | 済み（2026-12-01）。モデルの印から作業の提案を作り（会話ごとに 1 つ）、声の「はい・いいえ」（いいえの言葉を先に見る。20 文字以上は答えと見なさない）か、会話の画面の提案のカード（リポジトリが分からなければ選ぶ）で答える（`POST /api/voice/proposals/{id}`）。「はい」なら今すぐの作業として頼み（計画から）、作業の画面を開く |
+| M3-5 | 声の設定（キャラクター・速さ）とクレジット | 済み（2026-12-01）。設定の「声」（Vega は「その他」から）：部品の有無と置き方・声を使う（PC だけ）・キャラクター（VOICEVOX の一覧）・速さ・試しに聞く・ホットキーと GPU（PC だけ）・部品の様子・最初の声までの時間（中央値と直近 10 回）。クレジット「声：VOICEVOX:キャラクター名」を設定と会話の画面に出す。API は `/api/voice`・`/api/voice/settings`・`/api/voice/speakers`・`/api/voice/preview`・`/api/voice/turn`・`/api/voice/listen`・`/api/voice/stop`・`/api/voice/proposals/{id}` |
+| M3-6 | 話し終えてから最初の声までを 20 回測る | 偽のモデルで済み（2026-12-01。[m3/results.md](m3/results.md)）。`tools/m3/probe-m3.mjs` が本物の whisper-server と VOICEVOX で、VOICEVOX で作った話しかけを 20 回送って測る。返事を最初の文字まで 0.7 秒の偽のモデルで作ると、PC の見積もり（無音 0.8 秒を足す）の中央値は 2.4 秒・いちばん遅くて 2.7 秒で、目標の 3 秒に収まった。本物の DeepSeek での測定（`--real`。20 回で数円）と、本物のマイク・スマホでの測定はまだ |
 
 ### リポジトリの準備
 
@@ -694,7 +696,7 @@ M3 も区切りごとに commit・push する。
 | 月の予算・1 作業の上限 | 5,000 円・300 円（仮） | M1 |
 | 仕事のコードがこの PC にあるか | 決めた：ない（2026-12-01 ユーザー）。「ローカルだけ」のフォルダーは今は登録しない。持ち込むことになったら登録する | 済み（M1） |
 | 作業の隔離 | 決めた：作業用の Windows ユーザー（2026-12-01 ユーザー）。OpenCode をその作業専用のローカルユーザーで動かし、持ち主のフォルダー（ほかのリポジトリ・署名の鍵・ブラウザーのデータ）は Windows の権限で読めないようにする。push は Altair が持ち主として行うので、作業用ユーザーに GitHub の鍵は渡さない。「そのまま」は外部のモデルの作業からこの PC のほかのものが読める、Windows Sandbox はこの PC（Windows 11 Home）では使えない、ため選ばなかった。ユーザーを作るのは持ち主（管理者の操作）で、作り方は M2-0 で書く | 済み（M2 の前） |
-| 声のキャラクター | VOICEVOX のキャラクターから選ぶ | M3 |
+| 声のキャラクター | 決めた：設定で VOICEVOX のキャラクターから選ぶ。既定は話者 3（ずんだもん・ノーマル） | 済み（M3） |
 | 起動語 | 「アルタイル」を学習させる／英語の既製のモデル | M3 |
 | 配布 | この PC だけ／KsanHub に載せる（公開の配布用リポジトリが要る） | 1.0 の前 |
 | 寝ている PC を起こすか | Wake-on-LAN を使う／使わない | v1 |

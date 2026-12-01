@@ -23,7 +23,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // ---- 架空のデータで内蔵サーバー ----
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "altair-ui-"));
 const exe = path.join(root, "target", "debug", "examples", process.platform === "win32" ? "dev_server.exe" : "dev_server");
-const server = spawn(exe, [dataDir, "0", "--sample"], { stdio: ["ignore", "pipe", "inherit"], windowsHide: true });
+// SHOTS_VOICE=<声の部品の場所> で声を入れた形も撮れる（話すボタン・会話の送る欄）。そのときは標準入力を開けておく
+const voiceDir = process.env.SHOTS_VOICE;
+const server = spawn(exe, [dataDir, "0", "--sample", ...(voiceDir ? ["--voice", voiceDir] : [])], { stdio: [voiceDir ? "pipe" : "ignore", "pipe", "inherit"], windowsHide: true });
 const info = await new Promise((resolve, reject) => {
   readline.createInterface({ input: server.stdout }).once("line", (l) => resolve(JSON.parse(l)));
   server.once("exit", (c) => reject(new Error(`dev_server が終わった（${c}）`)));
@@ -76,6 +78,8 @@ shots.push({ name: "pc-work-review", vega: false, size: PC, look: { home: "sky",
 shots.push({ name: "vega-work-workflow", vega: true, size: PHONE, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/work-workflow" });
 shots.push({ name: "pc-settings-notify", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/notify" });
 shots.push({ name: "vega-settings-notify", vega: true, size: PHONE, look: { home: "simple", icon: "C", theme: "light" }, hash: "#/settings/notify" });
+shots.push({ name: "pc-settings-voice", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/voice" });
+shots.push({ name: "vega-settings-voice", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/settings/voice" });
 shots.push({ name: "vega-more", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/more" });
 shots.push({ name: "vega-pair", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/", unpaired: true });
 

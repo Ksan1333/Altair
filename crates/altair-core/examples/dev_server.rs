@@ -9,6 +9,10 @@
 //! `--sample` を付けると、画面を撮るための架空のデータ（作業・承認待ち・TODO・支出・端末）を入れ、
 //! Vega として開くための `vegaKey`（端末の鍵）と `tailscaleLogin`（`Tailscale-User-Login` に付ける値）も出す。
 //! 空のフォルダーにだけ入れる（2 回目は入れない）。
+//!
+//! 声（M3）を試すとき：`--voice <声の部品の場所>` で本物の whisper-server と VOICEVOX を使い、声を入れる。
+//! 返事を作るモデルは `--upstream <偽の上流の URL>`（`http://127.0.0.1:` のものだけ。鍵もお金も使わない）か、
+//! `--real-deepseek`（本物の中継。資格情報マネージャーの altair.deepseek を使い、お金がかかる）。
 
 use altair_core::db::{Repo, Store, Task, UsageRecord};
 use altair_core::home::{DB_FILE, SETTINGS_FILE};
@@ -24,7 +28,13 @@ const SAMPLE_LOGIN: &str = "sample@example.invalid";
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let sample = args.iter().any(|a| a == "--sample");
-    let mut rest = args.iter().filter(|a| *a != "--sample");
+    let real = args.iter().any(|a| a == "--real-deepseek");
+    let value_of = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    let voice_dir = value_of("--voice");
+    let upstream = value_of("--upstream");
+    let mut rest = args.iter().enumerate().filter(|(i, a)| {
+        !a.starts_with("--") && !(*i > 0 && matches!(args[i - 1].as_str(), "--voice" | "--upstream"))
+    }).map(|(_, a)| a);
     let dir = PathBuf::from(rest.next().ok_or("データのフォルダーを渡してください")?);
     let port: u16 = match rest.next() {
         Some(p) => p.parse()?,
@@ -57,10 +67,43 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if sample {
         state.set_tailscale_login(Some(SAMPLE_LOGIN.into()));
     }
+    if let Some(dir) = &voice_dir {
+        state.voice().engines.set_dir(Some(PathBuf::from(dir)));
+        state.update_settings(|s| s.voice.enabled = true)?;
+    }
+    // 返事を作るモデルへの中継（声と会話を試すとき）
+    let _relay = if let Some(up) = &upstream {
+        if !up.starts_with("http://127.0.0.1:") {
+            return Err("--upstream は http://127.0.0.1: のものだけにしてください（本物の API へは --real-deepseek）".into());
+        }
+        let routes = vec![altair_core::relay::Route { provider: "deepseek".into(), upstream: up.clone(), credential: "probe.deepseek".into() }];
+        let keys: altair_core::relay::KeySource = std::sync::Arc::new(|_: &str| Some("fake-upstream-key".to_string()));
+        let r = altair_core::relay::start(state.clone(), altair_core::relay::RelayConfig { routes, keys }).await?;
+        state.set_chat_link(Some(r.chat_link()));
+        Some(r)
+    } else if real {
+        let r = altair_core::relay::start(state.clone(), altair_core::relay::RelayConfig::production()).await?;
+        state.set_chat_link(Some(r.chat_link()));
+        Some(r)
+    } else {
+        None
+    };
+    let voice_state = state.clone();
     let running = server::start(state, port).await?;
     out["port"] = json!(running.port());
     println!("{out}");
-    std::future::pending::<()>().await;
+    if voice_dir.is_none() {
+        std::future::pending::<()>().await;
+    }
+    // 声の部品を使うときは、標準入力が閉じたら（道具が終わったら）部品を止めて終わる
+    tokio::task::spawn_blocking(|| {
+        let mut sink = String::new();
+        while std::io::stdin().read_line(&mut sink).map(|n| n > 0).unwrap_or(false) {
+            sink.clear();
+        }
+    })
+    .await?;
+    voice_state.voice().engines.stop_all().await;
     Ok(())
 }
 

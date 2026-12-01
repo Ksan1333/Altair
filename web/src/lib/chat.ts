@@ -31,15 +31,15 @@ export type ChatEvent =
   | { type: "error"; message: string };
 
 /** 届いた分から、終わった行（`data: …` と空行）だけを読み、残りを返す */
-export function parseSse(buffer: string): { events: ChatEvent[]; rest: string } {
-  const events: ChatEvent[] = [];
+export function parseSse<T = ChatEvent>(buffer: string): { events: T[]; rest: string } {
+  const events: T[] = [];
   const blocks = buffer.split(/\r?\n\r?\n/);
   const rest = blocks.pop() ?? "";
   for (const block of blocks) {
     for (const line of block.split(/\r?\n/)) {
       if (!line.startsWith("data:")) continue;
       try {
-        events.push(JSON.parse(line.slice(5).trim()) as ChatEvent);
+        events.push(JSON.parse(line.slice(5).trim()) as T);
       } catch {
         // 読めない行は飛ばす
       }

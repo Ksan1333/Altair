@@ -10,7 +10,7 @@ pub mod client;
 pub mod config;
 pub mod env;
 #[cfg(windows)]
-mod job;
+pub(crate) mod job;
 pub mod check;
 #[cfg(windows)]
 pub mod logon;

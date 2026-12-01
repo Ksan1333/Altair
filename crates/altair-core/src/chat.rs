@@ -39,6 +39,11 @@ pub enum Event {
 /// 会話にひとこと足して返事を作り、両方を記録する。返事の途中は `tx` に流す（画面が切れても最後まで作って残す）。
 /// 戻り値は記録した返事（失敗したときは status が error で、text が理由）。
 pub async fn reply(app: &AppState, conversation_id: &str, model: Option<&str>, tx: mpsc::Sender<Event>) -> crate::Result<Message> {
+    reply_with(app, conversation_id, model, None, tx).await
+}
+
+/// [`reply`] に、決まりの指示のあとに足す指示（声の会話の決まりなど）を付けて頼む
+pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&str>, extra_system: Option<&str>, tx: mpsc::Sender<Event>) -> crate::Result<Message> {
     let model = model.map(str::trim).filter(|m| !m.is_empty()).unwrap_or(DEFAULT_MODEL).to_string();
     let fail = |text: &str| app.store.add_message(conversation_id, "assistant", text, Some(&model), None, "error");
     let Some((provider, model_id)) = model.split_once('/') else {
@@ -47,7 +52,12 @@ pub async fn reply(app: &AppState, conversation_id: &str, model: Option<&str>, t
     let Some(link) = app.chat_link() else {
         return fail("モデルへの中継が動いていないので返事を作れません");
     };
-    let mut messages = vec![json!({ "role": "system", "content": SYSTEM })];
+    let system = match extra_system {
+        Some(x) => format!("{SYSTEM}
+{x}"),
+        None => SYSTEM.to_string(),
+    };
+    let mut messages = vec![json!({ "role": "system", "content": system })];
     let history = app.store.messages(conversation_id)?;
     let start = history.len().saturating_sub(HISTORY);
     for m in &history[start..] {

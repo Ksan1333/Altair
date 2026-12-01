@@ -1,12 +1,14 @@
 // ホーム。早見盤（既定。今日の 24 時間の円）とシンプル（一覧）。中身と操作はどちらも同じで、並べ方だけが違う。
 import { ApprovalCard } from "../components/ApprovalCard";
 import { Icon } from "../components/Icon";
+import { TalkButton } from "../components/TalkButton";
+import { STATE_LABEL, useVoice } from "../lib/voice";
 import { requestNewWork, WorkRows } from "./Work";
 import { dueLabel } from "./Tasks";
 import { SpendSummary } from "./Spend";
 import { clock, greeting, statusLabel, yen } from "../lib/format";
 import { RUNNING, useLive, visibleApprovals, waitingCount, type Live } from "../lib/live";
-import { go, routeHash } from "../lib/route";
+import { routeHash } from "../lib/route";
 import type { Spend, Task } from "../lib/types";
 import { useData } from "../lib/useData";
 import { RecentNotices } from "./Notices";
@@ -49,9 +51,10 @@ function HeadActions({ vega }: { vega: boolean }) {
   if (vega) return null;
   return (
     <div className="head-actions">
-      <button type="button" className="btn" onClick={() => go({ name: "chat" })}>
+      <TalkButton className="btn" follow>
+        <Icon name="mic" />
         話しかける
-      </button>
+      </TalkButton>
       <button type="button" className="btn primary" onClick={() => requestNewWork()} title="新しい作業（Ctrl+N）">
         <Icon name="plus" />
         新しい作業
@@ -135,7 +138,20 @@ function SimpleHome() {
           </section>
         </aside>
       </div>
+      {live.vega && <TalkButton className="talk-fab" follow />}
+      <VoiceLine />
     </div>
+  );
+}
+
+/** 声の様子（聞いています…など）。何もしていなければ出さない */
+function VoiceLine() {
+  const v = useVoice();
+  if (v.state === "idle" && !v.error) return null;
+  return (
+    <p className={`voice-line${v.error && v.state === "idle" ? " error" : " sub"}`} role="status">
+      {v.state === "idle" ? v.error : STATE_LABEL[v.state]}
+    </p>
   );
 }
 
@@ -433,13 +449,14 @@ function SkyHome() {
         <div className="sky-dial">
           <div className="dial-wrap" style={{ width: size, height: size }}>
             <SkyDial stars={stars} now={now} size={size} vega={live.vega} motion={live.look.motion} />
-            <button type="button" className="talk" onClick={() => go({ name: "chat" })} aria-label="話しかける（会話を開く）">
+            <TalkButton className="talk" follow>
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
                 <rect x="9" y="3" width="6" height="11" rx="3" />
                 <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
               </svg>
-            </button>
+            </TalkButton>
           </div>
+          <VoiceLine />
           <p className="legend sub">
             <span className="lg-busy" aria-hidden="true" /> DeepSeek の混む時間帯（平日）　<span className="lg-open" aria-hidden="true" /> 順番待ち　<span className="lg-due" aria-hidden="true" /> 期限
           </p>

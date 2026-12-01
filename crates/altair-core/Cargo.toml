@@ -26,7 +26,7 @@ base64 = "0.22"
 rand = "0.9"
 uuid = { version = "1", features = ["v7"] }
 # モデルへの中継（relay）が上流（DeepSeek・Moonshot）へ送る
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "multipart", "json"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 # Vega への Web Push（RFC 8291 の暗号化・RFC 8292 の VAPID。M2-4）
 web-push-native = "0.5"

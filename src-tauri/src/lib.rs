@@ -6,6 +6,7 @@
 //! - 起動できないとき（DB が壊れている・ポートが使われているなど）は、理由を出して終わる。DB には何も書かない
 
 mod caption;
+mod voice;
 mod webview_data;
 
 use altair_core::db::Store;
@@ -78,8 +79,11 @@ pub fn run() {
             });
             let handle = app.handle().clone();
             ctx.state.on_window(move |action| window_action(&handle, action));
+            let state = ctx.state.clone();
             app.manage(ctx);
             build_tray(app.handle())?;
+            // 声（M3）：ホットキー・録音・再生
+            voice::setup(app.handle(), &state)?;
             tracing::info!("Altair {} を起動しました（トレイまで {} ms）", altair_core::VERSION, started.elapsed().as_millis());
             if !hidden {
                 show_main(app.handle())?;
@@ -145,6 +149,9 @@ fn start_core(data_dir: &Path, user_home: &Path) -> Result<Ctx, String> {
     // 前に動いていた作業は、OpenCode も止まっているので中断にする。見張り（時間の上限・作業中はスリープさせない）を始める
     altair_core::work::interrupt_orphans(&state);
     tauri::async_runtime::spawn(altair_core::work::watch(std::sync::Arc::downgrade(&state), altair_core::power::KeepAwake::start()));
+    // 声の部品（whisper.cpp・VOICEVOX）は使うときに起こし、5 分使わなければ止める
+    state.voice().engines.set_dir(Some(data_dir.join("voice")));
+    tauri::async_runtime::spawn(altair_core::voice::watch(std::sync::Arc::downgrade(&state)));
     // Vega からの要求は、Tailscale の自分のログインのときだけ受ける（読めるまでは受けない）
     tauri::async_runtime::spawn(altair_core::tailscale::watch_login(std::sync::Arc::downgrade(&state)));
     Ok(Ctx {
@@ -225,6 +232,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 
 fn stop_server(app: &AppHandle) {
     let Some(ctx) = app.try_state::<Ctx>() else { return };
+    tauri::async_runtime::block_on(ctx.state.voice().engines.stop_all());
     // 先に OpenCode（とその子）を止め、次に中継を止める（流している途中の答えは少しだけ待つ）
     if let Some(oc) = ctx.state.opencode() {
         tauri::async_runtime::block_on(oc.stop());

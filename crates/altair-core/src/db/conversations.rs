@@ -109,6 +109,12 @@ impl Store {
         })
     }
 
+    /// ひとことの文字を書き換える（声の会話で、作業の提案の印を抜いて残すため）
+    pub fn set_message_text(&self, id: i64, text: &str) -> Result<()> {
+        self.conn().execute("UPDATE messages SET text = ?2 WHERE id = ?1", params![id, text])?;
+        Ok(())
+    }
+
     pub fn messages(&self, conversation_id: &str) -> Result<Vec<Message>> {
         let c = self.conn();
         let mut st = c.prepare(&format!("SELECT {MSG_COLS} FROM messages WHERE conversation_id = ?1 ORDER BY id"))?;

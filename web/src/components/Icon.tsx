@@ -15,7 +15,8 @@ export type IconName =
   | "back"
   | "phone"
   | "trash"
-  | "copy";
+  | "copy"
+  | "mic";
 
 const PATHS: Record<IconName, string> = {
   sky: "M10 2.5a7.5 7.5 0 1 0 0 15a7.5 7.5 0 1 0 0-15M10 10L7.5 5.5M13 8.2a.6.6 0 1 0 0 .01",
@@ -33,6 +34,7 @@ const PATHS: Record<IconName, string> = {
   phone: "M6.5 2.5h7v15h-7zM9.3 15h1.4",
   trash: "M4 5.5h12M8 5.5V3.5h4v2M5.5 5.5l.8 11h7.4l.8-11",
   copy: "M7 7h9.5v9.5H7zM4 13V3.5h9.5",
+  mic: "M7.5 3.5a2.5 2.5 0 0 1 5 0v6a2.5 2.5 0 0 1-5 0zM4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5",
 };
 
 export function Icon({ name, size = 16, label }: { name: IconName; size?: number; label?: string }) {

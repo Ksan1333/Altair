@@ -12,6 +12,7 @@ mod pairing;
 mod repos;
 mod spend;
 mod tasks;
+mod voice;
 mod web;
 pub mod window;
 
@@ -66,6 +67,8 @@ pub struct AppState {
     work_user: RwLock<Option<String>>,
     /// 知らせ（PC の通知の入れ口と見張りの覚え。M2-4）
     notifier: crate::notify::Notifier,
+    /// 声（M3）
+    voice: crate::voice::VoiceHub,
 }
 
 pub type Shared = Arc<AppState>;
@@ -92,10 +95,15 @@ impl AppState {
             mirror_root: RwLock::new(None),
             work_user: RwLock::new(None),
             notifier: crate::notify::Notifier::default(),
+            voice: crate::voice::VoiceHub::default(),
         })
     }
 
-pub fn notifier(&self) -> &crate::notify::Notifier {
+    pub fn voice(&self) -> &crate::voice::VoiceHub {
+        &self.voice
+    }
+
+    pub fn notifier(&self) -> &crate::notify::Notifier {
         &self.notifier
     }
 
@@ -296,6 +304,15 @@ pub fn router(state: Shared) -> Router {
         .route("/api/notices/test", post(notices::test))
         .route("/api/push/key", get(notices::key))
         .route("/api/push/subscription", post(notices::subscribe).delete(notices::unsubscribe))
+        .route("/api/voice", get(voice::status))
+        .route("/api/voice/settings", put(voice::put_settings))
+        .route("/api/voice/speakers", get(voice::speakers))
+        .route("/api/voice/preview", post(voice::preview))
+        // 30 秒の 16kHz・モノラルは約 1MB。少し余裕を持たせる
+        .route("/api/voice/turn", post(voice::turn).layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)))
+        .route("/api/voice/listen", post(voice::listen))
+        .route("/api/voice/stop", post(voice::stop))
+        .route("/api/voice/proposals/{id}", post(voice::answer_proposal))
         .route("/manifest.webmanifest", get(web::manifest))
         .route("/api/{*rest}", any(api::not_found))
         .fallback(web::static_handler)

@@ -1,0 +1,203 @@
+// 設定の「声」（VOICE-05）：入れる・キャラクターと速さ・試しに聞く・ホットキー・GPU・クレジット・測った時間。
+// 入れる・ホットキー・GPU は PC の窓だけ。Vega ではキャラクターと速さだけを変えられる。
+import { useEffect, useState } from "react";
+import { useToast } from "../components/Toast";
+import { useVoiceStatus } from "../components/TalkButton";
+import { api } from "../lib/api";
+import { clock } from "../lib/format";
+import { useLive } from "../lib/live";
+import { creditOf, previewVoice, saveVoiceSettings, seconds } from "../lib/voice";
+
+interface Speaker {
+  name: string;
+  styles: { id: number; name: string }[];
+}
+
+export function VoiceSettingsView() {
+  const live = useLive();
+  const toast = useToast();
+  const status = useVoiceStatus(10000);
+  const s = status.data;
+  const [speakers, setSpeakers] = useState<Speaker[] | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [hotkey, setHotkey] = useState("");
+  const [speed, setSpeed] = useState<number | null>(null);
+  const [trying, setTrying] = useState(false);
+
+  useEffect(() => {
+    if (s && !hotkey) setHotkey(s.settings.hotkey);
+  }, [s, hotkey]);
+
+  // キャラクターの一覧は VOICEVOX から読む（入れていて部品があるときだけ。起こすのに数秒かかる）
+  const canLoad = !!s?.ready && !!s.settings.enabled;
+  useEffect(() => {
+    if (!canLoad || speakers) return;
+    api<{ speakers: Speaker[] }>("/api/voice/speakers")
+      .then((r) => {
+        setSpeakers(r.speakers);
+        status.reload();
+      })
+      .catch((e: unknown) => setLoadError(e instanceof Error ? e.message : String(e)));
+    // status.reload は毎回変わらないので、依存に入れない
+  }, [canLoad, speakers]);
+
+  if (!s) return <p className="sub">{status.error?.message ?? "読み込んでいます…"}</p>;
+  const owner = !live.vega;
+  const save = (p: Parameters<typeof saveVoiceSettings>[0], done?: string) =>
+    saveVoiceSettings(p)
+      .then(() => {
+        status.reload();
+        if (done) toast({ text: done });
+      })
+      .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }));
+  const shownSpeed = speed ?? s.settings.speed;
+
+  return (
+    <>
+      <section className="section" aria-labelledby="h-voice">
+        <h2 id="h-voice">声で話す</h2>
+        {!s.ready && (
+          <p className="sub">
+            声の部品（whisper.cpp・VOICEVOX、約 2.8GB）がまだ置かれていません。
+            {owner ? (
+              <>
+                PC で <code>node tools/m3/setup-voice.mjs</code> を動かすと、決めた版を確かめて置きます。
+              </>
+            ) : (
+              "PC で置いてから入れてください。"
+            )}
+          </p>
+        )}
+        {owner ? (
+          <label className="radio">
+            <input type="checkbox" checked={s.settings.enabled} disabled={!s.ready} onChange={(e) => void save({ enabled: e.target.checked })} />
+            声を使う（ホットキーと話すボタン。聞き取りと読み上げはこの PC の中で行い、外の AI に送るのは文字だけです）
+          </label>
+        ) : (
+          <p>{s.settings.enabled ? "声を使っています。ホームのまん中のボタンを押している間に話してください。" : "声は切ってあります。PC の Altair の設定の「声」で入れられます。"}</p>
+        )}
+        <p className="sub">録った声は聞き取ったら捨て、会話には文字だけを残します。</p>
+      </section>
+
+      <section className="section" aria-labelledby="h-voice-who">
+        <h2 id="h-voice-who">キャラクターと速さ</h2>
+        <label className="field">
+          <span>キャラクター</span>
+          {speakers ? (
+            <select value={s.settings.speaker} onChange={(e) => void save({ speaker: Number(e.target.value) })}>
+              {speakers.flatMap((sp) =>
+                sp.styles.map((st) => (
+                  <option key={st.id} value={st.id}>
+                    {sp.name}（{st.name}）
+                  </option>
+                )),
+              )}
+            </select>
+          ) : (
+            <span className="sub">{loadError || (canLoad ? "VOICEVOX から読んでいます…" : "声を入れると選べます")}</span>
+          )}
+        </label>
+        <label className="volume">
+          <span>速さ</span>
+          <input
+            type="range"
+            min={0.5}
+            max={2}
+            step={0.1}
+            value={shownSpeed}
+            onChange={(e) => setSpeed(Number(e.target.value))}
+            onPointerUp={() => speed != null && void save({ speed })}
+            onKeyUp={() => speed != null && void save({ speed })}
+          />
+          <span className="sub">{shownSpeed.toFixed(1)} 倍</span>
+        </label>
+        <div className="row-actions">
+          <button
+            type="button"
+            className="btn"
+            disabled={!canLoad || trying}
+            onClick={() => {
+              setTrying(true);
+              previewVoice(s.settings.speaker, shownSpeed)
+                .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
+                .finally(() => setTrying(false));
+            }}
+          >
+            {trying ? "読んでいます…" : "試しに聞く"}
+          </button>
+        </div>
+        <p className="credit">声：{creditOf(s)}</p>
+        <p className="sub">VOICEVOX のキャラクターの声を、それぞれの規約に従って使います。実在の人の声は真似しません。</p>
+      </section>
+
+      {owner && (
+        <section className="section" aria-labelledby="h-voice-pc">
+          <h2 id="h-voice-pc">この PC</h2>
+          <form
+            className="inline-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void save({ hotkey }, `ホットキーを ${hotkey} にしました`);
+            }}
+          >
+            <label className="field">
+              <span>話しかけるホットキー</span>
+              <input value={hotkey} maxLength={40} onChange={(e) => setHotkey(e.target.value)} placeholder="Ctrl+Alt+Space" />
+            </label>
+            <button type="submit" className="btn" disabled={!hotkey.trim() || hotkey === s.settings.hotkey}>
+              変える
+            </button>
+          </form>
+          <p className="sub">押すと聞き始め、0.8 秒黙ると区切ります。聞いている間にもう一度押すと、そこで区切ります。窓を閉じていても使えます。</p>
+          <label className="radio">
+            <input type="checkbox" checked={s.settings.gpu} onChange={(e) => void save({ gpu: e.target.checked })} />
+            聞き取りを GPU で動かす（切ると CPU で、1 回に 10 秒以上かかります。GPU の空きが 1GB を切っているときも CPU で動かします）
+          </label>
+          <dl className="facts">
+            <dt>聞き取り</dt>
+            <dd>{s.engines.whisper ? (s.engines.whisperGpu === false ? "動いています（CPU）" : "動いています（GPU）") : "止めています（話しかけると起動します）"}</dd>
+            <dt>読み上げ</dt>
+            <dd>{s.engines.voicevox ? "動いています" : "止めています（話しかけると起動します）"}</dd>
+          </dl>
+          <p className="sub">5 分使わなければ止めて、GPU とメモリを空けます。</p>
+        </section>
+      )}
+
+      <section className="section" aria-labelledby="h-voice-time">
+        <h2 id="h-voice-time">話し終えてから最初の声まで</h2>
+        {s.median.count === 0 ? (
+          <p className="sub">まだ測っていません。声で話すと、ここに出ます（Altair を起動し直すと消えます）。</p>
+        ) : (
+          <>
+            <p>
+              中央値は PC で <strong>{seconds(s.median.pc)}</strong>、Vega で <strong>{seconds(s.median.vega)}</strong> です（目標は PC 3 秒・Vega 5 秒。{s.median.count} 回）。
+            </p>
+            <table className="table">
+              <thead>
+                <tr>
+                  <th scope="col">時刻</th>
+                  <th scope="col">どこから</th>
+                  <th scope="col">聞き取り</th>
+                  <th scope="col">最初の声まで</th>
+                </tr>
+              </thead>
+              <tbody>
+                {s.timings.slice(0, 10).map((t) => (
+                  <tr key={t.atMs}>
+                    <td>{clock(t.atMs)}</td>
+                    <td>{t.origin === "pc" ? "PC" : "Vega"}</td>
+                    <td>
+                      {seconds(t.sttMs)}（{t.gpu ? "GPU" : "CPU"}）
+                    </td>
+                    <td>{seconds(t.firstAudioMs)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="sub">PC は無音の 0.8 秒を含みます。Vega は声が PC に届いてからの時間で、スマホから送る時間は入りません。</p>
+          </>
+        )}
+      </section>
+    </>
+  );
+}
