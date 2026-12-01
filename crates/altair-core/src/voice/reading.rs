@@ -45,8 +45,67 @@ const WORDS: &[(&str, &str)] = &[
     ("md", "エムディー"),
 ];
 
-/// 読み上げ用の文にする：英数字のひと続き（`README.md` なら README と md）ごとに、表にあれば読みにする
+/// コマンドとみなす頭の語（2 語以上続いたら「このコマンド」と読む）
+const COMMANDS: &[&str] = &["npm", "pnpm", "npx", "corepack", "git", "gh", "cargo", "node", "yarn", "python", "pip", "dotnet", "make", "bash", "sh", "cmd", "powershell", "rustup", "tauri"];
+
+/// ファイルの名前・道のりか（`README.md`・`src/App.tsx`。`v1.2` のような数字だけの拡張子は除く）
+fn is_file(tok: &str) -> bool {
+    let tok = tok.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '/' && c != '\\' && c != '.' && c != '_' && c != '-');
+    if tok.contains('/') || tok.contains('\\') {
+        return tok.chars().any(|c| c.is_ascii_alphabetic());
+    }
+    match tok.rsplit_once('.') {
+        Some((stem, ext)) => !stem.is_empty() && (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()) && ext.chars().any(|c| c.is_ascii_alphabetic()),
+        None => false,
+    }
+}
+
+/// ASCII のひと続きを読み替える：コマンドなら「このコマンド」、ファイルなら「このファイル」
+fn name_run(run: &str, out: &mut String) {
+    let words: Vec<&str> = run.split_whitespace().collect();
+    if words.len() >= 2 && COMMANDS.contains(&words[0].to_ascii_lowercase().as_str()) {
+        let lead = &run[..run.len() - run.trim_start().len()];
+        let tail = &run[run.trim_end().len()..];
+        out.push_str(lead);
+        out.push_str("このコマンド");
+        out.push_str(tail);
+        return;
+    }
+    let mut first = true;
+    for part in run.split(' ') {
+        if !first {
+            out.push(' ');
+        }
+        first = false;
+        out.push_str(if is_file(part) { "このファイル" } else { part });
+    }
+}
+
+/// 読み上げではファイル名・コマンドを言わない（2026-12-01 に「ファイル名やコマンド名をいちいち読み上げる。
+/// このコマンド・このファイルと読み替えて」と言われた）。`…` で囲んだものも同じ。全文は字幕と会話に出る
+pub fn name_out(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut run = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '`' {
+            name_run(&std::mem::take(&mut run), &mut out);
+            let inner: String = chars.by_ref().take_while(|&d| d != '`').collect();
+            out.push_str(if is_file(inner.trim()) { "このファイル" } else if inner.trim().is_empty() { "" } else { "このコマンド" });
+        } else if c.is_ascii() && (c.is_ascii_graphic() || c == ' ') {
+            run.push(c);
+        } else {
+            name_run(&std::mem::take(&mut run), &mut out);
+            out.push(c);
+        }
+    }
+    name_run(&run, &mut out);
+    out
+}
+
+/// 読み上げ用の文にする：ファイル名・コマンドを言い換え、英数字のひと続き（`README` など）ごとに、表にあれば読みにする
 pub fn for_speech(text: &str) -> String {
+    let text = name_out(text);
     let mut out = String::with_capacity(text.len());
     let mut word = String::new();
     let flush = |word: &mut String, out: &mut String| {
@@ -76,9 +135,19 @@ mod tests {
     fn よく出る英語を読みにする() {
         assert_eq!(for_speech("README に一文を足します"), "リードミー に一文を足します");
         assert_eq!(for_speech("Basho の readme を直す"), "バショウ の リードミー を直す");
-        assert_eq!(for_speech("README.md を編集"), "リードミー ドット エムディー を編集");
-        assert_eq!(for_speech("pnpm --version を実行してよいですか？"), "ピーエヌピーエム --バージョン を実行してよいですか？");
+        assert_eq!(for_speech("pnpm を使います"), "ピーエヌピーエム を使います");
         assert_eq!(for_speech("GitHub に push しました"), "ギットハブ に プッシュ しました");
+    }
+
+    #[test]
+    fn ファイル名とコマンドは_このファイル_このコマンドと読む() {
+        assert_eq!(for_speech("README.md を編集"), "このファイル を編集");
+        assert_eq!(for_speech("docs/spec.md と src\\App.tsx を直します"), "このファイル と このファイル を直します");
+        assert_eq!(for_speech("pnpm --version を実行してよいですか？"), "このコマンド を実行してよいですか？");
+        assert_eq!(for_speech("`npm run check` が通りました"), "このコマンド が通りました");
+        assert_eq!(for_speech("`App.tsx`を開きます"), "このファイルを開きます");
+        // 版や数字はファイルにしない
+        assert_eq!(for_speech("v1.2 にしました"), "v1.2 にしました");
     }
 
     #[test]

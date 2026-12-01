@@ -22,13 +22,14 @@ pub const ASK_TTL_MS: i64 = 10 * 60 * 1000;
 
 /// 作業の記録 1 つを読み上げる文にする。承認待ちなら問いかけと、答えを待つものも返す。
 /// 短く言う（2026-12-01 に「いちいち作業名をフルで言う」「よくわからない文章で聞き取りにくい」と言われた）：
-/// 作業名は言わず、コマンドは頭の 2 語だけ。全文は画面の字幕と会話に出る
+/// 作業名は言わず、コマンドは「このコマンド」と読む。全文は画面の字幕と会話に出る
 pub fn announcement(kind: &str, _title: &str, _plan: &str, _result: &str, body: &Value, command: Option<(i64, &str)>) -> Option<(String, Option<Ask>)> {
     match kind {
         "plan.ready" => Some(("計画ができました。この計画で進めてよいですか？".into(), Some(Ask::Plan { task_id: String::new() }))),
         "approval.asked" => {
             let (id, cmd) = command?;
-            Some((format!("{} を実行してよいですか？", short_command(cmd)), Some(Ask::Command { approval_id: id })))
+            // 字幕にはコマンドを出し、読み上げでは「このコマンド」と言う（reading.rs）
+            Some((format!("`{}` を実行してよいですか？", short_command(cmd)), Some(Ask::Command { approval_id: id })))
         }
         "merge.review" => Some(("確認が通りました。取り込んでよいですか？".into(), Some(Ask::Merge { task_id: String::new() }))),
         "merged" | "merge.nothing" | "done" => Some(("作業が終わりました。".into(), None)),
@@ -46,10 +47,10 @@ pub fn announcement(kind: &str, _title: &str, _plan: &str, _result: &str, body: 
     }
 }
 
-/// コマンドの頭 2 語（オプションの -- や - で始まる語は読まない）
+/// 字幕に出すコマンド（長ければ 60 文字で切る。` は除く）
 fn short_command(cmd: &str) -> String {
-    let words: Vec<&str> = cmd.split_whitespace().filter(|w| !w.starts_with('-')).take(2).collect();
-    if words.is_empty() { "コマンド".into() } else { words.join(" ") }
+    let one: String = cmd.split_whitespace().collect::<Vec<_>>().join(" ").replace('`', "");
+    if one.chars().count() <= 60 { one } else { format!("{}…", one.chars().take(60).collect::<String>()) }
 }
 
 /// まだ答えを待っているか（画面で先に答えたら、声では聞かない・答えない）
@@ -143,7 +144,8 @@ mod tests {
         assert_eq!(text, "計画ができました。この計画で進めてよいですか？");
         assert!(matches!(ask, Some(Ask::Plan { .. })));
         let (text, ask) = announcement("approval.asked", "x", "", "", &Value::Null, Some((7, "corepack pnpm install --frozen-lockfile"))).unwrap();
-        assert_eq!(text, "corepack pnpm を実行してよいですか？");
+        assert_eq!(text, "`corepack pnpm install --frozen-lockfile` を実行してよいですか？");
+        assert_eq!(crate::voice::reading::for_speech(&text), "このコマンド を実行してよいですか？");
         assert_eq!(ask, Some(Ask::Command { approval_id: 7 }));
         assert!(announcement("approval.asked", "x", "", "", &Value::Null, None).is_none());
         let (text, ask) = announcement("failed", "x", "", "確認のコマンドが落ちました", &Value::Null, None).unwrap();
