@@ -93,6 +93,8 @@ pub struct VoiceHub {
     turn_gen: std::sync::atomic::AtomicU64,
     /// いまのやりとりで読み上げた文（呼びかけを待つとき、自分の声を拾っただけかを見分ける）
     said: Mutex<String>,
+    /// 前のやりとりで読み上げた文（続けて聞いたときに、自分の声を拾っただけか見分ける）
+    prev_said: Mutex<String>,
     /// 声で答えを待っている承認と、問いかけた時刻（ask.rs）
     ask: Mutex<Option<(ask::Ask, i64)>>,
     /// 知らせを読み上げる関数（PC の窓の側が入れる）
@@ -122,6 +124,7 @@ impl Default for VoiceHub {
             current: Mutex::default(),
             turn_gen: std::sync::atomic::AtomicU64::new(0),
             said: Mutex::default(),
+            prev_said: Mutex::default(),
             ask: Mutex::default(),
             announce: RwLock::default(),
         }
@@ -159,7 +162,10 @@ impl VoiceHub {
 
     /// やりとりを始める（番号を返す）
     pub fn begin_turn(&self) -> u64 {
-        lock(&self.said).clear();
+        let s = std::mem::take(&mut *lock(&self.said));
+        if !s.is_empty() {
+            *lock(&self.prev_said) = s;
+        }
         self.turn_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
     }
 
@@ -191,6 +197,11 @@ impl VoiceHub {
 
     pub fn said(&self) -> String {
         lock(&self.said).clone()
+    }
+
+    /// 前のやりとりで読み上げた文
+    pub fn prev_said(&self) -> String {
+        lock(&self.prev_said).clone()
     }
 
     pub fn on_listen(&self, f: impl Fn(Option<String>) + Send + Sync + 'static) {

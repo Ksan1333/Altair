@@ -115,6 +115,12 @@ impl Store {
         Ok(())
     }
 
+    /// 行の状態を変える（作業の知らせとそれへの答えを "notice" にして、モデルに渡す履歴から外す）
+    pub fn set_message_status(&self, id: i64, status: &str) -> Result<()> {
+        self.conn().execute("UPDATE messages SET status = ?2 WHERE id = ?1", params![id, status])?;
+        Ok(())
+    }
+
     pub fn messages(&self, conversation_id: &str) -> Result<Vec<Message>> {
         let c = self.conn();
         let mut st = c.prepare(&format!("SELECT {MSG_COLS} FROM messages WHERE conversation_id = ?1 ORDER BY id"))?;

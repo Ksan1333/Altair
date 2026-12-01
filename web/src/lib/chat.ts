@@ -21,7 +21,7 @@ export interface ChatMessage {
   usd: number | null;
   yen: number | null;
   /** ok・error（text は理由）・stopped（途中で切れた） */
-  status: "ok" | "error" | "stopped";
+  status: "ok" | "error" | "stopped" | "notice";
 }
 
 export type ChatEvent =

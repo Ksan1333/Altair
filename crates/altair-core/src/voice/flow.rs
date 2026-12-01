@@ -112,11 +112,21 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
         };
         drop(req.wav);
         let t = Instant::now();
-        let heard = hub.engines.transcribe(wav, vs.gpu).await;
+        let heard = hub.engines.transcribe_scored(wav, vs.gpu).await;
         timing.stt_ms = t.elapsed().as_millis() as i64;
         match heard {
-            Ok((text, gpu)) => {
+            Ok((text, gpu, logprob)) => {
                 timing.gpu = gpu;
+                let text = text.trim().to_string();
+                // 物音・聞き違い・自分の声は捨てる（会話に入れない。黙って終える）
+                let answer = intent::answer_of(&text) != Answer::Other || super::ask::yes_no(&text).is_some();
+                if !text.is_empty() && super::wake::is_noise(&text, &hub.prev_said(), logprob, req.follow, answer) {
+                    tracing::info!("声: 聞き違いか物音とみなして捨てました（{} 文字・確からしさ {logprob:?}）", text.chars().count());
+                    let _ = tx.send(Out::Heard { conversation: None, message: None, text: String::new() }).await;
+                    let _ = tx.send(Out::Done { message: None, proposal: None, task: None, timing }).await;
+                    finish(conv_hint.as_deref(), "", None);
+                    return;
+                }
                 text
             }
             Err(e) => {
@@ -154,6 +164,7 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
         hub.set_pc_conversation(&conv.id);
     }
     let mine = app.store.add_message(&conv.id, "user", &text, None, None, "ok").ok();
+    let mine_id = mine.as_ref().map(|m| m.id);
     let _ = tx.send(Out::Heard { conversation: Some(conv.clone()), message: mine, text: text.clone() }).await;
 
     // 声で問いかけた承認（計画・コマンド・取り込み）への答えか（ask.rs）
@@ -163,7 +174,11 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
         hub.clear_ask();
         // 画面で先に答えていたら、声では答えない
         let reply = if super::ask::still_open(app, &a) { super::ask::answer(app, &a, yes).await } else { "それには、もう答えてあります。".to_string() };
-        let message = fixed_reply(app, Some(&conv.id), &reply, &tx, started, &mut timing).await;
+        // 知らせへの答えは、モデルに渡す履歴に入れない
+        if let Some(id) = mine_id {
+            let _ = app.store.set_message_status(id, "notice");
+        }
+        let message = fixed_reply_with(app, Some(&conv.id), &reply, &tx, started, &mut timing, true, "notice").await;
         let _ = tx.send(Out::Done { message, proposal: None, task: None, timing }).await;
         finish(Some(&conv.id), &text, None);
         return;
@@ -351,7 +366,7 @@ pub async fn announce_turn(app: &Shared, text: String, tx: mpsc::Sender<Out>) {
     hub.set_pc_conversation(&conv.id);
     let _ = tx.send(Out::Heard { conversation: Some(conv.clone()), message: None, text: String::new() }).await;
     let mut timing = TurnTiming { origin: "announce".into(), at_ms: crate::now_ms(), ..Default::default() };
-    let message = fixed_reply_with(app, Some(&conv.id), &text, &tx, Instant::now(), &mut timing, false).await;
+    let message = fixed_reply_with(app, Some(&conv.id), &text, &tx, Instant::now(), &mut timing, false, "notice").await;
     let _ = tx.send(Out::Done { message, proposal: None, task: None, timing }).await;
     if hub.live(generation) {
         hub.state("idle", Some(&conv.id));
@@ -361,11 +376,14 @@ pub async fn announce_turn(app: &Shared, text: String, tx: mpsc::Sender<Out>) {
 
 /// 決まった返事を残して読み上げる（会話がなければ残さない）
 async fn fixed_reply(app: &Shared, conv: Option<&str>, text: &str, tx: &mpsc::Sender<Out>, started: Instant, timing: &mut TurnTiming) -> Option<Message> {
-    fixed_reply_with(app, conv, text, tx, started, timing, true).await
+    fixed_reply_with(app, conv, text, tx, started, timing, true, "ok").await
 }
 
-async fn fixed_reply_with(app: &Shared, conv: Option<&str>, text: &str, tx: &mpsc::Sender<Out>, started: Instant, timing: &mut TurnTiming, record: bool) -> Option<Message> {
-    let message = conv.and_then(|c| app.store.add_message(c, "assistant", text, None, None, "ok").ok());
+/// status は会話に残す行の状態（作業の知らせとそれへの答えは "notice"。モデルに渡す履歴から外す）
+// やりとりの部品をそのまま受け取る（ここだけで使う）
+#[allow(clippy::too_many_arguments)]
+async fn fixed_reply_with(app: &Shared, conv: Option<&str>, text: &str, tx: &mpsc::Sender<Out>, started: Instant, timing: &mut TurnTiming, record: bool, status: &str) -> Option<Message> {
+    let message = conv.and_then(|c| app.store.add_message(c, "assistant", text, None, None, status).ok());
     let _ = tx.send(Out::Delta(text.into())).await;
     let (say_tx, say_rx) = mpsc::channel::<String>(1);
     let vs = app.settings().voice;

@@ -160,7 +160,7 @@ fn start(app: AppHandle, st: Shared, pc: Arc<PcVoice>, stop: Arc<AtomicBool>, co
     });
     let end_ms = st.settings().voice.end_silence_ms;
     std::thread::spawn(move || {
-        let got = capture(&stop, end_ms, if follow { audio::FOLLOW_WAIT_MS } else { audio::START_WAIT_MS });
+        let got = capture(&stop, end_ms, if follow { audio::FOLLOW_WAIT_MS } else { audio::START_WAIT_MS }, Some(&st));
         *pc.listening.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let (speech, by_silence) = match got {
             Ok(x) => x,
@@ -508,7 +508,18 @@ fn open_input() -> Result<Input, String> {
     let cfg = dev.default_input_config().map_err(|e| format!("マイクの設定を読めません: {e}"))?;
     let (rate, channels) = (cfg.sample_rate(), cfg.channels());
     let (tx, rx) = mpsc::channel::<Vec<f32>>();
-    let err = |e: cpal::Error| tracing::warn!("声: 録音の途中で: {e}");
+    // 録音の途切れ（buffer overrun）は続けて出るので、1 分に 1 回、数をまとめて書く（2026-12-01 に 2 秒で 87 回出た）
+    let err = |e: cpal::Error| {
+        static COUNT: AtomicI64 = AtomicI64::new(0);
+        static LAST_MS: AtomicI64 = AtomicI64::new(0);
+        let n = COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+        let now = altair_core::now_ms();
+        if now - LAST_MS.load(Ordering::Relaxed) >= 60_000 {
+            LAST_MS.store(now, Ordering::Relaxed);
+            COUNT.store(0, Ordering::Relaxed);
+            tracing::warn!("声: 録音の途中で: {e}（この 1 分で {n} 回）");
+        }
+    };
     let stream = match cfg.sample_format() {
         cpal::SampleFormat::F32 => dev.build_input_stream::<f32, _, _>(
             cfg.config(),
@@ -534,9 +545,14 @@ fn open_input() -> Result<Input, String> {
 }
 
 /// 既定のマイクで録り、話し終わりか区切りの旗まで待つ。戻り値は 16kHz・モノラルの声と、無音で区切ったか
-fn capture(stop: &AtomicBool, end_ms: u32, start_wait_ms: u32) -> Result<(Vec<f32>, bool), String> {
+/// 無音がこれだけ続いたら、話し終わりを待つ間に先に聞き取りを始める
+const AHEAD_MS: u32 = 600;
+
+fn capture(stop: &AtomicBool, end_ms: u32, start_wait_ms: u32, ahead: Option<&Shared>) -> Result<(Vec<f32>, bool), String> {
     let (stream, rate, channels, rx) = open_input()?;
     let mut ep = Endpointer::with(end_ms, start_wait_ms);
+    // 間ごとに 1 回だけ先に聞き取る（話し続けたら次の間でまた）
+    let mut ahead_done = false;
     let deadline = Instant::now() + Duration::from_millis(u64::from(audio::MAX_SPEECH_MS + start_wait_ms + 2_000));
     let by_silence = loop {
         if stop.load(Ordering::Relaxed) || Instant::now() > deadline {
@@ -549,6 +565,18 @@ fn capture(stop: &AtomicBool, end_ms: u32, start_wait_ms: u32) -> Result<(Vec<f3
             Endpoint::Done => break true,
             Endpoint::TooLong => break false,
             Endpoint::NoSpeech => return Ok((Vec::new(), false)),
+        }
+        let silence = ep.silence_ms();
+        if silence < AHEAD_MS {
+            ahead_done = false;
+        } else if !ahead_done && end_ms > AHEAD_MS + 200 && let Some(st) = ahead {
+            // ここで区切れば同じ声になるので、先に聞き取っておく（engines.rs の transcribe_ahead）
+            ahead_done = true;
+            let wav = audio::wav_pcm16(&audio::to_i16(&ep.speech_so_far()), audio::STT_RATE);
+            if let Ok(wav) = altair_core::voice::flow::normalize(&wav) {
+                let (st, gpu) = (st.clone(), st.settings().voice.gpu);
+                tauri::async_runtime::spawn(async move { st.voice().engines.transcribe_ahead(wav, gpu).await });
+            }
         }
     };
     drop(stream);

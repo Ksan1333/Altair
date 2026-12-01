@@ -14,7 +14,17 @@ use serde_json::Value;
 pub enum Ask {
     Plan { task_id: String },
     Command { approval_id: i64 },
+    /// 同じ作業のコマンドがいくつも待っている（まとめて聞く）
+    Commands { approval_ids: Vec<i64> },
     Merge { task_id: String },
+}
+
+/// コマンドの承認は、続けて来るものを待ってまとめる長さ（2026-12-01 に同じ形の問いが 2〜3 回続き、どれへの答えか分からなかった）
+const GATHER_MS: u64 = 1_500;
+
+/// まとめて聞く文
+pub fn commands_announcement(ids: Vec<i64>) -> (String, Ask) {
+    (format!("コマンドが {} 個 待っています。全部 許してよいですか？", ids.len()), Ask::Commands { approval_ids: ids })
 }
 
 /// 問いかけの答えを待つ長さ
@@ -59,7 +69,19 @@ pub fn still_open(app: &Shared, ask: &Ask) -> bool {
         Ask::Plan { task_id } => app.store.task(task_id).ok().flatten().is_some_and(|t| t.status == "plan"),
         Ask::Merge { task_id } => app.store.task(task_id).ok().flatten().is_some_and(|t| t.status == "review"),
         Ask::Command { approval_id } => app.store.approval(*approval_id).ok().flatten().is_some_and(|a| a.status == "pending"),
+        Ask::Commands { approval_ids } => approval_ids.iter().any(|id| app.store.approval(*id).ok().flatten().is_some_and(|a| a.status == "pending")),
     }
+}
+
+/// その作業の、待っているコマンドの承認（古い順）
+fn pending_commands(app: &Shared, task_id: &str) -> Vec<(i64, String)> {
+    app.store
+        .pending_approvals()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|a| a.task_id.as_deref() == Some(task_id) && a.kind == "bash")
+        .filter_map(|a| a.body.get("command").and_then(Value::as_str).map(|c| (a.id, c.to_string())))
+        .collect()
 }
 
 /// 知らせを出したあとに呼ぶ：声を使っていれば読み上げ、承認待ちなら答えを待つ
@@ -69,17 +91,37 @@ pub fn announce(app: &Shared, kind: &str, task_id: &str, body: &Value) {
         return;
     }
     let Some(t) = app.store.task(task_id).ok().flatten() else { return };
-    let command = if kind == "approval.asked" {
-        app.store
-            .pending_approvals()
-            .unwrap_or_default()
-            .into_iter()
-            .rev()
-            .find(|a| a.task_id.as_deref() == Some(task_id) && a.kind == "bash")
-            .and_then(|a| a.body.get("command").and_then(Value::as_str).map(|c| (a.id, c.to_string())))
-    } else {
-        None
-    };
+    if kind == "approval.asked" {
+        // 少し待って、続けて来たものとまとめて 1 回だけ聞く
+        static GATHERING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+        {
+            let mut g = GATHERING.lock().unwrap_or_else(|e| e.into_inner());
+            if g.iter().any(|x| x == task_id) {
+                return;
+            }
+            g.push(task_id.to_string());
+        }
+        let (app, task_id) = (app.clone(), task_id.to_string());
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(GATHER_MS)).await;
+            GATHERING.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| x != &task_id);
+            let cmds = pending_commands(&app, &task_id);
+            match cmds.len() {
+                0 => {}
+                1 => {
+                    if let Some((text, ask)) = announcement("approval.asked", "", "", "", &Value::Null, Some((cmds[0].0, cmds[0].1.as_str()))) {
+                        app.voice().announce(text, ask);
+                    }
+                }
+                _ => {
+                    let (text, ask) = commands_announcement(cmds.iter().map(|(id, _)| *id).collect());
+                    app.voice().announce(text, Some(ask));
+                }
+            }
+        });
+        return;
+    }
+    let command: Option<(i64, String)> = None;
     let Some((text, ask)) = announcement(kind, &t.title, &t.plan, &t.result, body, command.as_ref().map(|(i, c)| (*i, c.as_str()))) else { return };
     let ask = ask.map(|a| match a {
         Ask::Plan { .. } => Ask::Plan { task_id: task_id.into() },
@@ -111,6 +153,24 @@ pub async fn answer(app: &Shared, ask: &Ask, yes: bool) -> String {
             match oc.reply(&a, reply, None, "声").await {
                 Ok(()) => (if yes { "許しました。" } else { "断りました。" }).into(),
                 Err(e) => format!("答えを伝えられませんでした（{e:?}）。画面で答えてください。"),
+            }
+        }
+        Ask::Commands { approval_ids } => {
+            let Some(oc) = app.opencode() else { return "エージェントが止まっているので、答えられませんでした。".into() };
+            let reply = if yes { crate::opencode::Reply::Once } else { crate::opencode::Reply::Reject };
+            let (mut done, mut failed) = (0, 0);
+            for id in approval_ids {
+                let Some(a) = app.store.approval(*id).ok().flatten().filter(|a| a.status == "pending") else { continue };
+                match oc.reply(&a, reply, None, "声").await {
+                    Ok(()) => done += 1,
+                    Err(_) => failed += 1,
+                }
+            }
+            let verb = if yes { "許しました" } else { "断りました" };
+            match (done, failed) {
+                (0, 0) => "それには、もう答えてあります。".into(),
+                (n, 0) => format!("{n} 個 {verb}。"),
+                (n, f) => format!("{n} 個 {verb}。{f} 個は答えを伝えられなかったので、画面で答えてください。"),
             }
         }
         Ask::Merge { task_id } => {
@@ -147,6 +207,9 @@ mod tests {
         assert_eq!(text, "`corepack pnpm install --frozen-lockfile` を実行してよいですか？");
         assert_eq!(crate::voice::reading::for_speech(&text), "このコマンド を実行してよいですか？");
         assert_eq!(ask, Some(Ask::Command { approval_id: 7 }));
+        let (text, ask) = commands_announcement(vec![3, 4, 5]);
+        assert_eq!(text, "コマンドが 3 個 待っています。全部 許してよいですか？");
+        assert_eq!(ask, Ask::Commands { approval_ids: vec![3, 4, 5] });
         assert!(announcement("approval.asked", "x", "", "", &Value::Null, None).is_none());
         let (text, ask) = announcement("failed", "x", "", "確認のコマンドが落ちました", &Value::Null, None).unwrap();
         assert_eq!((text.as_str(), ask), ("作業が失敗しました。画面で見てください。", None));

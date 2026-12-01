@@ -288,6 +288,18 @@ impl Endpointer {
         }
     }
 
+    /// 話している途中の無音の長さ（ミリ秒）
+    pub fn silence_ms(&self) -> u32 {
+        if self.speaking { self.silence_ms } else { 0 }
+    }
+
+    /// 今ここで話し終わったとしたときの声（終わりの無音は 0.3 秒だけ残す）。このあと話さずに区切れば、
+    /// `take_speech` と同じものになる（先に聞き取っておくため）
+    pub fn speech_so_far(&self) -> Vec<f32> {
+        let cut = (self.silence_ms.saturating_sub(300) as usize * STT_RATE as usize / 1000).min(self.kept.len());
+        self.kept[..self.kept.len() - cut].to_vec()
+    }
+
     /// 録った声（16kHz・モノラル）。話し始めていなければ空
     pub fn take_speech(&mut self) -> Vec<f32> {
         std::mem::take(&mut self.kept)
@@ -320,6 +332,18 @@ mod tests {
         assert_eq!(y.len(), 16_000);
         assert!((y[100] - 300.0).abs() < 1e-3);
         assert_eq!(downmix(&[1.0, 0.0, 0.5, 0.5], 2), vec![0.5, 0.5]);
+    }
+
+    #[test]
+    fn 途中で先に取った声は_そのまま黙って区切った声と同じ() {
+        let mut e = Endpointer::default();
+        e.push(&tone(500, 0.0));
+        e.push(&tone(1000, 0.3));
+        assert_eq!(e.push(&tone(640, 0.0)), Endpoint::Listening);
+        assert!(e.silence_ms() >= 600);
+        let early = e.speech_so_far();
+        assert_eq!(e.push(&tone(1000, 0.0)), Endpoint::Done);
+        assert_eq!(early, e.take_speech());
     }
 
     #[test]

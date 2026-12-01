@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 use tokio::process::{Child, Command};
@@ -86,6 +87,18 @@ pub struct Engines {
     voicevox: Mutex<Option<Proc>>,
     last_used: AtomicI64,
     http: reqwest::Client,
+    /// 先に始めた聞き取り（録った声の印と、その結果）。話し終わりを待つ間に始め、同じ声なら使う
+    ahead: std::sync::Mutex<Option<(u64, Arc<tokio::sync::OnceCell<Heard>>)>>,
+}
+
+/// 聞き取りの結果（文・GPU を使ったか・確からしさ）
+pub type Heard = Result<(String, bool, Option<f32>), String>;
+
+fn wav_key(wav: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    wav.hash(&mut h);
+    h.finish()
 }
 
 impl Default for Engines {
@@ -97,6 +110,7 @@ impl Default for Engines {
             voicevox: Mutex::new(None),
             last_used: AtomicI64::new(0),
             http: reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(3)).build().unwrap_or_default(),
+            ahead: std::sync::Mutex::new(None),
         }
     }
 }
@@ -298,7 +312,24 @@ impl Engines {
     }
 
     /// 聞き取り、確からしさ（区切りごとの `avg_logprob` のいちばん低いもの。区切りがなければ None）も返す
-    pub async fn transcribe_scored(&self, wav: Vec<u8>, want_gpu: bool) -> Result<(String, bool, Option<f32>), String> {
+    /// 話し終わりを待つ間に、ここまでの声を先に聞き取っておく（2026-12-01：話し終えてから声が出るまでが 4.2 秒で、
+    /// 目標の 3 秒に届かない）。話し終わったときの声が同じなら `transcribe_scored` がこの結果を使う。違えば捨てる
+    pub async fn transcribe_ahead(&self, wav: Vec<u8>, want_gpu: bool) {
+        let cell = Arc::new(tokio::sync::OnceCell::new());
+        *self.ahead.lock().unwrap_or_else(|e| e.into_inner()) = Some((wav_key(&wav), cell.clone()));
+        let _ = cell.get_or_init(|| self.transcribe_now(wav, want_gpu)).await;
+    }
+
+    pub async fn transcribe_scored(&self, wav: Vec<u8>, want_gpu: bool) -> Heard {
+        let key = wav_key(&wav);
+        let ahead = self.ahead.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|(k, _)| *k == key).map(|(_, c)| c);
+        if let Some(cell) = ahead {
+            return cell.get_or_init(|| self.transcribe_now(wav, want_gpu)).await.clone();
+        }
+        self.transcribe_now(wav, want_gpu).await
+    }
+
+    async fn transcribe_now(&self, wav: Vec<u8>, want_gpu: bool) -> Heard {
         let (url, gpu) = self.whisper_url(want_gpu).await?;
         let part = reqwest::multipart::Part::bytes(wav).file_name("voice.wav").mime_str("audio/wav").map_err(|e| e.to_string())?;
         let form = reqwest::multipart::Form::new().part("file", part).text("response_format", "verbose_json").text("temperature", "0");

@@ -22,7 +22,18 @@ const SYSTEM: &str = "あなたは Altair です。持ち主の自宅の PC で�
 - 日本語で、短く答えます（ふつうは 2〜4 文。手順やコードを求められたときだけ長くします）。\n\
 - 分からないことは分からないと言い、確かめていないことを確かめたように言いません。\n\
 - 天気・ニュース・値段など新しい情報や、知らないことを聞かれたら、道具 web_search があれば使って調べてから答えます。\n\
-- リポジトリのファイルは見えません。コードを直す頼みだと思ったら、作業として頼むよう勧めます（画面の「作業にする」）。";
+- リポジトリのファイルは見えません。コードを直す頼みだと思ったら、作業として頼むよう勧めます（画面の「作業にする」）。\n\
+- 前の返事に「[web_search で調べた結果をもとにした返事]」とあれば、それは実際に調べて答えたものです。調べていないと言ったり、取り消したりしません。";
+
+/// 履歴に入れる文。検索して答えた返事には、調べたことを書き添える（2026-12-01：検索して答えた次の返事で、
+/// モデルが道具を使ったことを覚えておらず「検索して確かめたものではない」と取り消した）
+fn history_text(role: &str, text: &str) -> String {
+    if role == "assistant" && text.contains(crate::search::SOURCES_HEAD) {
+        format!("[web_search で調べた結果をもとにした返事]\n{text}")
+    } else {
+        text.to_string()
+    }
+}
 
 /// 中継への道（窓の側が中継を始めてから入れる）。合言葉を持つので Debug は付けない
 #[derive(Clone)]
@@ -65,10 +76,11 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
     let history = app.store.messages(conversation_id)?;
     let start = history.len().saturating_sub(HISTORY);
     for m in &history[start..] {
-        if m.status == "error" {
+        // 作業の知らせとそれへの「はい・いいえ」は渡さない（雑談の返事が知らせに引きずられて混乱した。2026-12-01）
+        if m.status == "error" || m.status == "notice" {
             continue;
         }
-        messages.push(json!({ "role": m.role, "content": m.text }));
+        messages.push(json!({ "role": m.role, "content": history_text(&m.role, &m.text) }));
     }
     // Web 検索の鍵があるときだけ、道具をモデルに見せる
     let keys = app.keys();
@@ -272,6 +284,15 @@ pub fn title_of(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 検索して答えた返事は_履歴でそうと分かる() {
+        let searched = format!("晴れです。{}\n- 題 https://a.example", crate::search::SOURCES_HEAD);
+        assert!(history_text("assistant", &searched).starts_with("[web_search で調べた結果をもとにした返事]\n晴れです。"));
+        assert_eq!(history_text("assistant", "こんにちは"), "こんにちは");
+        assert_eq!(history_text("user", &searched), searched);
+        assert!(SYSTEM.contains("取り消したりしません"));
+    }
 
     #[test]
     fn 流す答えの行から文字だけを取り出す() {

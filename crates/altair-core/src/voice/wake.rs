@@ -106,8 +106,41 @@ pub fn barge_ok(heard: &str, said: &str, avg_logprob: Option<f32>) -> bool {
     h.chars().count() >= 6 || STOP_WORDS.iter().any(|w| h.starts_with(*w))
 }
 
+/// whisper が無音や物音から作りがちな文（字幕の決まり文句）
+const HALLUCINATIONS: &[&str] = &["ゴ視聴アリガトウゴザイマシタ", "ゴ視聴アリガトウ", "チャンネル登録", "字幕", "オヤスミナサイ"];
+
+/// 聞き取った文を、話しかけではなく物音・聞き違いとして捨てるか（2026-12-01：「ごちそう」「ごめん」「あるたいで」が会話に入り、
+/// 雑談の返事が作業の提案を出し直した）。
+/// - whisper の決まり文句
+/// - 続けて聞いたときに、前に Altair が言ったことを拾っただけのもの
+/// - 「はい・いいえ」でない短い言葉（4 文字まで）で、確からしさが低いもの（`min_logprob` が -0.6 より低い）
+pub fn is_noise(heard: &str, prev_said: &str, logprob: Option<f32>, follow: bool, answer: bool) -> bool {
+    let h = norm(heard);
+    if h.is_empty() {
+        return true;
+    }
+    if HALLUCINATIONS.iter().any(|w| h.starts_with(&norm(w))) {
+        return true;
+    }
+    if follow && is_echo(heard, prev_said) {
+        return true;
+    }
+    !answer && h.chars().count() <= 4 && logprob.is_some_and(|lp| lp < -0.6)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn 物音と聞き違いは捨て_はいと話しかけは残す() {
+        use super::is_noise;
+        assert!(is_noise("ご視聴ありがとうございました", "", None, false, false));
+        assert!(is_noise("ごちそう", "", Some(-0.9), true, false));
+        assert!(!is_noise("ごちそう", "", Some(-0.1), true, false), "確からしければ残す");
+        assert!(!is_noise("はい", "", Some(-0.9), true, true), "はい・いいえは短くても残す");
+        assert!(is_noise("計画ができました", "計画ができました。この計画で進めてよいですか？", Some(-0.1), true, false), "続けて聞いたときの自分の声");
+        assert!(!is_noise("明日の天気を教えて", "計画ができました。", Some(-0.3), true, false));
+    }
+
     use super::*;
 
     #[test]
