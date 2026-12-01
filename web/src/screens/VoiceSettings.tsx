@@ -8,6 +8,11 @@ import { clock } from "../lib/format";
 import { useLive } from "../lib/live";
 import { creditOf, previewVoice, saveVoiceSettings, seconds } from "../lib/voice";
 
+const VOICES = [
+  { id: 14, label: "冥鳴ひまり（低めの女性）" },
+  { id: 53, label: "麒ヶ島宗麟（渋い男性）" },
+];
+
 interface Speaker {
   name: string;
   styles: { id: number; name: string }[];
@@ -87,19 +92,15 @@ export function VoiceSettingsView() {
         <h2 id="h-voice-who">キャラクターと速さ</h2>
         <label className="field">
           <span>キャラクター</span>
-          {speakers ? (
-            <select value={s.settings.speaker} onChange={(e) => void save({ speaker: Number(e.target.value) })}>
-              {speakers.flatMap((sp) =>
-                sp.styles.map((st) => (
-                  <option key={st.id} value={st.id}>
-                    {sp.name}（{st.name}）
-                  </option>
-                )),
-              )}
-            </select>
-          ) : (
-            <span className="sub">{loadError || (canLoad ? "VOICEVOX から読んでいます…" : "声を入れると選べます")}</span>
-          )}
+          {/* 選べる声は 2 つだけ（2026-12-01 ユーザー決定。altair-core の settings::SPEAKERS と同じ） */}
+          <select value={s.settings.speaker} onChange={(e) => void save({ speaker: Number(e.target.value) })}>
+            {VOICES.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.label}
+              </option>
+            ))}
+          </select>
+          {!speakers && loadError && <span className="sub">{loadError}</span>}
         </label>
         <label className="volume">
           <span>速さ</span>

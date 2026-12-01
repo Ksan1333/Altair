@@ -138,9 +138,13 @@ pub struct Voice {
 
 impl Default for Voice {
     fn default() -> Self {
-        Self { enabled: false, speaker: 3, speed: 1.0, hotkey: "Ctrl+Alt+Space".into(), gpu: true, warm_on_open: true, keep_warm: false, wake_word: false, end_silence_ms: crate::voice::audio::END_SILENCE_MS, follow_up: true, barge_in: true, volume: 100 }
+        Self { enabled: false, speaker: DEFAULT_SPEAKER, speed: 1.0, hotkey: "Ctrl+Alt+Space".into(), gpu: true, warm_on_open: true, keep_warm: false, wake_word: false, end_silence_ms: crate::voice::audio::END_SILENCE_MS, follow_up: true, barge_in: true, volume: 100 }
     }
 }
+
+/// 選べる声（VOICEVOX のスタイルの番号と見せる名前）。2026-12-01 ユーザー決定：低めの女性（既定）と渋い男性だけ
+pub const SPEAKERS: [(u32, &str); 2] = [(14, "冥鳴ひまり（低めの女性）"), (53, "麒ヶ島宗麟（渋い男性）")];
+pub const DEFAULT_SPEAKER: u32 = 14;
 
 impl Voice {
     /// 受け取った値を使える範囲にそろえる
@@ -148,6 +152,10 @@ impl Voice {
         self.speed = if self.speed.is_finite() { self.speed.clamp(0.5, 2.0) } else { 1.0 };
         self.end_silence_ms = self.end_silence_ms.clamp(600, 2_000);
         self.volume = self.volume.clamp(10, 150);
+        // 選べる声のほかは既定の声にする（前の既定のずんだもんなど）
+        if !SPEAKERS.iter().any(|(id, _)| *id == self.speaker) {
+            self.speaker = DEFAULT_SPEAKER;
+        }
         // 空なら「ホットキーを使わない」
         self.hotkey = self.hotkey.trim().to_string();
         self
@@ -212,7 +220,12 @@ impl Settings {
     /// 読む。ファイルがなければ既定の値
     pub fn load(path: &Path) -> Result<Self> {
         match std::fs::read(path) {
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Ok(bytes) => {
+                let mut s: Self = serde_json::from_slice(&bytes)?;
+                // 選べなくなった声（前の既定のずんだもんなど）は、読んだときに既定の声にする
+                s.voice = s.voice.clamped();
+                Ok(s)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e.into()),
         }
@@ -285,7 +298,9 @@ mod tests {
     #[test]
     fn 声の既定は切で_速さは範囲にそろえる() {
         let v = Settings::default().voice;
-        assert_eq!((v.enabled, v.speaker, v.speed, v.hotkey.as_str(), v.gpu), (false, 3, 1.0, "Ctrl+Alt+Space", true));
+        assert_eq!((v.enabled, v.speaker, v.speed, v.hotkey.as_str(), v.gpu), (false, 14, 1.0, "Ctrl+Alt+Space", true));
+        assert_eq!(Voice { speaker: 3, ..Default::default() }.clamped().speaker, 14, "ずんだもんは既定の声にする");
+        assert_eq!(Voice { speaker: 53, ..Default::default() }.clamped().speaker, 53);
         assert_eq!(Voice { speed: 9.0, hotkey: "  ".into(), ..Default::default() }.clamped(), Voice { speed: 2.0, hotkey: String::new(), ..Default::default() });
         assert!(v.warm_on_open && !v.keep_warm && !v.wake_word && v.follow_up && v.barge_in);
         assert_eq!(v.end_silence_ms, 1_200);

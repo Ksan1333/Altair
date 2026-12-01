@@ -312,9 +312,9 @@ mod api {
         assert_eq!(s, StatusCode::FORBIDDEN);
         let (s, _) = call(&st, "PUT", "/api/voice/settings", Some(&token), js(json!({ "hotkey": "Ctrl+Shift+V" })), "application/json").await;
         assert_eq!(s, StatusCode::FORBIDDEN);
-        let (s, j) = call(&st, "PUT", "/api/voice/settings", Some(&token), js(json!({ "speaker": 8, "speed": 3.0 })), "application/json").await;
+        let (s, j) = call(&st, "PUT", "/api/voice/settings", Some(&token), js(json!({ "speaker": 53, "speed": 3.0 })), "application/json").await;
         assert_eq!(s, StatusCode::OK, "{j}");
-        assert_eq!((st.settings().voice.speaker, st.settings().voice.speed), (8, 2.0));
+        assert_eq!((st.settings().voice.speaker, st.settings().voice.speed), (53, 2.0));
         let (s, _) = call(&st, "PUT", "/api/voice/settings", None, js(json!({ "enabled": true, "hotkey": "Ctrl+Shift+V" })), "application/json").await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(st.settings().voice.hotkey, "Ctrl+Shift+V");
