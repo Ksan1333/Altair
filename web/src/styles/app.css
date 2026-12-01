@@ -2328,3 +2328,34 @@ code.select {
   font-size: var(--text-caption);
   color: var(--sub);
 }
+
+/* ---------- 昼の空の上の文字の面（明るい表示だけ。design-system.md「昼の空」） ----------
+   昼の空はてっぺんが宇宙の黒を宿した青になるので、地に直接乗る文字の塊を淡い水色の面に乗せる。
+   面は影の広がりで外へ 12px 広げ、並び（余白・位置）は暗い表示と変えない */
+[data-theme="light"] .page-head,
+[data-theme="light"] .section,
+[data-theme="light"] .chat-list,
+[data-theme="light"] .thread,
+[data-theme="light"] .legend,
+[data-theme="light"] .voice-line,
+[data-theme="light"] .crumbs,
+[data-theme="light"] .more-waiting {
+  background: var(--sky-panel);
+  border-radius: var(--radius-surface);
+  box-shadow: 0 0 0 var(--space-3) var(--sky-panel);
+}
+/* 下の帯も昼は面にする */
+[data-theme="light"] .statusbar {
+  background: var(--sky-panel);
+}
+/* Vega は左右の余白が 16px なので、面の広げ方を 8px にする */
+[data-surface="vega"][data-theme="light"] .page-head,
+[data-surface="vega"][data-theme="light"] .section,
+[data-surface="vega"][data-theme="light"] .chat-list,
+[data-surface="vega"][data-theme="light"] .thread,
+[data-surface="vega"][data-theme="light"] .legend,
+[data-surface="vega"][data-theme="light"] .voice-line,
+[data-surface="vega"][data-theme="light"] .crumbs,
+[data-surface="vega"][data-theme="light"] .more-waiting {
+  box-shadow: 0 0 0 var(--space-2) var(--sky-panel);
+}

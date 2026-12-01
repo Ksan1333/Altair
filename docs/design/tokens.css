@@ -201,9 +201,15 @@
   --star-altair: var(--star-altair-on-light);
   --star-vega: var(--star-vega-on-light);
   --cosmos-base: #E3EEF9;
-  /* 昼の空：上はてっぺんに近い淡い青、下は地平線の水色（どちらの上でも、文字・差し色の文字が 4.5:1 を保つ） */
-  --cosmos-zenith: #E2EEFA;
-  --cosmos-horizon: #D9F1FA;
+  /* 昼の空：こちらは天球の中にいて、てっぺん（ホームでは早見盤のまん中）は宇宙の黒を宿した青、
+     地平線（画面の端）に向かって淡い水色になる（2026-12-02 ユーザーの希望）。文字が乗る辺りは 4.5:1 を保つ明るさ */
+  --cosmos-zenith: #08143A;
+  --cosmos-high: #1C3C86;
+  --cosmos-mid: #5C93D4;
+  --cosmos-low: #A8D0F0;
+  --cosmos-horizon: #DDF2FB;
+  /* 昼の空の上の文字の面（天球の濃い青の上でも文字を 4.5:1 に保つ。2026-12-02 ユーザーが「文字は面に乗せる」を選んだ） */
+  --sky-panel: #E6F3FB;
   --cosmos-cloud: #F6F9FD;
   --cosmos-ink: #A3B8D2;
   --cosmos-moon: #FBFCFE;

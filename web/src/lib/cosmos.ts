@@ -6,8 +6,9 @@
 //   ・かすれた線：途切れ途切れで濃さにむらのある細い線が、ゆっくり流れる
 //   ・星：遠くの星はまたたきながらゆっくり流れ、近くの星は少し大きく、ゆらゆらと上へ浮かんでいく
 //   ・フィルムのような細かいざらつきと、ときどき一瞬出るひっかき傷
-// 明るい表示は昼の空に浮かぶ月：淡い空色の地に白い雲、左下に昼の月（欠けた面は空の色が透ける）。
-//   星は出さず、星図・針・かすれた線は淡い青灰色（--cosmos-ink）で描く。
+// 明るい表示は昼の空：こちらが天球の中にいて、てっぺん（ホームでは早見盤のまん中）は宇宙の黒を宿した青、
+//   地平線（画面の端）へ向かって淡い水色になる（--cosmos-zenith〜--cosmos-horizon）。薄い白い雲、左下に昼の月（欠けた面は空の色が透ける）。
+//   星はてっぺんの近くにだけ淡く出し、星図・針・かすれた線は淡い青灰色（--cosmos-ink）で描く。
 // 光の玉・ぼかし・光る影は使わない（avoid-list。ユーザーも「入れない」を選んだ）。色は tokens.css の変数から読む。
 
 export interface Star {
@@ -249,6 +250,18 @@ export interface SkyCenter {
  * 昼の星図の形：夜は画面の上の外にある同じ中心の円を、昼は天球の中心（早見盤のまん中）に置き、
  * 円の全体が画面に収まる大きさにする（2026-12-01 ユーザーの希望「夜のわっかを昼は全体が見えるように置き、天球に囲まれていることを示して」）
  */
+/**
+ * 昼の空のグラデーション：てっぺん（天球の中心）から地平線（いちばん遠い画面の角）へ。
+ * ホームの外ではてっぺんを画面の上の外に置き、見えるのは地平線に近い明るい所にする（文字を読みやすく保つ）
+ */
+export function daySkyGeometry(width: number, height: number, center: SkyCenter | null) {
+  const cx = center?.x ?? width / 2;
+  const cy = center?.y ?? -height * 0.45;
+  const r = Math.max(...[[0, 0], [width, 0], [0, height], [width, height]].map(([x, y]) => Math.hypot(x - cx, y - cy)));
+  // 色の位置（てっぺんからの割合）：てっぺん・高い所・中ほど・低い所・地平線
+  return { cx, cy, r, stops: [0, 0.2, 0.4, 0.62, 1] as const };
+}
+
 export function dayChartGeometry(width: number, height: number, center: SkyCenter | null) {
   const cx = center?.x ?? width / 2;
   const cy = center?.y ?? height / 2;
@@ -269,6 +282,9 @@ interface Colors {
   cloud: string;
   /** 昼の空：上（てっぺんに近い所）と下（地平線に近い所） */
   zenith: string;
+  high: string;
+  mid: string;
+  low: string;
   horizon: string;
   ink: string;
   moon: string;
@@ -284,6 +300,9 @@ function readColors(): Colors {
     base: v("--cosmos-base", "#0A1233"),
     cloud: v("--cosmos-cloud", "#18265A"),
     zenith: v("--cosmos-zenith", v("--cosmos-base", "#E3EEF9")),
+    high: v("--cosmos-high", "#1C3C86"),
+    mid: v("--cosmos-mid", "#5C93D4"),
+    low: v("--cosmos-low", "#A8D0F0"),
     horizon: v("--cosmos-horizon", v("--cosmos-base", "#E3EEF9")),
     // 暗い表示は白っぽい文字の色、明るい表示は空に見える淡い青灰色
     ink: dark ? v("--text", "#E9EDF5") : v("--cosmos-ink", "#A3B8D2"),
@@ -538,13 +557,13 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
     ctx.clearRect(0, 0, w, h);
 
     // 地と雲：雲は引き伸ばして柔らかくし、90 秒ほどの周期でゆっくり左右に揺れる。
-    // 昼は上から下へ、てっぺんに近い淡い青から地平線の水色へ（文字が 4.5:1 を保つ明るさの中で）
+    // 昼はこちらが天球の中にいて、てっぺん（天球の中心）の宇宙の黒を宿した青から、地平線の淡い水色へ
+    const day = daySkyGeometry(w, h, center);
     if (dark) {
       ctx.fillStyle = colors.base;
     } else {
-      const sky = ctx.createLinearGradient(0, 0, 0, h);
-      sky.addColorStop(0, colors.zenith);
-      sky.addColorStop(1, colors.horizon);
+      const sky = ctx.createRadialGradient(day.cx, day.cy, 0, day.cx, day.cy, day.r);
+      [colors.zenith, colors.high, colors.mid, colors.low, colors.horizon].forEach((c, i) => sky.addColorStop(day.stops[i], c));
       ctx.fillStyle = sky;
     }
     ctx.fillRect(0, 0, w, h);
@@ -553,7 +572,7 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
     ctx.imageSmoothingQuality = "high";
     if (nebula) {
       // 昼の雲は少し薄くし、空の青を見せる
-      ctx.globalAlpha = dark ? 1 : 0.7;
+      ctx.globalAlpha = dark ? 1 : 0.45;
       ctx.drawImage(nebula, -ox, 0, nebula.width * 8, nebula.height * 8);
     }
 
@@ -567,6 +586,14 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
         dot(x * w, s.y * h, s.r);
       }
     } else {
+      // てっぺんの近く（宇宙の黒が透ける所）にだけ、昼でも見える淡い星
+      ctx.fillStyle = colors.moon;
+      for (const s of stars) {
+        const d = Math.hypot(s.x * w - day.cx, s.y * h - day.cy) / day.r;
+        if (d > day.stops[2]) continue;
+        ctx.globalAlpha = twinkle(s, t) * (1 - d / day.stops[2]) * 0.8;
+        dot(s.x * w, s.y * h, s.r);
+      }
       moon(t);
     }
 

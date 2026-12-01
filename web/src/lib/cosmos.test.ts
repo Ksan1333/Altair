@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BELL_PARTIALS, CRYSTAL_PARTIALS, CRYSTAL_SCALE, DARK_SCALE, masterGain } from "./ambience";
-import { CRATERS, chartGeometry, cloudDensity, dayChartGeometry, floaterAt, makeFloaters, makeNeedles, makeStars, makeStreaks, moonGeometry, needleAngle, twinkle, valueNoise } from "./cosmos";
+import { CRATERS, chartGeometry, cloudDensity, dayChartGeometry, daySkyGeometry, floaterAt, makeFloaters, makeNeedles, makeStars, makeStreaks, moonGeometry, needleAngle, twinkle, valueNoise } from "./cosmos";
 
 describe("背景の宇宙", () => {
   it("星は画面の広さに合わせて増え、400 で止まり、毎回同じ並びになる", () => {
@@ -155,5 +155,20 @@ describe("昼の天球", () => {
       expect(g.rings[0]).toBeLessThan(g.rings[1]);
       expect(g.rings[1]).toBeLessThan(g.rings[2]);
     }
+  });
+});
+
+describe("昼の空", () => {
+  it("ホームではてっぺんを早見盤のまん中に置き、いちばん遠い角までを地平線にする", () => {
+    const g = daySkyGeometry(1000, 800, { x: 400, y: 400 });
+    expect(g.cx).toBe(400);
+    expect(Math.round(g.r)).toBe(Math.round(Math.hypot(600, 400)));
+    expect(g.stops[0]).toBe(0);
+    expect(g.stops[g.stops.length - 1]).toBe(1);
+  });
+  it("ホームの外ではてっぺんを画面の上の外に置く", () => {
+    const g = daySkyGeometry(1000, 800, null);
+    expect(g.cx).toBe(500);
+    expect(g.cy).toBeLessThan(0);
   });
 });

@@ -124,7 +124,11 @@ const talked = convs.conversations.find((c) => c.last);
 // ---- 測る（ページの中で動かす） ----
 const MEASURE = `(() => {
   const lum = (c) => { const m = c.match(/[\\d.]+/g); if (!m) return null; const [r,g,b,a=1] = m.map(Number); const f = (v) => { v/=255; return v<=0.03928 ? v/12.92 : Math.pow((v+0.055)/1.055, 2.4); }; return { l: 0.2126*f(r)+0.7152*f(g)+0.0722*f(b), a }; };
-  const bgOf = (el) => { for (let e = el; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; const v = lum(c); if (v && v.a > 0.5) return v.l; } return lum(getComputedStyle(document.body).backgroundColor).l; };
+  // 地：不透明な面があればその色、なければ後ろの空（canvas）の、文字の四隅とまん中の画素（いちばん悪い所で測る）
+  const sky = document.querySelector(".cosmos");
+  const skyCtx = sky && sky.width ? sky.getContext("2d") : null;
+  const skyAt = (x, y) => { const sx = sky.width / sky.clientWidth, sy = sky.height / sky.clientHeight; const r = sky.getBoundingClientRect(); const px = Math.max(0, Math.min(sky.width - 9, Math.round((x - r.left) * sx) - 4)); const py = Math.max(0, Math.min(sky.height - 9, Math.round((y - r.top) * sy) - 4)); const d = skyCtx.getImageData(px, py, 9, 9).data; const ls = []; for (let i = 0; i < d.length; i += 4) ls.push(lum("rgb(" + d[i] + "," + d[i + 1] + "," + d[i + 2] + ")").l); ls.sort((a, b) => a - b); return ls[ls.length >> 1]; };  // 9×9 の中央値（細い線・星の点は地とみなさない）
+  const bgOf = (el) => { for (let e = el; e && e !== document.body && e !== document.documentElement; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; const v = lum(c); if (v && v.a > 0.5) return [v.l]; } if (skyCtx) { const b = el.getBoundingClientRect(); return [[b.left + 2, b.top + 2], [b.right - 2, b.top + 2], [b.left + 2, b.bottom - 2], [b.right - 2, b.bottom - 2], [(b.left + b.right) / 2, (b.top + b.bottom) / 2]].map(([x, y]) => skyAt(x, y)); } return [lum(getComputedStyle(document.body).backgroundColor).l]; };
   const bad = [];
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const seen = new Set();
@@ -136,8 +140,7 @@ const MEASURE = `(() => {
     const cs = getComputedStyle(el);
     if (cs.visibility === "hidden" || cs.display === "none" || el.getClientRects().length === 0) continue;
     const fg = lum(cs.color); if (!fg) continue;
-    const bg = bgOf(el);
-    const ratio = (Math.max(fg.l, bg) + 0.05) / (Math.min(fg.l, bg) + 0.05);
+    const ratio = Math.min(...bgOf(el).map((bg) => (Math.max(fg.l, bg) + 0.05) / (Math.min(fg.l, bg) + 0.05)));
     const size = parseFloat(cs.fontSize); const bold = Number(cs.fontWeight) >= 700;
     const need = size >= 24 || (size >= 18.66 && bold) ? 3 : 4.5;
     if (el.closest("button:disabled")) continue;
