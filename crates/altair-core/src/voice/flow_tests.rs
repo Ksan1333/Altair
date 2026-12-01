@@ -86,7 +86,7 @@ fn speech_wav() -> Vec<u8> {
 
 async fn run(st: &Shared, conversation_id: Option<String>) -> Vec<Out> {
     let (tx, mut rx) = mpsc::channel(256);
-    flow::turn(st, TurnRequest { conversation_id, origin: "pc".into(), model: None, wav: speech_wav(), end_wait_ms: 800 }, tx).await;
+    flow::turn(st, TurnRequest { conversation_id, origin: "pc".into(), model: None, wav: speech_wav(), end_wait_ms: 800, heard: None }, tx).await;
     let mut out = Vec::new();
     while let Ok(o) = rx.try_recv() {
         out.push(o);
@@ -326,10 +326,12 @@ mod api {
         let token = vega_token(&st);
         let (s, _) = call(&st, "PUT", "/api/voice/settings", Some(&token), js(json!({ "keepWarm": true })), "application/json").await;
         assert_eq!(s, StatusCode::FORBIDDEN);
-        let (s, j) = call(&st, "PUT", "/api/voice/settings", None, js(json!({ "hotkey": " ", "keepWarm": true, "warmOnOpen": false })), "application/json").await;
+        let (s, j) = call(&st, "PUT", "/api/voice/settings", None, js(json!({ "hotkey": " ", "keepWarm": true, "warmOnOpen": false, "wakeWord": true })), "application/json").await;
         assert_eq!(s, StatusCode::OK, "{j}");
         let v = st.settings().voice;
-        assert_eq!((v.hotkey.as_str(), v.keep_warm, v.warm_on_open), ("", true, false));
+        assert_eq!((v.hotkey.as_str(), v.keep_warm, v.warm_on_open, v.wake_word), ("", true, false, true));
+        let (s, _) = call(&st, "PUT", "/api/voice/settings", Some(&token), js(json!({ "wakeWord": false })), "application/json").await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
         st.voice().set_hotkey_error(Some("Ctrl+Alt+Space はほかのアプリが使っています".into()));
         let (_, j) = call(&st, "GET", "/api/voice", Some(&token), Body::empty(), "application/json").await;
         let j: Value = serde_json::from_str(&j).unwrap();

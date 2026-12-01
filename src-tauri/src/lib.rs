@@ -19,7 +19,7 @@ use altair_core::{home, log};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
 
@@ -214,9 +214,12 @@ fn window_action(app: &AppHandle, action: WindowAction) -> bool {
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Altair を開く", true, None::<&str>)?;
+    // 呼びかけを待っている間はマイクを開いているので、トレイから 1 回で切れるようにする（仕様書 5 章のプライバシー）
+    let wake = CheckMenuItem::with_id(app, "wake", "「アルタイル」の呼びかけを待つ", true, false, None::<&str>)?;
+    app.manage(voice::WakeItem(wake.clone()));
     let quit = MenuItem::with_id(app, "quit", "終了", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&open, &sep, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &wake, &sep, &quit])?;
     TrayIconBuilder::with_id(TRAY)
         .icon(tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?)
         .tooltip("Altair")
@@ -224,6 +227,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => open_main(app),
+            "wake" => voice::toggle_wake_from_tray(app),
             "quit" => app.exit(0),
             _ => {}
         })

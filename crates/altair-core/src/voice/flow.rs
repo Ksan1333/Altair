@@ -28,6 +28,8 @@ pub struct TurnRequest {
     pub wav: Vec<u8>,
     /// 話し終わりを待った時間（PC は無音の 0.8 秒）。最初の声までの時間に足す
     pub end_wait_ms: i64,
+    /// もう聞き取ってある文（呼びかけに続けて言ったこと）。あれば wav は使わない
+    pub heard: Option<String>,
 }
 
 /// やりとりの途中で送るもの（PC は流し、Vega には SSE で送る）
@@ -85,32 +87,38 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
         hub.emit(super::VoiceEvent::Done { conversation_id: conv.map(Into::into), text: text.into(), error });
     };
 
-    let wav = match normalize(&req.wav) {
-        Ok(w) => w,
-        Err(e) => {
-            let _ = tx.send(Out::Error(e.clone())).await;
-            let _ = tx.send(Out::Done { message: None, proposal: None, task: None, timing }).await;
-            finish(conv_hint.as_deref(), "", Some(e));
-            return;
-        }
-    };
-    drop(req.wav);
     // 聞き取りの間に、読み上げの部品も起こしておく
     let warm = app.clone();
     tokio::spawn(async move { warm.voice().engines.warm_tts().await });
-    let t = Instant::now();
-    let heard = hub.engines.transcribe(wav, vs.gpu).await;
-    timing.stt_ms = t.elapsed().as_millis() as i64;
-    let text = match heard {
-        Ok((text, gpu)) => {
-            timing.gpu = gpu;
-            text
-        }
-        Err(e) => {
-            let _ = tx.send(Out::Error(e.clone())).await;
-            let _ = tx.send(Out::Done { message: None, proposal: None, task: None, timing }).await;
-            finish(conv_hint.as_deref(), "", Some(e));
-            return;
+    let text = if let Some(h) = req.heard.clone() {
+        // 呼びかけのときに聞き取ってある
+        timing.gpu = vs.gpu;
+        h.trim().to_string()
+    } else {
+        let wav = match normalize(&req.wav) {
+            Ok(w) => w,
+            Err(e) => {
+                let _ = tx.send(Out::Error(e.clone())).await;
+                let _ = tx.send(Out::Done { message: None, proposal: None, task: None, timing }).await;
+                finish(conv_hint.as_deref(), "", Some(e));
+                return;
+            }
+        };
+        drop(req.wav);
+        let t = Instant::now();
+        let heard = hub.engines.transcribe(wav, vs.gpu).await;
+        timing.stt_ms = t.elapsed().as_millis() as i64;
+        match heard {
+            Ok((text, gpu)) => {
+                timing.gpu = gpu;
+                text
+            }
+            Err(e) => {
+                let _ = tx.send(Out::Error(e.clone())).await;
+                let _ = tx.send(Out::Done { message: None, proposal: None, task: None, timing }).await;
+                finish(conv_hint.as_deref(), "", Some(e));
+                return;
+            }
         }
     };
     if text.is_empty() {

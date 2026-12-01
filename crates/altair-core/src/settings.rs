@@ -123,11 +123,13 @@ pub struct Voice {
     pub warm_on_open: bool,
     /// 部品を止めずに起こしたままにするか（既定は切。GPU を約 0.85GB 使い続ける）
     pub keep_warm: bool,
+    /// 「アルタイル」と呼びかけて話しかけるか（既定は切。PC のマイクを開いたままにし、区切りごとに PC の中で聞き取って名前を探す）
+    pub wake_word: bool,
 }
 
 impl Default for Voice {
     fn default() -> Self {
-        Self { enabled: false, speaker: 3, speed: 1.0, hotkey: "Ctrl+Alt+Space".into(), gpu: true, warm_on_open: true, keep_warm: false }
+        Self { enabled: false, speaker: 3, speed: 1.0, hotkey: "Ctrl+Alt+Space".into(), gpu: true, warm_on_open: true, keep_warm: false, wake_word: false }
     }
 }
 
@@ -269,7 +271,7 @@ mod tests {
         let v = Settings::default().voice;
         assert_eq!((v.enabled, v.speaker, v.speed, v.hotkey.as_str(), v.gpu), (false, 3, 1.0, "Ctrl+Alt+Space", true));
         assert_eq!(Voice { speed: 9.0, hotkey: "  ".into(), ..Default::default() }.clamped(), Voice { speed: 2.0, hotkey: String::new(), ..Default::default() });
-        assert!(v.warm_on_open && !v.keep_warm);
+        assert!(v.warm_on_open && !v.keep_warm && !v.wake_word);
         assert_eq!(Voice { speed: f32::NAN, ..Default::default() }.clamped().speed, 1.0);
     }
 }

@@ -15,6 +15,7 @@ export interface VoiceSettings {
   gpu: boolean;
   warmOnOpen: boolean;
   keepWarm: boolean;
+  wakeWord: boolean;
 }
 
 export interface VoiceProposal {

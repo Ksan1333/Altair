@@ -14,6 +14,7 @@ pub mod engines;
 pub mod flow;
 pub mod intent;
 pub mod split;
+pub mod wake;
 
 #[cfg(test)]
 mod flow_tests;
@@ -78,6 +79,8 @@ pub struct VoiceHub {
     pc_conversation: Mutex<Option<(String, i64)>>,
     /// ホットキーを付けられなかった理由（ほかのアプリが使っているなど。設定の画面に出す）
     hotkey_error: Mutex<Option<String>>,
+    /// 今の様子（idle・listening・hearing・thinking・speaking）
+    current: Mutex<String>,
 }
 
 const TIMINGS_MAX: usize = 50;
@@ -97,6 +100,7 @@ impl Default for VoiceHub {
             names: Mutex::default(),
             pc_conversation: Mutex::default(),
             hotkey_error: Mutex::default(),
+            current: Mutex::default(),
         }
     }
 }
@@ -115,7 +119,14 @@ impl VoiceHub {
     }
 
     pub fn state(&self, state: &str, conversation_id: Option<&str>) {
+        *lock(&self.current) = state.to_string();
         self.emit(VoiceEvent::State { state: state.into(), conversation_id: conversation_id.map(Into::into) });
+    }
+
+    /// 声のやりとりの途中か（聞いている・考えている・話している）。呼びかけを待つのを休む
+    pub fn busy(&self) -> bool {
+        let s = lock(&self.current);
+        !s.is_empty() && s.as_str() != "idle"
     }
 
     pub fn on_listen(&self, f: impl Fn(Option<String>) + Send + Sync + 'static) {
@@ -228,8 +239,9 @@ pub async fn watch(app: std::sync::Weak<crate::server::AppState>) {
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(30)).await;
         let Some(app) = app.upgrade() else { return };
-        // 「起こしたままにする」なら止めない
-        if !app.settings().voice.keep_warm {
+        // 「起こしたままにする」・呼びかけを待っているなら止めない
+        let v = app.settings().voice;
+        if !(v.keep_warm || v.enabled && v.wake_word) {
             app.voice().engines.stop_idle(engines::IDLE_MS).await;
         }
     }

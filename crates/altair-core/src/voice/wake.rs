@@ -1,0 +1,69 @@
+//! 呼びかけ（VOICE-06。2026-12-01 ユーザー決定で M3 に入れた）。
+//! PC のマイクの声を区切りごとに whisper で文字にし、先頭が「アルタイル」なら話しかけられたとみなす。
+//! 起動語のモデルは学習させない（日本語の既製のものがなく、whisper で十分速いため）。
+//! 呼びかけでない区切りは、文字にしたらすぐ捨てる（記録も、外へ送ることもしない）。
+
+/// 名前の聞き取られ方（カタカナにして、空白と句読点を除いたあとで比べる）
+const NAMES: [&str; 8] = ["アルタイル", "アルタイール", "アルタイア", "アルタイヤ", "アルテア", "アルタイ", "ALTAIR", "或るタイル"];
+/// 名前の前に付けてよい呼びかけ
+const CALLS: [&str; 7] = ["ネエ", "ネー", "ネェ", "オイ", "ヘイ", "HEY", "ハイ"];
+
+/// 呼びかけなら、名前のあとに続けて言ったこと（なければ空）を返す。呼びかけでなければ None
+pub fn wake_split(heard: &str) -> Option<String> {
+    let chars: Vec<char> = heard.chars().collect();
+    // 比べる用の文字（カタカナ・大文字）と、元の文字の位置
+    let mut norm = String::new();
+    let mut pos = Vec::new();
+    for (i, c) in chars.iter().enumerate() {
+        if c.is_whitespace() || "、。，．,.!?！？「」『』…〜~-".contains(*c) {
+            continue;
+        }
+        let k = match *c {
+            'ぁ'..='ゖ' => char::from_u32(*c as u32 + 0x60).unwrap_or(*c),
+            'a'..='z' => c.to_ascii_uppercase(),
+            _ => *c,
+        };
+        norm.push(k);
+        pos.push(i);
+    }
+    let mut rest = norm.as_str();
+    let mut skipped = 0;
+    for call in CALLS {
+        if let Some(r) = rest.strip_prefix(call) {
+            skipped += call.chars().count();
+            rest = r;
+            break;
+        }
+    }
+    let name = NAMES.iter().filter(|n| rest.starts_with(*n)).max_by_key(|n| n.chars().count())?;
+    let used = skipped + name.chars().count();
+    // 元の文の、名前のあとから（句読点・空白を除いて）
+    let from = pos.get(used).copied().unwrap_or(chars.len());
+    let tail: String = chars[from..].iter().collect();
+    let tail = tail.trim_start_matches(|c: char| c.is_whitespace() || "、。，．,.!?！？".contains(c)).trim_end();
+    Some(tail.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 先頭の名前で呼びかけを見分け_続きを取り出す() {
+        assert_eq!(wake_split("アルタイル").as_deref(), Some(""));
+        assert_eq!(wake_split("アルタイル。").as_deref(), Some(""));
+        assert_eq!(wake_split("アルタイル、明日の東京の天気は？").as_deref(), Some("明日の東京の天気は？"));
+        assert_eq!(wake_split("あるたいる 今日の予定を教えて").as_deref(), Some("今日の予定を教えて"));
+        assert_eq!(wake_split("ねえ、アルタイル。調子はどう?").as_deref(), Some("調子はどう?"));
+        assert_eq!(wake_split("Altair, what time is it?").as_deref(), Some("what time is it?"));
+        assert_eq!(wake_split("アルタイ、起きてる？").as_deref(), Some("起きてる？"));
+    }
+
+    #[test]
+    fn 名前が先頭にない話し声は呼びかけではない() {
+        assert_eq!(wake_split("今日の天気は？"), None);
+        assert_eq!(wake_split("昨日アルタイルの話をした"), None);
+        assert_eq!(wake_split(""), None);
+        assert_eq!(wake_split("ある日のこと"), None);
+    }
+}

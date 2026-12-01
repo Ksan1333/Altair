@@ -145,10 +145,12 @@ Max をやめるかは、DeepSeek のキャッシュの命中率を、ふだん�
 | VOICE-03 | 返事の 1 文目ができたら読み始める | M3 |
 | VOICE-04 | 声で頼んだ開発の依頼を、確かめてからタスクにする | M3 |
 | VOICE-05 | 声（VOICEVOX のキャラクター）と速さを選べる。「VOICEVOX:キャラクター名」のクレジットを画面に出す（[規約の説明](https://forest.watch.impress.co.jp/docs/news/1392112.html)） | M3 |
-| VOICE-06 | 起動語「アルタイル」で話しかけられる。設定で入れる（既定は切） | v1 |
+| VOICE-06 | 起動語「アルタイル」で話しかけられる。設定で入れる（既定は切） | M3（2026-12-01 ユーザーの希望で前倒し） |
 | VOICE-07 | 読み上げ中に話しかけると止まる | v1 |
 
 Web 検索（2026-12-01 ユーザー決定。文字と声の会話の両方）：鍵の置き場に Tavily の鍵（`altair.tavily`。毎月 1,000 回まで無料・カード不要）を入れると、会話のモデルに道具 `web_search` を見せる。モデルが呼んだら Altair が Tavily で調べ（5 件・各 600 字まで）、結果を渡してもう一度頼む（1 つの返事で 2 回まで調べ、そのあとは調べずに答えさせる）。指示には今の日時（日本時間）を添え、「明日」なども調べられるようにする。外へ出るのはモデルが作った検索の言葉だけで、リポジトリの中身は会話に入らないので検索にも出ない。返事の下に「調べたところ：」と出典（6 件まで）を残す。画面は調べている間「『…』を Web で調べています…」、声は「調べますね。」と 1 回言う。Brave Search は無料の枠がなくなりカードが要るので選ばなかった
+
+呼びかけ（VOICE-06。2026-12-01 ユーザー決定で M3 に入れた。既定は切）：入れると PC のマイクを開いたままにし、音の大きさで話し声を区切って（0.3 秒より短いものは物音とみなす）、区切りごとに whisper で聞き取る。先頭が「アルタイル」（前に「ねえ」なども可）なら話しかけられたとみなし、名前に続けて言ったことがあればそのまま頼みにし、名前だけなら「はい」と返して続きを聞く。名前で始まらない区切りは文字にしたらすぐ捨てる。やりとりの途中・読み上げの間（と終わってから 0.8 秒）・録音の間は休み、自分の声を拾わないようにする。入れている間は聞き取りの部品を止めず、トレイの説明に「呼びかけを待っています」と出し、トレイのメニュー「『アルタイル』の呼びかけを待つ」で 1 回で切れる。起動語のモデル（livekit-wakeword など）は使わない（16 章）
 
 プライバシー：録音は聞き取りが終わったら消す（残すのは文字だけ）。起動語を入れているあいだは、トレイのアイコンで「聞いている」ことを示し、クリック 1 回で止められるようにする。
 
@@ -487,7 +489,7 @@ DeepSeek のポリシーでは、集めた個人データは中国で処理・�
 | 場所 | 中身 |
 | --- | --- |
 | `.ksanhub\Altair\altair.db` | すべての表（下）。WAL。版は `PRAGMA user_version` で持ち、起動時に順に上げる |
-| `.ksanhub\Altair\settings.json` | 料金表の上書き（`prices`。既定の表は `crates/altair-core/src/pricing.rs`）・中国の祝日（`cnHolidays`。既定の表に足す）・予算・レート・OpenCode の場所（`opencodePath`。空なら下の `opencode\bin`）・OpenCode を外へ出すか（`opencodeAllowNet`。既定は出さない。16 章）・作業用ユーザー（`workUser`。空なら持ち主のまま）と作業の場所（`workRoot`。既定 `C:\AltairWork`。`docs/work-user.md`）・通知の時間・ポート・声（`voice`：`enabled`（既定は切）・`speaker`（VOICEVOX の話者の番号。既定 3）・`speed`（0.5〜2.0）・`hotkey`（既定 `Ctrl+Alt+Space`。空なら使わない）・`gpu`（既定は入）・`warmOnOpen`（画面を開いたら部品を先に起こす。既定は入）・`keepWarm`（部品を起こしたままにする。既定は切）） |
+| `.ksanhub\Altair\settings.json` | 料金表の上書き（`prices`。既定の表は `crates/altair-core/src/pricing.rs`）・中国の祝日（`cnHolidays`。既定の表に足す）・予算・レート・OpenCode の場所（`opencodePath`。空なら下の `opencode\bin`）・OpenCode を外へ出すか（`opencodeAllowNet`。既定は出さない。16 章）・作業用ユーザー（`workUser`。空なら持ち主のまま）と作業の場所（`workRoot`。既定 `C:\AltairWork`。`docs/work-user.md`）・通知の時間・ポート・声（`voice`：`enabled`（既定は切）・`speaker`（VOICEVOX の話者の番号。既定 3）・`speed`（0.5〜2.0）・`hotkey`（既定 `Ctrl+Alt+Space`。空なら使わない）・`gpu`（既定は入）・`warmOnOpen`（画面を開いたら部品を先に起こす。既定は入）・`keepWarm`（部品を起こしたままにする。既定は切）・`wakeWord`（「アルタイル」の呼びかけ。既定は切）） |
 | `.ksanhub\Altair\webview` | WebView2 のデータ（共通ルールどおり `data_directory` で指定）。窓は内蔵サーバーの画面を開き、ポートは設定で変わるので、`tauri.conf.json` には書かずに MediaRelay と同じくコードで作る（`src-tauri/src/webview_data.rs`） |
 | `.ksanhub\Altair\opencode` | Altair 専用の OpenCode の設定・データ・キャッシュ（XDG）、フックを止める空のフォルダー（`no-hooks`）、OpenCode の記録（`serve.log`。起動ごとに書き直す）。`bin` に OpenCode（1.19.6）と ripgrep を置く（PATH の前に足す） |
 | `.ksanhub\Altair\voice` | 声の部品（約 2.8GB）：whisper.cpp（`whisper\cuda`・`whisper\x64`）・聞き取りと VAD のモデル（`models`）・VOICEVOX エンジン（`voicevox`）、置いた版（`installed.json`）。`tools/m3/setup-voice.mjs` が決めた版をハッシュで確かめて置く（[m3/results.md](m3/results.md)） |
@@ -699,7 +701,7 @@ M3 も区切りごとに commit・push する。
 | 仕事のコードがこの PC にあるか | 決めた：ない（2026-12-01 ユーザー）。「ローカルだけ」のフォルダーは今は登録しない。持ち込むことになったら登録する | 済み（M1） |
 | 作業の隔離 | 決めた：作業用の Windows ユーザー（2026-12-01 ユーザー）。OpenCode をその作業専用のローカルユーザーで動かし、持ち主のフォルダー（ほかのリポジトリ・署名の鍵・ブラウザーのデータ）は Windows の権限で読めないようにする。push は Altair が持ち主として行うので、作業用ユーザーに GitHub の鍵は渡さない。「そのまま」は外部のモデルの作業からこの PC のほかのものが読める、Windows Sandbox はこの PC（Windows 11 Home）では使えない、ため選ばなかった。ユーザーを作るのは持ち主（管理者の操作）で、作り方は M2-0 で書く | 済み（M2 の前） |
 | 声のキャラクター | 決めた：設定で VOICEVOX のキャラクターから選ぶ。既定は話者 3（ずんだもん・ノーマル） | 済み（M3） |
-| 起動語 | 「アルタイル」を学習させる／英語の既製のモデル | M3 |
+| 起動語 | 決めた：起動語のモデルは使わず、話し声の区切りごとに whisper で聞き取って先頭の「アルタイル」を探す（2026-12-01。合成の声 16 回で全部「アルタイル」と聞き取れた。学習が要らず、続けて言った頼みもそのまま使える） | 済み（M3） |
 | 配布 | この PC だけ／KsanHub に載せる（公開の配布用リポジトリが要る） | 1.0 の前 |
 | 寝ている PC を起こすか | Wake-on-LAN を使う／使わない | v1 |
 | AWS の請求も支出に入れるか | 入れる／入れない | v2 |

@@ -155,6 +155,13 @@ export function VoiceSettingsView() {
               {s.hotkeyError}
             </p>
           )}
+          <label className="radio">
+            <input type="checkbox" checked={s.settings.wakeWord} disabled={!s.settings.enabled} onChange={(e) => void save({ wakeWord: e.target.checked })} />
+            「アルタイル」と呼びかけて話しかける（「アルタイル、明日の天気は？」のように続けて言うか、「アルタイル」と呼んで「はい」のあとに話します）
+          </label>
+          <p className="sub">
+            入れている間はマイクを開いたままにし、話し声を PC の中で聞き取って名前を探します。名前で始まらない声は、その場で捨てます（残さず、外にも送りません）。聞き取りの部品は起こしたままになります。トレイのメニューからも切れます。
+          </p>
           <p className="sub">押すと聞き始め、0.8 秒黙ると区切ります。聞いている間にもう一度押すと、そこで区切ります。窓を閉じていても使えます。空にするとホットキーを使いません（話すボタンで話しかけます）。</p>
           <label className="radio">
             <input type="checkbox" checked={s.settings.warmOnOpen} onChange={(e) => void save({ warmOnOpen: e.target.checked })} />
