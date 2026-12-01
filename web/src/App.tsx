@@ -13,9 +13,9 @@ import { go, navKey, useRoute, type Route } from "./lib/route";
 import { Approvals as ApprovalsScreen } from "./screens/Approvals";
 import { Chat } from "./screens/Chat";
 import { Home } from "./screens/Home";
+import { MemoryScreen } from "./screens/Memory";
 import { More } from "./screens/More";
 import { Pair } from "./screens/Pair";
-import { Placeholder } from "./screens/Placeholder";
 import { Settings } from "./screens/Settings";
 import { Spend } from "./screens/Spend";
 import { Tasks } from "./screens/Tasks";
@@ -144,7 +144,7 @@ function Shell() {
       case "chat":
         return <Chat id={route.id} />;
       case "memory":
-        return <Placeholder title="記憶" text="Altair が覚えておくこと（決めたこと・好み）の画面です。v1 で作ります。" />;
+        return <MemoryScreen />;
     }
   })();
 

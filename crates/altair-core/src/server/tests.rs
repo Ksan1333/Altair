@@ -599,3 +599,66 @@ async fn 鍵は持ち主だけが入れて消せ_中身は返さない() {
     assert_eq!(send(&st, LOOPBACK, req("DELETE", "/api/keys/deepseek"), Body::empty()).await.0, StatusCode::NO_CONTENT);
     assert!(!st.keys().has("altair.deepseek"));
 }
+
+/// 会話で 1 回話して、流れの出来事を返す
+async fn say(st: &Shared, text: &str, conversation: Option<&str>) -> Vec<Value> {
+    let mut body = json!({ "text": text });
+    if let Some(c) = conversation {
+        body["conversationId"] = json!(c);
+    }
+    let mut r = json_req("POST", "/api/chat", &owner_cookie()).body(Body::from(body.to_string())).unwrap();
+    r.extensions_mut().insert(ConnectInfo(SocketAddr::from((LOOPBACK, 50000))));
+    let res = router(st.clone()).oneshot(r).await.unwrap();
+    let text = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    text.lines().filter_map(|l| l.strip_prefix("data: ")).map(|d| serde_json::from_str(d).unwrap()).collect()
+}
+
+#[tokio::test]
+async fn 覚えてと忘れては_モデルに頼まずにその場で覚えて消し_返事の下に出す() {
+    let st = state();
+    let ev = say(&st, "朝は紅茶が好きって覚えておいて", None).await;
+    let done = ev.iter().find(|e| e["type"] == "done").unwrap();
+    assert_eq!(done["message"]["status"], "ok");
+    assert_eq!(done["message"]["text"], "覚えました：「朝は紅茶が好き」");
+    let id = ev[0]["conversation"]["id"].as_str().unwrap().to_string();
+    let reply = done["message"]["id"].as_i64().unwrap();
+    let (_, _, j) = send(&st, LOOPBACK, get(&format!("/api/conversations/{id}")).header(header::COOKIE, owner_cookie()), Body::empty()).await;
+    assert_eq!(j["memories"]["learned"][reply.to_string()][0]["text"], "朝は紅茶が好き");
+    let m = st.store.memories().unwrap();
+    assert_eq!((m.len(), m[0].kind.as_str(), m[0].source.as_str()), (1, "preference", "manual"));
+    // 鍵らしいものは覚えない
+    let ev = say(&st, "覚えて：パスワードは hunter2hunter", Some(&id)).await;
+    assert!(ev.iter().find(|e| e["type"] == "done").unwrap()["message"]["text"].as_str().unwrap().contains("覚えません"));
+    assert_eq!(st.store.memories().unwrap().len(), 1);
+    // 忘れる
+    let ev = say(&st, "紅茶のことは忘れて", Some(&id)).await;
+    assert_eq!(ev.iter().find(|e| e["type"] == "done").unwrap()["message"]["text"], "忘れました：「朝は紅茶が好き」");
+    assert!(st.store.memories().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn 記憶はvegaからも見て探して直して消せ_鍵らしいものは断る() {
+    let st = state();
+    st.set_tailscale_login(Some(LOGIN.into()));
+    let token = auth::new_secret();
+    st.store.add_device("[端末名]", &auth::hash_secret(&token)).unwrap();
+    let vega = |m: &str, uri: &str| json_req(m, uri, &format!("{TOKEN_COOKIE}={token}")).header(TS_LOGIN_HEADER, LOGIN);
+    let (s, _, j) = send(&st, LOOPBACK, vega("POST", "/api/memories"), Body::from(json!({ "text": " 返事は短めがいい ", "pinned": true }).to_string())).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!((j["memory"]["text"].clone(), j["memory"]["kind"].clone(), j["memory"]["pinned"].clone()), (json!("返事は短めがいい"), json!("preference"), json!(true)));
+    let id = j["memory"]["id"].as_i64().unwrap();
+    send(&st, LOOPBACK, vega("POST", "/api/memories"), Body::from(json!({ "text": "Basho は東京に置く", "kind": "decision" }).to_string())).await;
+    let (_, _, j) = send(&st, LOOPBACK, vega("GET", "/api/memories?q=%E6%9D%B1%E4%BA%AC"), Body::empty()).await;
+    assert_eq!(j["items"].as_array().unwrap().len(), 1, "2 文字でも探せる");
+    let (_, _, j) = send(&st, LOOPBACK, vega("GET", "/api/memories?q=%E7%9F%AD%E3%82%81%E3%81%8C"), Body::empty()).await;
+    assert_eq!(j["items"][0]["id"], id);
+    let (s, _, _) = send(&st, LOOPBACK, vega("PUT", &format!("/api/memories/{id}")), Body::from(json!({ "text": "返事は長くてもいい", "pinned": false }).to_string())).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert!(!st.store.memory(id).unwrap().unwrap().pinned);
+    for bad in [json!({ "text": "" }), json!({ "text": "x", "kind": "weather" }), json!({ "text": "token: abcdef123456" })] {
+        let (s, _, _) = send(&st, LOOPBACK, vega("POST", "/api/memories"), Body::from(bad.to_string())).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    assert_eq!(send(&st, LOOPBACK, vega("DELETE", &format!("/api/memories/{id}")), Body::empty()).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(send(&st, LOOPBACK, vega("DELETE", &format!("/api/memories/{id}")), Body::empty()).await.0, StatusCode::NOT_FOUND);
+}

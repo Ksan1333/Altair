@@ -266,7 +266,7 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     // 会話（架空）
     let conv = s.add_conversation("ログの日付の書式について", "vega")?;
     s.add_message(&conv.id, "user", "ログの日付の書式は ISO 8601 とローカルの書き方のどちらがいい？", None, None, "ok")?;
-    s.add_message(
+    let first = s.add_message(
         &conv.id,
         "assistant",
         "機械が読むなら ISO 8601（2026-11-30T09:00:00+09:00）が向いています。人が読む画面だけ、表示のときにローカルの書き方へ直すのがおすすめです。",
@@ -275,7 +275,15 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
         "ok",
     )?;
     s.add_message(&conv.id, "user", "sample-tool のログを ISO 8601 にそろえて", None, None, "ok")?;
-    s.add_message(&conv.id, "assistant", "コードを直す頼みなので、「作業にする」から sample-tool の作業として頼んでください。", Some("deepseek/deepseek-flash"), Some(0.2 / rate), "ok")?;
+    let second = s.add_message(&conv.id, "assistant", "コードを直す頼みなので、「作業にする」から sample-tool の作業として頼んでください。", Some("deepseek/deepseek-flash"), Some(0.2 / rate), "ok")?;
+    // 記憶（架空。M4）
+    use altair_core::db::NewMemory;
+    let m1 = s.add_memory(NewMemory { kind: "preference", text: "返事は短めがいい", source: "manual", ..Default::default() })?;
+    s.update_memory(m1.id, None, None, Some(true))?;
+    let m2 = s.add_memory(NewMemory { kind: "decision", text: "ログの日時は ISO 8601 で書く", source: "auto", conversation_id: Some(&conv.id), message_id: Some(first.id) })?;
+    s.add_memory(NewMemory { kind: "project", text: "sample-tool は Release の要らないリポジトリ", source: "manual", ..Default::default() })?;
+    s.add_memory(NewMemory { kind: "fact", text: "平日の昼は仕事で PC を見られない", source: "auto", ..Default::default() })?;
+    s.link_used_memories(second.id, &[m1.id, m2.id])?;
     s.add_conversation("Release ノートの見出し", "pc")?;
     let dev = s.add_device("[端末名]", &auth::hash_secret(vega_key))?;
     s.touch_device(dev)?;

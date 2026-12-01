@@ -39,7 +39,17 @@ pub async fn detail(_caller: Caller, State(st): State<Shared>, Path(id): Path<St
     let messages: Vec<Value> = st.store.messages(&id)?.iter().map(|m| message_view(&st, m)).collect();
     // 声で頼まれて、答えを待っている作業の提案（M3-4）
     let proposal = st.voice().proposal(&id);
-    Ok(Json(json!({ "conversation": c, "messages": messages, "proposal": proposal })))
+    // 返事ごとの、使った記憶と覚えたこと（MEM-01・MEM-03。画面は返事の下に出す）
+    let mut used = std::collections::BTreeMap::<String, Vec<Value>>::new();
+    for (mid, m) in st.store.used_memories_in(&id)? {
+        used.entry(mid.to_string()).or_default().push(json!({ "id": m.id, "text": m.text }));
+    }
+    let mut learned = std::collections::BTreeMap::<String, Vec<Value>>::new();
+    for m in st.store.learned_memories_in(&id)? {
+        let Some(mid) = m.message_id else { continue };
+        learned.entry(mid.to_string()).or_default().push(json!({ "id": m.id, "text": m.text, "source": m.source }));
+    }
+    Ok(Json(json!({ "conversation": c, "messages": messages, "proposal": proposal, "memories": { "used": used, "learned": learned } })))
 }
 
 #[derive(Deserialize)]

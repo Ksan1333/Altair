@@ -62,18 +62,38 @@ pub async fn reply(app: &AppState, conversation_id: &str, model: Option<&str>, t
 pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&str>, extra_system: Option<&str>, tx: mpsc::Sender<Event>) -> crate::Result<Message> {
     let model = model.map(str::trim).filter(|m| !m.is_empty()).unwrap_or(DEFAULT_MODEL).to_string();
     let fail = |text: &str| app.store.add_message(conversation_id, "assistant", text, Some(&model), None, "error");
+    let history = app.store.messages(conversation_id)?;
+    let last_user = history.iter().rev().find(|m| m.role == "user").map(|m| m.text.clone()).unwrap_or_default();
+    // 「覚えて」「忘れて」はモデルに頼まずに、その場で覚える・消す（MEM-02）
+    if let Some(cmd) = crate::memory::command_of(&last_user) {
+        let (said, learned) = match cmd {
+            crate::memory::Command::Remember(body) => crate::memory::remember_now(app, conversation_id, &body)?,
+            crate::memory::Command::Forget(body) => (crate::memory::forget_now(app, &body)?, None),
+        };
+        let _ = tx.send(Event::Delta(said.clone())).await;
+        let msg = app.store.add_message(conversation_id, "assistant", &said, None, None, "ok")?;
+        if let Some(m) = learned {
+            app.store.set_memory_message(m.id, msg.id)?;
+        }
+        return Ok(msg);
+    }
+    // 固定した記憶と、関係しそうな記憶を添える（MEM-03。送り先が「ローカルだけ」の会話では添えない）
+    let used = if crate::memory::local_only(app, conversation_id) { Vec::new() } else { crate::memory::related(app, &last_user) };
     let Some((provider, model_id)) = model.split_once('/') else {
         return fail("モデルの名前は「プロバイダー/モデル」の形で選んでください");
     };
     let Some(link) = app.chat_link() else {
         return fail("モデルへの中継が動いていないので返事を作れません");
     };
-    let system = match extra_system {
+    let mut system = match extra_system {
         Some(x) => format!("{SYSTEM}\n{}\n{x}", now_line(crate::now_ms())),
         None => format!("{SYSTEM}\n{}", now_line(crate::now_ms())),
     };
+    if let Some(block) = crate::memory::system_block(&used) {
+        system.push('\n');
+        system.push_str(&block);
+    }
     let mut messages = vec![json!({ "role": "system", "content": system })];
-    let history = app.store.messages(conversation_id)?;
     let start = history.len().saturating_sub(HISTORY);
     for m in &history[start..] {
         // 作業の知らせとそれへの「はい・いいえ」は渡さない（雑談の返事が知らせに引きずられて混乱した。2026-12-01）
@@ -191,7 +211,12 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
         return app.store.add_message(conversation_id, "assistant", "モデルが空の返事を返しました", Some(&model), usd, "error");
     }
     let text = if footer.is_empty() { text } else { format!("{}{footer}", text.trim_end()) };
-    app.store.add_message(conversation_id, "assistant", &text, Some(&model), usd, "ok")
+    let msg = app.store.add_message(conversation_id, "assistant", &text, Some(&model), usd, "ok")?;
+    if !used.is_empty() {
+        let ids: Vec<i64> = used.iter().map(|m| m.id).collect();
+        let _ = app.store.link_used_memories(msg.id, &ids);
+    }
+    Ok(msg)
 }
 
 /// 指示に添える今の日時（日本時間）。「今日」「明日」を検索の言葉にできるように

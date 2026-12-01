@@ -28,6 +28,9 @@ pub mod power;
 pub mod log;
 pub mod notify;
 pub mod look;
+pub mod memory;
+#[cfg(test)]
+mod memory_tests;
 pub mod opencode;
 pub mod pc_window;
 pub mod pricing;

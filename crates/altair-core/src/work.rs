@@ -354,7 +354,17 @@ async fn prepare_and_prompt(app: &Shared, oc: &std::sync::Arc<crate::opencode::O
         .add_task_event(&task.id, "started", &json!({ "model": format!("{}/{}", model.0, model.1), "branch": branch, "worktree": dir }))
         .map_err(|e| e.to_string())?;
     let rules = read_common_rules(app.common_rules().as_deref());
-    let system = system_text(repo, &wt, &branch, rules.as_deref());
+    let mut system = system_text(repo, &wt, &branch, rules.as_deref());
+    // 関係しそうな記憶を添える（MEM-03。送り先が「ローカルだけ」なら添えない）
+    if repo.destination != "local" {
+        let used = crate::memory::related(app, &format!("{} {}", task.title, task.goal));
+        if let Some(block) = crate::memory::system_block(&used) {
+            system.push_str("\n# 持ち主について覚えていること\n\n");
+            system.push_str(&block);
+            system.push('\n');
+            let _ = app.store.add_task_event(&task.id, "memories.used", &json!({ "texts": used.iter().map(|m| m.text.clone()).collect::<Vec<_>>() }));
+        }
+    }
     // 計画中なら、読むだけのエージェントに計画だけを書かせる
     let (agent, text) = if task.status == "planning" { (PLAN_AGENT, plan_request(&task.goal, &repo.check_command)) } else { (AGENT, task.goal.clone()) };
     client.prompt_async(&session, &dir, &text, agent, model, Some(&system)).await.map_err(|e| e.to_string())?;

@@ -51,7 +51,7 @@ for (const icon of ["A", "C"]) {
   shots.push({ name: `pc-home-simple-dark-icon${icon}`, vega: false, size: PC, look: { home: "simple", icon, theme: "dark" }, hash: "#/" });
   shots.push({ name: `vega-home-simple-light-icon${icon}`, vega: true, size: PHONE, look: { home: "simple", icon, theme: "light" }, hash: "#/" });
 }
-const screens = ["work", "work-detail", "tasks", "spend", "settings/look", "settings/devices", "settings/repos", "chat", "chat-detail"];
+const screens = ["work", "work-detail", "tasks", "memory", "spend", "settings/look", "settings/devices", "settings/repos", "chat", "chat-detail"];
 for (const s of screens) {
   shots.push({ name: `pc-${s.replace("/", "-")}`, vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: `#/${s}` });
   shots.push({ name: `vega-${s.replace("/", "-")}`, vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "dark" }, hash: `#/${s}`, full: true });
@@ -103,6 +103,8 @@ shots.push({ name: "pc-work-review", vega: false, size: PC, look: { home: "sky",
 shots.push({ name: "vega-work-workflow", vega: true, size: PHONE, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/work-workflow" });
 shots.push({ name: "pc-settings-notify", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/notify" });
 shots.push({ name: "vega-settings-notify", vega: true, size: PHONE, look: { home: "simple", icon: "C", theme: "light" }, hash: "#/settings/notify" });
+shots.push({ name: "pc-memory-light", vega: false, size: PC, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/memory" });
+shots.push({ name: "vega-memory-light", vega: true, size: PHONE, look: { home: "simple", icon: "C", theme: "light" }, hash: "#/memory" });
 shots.push({ name: "pc-settings-voice", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/voice" });
 shots.push({ name: "vega-settings-voice", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/settings/voice" });
 shots.push({ name: "vega-more", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/more" });

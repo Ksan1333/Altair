@@ -1,6 +1,6 @@
 // 会話（仕様書 10 章「会話」）。文字で話し、返事は流しながら出す。モデルを選べ、話した内容から作業を頼める。
 // PC は左に会話の一覧・右に中身。Vega は一覧と中身を別の画面にする（#/chat と #/chat/<id>）。
-// 声（M3）：入れていれば送る欄の横に話すボタン。声で頼まれた作業の提案は「頼む・やめる」で答えられる。使った記憶と覚えたことは M4。
+// 声（M3）：入れていれば送る欄の横に話すボタン。声で頼まれた作業の提案は「頼む・やめる」で答えられる。返事の下に、使った記憶と覚えたこと（取り消せる）を出す（M4）。
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Icon } from "../components/Icon";
 import { Menu, useMenu } from "../components/Menu";
@@ -103,7 +103,7 @@ export function Chat({ id }: { id?: string }) {
         <header className="page-head">
           <div>
             <h1>{id ? (current?.title ?? "会話") : "新しい会話"}</h1>
-            <p className="sub">送るのは会話の文字だけです。リポジトリの中身は送りません。</p>
+            <p className="sub">送るのは会話の文字と、関係しそうな記憶だけです。リポジトリの中身は送りません。</p>
           </div>
         </header>
         <Thread key={id ?? "new"} id={id} onStarted={(c) => go({ name: "chat", id: c.id })} onChanged={list.reload} />
@@ -115,7 +115,13 @@ export function Chat({ id }: { id?: string }) {
 
 function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conversation) => void; onChanged: () => void }) {
   const live = useLive();
-  const detail = useData<{ conversation: Conversation; messages: ChatMessage[]; proposal: VoiceProposal | null }>(id ? `/api/conversations/${id}` : null);
+  const detail = useData<{ conversation: Conversation; messages: ChatMessage[]; proposal: VoiceProposal | null; memories?: MemoryNotes }>(id ? `/api/conversations/${id}` : null);
+  const toast = useToast();
+  const forgetLearned = (m: { id: number; text: string }) =>
+    api(`/api/memories/${m.id}`, { method: "DELETE" })
+      .then(() => toast({ text: `「${m.text}」を取り消しました` }))
+      .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
+      .finally(detail.reload);
   const voiceStatus = useVoiceStatus();
   const voiceOn = voiceStatus.data?.settings.enabled ?? false;
   const v = useVoice();
@@ -189,6 +195,8 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
     } finally {
       setStreaming(null);
       setSearching(null);
+      // 使った記憶・覚えたことを読み直す
+      if (id) detail.reload();
       onChanged();
       if (!id && started) onStarted(started);
     }
@@ -223,6 +231,7 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
               </span>
             </div>
             <p className="msg-text">{m.text}</p>
+            {m.role === "assistant" && <MemoryLine used={detail.data?.memories?.used[m.id]} learned={detail.data?.memories?.learned[m.id]} onUndo={forgetLearned} />}
             {m.role === "user" && (
               <button type="button" className="link" onClick={() => toWork(m)}>
                 作業にする
@@ -309,6 +318,39 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
 }
 
 /** 声で頼まれた作業の提案（VOICE-04）。声で「はい」と言うか、ここで「頼む」を押すと作業になる */
+interface MemoryNotes {
+  used: Record<string, { id: number; text: string }[]>;
+  learned: Record<string, { id: number; text: string; source: "auto" | "manual" }[]>;
+}
+
+/** 返事の下の記憶：使ったもの（たたむ）と、会話から覚えたもの（取り消せる） */
+function MemoryLine({ used, learned, onUndo }: { used?: { id: number; text: string }[]; learned?: { id: number; text: string; source: string }[]; onUndo: (m: { id: number; text: string }) => void }) {
+  const auto = (learned ?? []).filter((m) => m.source === "auto");
+  if (!used?.length && !auto.length) return null;
+  return (
+    <div className="msg-memory">
+      {used && used.length > 0 && (
+        <details className="more">
+          <summary>記憶を {used.length} 件使いました</summary>
+          <ul>
+            {used.map((m) => (
+              <li key={m.id}>{m.text}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {auto.map((m) => (
+        <p key={m.id} className="sub learned">
+          覚えました：「{m.text}」
+          <button type="button" className="link" onClick={() => onUndo(m)}>
+            取り消す
+          </button>
+        </p>
+      ))}
+    </div>
+  );
+}
+
 function ProposalCard({ conversationId, proposal, onDone }: { conversationId: string; proposal: VoiceProposal; onDone: () => void }) {
   const toast = useToast();
   const repos = useData<{ repos: Repo[] }>(proposal.repoId ? null : "/api/repos");

@@ -7,6 +7,7 @@ pub mod auth;
 mod chat;
 mod error;
 mod keys;
+mod memories;
 mod notices;
 mod pairing;
 mod repos;
@@ -311,6 +312,8 @@ pub fn router(state: Shared) -> Router {
         .route("/api/tasks/{id}/resume", post(tasks::resume))
         .route("/api/tasks/{id}/merge", post(tasks::merge))
         .route("/api/tasks/{id}/start", post(tasks::start_now))
+        .route("/api/memories", get(memories::list).post(memories::add))
+        .route("/api/memories/{id}", put(memories::update).delete(memories::remove))
         .route("/api/notices", get(notices::list))
         .route("/api/notices/read", post(notices::read_all))
         .route("/api/notices/settings", put(notices::put_settings))
