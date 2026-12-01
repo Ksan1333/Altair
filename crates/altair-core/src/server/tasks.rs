@@ -260,3 +260,9 @@ pub async fn remove(_caller: Caller, State(st): State<Shared>, Path(id): Path<St
     st.store.remove_task(&id)?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+/// 止めた作業を Claude に回す（AUTO-08）：その worktree で `claude remote-control` を開く。Vega から押しても PC に開く
+pub async fn to_claude(caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let t = work::hand_to_claude(&st, &id, caller.name()).await.map_err(work_error)?;
+    Ok(Json(view(&st, &t)))
+}

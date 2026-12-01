@@ -10,6 +10,7 @@ use crate::server::{AppState, Shared};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
+pub mod claude;
 pub mod deps;
 mod flow;
 mod limits;
@@ -18,6 +19,7 @@ mod sched;
 pub use sched::{Start, next_offpeak, start_now, start_time, tick as sched_tick};
 pub use merge::{Blocked, Prepared, approve as approve_merge, is_workflow, prepare as prepare_merge, push as push_merge};
 pub use flow::{Next, answer_plan, last_assistant_text, next_after_check, plan_request, retry};
+pub use claude::hand_to_claude;
 pub use limits::{ACTIVE, Why, interrupt, interrupt_orphans, last_why, limits, resume, run_started, spent_yen, tick, watch};
 
 /// AGENTS.md を system に入れる上限

@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { api } from "../lib/api";
 import type { TaskDetail, TaskEvent } from "../lib/types";
-import { MODELS } from "../screens/Work";
+import { CLAUDE_OK, MODELS } from "../screens/Work";
 import { Markdown } from "./Markdown";
 import { useToast } from "./Toast";
 
@@ -210,6 +210,9 @@ function LimitCard({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
             予算を上げたので続ける
           </button>
         )}
+        <button type="button" className="btn" disabled={busy || !task.worktree} onClick={() => post(`/api/tasks/${task.id}/claude`, {}, CLAUDE_OK)}>
+          Claude に回す
+        </button>
         <button type="button" className="btn danger" disabled={busy || !task.worktree} onClick={() => post(`/api/tasks/${task.id}/discard`, undefined, "捨てました")}>
           やめる（捨てる）
         </button>
@@ -264,6 +267,9 @@ function CheckStuckCard({ task, onDone }: { task: TaskDetail; onDone: () => void
             {m.label}でやり直す
           </button>
         ))}
+        <button type="button" className="btn" disabled={busy || !task.worktree} onClick={() => post(`/api/tasks/${task.id}/claude`, {}, CLAUDE_OK)}>
+          Claude に回す
+        </button>
         <button type="button" className="btn danger" disabled={busy || !task.worktree} onClick={() => post(`/api/tasks/${task.id}/discard`, undefined, "捨てました")}>
           やめる（捨てる）
         </button>

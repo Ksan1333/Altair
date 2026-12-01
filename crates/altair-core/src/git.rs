@@ -22,7 +22,7 @@ pub enum GitError {
 pub type GitResult<T> = std::result::Result<T, GitError>;
 
 /// フックを止めるための空のフォルダー（Altair の一時フォルダーの中に作る）
-fn empty_hooks() -> PathBuf {
+pub(crate) fn empty_hooks() -> PathBuf {
     let dir = std::env::temp_dir().join("altair-no-hooks");
     let _ = std::fs::create_dir_all(&dir);
     dir

@@ -592,7 +592,7 @@ push の前に回すコマンドは `npm run check`（`cargo test`・`cargo clip
 | whisper.cpp（`whisper-server`） | 子プロセス。`127.0.0.1`、`POST /inference` | 聞き取り | CPU と GPU での速さ |
 | VOICEVOX エンジン | 子プロセスか、入っているもの。`127.0.0.1:50021` | `POST /audio_query` のあと `POST /synthesis`（24kHz の WAV） | 1 文の合成にかかる時間 |
 | Tailscale | CLI | `tailscale serve --bg --https=8443 …`、`tailscale serve status --json`、`tailscale status --json`（自分のログイン名） | 本物の出力の読み方 |
-| Claude Code | CLI。新しいターミナルの窓で開く | `claude remote-control --name <作業名> --spawn worktree` を起動するだけ | 初回の確認（y/n）に窓で答えられること |
+| Claude Code | CLI。新しいコンソールの窓で開く | 作業の worktree で `cmd /k claude remote-control --name "Altair <作業名>" --spawn same-dir` を起動するだけ（M4-3） | 初回の確認（y/n）に窓で答えられること |
 | Web Push | HTTPS（ブラウザーの配達サービス） | VAPID（RFC 8292）と暗号化（RFC 8291） | ホーム画面に足した Vega に届くか |
 | GitHub | `git` と `gh`（この PC の認証） | fetch・push・タグ（Release 忘れの確かめ） | — |
 
@@ -709,7 +709,7 @@ M4 も区切りごとに commit・push する。
 | --- | --- | --- |
 | M4-1 | 覚えている（MEM-01〜05・VEGA-08） | 済み（2026-12-02。本物の DeepSeek での候補作りは未確認）。DB は版 8（`memories` と FTS5 trigram の `memories_fts`・返事に使った記憶 `message_memories`・取り消した候補 `memory_rejects`・会話の `remembered_ms`）。書く：見張り（30 秒ごと）が、最後のやりとりから 5 分たった会話（2 日以内）を 1 つずつ選び、既定のモデル（DeepSeek）に JSON で候補を 3 件まで出させて覚え、会話の最後の返事に結ぶ。作業が終わったときの候補作りはまだ。「〜を覚えて」「〜を忘れて」「覚えて：〜」はモデルに頼まずにその場で覚える・いちばん当たるものを消す。使う：会話の頼みごとと作業の指示に、固定した記憶と全文検索（3 文字ずつの OR。ひらがなだけの 3 文字は除く）と、trigram で当たらない 2 文字の言葉（「紅茶」など）の部分一致で当たった 8 件までを添え、会話では返事の下に「記憶を N 件使いました」（たたむ）、作業では出来事 `memories.used` に残す。会話から覚えたものは返事の下に「覚えました：「…」取り消す」。取り消した・消した候補は同じ文をまた覚えない。覚えない：鍵・パスワード・トークンらしい文字列（`memory::is_secret`）は覚えない・足せない。送り先が「ローカルだけ」のリポジトリの会話・作業では候補を作らず、記憶も添えない（ローカルのモデルはまだないので覚えない）。画面「記憶」（PC と Vega の「その他」）：足す（種類はおまかせか 4 種類）・探す・直す・固定・忘れる（右クリックのメニュー、Enter・F2 で直す、Delete で忘れる）。API は `/api/memories`（GET・POST）・`/api/memories/{id}`（PUT・DELETE） |
 | M4-2 | 先回りの知らせ：Release 忘れ・片づけ忘れ・期限・朝のまとめ | 済み（2026-12-02。本物の clone・Windows の通知・朝の読み上げは未確認）。`notify::ahead`。見張り（30 秒ごと）から呼び、git は 1 時間に 1 回、登録したリポジトリの clone を読むだけ（`--no-optional-locks`。fetch しない）。Release 忘れ：Release が要るリポジトリで、既定のブランチの最後のタグのあとの commit のいちばん古いものが 3 日以上前（タグがなければ見ない）。片づけ忘れ：commit していない変更のいちばん新しいファイルの時刻が 3 日以上前、か push していない commit（`--branches --not --remotes`。リモートがなければ見ない）のいちばん新しいものが 3 日以上前。期限：自分のタスクの期限の前日と当日（当日は急ぎ）を、朝の時刻を過ぎてから。朝のまとめ：朝の時刻（設定 `notify.morningHour`。既定 8 時）を過ぎて夜でなければその日 1 回。夜の知らせ・夜のあいだ（きのうの夜の始まりから）に終わった作業・承認待ち・今日の期限・昨日と今月の支出・Release がまだのもの。M2-4 の「夜のあいだの知らせ」はこれにまとめた。声を使っていれば、その日 PC を最初にさわったとき（最後の入力から 1 分以内）に読み上げる。種類は「Release 忘れ・片づけ忘れ・タスクの期限・朝のまとめ」を足して 8 つ。知らせの履歴の 1 つずつに「もう知らせない」（その種類を止める） |
-| M4-3 | 止めた作業を Claude に回す（AUTO-08） | まだ |
+| M4-3 | 止めた作業を Claude に回す（AUTO-08） | 済み（2026-12-02。本物の `claude` の起動と、Claude のアプリからの操作は未確認）。`work::claude`。止めて聞いている・中断・取り込みの承認待ち・失敗の作業で、worktree が残っていれば回せる（送り先が「ローカルだけ」のリポジトリは断る）。その worktree で新しいコンソールの窓に `cmd /k claude remote-control --name "Altair <題名>" --spawn same-dir` を開く（名前は cmd で困る文字を除く）。`ANTHROPIC_BASE_URL`・`ANTHROPIC_API_KEY` などと DeepSeek・Kimi の鍵の環境変数は渡さない。git は Altair が決めた git のフォルダー（`GIT_DIR`・`GIT_WORK_TREE`）を指させ、環境変数の設定でフック・fsmonitor を止め、worktree を safe.directory にする（エージェントが書き換えられる `.git` ファイルとフックを、持ち主の権限で使わない）。作業の記録に `claude.opened` を残すだけで、作業の状態は変えない（Claude で commit したあと「取り込む」は今までどおり）。画面：止めて聞くカード（確認に落ちた・上限）の「Claude に回す」と、作業のメニュー。API は `POST /api/tasks/{id}/claude`（Vega から押しても PC に開く） |
 
 ### リポジトリの準備
 

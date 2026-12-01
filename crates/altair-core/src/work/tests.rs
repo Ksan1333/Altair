@@ -87,10 +87,31 @@ async fn opencodeを起こせなければ作業は失敗で残り_worktreeは作
     assert!(wt.join("README.md").is_file());
     assert!(t.branch.as_deref().unwrap().starts_with("altair/"));
     assert_eq!(st.store.task_events(&t.id).unwrap().last().unwrap().1, "failed");
+    // 止まった作業は Claude に回せる（試験では起動せず、記録だけ）。worktree がなければ・自分の TODO は断る（M4-3）
+    hand_to_claude(&st, &t.id, "[端末名]").await.unwrap();
+    let ev = st.store.task_events(&t.id).unwrap();
+    let last = ev.last().unwrap();
+    assert_eq!((last.1.as_str(), last.2["name"].as_str()), ("claude.opened", Some("Altair 題名")));
+    let todo = st.store.insert_task(&Task { title: "[TODO]".into(), assignee: "me".into(), status: "todo".into(), ..Default::default() }).unwrap();
+    assert!(matches!(hand_to_claude(&st, &todo.id, "x").await, Err(WorkError::Refused(_))));
     // 捨てると worktree とブランチを消し、作業は残る
     let t2 = discard(&st, &t.id).await.unwrap();
     assert!(!wt.exists());
     assert_eq!((t2.status.as_str(), t2.worktree), ("canceled", None));
+}
+
+#[tokio::test]
+async fn 送り先がローカルだけのリポジトリの作業は_claude_に回さない() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "local");
+    let wt = dir.path().join("wt");
+    std::fs::create_dir_all(&wt).unwrap();
+    let t = st
+        .store
+        .insert_task(&Task { title: "[題名]".into(), assignee: "altair".into(), status: "stuck".into(), repo_id: Some(repo.id.clone()), worktree: Some(wt.to_string_lossy().into()), ..Default::default() })
+        .unwrap();
+    let e = hand_to_claude(&st, &t.id, "x").await.unwrap_err();
+    assert!(matches!(&e, WorkError::Refused(m) if m.contains("ローカルだけ")), "{e}");
 }
 
 #[test]

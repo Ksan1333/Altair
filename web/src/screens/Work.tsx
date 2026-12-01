@@ -30,6 +30,9 @@ export const MODELS: { id: string; label: string }[] = [
   { id: "moonshotai/kimi-k3.1-pro", label: "Kimi" },
 ];
 
+/** Claude に回したときの知らせ（AUTO-08） */
+export const CLAUDE_OK = "PC に Claude の Remote Control を開きました。続きは Claude のアプリで進めてください";
+
 export function taskMenu(t: Task, reload: () => void, toast: ReturnType<typeof useToast>): MenuItem[] {
   const live = STOPPABLE.includes(t.status);
   const post = (path: string, ok: string) =>
@@ -46,6 +49,11 @@ export function taskMenu(t: Task, reload: () => void, toast: ReturnType<typeof u
       label: "ブランチ名をコピー",
       disabled: !t.branch,
       onSelect: () => void navigator.clipboard?.writeText(t.branch ?? "").then(() => toast({ text: "ブランチ名をコピーしました" })),
+    },
+    {
+      label: "Claude に回す",
+      disabled: !t.worktree || !["stuck", "interrupted", "review", "failed"].includes(t.status),
+      onSelect: () => void post(`/api/tasks/${t.id}/claude`, CLAUDE_OK),
     },
     { label: "捨てる（worktree も消す）", danger: true, disabled: !t.worktree, onSelect: () => void post(`/api/tasks/${t.id}/discard`, "捨てました") },
   ];

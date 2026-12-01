@@ -216,6 +216,8 @@ const EVENT_TEXT: Record<string, string> = {
   "session.error": "エラーで止まりました",
   stopped: "止めました",
   discarded: "捨てました（worktree を消しました）",
+  "claude.opened": "Claude に回しました（PC に Remote Control を開きました）",
+  "memories.used": "覚えていることを添えて頼みました",
   "plan.ready": "計画ができました",
   "check.env": "作業の場所のせいで確認が落ちたので、直させずに止めました",
   deps: "依存を入れました",
