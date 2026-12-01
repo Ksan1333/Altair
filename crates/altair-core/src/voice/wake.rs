@@ -67,7 +67,8 @@ fn norm(s: &str) -> String {
 }
 
 /// 読み上げの途中に聞こえた声が、Altair が自分で言ったことを拾っただけか（スピーカーの音がマイクに入る）。
-/// 聞こえた文の頭 6 文字が、読み上げた文の中にあれば自分の声とみなす
+/// 聞こえた文の頭 6 文字が読み上げた文の中にあるか、聞こえた文の 2 文字の並びの半分以上が読み上げた文にあれば自分の声とみなす
+/// （スピーカー越しの声は 1 文字聞き違えることが多い。「その作業で」→「この作業で」。2026-12-01）
 pub fn is_echo(heard: &str, said: &str) -> bool {
     let h = norm(heard);
     let s = norm(said);
@@ -75,7 +76,34 @@ pub fn is_echo(heard: &str, said: &str) -> bool {
         return false;
     }
     let head: String = h.chars().take(6).collect();
-    s.contains(&head)
+    if s.contains(&head) {
+        return true;
+    }
+    let hc: Vec<char> = h.chars().collect();
+    if hc.len() < 3 {
+        return false;
+    }
+    let pairs: Vec<String> = hc.windows(2).map(|w| w.iter().collect()).collect();
+    let hit = pairs.iter().filter(|p| s.contains(p.as_str())).count();
+    hit * 2 >= pairs.len()
+}
+
+/// 名前を呼ばずに割り込むときに、止める言葉として受け付けるもの（短くても割り込む）
+const STOP_WORDS: &[&str] = &["マッテ", "待ッテ", "ストップ", "止メテ", "トメテ", "ヤメテ", "チョット", "違ウ", "チガウ", "ネエ", "ネエネエ"];
+
+/// 名前を呼ばない割り込みとして受け付けるか（2026-12-01：スピーカーから出た Altair の声や物音を whisper が「ごめん」「ごちそう」
+/// 「うん」のような短い言葉に聞き違え、割り込んで頼みにしていた）。
+/// 自分の声と重なるもの・聞き取りの確からしさが低いもの（`avg_logprob` が -0.5 より低い）は捨てる。
+/// 短い言葉（6 文字未満）は、止める言葉で始まるときだけ受け付ける
+pub fn barge_ok(heard: &str, said: &str, avg_logprob: Option<f32>) -> bool {
+    let h = norm(heard);
+    if h.is_empty() || is_echo(heard, said) {
+        return false;
+    }
+    if avg_logprob.is_some_and(|lp| lp < -0.5) {
+        return false;
+    }
+    h.chars().count() >= 6 || STOP_WORDS.iter().any(|w| h.starts_with(*w))
 }
 
 #[cfg(test)]
@@ -89,6 +117,24 @@ mod tests {
         assert!(is_echo("最高気温は15度です", said));
         assert!(!is_echo("アルタイル、ちょっと待って", said));
         assert!(!is_echo("アルタイル", ""));
+        // 1 文字聞き違えても自分の声
+        assert!(is_echo("この作業でよければ回しますが", "README に一文を足すんですね。その作業でよければ回しますが、作業として頼んでいいですか。"));
+    }
+
+    #[test]
+    fn 名前なしの割り込みは_長い文か止める言葉だけ() {
+        let said = "README に一文を足すんですね。その作業でよければ回しますが、作業として頼んでいいですか。";
+        // 聞き違いの短い言葉は捨てる
+        for w in ["ごめん", "ごちそう", "うん", "いいね", "はい"] {
+            assert!(!barge_ok(w, said, Some(-0.1)), "{w}");
+        }
+        assert!(barge_ok("待って", said, Some(-0.1)));
+        assert!(barge_ok("ちょっと待って", said, None));
+        assert!(barge_ok("ストップ", said, Some(-0.2)));
+        assert!(barge_ok("その君にファイルを編集してもらいたい", said, Some(-0.02)));
+        // 自分の声・確からしさが低いものは捨てる
+        assert!(!barge_ok("この作業でよければ回しますが", said, Some(-0.1)));
+        assert!(!barge_ok("その君にファイルを編集してもらいたい", said, Some(-0.8)));
     }
 
     #[test]

@@ -168,6 +168,8 @@ if (typeof window !== "undefined") {
     const d = (e as CustomEvent).detail as
       | { type: "state"; state: VoiceState; conversationId: string | null }
       | { type: "done"; conversationId: string | null; text: string; error: string | null }
+      | { type: "heard"; conversationId: string | null }
+      | { type: "reply"; conversationId: string | null; text: string }
       | { type: "wake" };
     if (!d) return;
     // 呼びかけ：早見盤の波と背景の針に知らせる
@@ -177,8 +179,16 @@ if (typeof window !== "undefined") {
     }
     // Vega の録音・再生をしているときは、そちらの様子を優先する
     if (rec || playing) return;
-    if (d.type === "state") set({ state: d.state, conversationId: d.conversationId ?? snap.conversationId, error: "" });
-    else set({ state: "idle", conversationId: d.conversationId, error: d.error ?? "", version: snap.version + 1 });
+    if (d.type === "state") {
+      // 聞き始めたら、前の返事の途中の文は消す
+      const fresh = d.state === "listening" || d.state === "hearing";
+      set({ state: d.state, conversationId: d.conversationId ?? snap.conversationId, error: "", ...(fresh ? { partial: "" } : {}) });
+    }
+    // 聞き取った文が会話に入った：会話を読み直す
+    else if (d.type === "heard") set({ conversationId: d.conversationId ?? snap.conversationId, partial: "", version: snap.version + 1 });
+    // 返事のここまで：会話の画面に先に出す
+    else if (d.type === "reply") set({ conversationId: d.conversationId ?? snap.conversationId, partial: d.text });
+    else set({ state: "idle", conversationId: d.conversationId ?? snap.conversationId, error: d.error ?? "", partial: "", version: snap.version + 1 });
   });
 }
 

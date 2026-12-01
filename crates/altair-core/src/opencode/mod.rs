@@ -381,6 +381,10 @@ impl OpenCode {
         if let (Some(from), Some(to)) = (&p.source_bin_dir, &p.bin_dir)
             && p.run_as.is_some()
         {
+            // 元の置き場に OpenCode がないと「パスが見つかりません」とだけ出て分からないので、先に言う
+            if !from.join(if cfg!(windows) { "opencode.exe" } else { "opencode" }).is_file() {
+                return Err(format!("OpenCode（{OPENCODE_VERSION}）がこの PC に置かれていません。{} に opencode.exe と rg.exe を置いてください", from.display()));
+            }
             match sync_bin(from, to) {
                 Ok(0) => {}
                 Ok(n) => tracing::info!("OpenCode と ripgrep を作業の場所に写しました（{n} 個）"),

@@ -48,7 +48,7 @@ pub struct TurnTiming {
 
 /// PC の窓に知らせる声の様子
 #[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase", tag = "type")]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "type")]
 pub enum VoiceEvent {
     /// listening（録音中）・hearing（聞き取り中）・thinking（返事を作っている）・speaking（読み上げ中）・idle
     State { state: String, conversation_id: Option<String> },
@@ -56,6 +56,10 @@ pub enum VoiceEvent {
     Done { conversation_id: Option<String>, text: String, error: Option<String> },
     /// 「アルタイル」と呼びかけられた（早見盤を波打たせる）
     Wake,
+    /// 聞き取った文を会話に残した（会話を読み直す。PC だけ）
+    Heard { conversation_id: Option<String> },
+    /// 返事のここまで（読み上げより先に、会話の画面に出す。PC だけ。2026-12-01 に「会話がリアルタイムで反映されない」と言われた）
+    Reply { conversation_id: Option<String>, text: String },
 }
 
 /// PC で話しかける（録音を始める）関数。会話の ID があればその会話に続ける
@@ -327,5 +331,14 @@ mod tests {
         assert_eq!(h.pc_conversation(), None);
         h.set_pc_conversation("c1");
         assert_eq!(h.pc_conversation().as_deref(), Some("c1"));
+    }
+
+    #[test]
+    fn 窓への知らせは画面が読む名前で書く() {
+        // 画面（web/src/lib/voice.ts）は conversationId を読む。conversation_id だと会話を読み直さなかった（2026-12-01）
+        let j = serde_json::to_value(VoiceEvent::State { state: "thinking".into(), conversation_id: Some("c1".into()) }).unwrap();
+        assert_eq!(j, serde_json::json!({"type": "state", "state": "thinking", "conversationId": "c1"}));
+        let j = serde_json::to_value(VoiceEvent::Reply { conversation_id: None, text: "はい".into() }).unwrap();
+        assert_eq!(j, serde_json::json!({"type": "reply", "conversationId": null, "text": "はい"}));
     }
 }

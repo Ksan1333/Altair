@@ -144,15 +144,20 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
   }, [id, live.vega]);
 
   // 声のやりとりが進んだら（聞き取って考え始めた・話し始めた・終わった）、この会話を読み直す
+  // 聞き取った文が入った・やりとりが終わった（版が上がった）ら必ず読み直す。様子だけが変わったときは、聞いている間を除いて読み直す
   const reloadDetail = detail.reload;
-  useEffect(() => {
-    if (v.version === 0 && v.state === "idle") return;
-    if (v.state === "listening" || v.state === "hearing") return;
+  const refresh = () => {
     if (id && v.conversationId === id) reloadDetail();
     // 一覧（題・新しい会話）も読み直す
     onChanged();
-    // 版と様子が変わったときだけ読み直す
-  }, [v.version, v.state]);
+  };
+  useEffect(() => {
+    if (v.version > 0) refresh();
+  }, [v.version]);
+  useEffect(() => {
+    if (v.state === "idle" || v.state === "listening" || v.state === "hearing") return;
+    refresh();
+  }, [v.state]);
 
   const send = async (e?: FormEvent) => {
     e?.preventDefault();

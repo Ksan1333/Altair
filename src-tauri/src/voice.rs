@@ -200,13 +200,24 @@ async fn run_turn(app: AppHandle, st: Shared, pc: Arc<PcVoice>, req: TurnRequest
     let epoch = pc.player.epoch();
     let mut heard = false;
     let mut spoke = false;
+    let mut conv: Option<String> = None;
+    let mut reply = String::new();
     while let Some(o) = rx.recv().await {
         // 止められた（割り込まれた）ら、このやりとりの残りの声は流さない
         if pc.player.epoch() != epoch {
             return;
         }
         match o {
-            Out::Heard { text, .. } => heard = !text.trim().is_empty(),
+            Out::Heard { text, conversation, .. } => {
+                heard = !text.trim().is_empty();
+                conv = conversation.map(|c| c.id);
+                st.voice().emit(altair_core::voice::VoiceEvent::Heard { conversation_id: conv.clone() });
+            }
+            // 返事を会話の画面に先に出す
+            Out::Delta(t) => {
+                reply.push_str(&t);
+                st.voice().emit(altair_core::voice::VoiceEvent::Reply { conversation_id: conv.clone(), text: reply.clone() });
+            }
             Out::Audio { wav, .. } => {
                 spoke = true;
                 pc.player.play(wav);
@@ -384,7 +395,7 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
     let wav = audio::wav_pcm16(&audio::to_i16(&speech), audio::STT_RATE);
     drop(speech);
     let t = Instant::now();
-    let Ok((text, _)) = st.voice().engines.transcribe(wav, v.gpu).await else { return };
+    let Ok((text, _, logprob)) = st.voice().engines.transcribe_scored(wav, v.gpu).await else { return };
     let stt_ms = t.elapsed().as_millis() as i64;
     // 考えている・読み上げている途中なら割り込む。ただし自分の声を拾っただけなら無視する
     let barge = st.voice().busy() || pc.player.busy(0);
@@ -393,9 +404,16 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
     }
     // 名前で始まれば呼びかけ。途中なら、名前がなくても割り込む（設定の bargeIn。2026-12-01 ユーザーの希望
     // 「切れて向こうが話し始めても、こっちが話しかけたら止めて聞いて」）
+    // 名前なしの割り込みは、長い文か止める言葉で、自分の声でも聞き違いらしくもないものだけ（wake::barge_ok）
     let rest = match altair_core::voice::wake::wake_split(&text) {
         Some(r) if v.wake_word => r,
-        _ if barge && v.barge_in => text.trim().to_string(),
+        _ if barge && v.barge_in => {
+            if !altair_core::voice::wake::barge_ok(&text, &st.voice().said(), logprob) {
+                tracing::info!("声: 途中の声を割り込みにしませんでした（{} 文字・確からしさ {:?}）", text.chars().count(), logprob);
+                return;
+            }
+            text.trim().to_string()
+        }
         _ => return,
     };
     tracing::info!("声: 呼びかけを聞きました（続き {} 文字{}）", rest.chars().count(), if barge { "・割り込み" } else { "" });

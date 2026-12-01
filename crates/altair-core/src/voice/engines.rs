@@ -294,9 +294,14 @@ impl Engines {
 
     /// 16kHz・モノラルの WAV を文字にする。戻り値は文字と、GPU で聞き取ったか
     pub async fn transcribe(&self, wav: Vec<u8>, want_gpu: bool) -> Result<(String, bool), String> {
+        self.transcribe_scored(wav, want_gpu).await.map(|(t, g, _)| (t, g))
+    }
+
+    /// 聞き取り、確からしさ（区切りごとの `avg_logprob` のいちばん低いもの。区切りがなければ None）も返す
+    pub async fn transcribe_scored(&self, wav: Vec<u8>, want_gpu: bool) -> Result<(String, bool, Option<f32>), String> {
         let (url, gpu) = self.whisper_url(want_gpu).await?;
         let part = reqwest::multipart::Part::bytes(wav).file_name("voice.wav").mime_str("audio/wav").map_err(|e| e.to_string())?;
-        let form = reqwest::multipart::Form::new().part("file", part).text("response_format", "json").text("temperature", "0");
+        let form = reqwest::multipart::Form::new().part("file", part).text("response_format", "verbose_json").text("temperature", "0");
         let r = self
             .http
             .post(format!("{url}/inference"))
@@ -310,7 +315,7 @@ impl Engines {
         }
         let v: Value = r.json().await.map_err(|e| format!("聞き取りの答えを読めません: {e}"))?;
         self.touch();
-        Ok((clean_transcript(v["text"].as_str().unwrap_or("")), gpu))
+        Ok((clean_transcript(v["text"].as_str().unwrap_or("")), gpu, min_logprob(&v)))
     }
 
     /// 文を声にする（24kHz の WAV）
@@ -399,6 +404,11 @@ async fn take_prime(slot: &Mutex<Option<Proc>>) -> bool {
 }
 
 /// 聞き取った文を整える（前後の空白と、無音に返しがちな決まり文句を除く）
+/// whisper-server の verbose_json の区切りの `avg_logprob` のいちばん低いもの
+pub fn min_logprob(v: &Value) -> Option<f32> {
+    v["segments"].as_array()?.iter().filter_map(|s| s["avg_logprob"].as_f64()).map(|x| x as f32).reduce(f32::min)
+}
+
 pub fn clean_transcript(text: &str) -> String {
     let t = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let bare: String = t.chars().filter(|c| !"。、.!！?？ ".contains(*c)).collect();
@@ -446,5 +456,12 @@ mod tests {
         }
         let i = e.installed();
         assert!(i.ready() && i.whisper_cpu && !i.whisper_gpu);
+    }
+
+    #[test]
+    fn 区切りの確からしさのいちばん低いものを読む() {
+        let v = serde_json::json!({"text": "待って", "segments": [{"avg_logprob": -0.07}, {"avg_logprob": -0.6}]});
+        assert_eq!(min_logprob(&v), Some(-0.6));
+        assert_eq!(min_logprob(&serde_json::json!({"text": ""})), None);
     }
 }
