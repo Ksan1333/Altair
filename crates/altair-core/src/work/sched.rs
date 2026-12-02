@@ -150,4 +150,15 @@ mod tests {
         assert!(start_time(Start::At(jst(9, 0, 0)), now, &none).is_err());
         assert_eq!(queued_text(jst(1, 13, 0), true), "空き時間帯（12/1 13:00）に始めます");
     }
+
+    #[test]
+    fn 今すぐは混む時間帯でも待たない() {
+        let none: Vec<String> = Vec::new();
+        // 火曜 11:00 は DeepSeek の混む時間帯（料金 2 倍）。「今すぐ」なら順番待ちにせず、すぐ始める
+        let peak = jst(1, 11, 0);
+        assert!(crate::pricing::is_deepseek_peak(peak, &none));
+        assert_eq!(start_time(Start::Now, peak, &none), Ok(None));
+        // 空き時間帯を選んだときだけ、空くまで待つ
+        assert_eq!(start_time(Start::OffPeak, peak, &none), Ok(Some(jst(1, 13, 0))));
+    }
 }

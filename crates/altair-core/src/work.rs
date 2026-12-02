@@ -202,7 +202,6 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
     } else {
         model
     };
-    let (provider, model_id) = model.split_once('/').unwrap_or_default();
     if let Some(y) = req.limit_yen
         && !(1..=100_000).contains(&y)
     {
@@ -213,15 +212,9 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
     {
         return Err(WorkError::Refused("時間の上限は 1〜1,440 分で入れてください".into()));
     }
-    // 混む時間帯（DeepSeek は料金が 2 倍）なら、空き時間帯まで待つ
-    let start = if req.start == Start::Now && settings.avoid_peak && provider == "deepseek" && crate::pricing::is_deepseek_peak(crate::now_ms(), &settings.cn_holidays) {
-        Start::OffPeak
-    } else {
-        req.start
-    };
-    let _ = model_id;
-    // 始める時刻（今すぐでなければ順番待ちで置き、見張りが時刻に始める）
-    let at = start_time(start, crate::now_ms(), &settings.cn_holidays).map_err(WorkError::Refused)?;
+    // 始める時刻（今すぐでなければ順番待ちで置き、見張りが時刻に始める）。
+    // 「今すぐ」は混む時間帯でも待たない（2026-12-02 ユーザーの希望。空き時間帯を待つのは「空き時間帯」を選んだときだけ）
+    let at = start_time(req.start, crate::now_ms(), &settings.cn_holidays).map_err(WorkError::Refused)?;
     // 同時に動かせる数を超えていたら、順番待ちにして空いたら始める（見張りの sched::tick）
     let full = at.is_none() && busy_count(app) >= usize::from(settings.max_running.clamp(1, 4));
     let at = if full { Some(crate::now_ms()) } else { at };
@@ -253,13 +246,13 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
             } else if full {
                 format!("同時に動かせるのは {} 本までなので、前の作業が終わったら始めます", settings.max_running.clamp(1, 4))
             } else {
-                at.map(|t| sched::queued_text(t, start == Start::OffPeak)).unwrap_or_default()
+                at.map(|t| sched::queued_text(t, req.start == Start::OffPeak)).unwrap_or_default()
             },
             ..Default::default()
         })
         .map_err(fail)?;
     if let Some(t) = at {
-        let _ = store.add_task_event(&task.id, "scheduled", &json!({ "atMs": t, "offPeak": start == Start::OffPeak }));
+        let _ = store.add_task_event(&task.id, "scheduled", &json!({ "atMs": t, "offPeak": req.start == Start::OffPeak }));
         tracing::info!("作業 {} を予約しました", task.id);
         return Ok(task);
     }

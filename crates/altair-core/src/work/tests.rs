@@ -40,6 +40,17 @@ async fn 予約した作業は順番待ちで置き_時刻が来たら始め_止
 }
 
 #[tokio::test]
+async fn 今すぐは空き時間帯に回さず予約にしない() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    // OpenCode がなくても、「今すぐ」は順番待ち（予約）にせず、その場で断る。
+    // 前の版は混む時間帯（平日 10〜13 時・15〜19 時）だと空き時間帯まで待つ予約にしていた（2026-12-02 修正）
+    let e = start_edit(&st, req(&repo)).await.unwrap_err();
+    assert!(matches!(&e, WorkError::Refused(m) if m.contains("OpenCode")), "{e}");
+    assert!(st.store.tasks(None, None).unwrap().is_empty(), "予約を作らない");
+}
+
+#[tokio::test]
 async fn 送り先がローカルだけのリポジトリは外部のモデルに頼まず_作業も作らない() {
     let dir = tempfile::tempdir().unwrap();
     for dest in ["local", "no_retention"] {
