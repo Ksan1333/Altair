@@ -485,7 +485,10 @@ impl OpenCode {
             #[cfg(not(windows))]
             Some(_) => return Err("作業用ユーザーで起こせるのは Windows だけです".into()),
         };
+        #[cfg(windows)]
         let (mut child, job) = child;
+        #[cfg(not(windows))]
+        let (mut child, _) = child;
         let port = url.rsplit(':').next().and_then(|s| s.parse().ok()).unwrap_or(0);
         let client = Client::new(&url, &password);
         if let Err(e) = client.health().await {
@@ -493,8 +496,6 @@ impl OpenCode {
             return Err(format!("OpenCode が答えません: {e}"));
         }
         tracing::info!("OpenCode {OPENCODE_VERSION} を起こしました（127.0.0.1:{port}{}）", if p.run_as.is_some() { "・作業用ユーザー" } else { "" });
-        #[cfg(not(windows))]
-        let _ = job;
         let running = Running {
             child,
             client,

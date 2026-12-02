@@ -42,6 +42,8 @@ pub fn plan_request(goal: &str, check_command: &str) -> String {
          持ち主が計画を読んで承認してから、変更に進みます。\n\
          書く前に、このリポジトリの AGENTS.md・README と、AGENTS.md が指す文書（仕様書 docs/APP_SPECIFICATION.md など）があれば読み、\
          関係するコードを実際に開いて確かめてください（推測で書かない）。\n\
+         命令をそのまま手順にせず、まず「関係しそうなファイル・過去の記憶・環境の前提」を先に調べます（system の「先回りして集めた文脈」も使う）。\n\
+         決まっていない仕様は、既存の設計に沿う安全な側で仮定し、計画に「仮定：」として書いてください（勝手に外へ出す・権限を広げる仮定はしない）。\n\
          計画は、system に写した共通のルールとこのリポジトリの AGENTS.md の決まりに沿って書いてください。\n\
          承認のあと手を動かすのは別の（安い）モデルです。調べ直さずに進められるよう、変える場所（ファイル・関数名・どこに何を書くか）を具体的に書いてください。\n\
          不具合を直す依頼なら、原因の候補を挙げ、コード・記録で確かめて絞ってから書きます（確かめられなかった候補は「未確認」と書く）。\n\n\
@@ -72,7 +74,9 @@ pub fn revise_request(note: &str) -> String {
 pub fn fix_request(command: &str, out: &CheckOutcome) -> String {
     let why = if out.timed_out { "時間切れで止まりました".to_string() } else { format!("落ちました（終了コード {}）", out.code.map_or("不明".into(), |c| c.to_string())) };
     format!(
-        "Altair が確認のコマンド `{}` を流したところ、{why}。出力の終わり：\n\n```\n{}\n```\n\n原因を直し、もう一度確認のコマンドが通ることを確かめてから、git commit してください。",
+        "Altair が確認のコマンド `{}` を流したところ、{why}。出力の終わり：\n\n```\n{}\n```\n\n\
+         まず原因の候補を 2〜3 個挙げ、出力・コード・テストで確かめて 1 つに絞ってください（推測のまま直さない）。\
+         その原因を直し、同じ失敗を見つけられるテストがあれば足して、もう一度確認のコマンドが通ることを確かめてから、git commit してください。",
         command.trim(),
         super::super::opencode::check::tail(&out.tail, FIX_TAIL)
     )
@@ -134,13 +138,16 @@ pub fn environment_problem(output: &str) -> Option<&'static str> {
     None
 }
 
+/// 確認に落ちたとき、自力で直してやり直す回数の上限（2026-12-02 の Issue #1：最大 5 回まで止まらずに回す）
+pub const MAX_FIX_ATTEMPTS: i64 = 5;
+
 /// 確認の結果と、それまで続けて落ちた回数から、次と新しい回数を決める
 pub fn next_after_check(passed: bool, fails_before: i64) -> (Next, i64) {
     if passed {
         return (Next::Done, 0);
     }
     let n = fails_before + 1;
-    (if n >= 2 { Next::Stuck } else { Next::Fix }, n)
+    (if n >= MAX_FIX_ATTEMPTS { Next::Stuck } else { Next::Fix }, n)
 }
 
 /// 作業のセッションに頼む（system は毎回入れる）

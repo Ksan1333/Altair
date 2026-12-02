@@ -1,8 +1,12 @@
-//! モデルへの中継（仕様書 11 章）。OpenCode → 中継（`127.0.0.1` の空いている番号）→ DeepSeek・Moonshot。
-//! M0 の `tools/m0/lib/usage-relay.mjs` を移したもの。内蔵サーバー（8790）とは別の番号で待つので、`tailscale serve` からは届かない。
+//! モデルへの中継（仕様書 11 章）。OpenCode → 中継（`127.0.0.1` の空いている番号）→ DeepSeek・Moonshot・
+//! OpenRouter の無料モデル・ローカルの llama.cpp。M0 の `tools/m0/lib/usage-relay.mjs` を移したもの。
+//! 内蔵サーバー（8790）とは別の番号で待つので、`tailscale serve` からは届かない。
 //!
 //! - 道は `/<プロバイダー>/chat/completions` と `/<プロバイダー>/models` だけ。OpenCode の設定では、プロバイダーの
 //!   `baseURL` を [`RunningRelay::base_url`]、`apiKey` を [`RunningRelay::token`]（起動ごとの合言葉）にする
+//! - 0 円ルーター：`free/auto`（仮想のプロバイダー）に頼むと、設定の `freeChain`（既定は OpenRouter の `:free` → ローカル）を
+//!   順に試す。429・5xx・鍵なし・モデルなしなどで止まらず、次の無料の道へ自動で切り替える。無料の道から有料の道へは絶対に切り替えない
+//!   （有料は、持ち主がモデルを選んだときだけ。`allowPaidModels` が切なら有料の道は断る）
 //! - 本物の鍵は、呼び出しごとに資格情報マネージャー（`altair.deepseek` など）から読んで付ける。OpenCode には渡さない
 //!   （環境変数で渡すと、エージェントが動かすコマンドから読める。M0）
 //! - 合言葉のない頼みは断る（同じ PC のほかのアプリやブラウザーのページに、鍵とお金を使わせない）。合言葉は OpenCode の
@@ -68,6 +72,8 @@ const MSG_BAD_RATE: &str = "設定の円のレートが正しくないので、�
 const MSG_LEDGER: &str = "支出の記録が読めないので、呼び出しを止めました";
 const MSG_NO_KEY: &str = "このプロバイダーの鍵が登録されていないので送れません。資格情報マネージャーに登録してください";
 const MSG_NETWORK: &str = "上流につながりません";
+const MSG_PAID_OFF: &str = "有料のモデルは許可のスイッチが切れているので使いません。設定で入れるか、無料のモデルを選んでください";
+const MSG_FREE_BUSY: &str = "無料のモデルがどれも混んでいるか使えません。少し待ってからもう一度送ってください";
 
 /// 待っても直らない上流の失敗（と鍵がないとき）の文
 fn fatal_message(kind: &str) -> &'static str {
@@ -90,13 +96,67 @@ pub struct Route {
     pub credential: String,
 }
 
+/// 0 円ルーターの仮想のプロバイダー。OpenCode からは `free/auto` として見える
+pub const FREE_PROVIDER: &str = "free";
+/// ローカルの llama.cpp（`127.0.0.1:8080`）。鍵は要らない
+pub const LOCAL_PROVIDER: &str = "local";
+
+/// 既定の 0 円の道（仕様書 13 章）。上から順に試す。OpenRouter のモデル名は変わるので、設定の `freeChain` で差し替えられる
+pub const DEFAULT_FREE_CHAIN: &[&str] = &[
+    "openrouter/deepseek/deepseek-r1:free",
+    "openrouter/qwen/qwen3-235b-a22b:free",
+    "openrouter/meta-llama/llama-3.3-70b-instruct:free",
+    "local/local",
+];
+
 /// 既定の道（仕様書 13 章）
 pub fn default_routes() -> Vec<Route> {
     vec![
         Route { provider: "deepseek".into(), upstream: "https://api.deepseek.com".into(), credential: "altair.deepseek".into() },
         // 中国本土向けの platform.kimi.com の鍵は、api.moonshot.ai では通らない（M0）
         Route { provider: "moonshotai".into(), upstream: "https://api.moonshot.ai/v1".into(), credential: "altair.moonshot".into() },
+        Route { provider: "openrouter".into(), upstream: "https://openrouter.ai/api/v1".into(), credential: "altair.openrouter".into() },
+        Route { provider: LOCAL_PROVIDER.into(), upstream: "http://127.0.0.1:8080/v1".into(), credential: String::new() },
+        // 0 円ルーター（宛先は持たず、下の候補へ順に送る）
+        Route { provider: FREE_PROVIDER.into(), upstream: String::new(), credential: String::new() },
     ]
+}
+
+/// ローカルのモデルか（鍵もお金も要らない）
+pub fn is_local(provider: &str) -> bool {
+    provider == LOCAL_PROVIDER
+}
+
+/// 0 円で使える道か。OpenRouter は `:free` の付いたモデルだけを無料とみなす
+pub fn is_free(provider: &str, model: &str) -> bool {
+    provider == FREE_PROVIDER || is_local(provider) || (provider == "openrouter" && model.contains(":free"))
+}
+
+/// 0 円の道の候補を、送れる形（プロバイダー/モデル）に整える。空・形の悪いものは捨てる
+pub fn free_chain(configured: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for c in configured {
+        let c = c.trim();
+        let Some((provider, model)) = c.split_once('/') else { continue };
+        let (provider, model) = (provider.trim(), model.trim());
+        if provider.is_empty() || model.is_empty() || provider == FREE_PROVIDER || !is_free(provider, model) {
+            continue;
+        }
+        if out.iter().any(|o| o == c) || out.len() >= 8 {
+            continue;
+        }
+        out.push(c.to_string());
+    }
+    if out.is_empty() {
+        DEFAULT_FREE_CHAIN.iter().map(|s| (*s).to_string()).collect()
+    } else {
+        out
+    }
+}
+
+/// もう一度送れば直るかもしれない失敗か（0 円ルーターが次の候補へ進む目安）
+fn retryable_status(status: StatusCode) -> bool {
+    status.is_server_error() || matches!(status.as_u16(), 401 | 402 | 403 | 404 | 408 | 409 | 425 | 429)
 }
 
 /// 資格情報の名前から鍵を読む
@@ -216,10 +276,36 @@ async fn handle(State(ctx): State<Arc<Ctx>>, Path((provider, rest)): Path<(Strin
     }
 }
 
+/// 1 回の頼みに共通の、記録に使う値
+#[derive(Clone)]
+struct Base {
+    at_ms: i64,
+    task: Option<TaskBudget>,
+    conversation: Option<String>,
+    session: Option<String>,
+}
+
+impl Base {
+    fn record(&self, provider: &str, model: &str) -> UsageRecord {
+        UsageRecord {
+            at_ms: self.at_ms,
+            provider: provider.to_string(),
+            model: model.to_string(),
+            task_id: self.task.as_ref().map(|t| t.id.clone()),
+            conversation_id: self.conversation.clone(),
+            oc_session: self.session.clone(),
+            status: "ok",
+            ..Default::default()
+        }
+    }
+}
+
+fn zero_price() -> Price {
+    Price { hit: 0.0, miss: 0.0, output: 0.0, cache_write: 0.0, peak_multiplier: 1.0 }
+}
+
 async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -> Response {
     let at_ms = crate::now_ms();
-    let started = Instant::now();
-    let settings = ctx.app.settings();
     let session = headers.get(SESSION_HEADER).and_then(|v| v.to_str().ok()).map(|s| s.chars().take(128).collect::<String>());
     let parsed = serde_json::from_slice::<Value>(&body).ok().filter(Value::is_object);
     let model: String = parsed.as_ref().and_then(|v| v["model"].as_str()).unwrap_or_default().chars().take(100).collect();
@@ -231,56 +317,124 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
         }
     };
     let conversation = headers.get(CONVERSATION_HEADER).and_then(|v| v.to_str().ok()).map(|s| s.chars().take(64).collect::<String>());
-    let mut rec = UsageRecord {
-        at_ms,
-        provider: route.provider.clone(),
-        model: model.clone(),
-        task_id: task.as_ref().map(|t| t.id.clone()),
-        conversation_id: conversation,
-        oc_session: session,
-        status: "ok",
-        ..Default::default()
-    };
-
-    // 読めない本文と料金表にないモデルは、使った額を数えられないので通さない
+    let base = Base { at_ms, task, conversation, session };
     let Some(mut json) = parsed else {
+        let mut rec = base.record(&route.provider, &model);
         rec.status = "unpriced";
         rec.note = Some("unreadable".into());
         record(&ctx.app, &rec);
         return refuse(StatusCode::BAD_REQUEST, "altair_unreadable", MSG_UNREADABLE);
     };
-    let Some(price) = pricing::price_table(&settings.prices).get(&format!("{}/{model}", route.provider)).copied() else {
-        rec.status = "unpriced";
+    // 0 円ルーター：候補を順に試し、混んでいたら次の無料の道へ切り替える
+    if route.provider == FREE_PROVIDER {
+        return chat_free(ctx, headers, json, body, &base).await;
+    }
+    // 有料の道は、持ち主が許可したときだけ（0 円ルーターからは絶対に来ない）
+    if !is_free(&route.provider, &model) && !ctx.app.settings().allow_paid_models {
+        let mut rec = base.record(&route.provider, &model);
+        rec.status = "refused";
+        rec.note = Some("paid_off".into());
         record(&ctx.app, &rec);
-        return refuse(StatusCode::BAD_REQUEST, "altair_unpriced", MSG_UNPRICED);
+        return refuse(StatusCode::PAYMENT_REQUIRED, "altair_paid_off", MSG_PAID_OFF);
+    }
+    // 上の道のモデル名がそのままなら本文を変えない（OpenCode が送った形を保つ）
+    if model != json["model"].as_str().unwrap_or_default() {
+        json["model"] = Value::String(model.clone());
+    }
+    chat_one(ctx, route, headers, json, body, model, &base).await
+}
+
+/// 0 円の道を順に試す。無料の道から有料の道へは切り替えない
+async fn chat_free(ctx: &Arc<Ctx>, headers: &HeaderMap, json: Value, body: Bytes, base: &Base) -> Response {
+    let settings = ctx.app.settings();
+    let chain = free_chain(&settings.free_chain);
+    let requested: String = json["model"].as_str().unwrap_or("auto").trim().chars().take(200).collect();
+    let wanted = requested.strip_prefix(&format!("{FREE_PROVIDER}/")).unwrap_or(&requested);
+    let candidates: Vec<String> = if wanted == "auto" || wanted == "free" || wanted.is_empty() {
+        chain
+    } else if let Some((provider, model)) = wanted.split_once('/') {
+        if is_free(provider, model) && provider != FREE_PROVIDER { vec![wanted.to_string()] } else { chain }
+    } else {
+        chain
+    };
+    for (i, candidate) in candidates.iter().enumerate() {
+        let Some((provider, model)) = candidate.split_once('/') else { continue };
+        let Some(route) = ctx.routes.iter().find(|r| r.provider == provider).cloned() else { continue };
+        if !is_free(provider, model) || provider == FREE_PROVIDER {
+            continue;
+        }
+        let res = chat_one(ctx, &route, headers, json.clone(), body.clone(), model.to_string(), base).await;
+        if res.status().is_success() {
+            return res;
+        }
+        let retryable = retryable_status(res.status());
+        if retryable && i + 1 < candidates.len() {
+            tracing::info!("中継: 0 円の道 {candidate} が {} を返したので、次の無料の道へ進みます", res.status().as_u16());
+            continue;
+        }
+        if retryable {
+            break;
+        }
+        // 頼みそのものが悪い（400 など）なら、ほかのモデルでも同じなのでそのまま返す
+        return res;
+    }
+    refuse(StatusCode::TOO_MANY_REQUESTS, "altair_free_busy", MSG_FREE_BUSY)
+}
+
+/// 1 つの道へ送る。無料の道はお金の上限を見ず、金額は 0 で記録する
+async fn chat_one(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, mut json: Value, body: Bytes, model: String, base: &Base) -> Response {
+    let started = Instant::now();
+    let settings = ctx.app.settings();
+    let free = is_free(&route.provider, &model);
+    let mut rec = base.record(&route.provider, &model);
+
+    let price = if free {
+        zero_price()
+    } else {
+        let Some(price) = pricing::price_table(&settings.prices).get(&format!("{}/{model}", route.provider)).copied() else {
+            rec.status = "unpriced";
+            record(&ctx.app, &rec);
+            return refuse(StatusCode::BAD_REQUEST, "altair_unpriced", MSG_UNPRICED);
+        };
+        price
     };
 
-    match over_budget(&ctx.app, &settings, task.as_ref(), at_ms) {
-        Ok(None) => {}
-        Ok(Some(reason)) => {
-            rec.status = "refused";
-            rec.note = Some(reason.into());
-            record(&ctx.app, &rec);
-            tracing::info!("中継: 上限に達したので断りました（{reason}）");
-            let message = match reason {
-                "task_cap" => MSG_TASK_CAP,
-                "month_cap" => MSG_MONTH_CAP,
-                _ => MSG_BAD_RATE,
-            };
-            return refuse(StatusCode::PAYMENT_REQUIRED, "altair_cap", message);
-        }
-        Err(e) => {
-            tracing::error!("中継: 支出の記録を読めません: {e}");
-            return refuse(StatusCode::PAYMENT_REQUIRED, "altair_stop", MSG_LEDGER);
+    if !free {
+        match over_budget(&ctx.app, &settings, base.task.as_ref(), base.at_ms) {
+            Ok(None) => {}
+            Ok(Some(reason)) => {
+                rec.status = "refused";
+                rec.note = Some(reason.into());
+                record(&ctx.app, &rec);
+                tracing::info!("中継: 上限に達したので断りました（{reason}）");
+                let message = match reason {
+                    "task_cap" => MSG_TASK_CAP,
+                    "month_cap" => MSG_MONTH_CAP,
+                    _ => MSG_BAD_RATE,
+                };
+                return refuse(StatusCode::PAYMENT_REQUIRED, "altair_cap", message);
+            }
+            Err(e) => {
+                tracing::error!("中継: 支出の記録を読めません: {e}");
+                return refuse(StatusCode::PAYMENT_REQUIRED, "altair_stop", MSG_LEDGER);
+            }
         }
     }
 
-    let Some(key) = (ctx.keys)(&route.credential) else {
-        rec.status = "error";
-        rec.note = Some("nokey".into());
-        record(&ctx.app, &rec);
-        tracing::warn!("中継: 資格情報マネージャーに {} がありません", route.credential);
-        return refuse(StatusCode::PAYMENT_REQUIRED, "altair_stop", MSG_NO_KEY);
+    // ローカルは鍵が要らない。それ以外は資格情報マネージャーから読む
+    let key = if route.credential.trim().is_empty() {
+        None
+    } else {
+        match (ctx.keys)(&route.credential) {
+            Some(k) => Some(k),
+            None => {
+                rec.status = "error";
+                rec.note = Some("nokey".into());
+                record(&ctx.app, &rec);
+                tracing::warn!("中継: 資格情報マネージャーに {} がありません", route.credential);
+                return refuse(StatusCode::PAYMENT_REQUIRED, "altair_stop", MSG_NO_KEY);
+            }
+        }
     };
 
     // 流す答えの最後に、使った量を入れてもらう（OpenCode 1.19.6 は自分で付けるので、ふつうは本文を変えない）
@@ -291,19 +445,20 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
         }
         json["stream_options"]["include_usage"] = Value::Bool(true);
         serde_json::to_vec(&json).map(Bytes::from).unwrap_or(body)
+    } else if json["model"].as_str() != Some(model.as_str()) {
+        json["model"] = Value::String(model.clone());
+        serde_json::to_vec(&json).map(Bytes::from).unwrap_or(body)
     } else {
         body
     };
-    rec.peak = route.provider == "deepseek" && pricing::is_deepseek_peak(at_ms, &settings.cn_holidays);
+    rec.peak = route.provider == "deepseek" && pricing::is_deepseek_peak(base.at_ms, &settings.cn_holidays);
 
     let accept = headers.get(header::ACCEPT).cloned().unwrap_or_else(|| HeaderValue::from_static("*/*"));
-    let mut req = ctx
-        .client
-        .post(format!("{}/chat/completions", route.upstream.trim_end_matches('/')))
-        .header(header::CONTENT_TYPE, "application/json")
-        .header(header::ACCEPT, accept)
-        .bearer_auth(&key)
-        .body(body);
+    let url = format!("{}/chat/completions", route.upstream.trim_end_matches('/'));
+    let mut req = ctx.client.post(url).header(header::CONTENT_TYPE, "application/json").header(header::ACCEPT, accept).body(body);
+    if let Some(k) = key {
+        req = req.bearer_auth(k);
+    }
     if let Some(ua) = headers.get(header::USER_AGENT) {
         req = req.header(header::USER_AGENT, ua.clone());
     }
@@ -357,10 +512,20 @@ fn over_budget(app: &AppState, s: &Settings, task: Option<&TaskBudget>, at_ms: i
 }
 
 async fn models(ctx: &Ctx, route: &Route) -> Response {
-    let Some(key) = (ctx.keys)(&route.credential) else {
+    // 0 円ルーターの一覧は、いま使える無料の道（設定の freeChain と同じ）
+    if route.provider == FREE_PROVIDER {
+        let ids: Vec<Value> = free_chain(&ctx.app.settings().free_chain).into_iter().map(|id| json!({ "id": id })).collect();
+        return Json(json!({ "object": "list", "data": ids })).into_response();
+    }
+    let key = if route.credential.trim().is_empty() { None } else { (ctx.keys)(&route.credential) };
+    if key.is_none() && !route.credential.trim().is_empty() {
         return refuse(StatusCode::PAYMENT_REQUIRED, "altair_stop", MSG_NO_KEY);
-    };
-    match ctx.client.get(format!("{}/models", route.upstream.trim_end_matches('/'))).bearer_auth(key).send().await {
+    }
+    let mut req = ctx.client.get(format!("{}/models", route.upstream.trim_end_matches('/')));
+    if let Some(k) = key {
+        req = req.bearer_auth(k);
+    }
+    match req.send().await {
         Ok(resp) => {
             let status = resp.status();
             let pass = pass_headers(resp.headers());

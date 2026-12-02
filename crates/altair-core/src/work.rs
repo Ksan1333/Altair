@@ -21,6 +21,7 @@ mod merge;
 mod sched;
 mod talk;
 pub mod assist;
+mod context;
 pub use talk::{OWNER_MARK, say, transcript};
 pub use sched::{Start, next_offpeak, start_now, start_time, tick as sched_tick};
 pub use merge::{Blocked, Prepared, approve as approve_merge, is_workflow, prepare as prepare_merge, push as push_merge};
@@ -72,9 +73,9 @@ fn short_id(id: &str) -> String {
     hex[hex.len().saturating_sub(8)..].to_string()
 }
 
-/// モデルが外部か（M1 で使えるのは中継を通る DeepSeek・Moonshot だけ）
+/// モデルが外部か（ローカル以外で、中継が知っているプロバイダー）
 fn external_provider(provider: &str) -> bool {
-    crate::relay::default_routes().iter().any(|r| r.provider == provider)
+    !crate::relay::is_local(provider) && crate::relay::default_routes().iter().any(|r| r.provider == provider)
 }
 
 /// 長い文を上限のバイト数までで切る（文字の途中では切らない）
@@ -382,6 +383,15 @@ async fn prepare_and_prompt(app: &Shared, oc: &std::sync::Arc<crate::opencode::O
         .map_err(|e| e.to_string())?;
     let rules = read_common_rules(app.common_rules().as_deref());
     let mut system = system_text(repo, &wt, &branch, rules.as_deref());
+    // 先回りして集めた文脈（関連ファイル・git の様子・足りない仕様の補い方）を添える
+    if let Ok(wt_ref) = worktree_of(app, repo, &wt) {
+        let block = context::block(repo, task, &wt_ref);
+        if !block.trim().is_empty() {
+            system.push('\n');
+            system.push_str(&block);
+            let _ = app.store.add_task_event(&task.id, "context", &json!({ "related": context::summary(repo, task) }));
+        }
+    }
     // 関係しそうな記憶を添える（MEM-03。送り先が「ローカルだけ」なら添えない）
     if repo.destination != "local" {
         let used = crate::memory::related_to_work(app, &repo.name, &format!("{} {}", task.title, task.goal));
@@ -519,14 +529,22 @@ pub(crate) fn check_model(app: &AppState, repo: &Repo, model: &str) -> Result<St
     let Some((provider, _)) = model.split_once('/') else {
         return Err(WorkError::Refused("モデルは「プロバイダー/モデル」の形で選んでください".into()));
     };
+    // ローカルのモデルは、どの送り先でも使える（外に出ない。0 円）
+    if crate::relay::is_local(provider) {
+        return Ok(model.to_string());
+    }
     if external_provider(provider) && repo.destination != "open" {
         let why = if repo.destination == "local" { "「ローカルだけ」" } else { "「記録を残さない経路だけ」" };
         return Err(WorkError::Refused(format!(
-            "このリポジトリの送り先は{why}なので、{provider} には頼めません（送り先は設定のリポジトリで変えられます。ローカルのモデルと記録を残さない経路は M2 以降）"
+            "このリポジトリの送り先は{why}なので、{provider} には頼めません（送り先は設定のリポジトリで変えられます。外に出ないローカルのモデルは使えます）"
         )));
     }
     if !external_provider(provider) {
-        return Err(WorkError::Refused(format!("{provider} のモデルはまだ使えません（使えるのは DeepSeek と Kimi だけ）")));
+        return Err(WorkError::Refused(format!("{provider} のモデルはまだ使えません（使えるのは DeepSeek・Kimi・OpenRouter の無料モデル・ローカルです）")));
+    }
+    // 0 円の道は料金表にないモデルでも使える（使った額は 0）
+    if crate::relay::is_free(provider, model) {
+        return Ok(model.to_string());
     }
     if !crate::pricing::price_table(&app.settings().prices).contains_key(model) {
         return Err(WorkError::Refused(format!("{model} は料金表にないので、使った額を数えられません。設定の料金表に足すと使えます")));

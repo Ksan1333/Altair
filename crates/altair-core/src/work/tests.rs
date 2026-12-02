@@ -83,7 +83,7 @@ async fn opencodeを起こせなければ作業は失敗で残り_worktreeは作
     let plan = LaunchPlan {
         bin: dir.path().join("none.exe"),
         root: dir.path().join("oc"),
-        shell: Some(dir.path().join("bash.exe")),
+        shell: Some(if cfg!(windows) { dir.path().join("bash.exe") } else { PathBuf::from("/bin/sh") }),
         bin_dir: None,
         providers: vec![],
         allow_net: false,
@@ -175,9 +175,11 @@ fn 出来事で作業の状態を進める() {
 }
 
 #[test]
-fn 確認に続けて2回落ちたら止めて聞き_通れば数え直す() {
-    assert_eq!(next_after_check(false, 0), (Next::Fix, 1));
-    assert_eq!(next_after_check(false, 1), (Next::Stuck, 2));
+fn 確認に続けて5回落ちるまで自力で直し_通れば数え直す() {
+    for (before, after) in [(0, 1), (1, 2), (2, 3), (3, 4)] {
+        assert_eq!(next_after_check(false, before), (Next::Fix, after));
+    }
+    assert_eq!(next_after_check(false, 4), (Next::Stuck, flow::MAX_FIX_ATTEMPTS));
     assert_eq!(next_after_check(true, 1), (Next::Done, 0));
     // 作業の場所のせいで落ちたら、直させずに止めて聞く
     assert_eq!(flow::environment_problem("'pnpm' は、内部コマンドまたは外部コマンド、操作可能なプログラム…"), Some("tool"));

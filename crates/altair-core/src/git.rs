@@ -313,8 +313,11 @@ fn bytecount_lines(b: &[u8]) -> u64 {
 
 /// worktree の中の相対パスとして安全か（外へ出ない・オプションに見えない）
 pub fn safe_rel_path(p: &str) -> bool {
-    let path = Path::new(p);
-    !p.is_empty() && !p.starts_with('-') && path.is_relative() && path.components().all(|c| matches!(c, std::path::Component::Normal(_)))
+    // Windows の絶対パス（C:/x・C:\x）は、Linux で動かしても相対パスとして通さない
+    if p.is_empty() || p.starts_with('-') || p.starts_with('/') || p.starts_with('\\') || p.as_bytes().get(1) == Some(&b':') {
+        return false;
+    }
+    !p.split(['/', '\\']).any(|c| c.is_empty() || c == "." || c == "..")
 }
 
 /// 1 つのファイルの差分（unified diff）。git が知らないファイルは全体を足した形で出す

@@ -83,6 +83,10 @@ async fn fake_handler(UpState(seen): UpState<SeenLog>, uri: Uri, headers: Header
         "toolong" => Some((400, json!({ "message": "context length exceeded (fake)", "type": "invalid_request_error" }))),
         _ => None,
     };
+    // 0 円ルーターの試験：r1 の無料モデルだけ混んでいる
+    if mode == "fallback" && req["model"].as_str().is_some_and(|m| m.contains("deepseek-r1:free")) {
+        return (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "1")], Json(json!({ "error": { "message": "Rate limit reached (fake)" } }))).into_response();
+    }
     if let Some((status, error)) = fail {
         return (StatusCode::from_u16(status).unwrap(), [(header::RETRY_AFTER, "3")], Json(json!({ "error": error }))).into_response();
     }
@@ -151,6 +155,9 @@ async fn env_full(settings: Settings, upstream: Option<&str>, with_keys: &'stati
     let routes = vec![
         Route { provider: "deepseek".into(), upstream: url.clone(), credential: "altair.deepseek".into() },
         Route { provider: "moonshotai".into(), upstream: format!("{url}/v1"), credential: "altair.moonshot".into() },
+        Route { provider: "openrouter".into(), upstream: format!("{url}/or"), credential: "altair.openrouter".into() },
+        Route { provider: LOCAL_PROVIDER.into(), upstream: url.clone(), credential: String::new() },
+        Route { provider: FREE_PROVIDER.into(), upstream: String::new(), credential: String::new() },
     ];
     let keys: KeySource = Arc::new(move |name: &str| with_keys.contains(&name).then(|| UPSTREAM_KEY.to_string()));
     let relay = start(st.clone(), RelayConfig { routes, keys }).await.unwrap();
@@ -190,6 +197,12 @@ impl Env {
     /// deepseek に送り、状態と本文（JSON）を返す
     async fn call(&self, body: &Value, session: Option<&str>) -> (StatusCode, Value) {
         let res = self.post("deepseek", body, session).await;
+        (res.status(), json_of(res).await)
+    }
+
+    /// 指定したプロバイダー（0 円ルーターを含む）に送る
+    async fn call_provider(&self, provider: &str, body: &Value, session: Option<&str>) -> (StatusCode, Value) {
+        let res = self.post(provider, body, session).await;
         (res.status(), json_of(res).await)
     }
 
@@ -459,14 +472,14 @@ async fn 円のレートが正しくなければ_上限と比べられないの�
 
 #[test]
 fn 断りの文は数字も英字も入れず_opencode_がやり直す型に合わない() {
-    let mut all = vec![MSG_TOKEN, MSG_PATH, MSG_UNREADABLE, MSG_UNPRICED, MSG_TASK_CAP, MSG_MONTH_CAP, MSG_BAD_RATE, MSG_LEDGER, MSG_NO_KEY, MSG_NETWORK];
+    let mut all = vec![MSG_TOKEN, MSG_PATH, MSG_UNREADABLE, MSG_UNPRICED, MSG_TASK_CAP, MSG_MONTH_CAP, MSG_BAD_RATE, MSG_LEDGER, MSG_NO_KEY, MSG_NETWORK, MSG_PAID_OFF, MSG_FREE_BUSY];
     all.extend(["balance", "auth", "daily_limit", "nokey"].map(fatal_message));
     for m in &all {
         assert!(!m.chars().any(|c| c.is_ascii_alphanumeric()), "{m}");
         assert!(!retried_by_opencode(m), "{m}");
     }
     // 本文全体（type も入る）でも合わない
-    for kind in ["altair_token", "altair_path", "altair_unreadable", "altair_unpriced", "altair_cap", "altair_stop", "altair_network"] {
+    for kind in ["altair_token", "altair_path", "altair_unreadable", "altair_unpriced", "altair_cap", "altair_stop", "altair_network", "altair_paid_off", "altair_free_busy"] {
         for m in &all {
             let body = json!({ "error": { "message": m, "type": kind } }).to_string();
             assert!(!retried_by_opencode(&body), "{body}");
@@ -647,4 +660,63 @@ async fn 中継がなければ会話は理由を残して終わる() {
     let m = crate::chat::reply(&st, &conv.id, Some("deepseek/deepseek-flash"), tx).await.unwrap();
     assert_eq!(m.status, "error");
     assert!(m.text.contains("中継"));
+}
+
+
+#[test]
+fn 零円の道は無料とローカルだけ_有料の道は入れない() {
+    let chain = free_chain(&[
+        "deepseek/deepseek-flash".into(),
+        "openrouter/deepseek/deepseek-r1:free".into(),
+        "openrouter/some/paid-model".into(),
+        "local/local".into(),
+        "free/auto".into(),
+    ]);
+    assert_eq!(chain, vec!["openrouter/deepseek/deepseek-r1:free", "local/local"]);
+    assert!(is_free("openrouter", "x:free"));
+    assert!(!is_free("openrouter", "x"));
+    assert!(is_free("local", "anything"));
+    // 何もなければ既定
+    assert_eq!(free_chain(&[]).len(), DEFAULT_FREE_CHAIN.len());
+}
+
+#[tokio::test]
+async fn 零円ルーターは混んだ無料の道を飛ばして次へ進み_零円で記録する() {
+    let settings = Settings { free_chain: vec!["openrouter/deepseek/deepseek-r1:free".into(), "local/local".into()], ..Default::default() };
+    let e = env_full(settings, None, &["altair.openrouter"]).await;
+    let (s, j) = e.call_provider(FREE_PROVIDER, &json!({ "model": "auto", "messages": [{ "role": "user", "content": "fallback" }] }), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["choices"][0]["message"]["content"], "ok");
+    let seen = e.seen();
+    assert_eq!(seen.len(), 2, "1 つ目が混んで、2 つ目へ進む");
+    assert_eq!(seen[0].body["model"], "deepseek/deepseek-r1:free");
+    assert_eq!(seen[1].body["model"], "local");
+    assert_eq!(seen[0].authorization, format!("Bearer {UPSTREAM_KEY}"));
+    assert_eq!(seen[1].authorization, "", "ローカルは鍵を付けない");
+    let rows = e.wait_rows(2).await;
+    assert_eq!((rows[0].provider.as_str(), rows[0].status.as_str(), rows[0].note.as_deref()), ("openrouter", "error", Some("http_429")));
+    assert_eq!((rows[1].provider.as_str(), rows[1].model.as_str(), rows[1].status.as_str()), (LOCAL_PROVIDER, "local", "ok"));
+    assert!(rows.iter().all(|r| r.usd.abs() < f64::EPSILON), "0 円");
+}
+
+#[tokio::test]
+async fn 零円ルーターは候補が全部だめなら429で止まり_有料へは行かない() {
+    let settings = Settings { free_chain: vec!["local/local".into()], ..Default::default() };
+    let e = env_full(settings, None, &[]).await;
+    let (s, j) = e.call_provider(FREE_PROVIDER, &json!({ "model": "auto", "messages": [{ "role": "user", "content": "busy" }] }), None).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(j["error"], json!({ "message": MSG_FREE_BUSY, "type": "altair_free_busy" }));
+    assert_eq!(e.seen().len(), 1, "有料の道は試さない");
+}
+
+#[tokio::test]
+async fn 有料の許可を切ると_持ち主が選んだ有料のモデルも断る() {
+    let e = env_full(Settings { allow_paid_models: false, ..Default::default() }, None, &["altair.deepseek"]).await;
+    let (s, j) = e.call(&ask("x"), None).await;
+    assert_eq!(s, StatusCode::PAYMENT_REQUIRED);
+    assert_eq!(j["error"], json!({ "message": MSG_PAID_OFF, "type": "altair_paid_off" }));
+    assert!(e.seen().is_empty());
+    // 0 円の道は、許可を切っていても使える
+    let (s, _) = e.call_provider(FREE_PROVIDER, &json!({ "model": "auto", "messages": [{ "role": "user", "content": "x" }] }), None).await;
+    assert_eq!(s, StatusCode::OK);
 }
