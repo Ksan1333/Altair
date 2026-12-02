@@ -10,48 +10,51 @@ const CALLS: [&str; 7] = ["ネエ", "ネー", "ネェ", "オイ", "ヘイ", "HEY
 
 /// 持ち主が足した呼びかけの言葉（設定の「呼びかけの言葉」。2026-12-03 ユーザーの希望「反応しやすい言葉で呼びかけたい」）。
 /// 比べる用の形（カタカナ・大文字）で持つ
-/// （もとの名前の仲間を使うか, 足した言葉）。試験では、ほかの試験と混ざらないようスレッドごとに持つ
+/// （もとの名前の仲間を使うか, 足した言葉, 呼び方）。試験では、ほかの試験と混ざらないようスレッドごとに持つ
 #[cfg(not(test))]
-static CONF: std::sync::RwLock<(bool, Vec<String>)> = std::sync::RwLock::new((true, Vec::new()));
+static CONF: std::sync::RwLock<(bool, Vec<String>, String)> = std::sync::RwLock::new((true, Vec::new(), String::new()));
 #[cfg(test)]
 thread_local! {
-    static CONF: std::cell::RefCell<(bool, Vec<String>)> = const { std::cell::RefCell::new((true, Vec::new())) };
+    static CONF: std::cell::RefCell<(bool, Vec<String>, String)> = const { std::cell::RefCell::new((true, Vec::new(), String::new())) };
 }
 
 #[cfg(not(test))]
-fn conf() -> (bool, Vec<String>) {
+fn conf() -> (bool, Vec<String>, String) {
     CONF.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 #[cfg(not(test))]
-fn set_conf(c: (bool, Vec<String>)) {
+fn set_conf(c: (bool, Vec<String>, String)) {
     *CONF.write().unwrap_or_else(|e| e.into_inner()) = c;
 }
 #[cfg(test)]
-fn conf() -> (bool, Vec<String>) {
+fn conf() -> (bool, Vec<String>, String) {
     CONF.with(|c| c.borrow().clone())
 }
 #[cfg(test)]
-fn set_conf(c: (bool, Vec<String>)) {
+fn set_conf(c: (bool, Vec<String>, String)) {
     CONF.with(|x| *x.borrow_mut() = c);
 }
 
 /// 足した呼びかけの言葉を入れ替える（2 文字より短いものは、ふだんの言葉で呼んだことになりやすいので使わない）
 pub fn set_extra_names(words: &[String]) {
     let list: Vec<String> = words.iter().map(|w| norm(w)).filter(|w| w.chars().count() >= 3).collect();
-    set_conf((conf().0, list));
+    let (family, _, name) = conf();
+    set_conf((family, list, name));
 }
 
 /// 呼び方（設定の「呼び方」。2026-12-03 ユーザーの希望「アルテアという呼び方に。設定から変えられるように」）と、
 /// 録音して覚えた聞こえ方を入れる。呼び方が「アルタイル」「アルテア」など、もとの名前の仲間なら、仲間の聞き違いも認める。
-/// ほかの呼び方にしたら、もとの名前では応えない
+/// ほかの呼び方にしたら、もとの名前では応えない。
+/// 1 音違いの聞き違いは、設定した呼び方を基準に比べる（2026-12-04：既定を「アルテア」に変えたのに
+/// 聞き違いは「アルタイル」としか比べておらず、呼んでも反応しづらかった）
 pub fn set_names(name: &str, words: &[String]) {
     let n = norm(name);
     let family = n.chars().count() < 3 || NAMES.contains(&n.as_str());
     let mut list: Vec<String> = words.iter().map(|w| norm(w)).filter(|w| w.chars().count() >= 3).collect();
     if !family {
-        list.insert(0, n);
+        list.insert(0, n.clone());
     }
-    set_conf((family, list));
+    set_conf((family, list, if family { n } else { String::new() }));
 }
 
 /// 呼びかけなら、名前のあとに続けて言ったこと（なければ空）を返す。呼びかけでなければ None
@@ -81,12 +84,12 @@ pub fn wake_split(heard: &str) -> Option<String> {
             break;
         }
     }
-    let (family, extra) = conf();
+    let (family, extra, name) = conf();
     let builtin: &[&str] = if family { &NAMES } else { &[] };
     let exact = builtin.iter().copied().chain(extra.iter().map(String::as_str)).filter(|n| rest.starts_with(*n)).map(|n| n.chars().count()).max();
     // 1 音だけ違う聞き違い（「アルタイム」「アルカイル」など）も名前とみなす。ア で始まるものだけ（2026-12-01：呼んでも認識しないと言われた）
     let head: Vec<char> = rest.chars().take(6).collect();
-    let fuzzy = if family { sounds_like_name(rest) } else { None };
+    let fuzzy = if family { sounds_like_name(rest, if name.is_empty() { "アルタイル" } else { &name }) } else { None };
     // 一覧の名前に当たればそちら（「アルタイ起きてる？」の「起」を名前に含めない）。ただし 1 音違いの 5 文字がカタカナで終わる
     // ときは、そちらが長い名前（「アルタイム」を「アルタイ」＋「ム」にしない）
     let name_len = match (exact, fuzzy) {
@@ -121,13 +124,17 @@ fn same_sound(a: char, b: char) -> bool {
     a == b || (R.contains(a) && R.contains(b)) || (T.contains(a) && T.contains(b))
 }
 
-/// 先頭が「アルタイル」と聞き違えた形か。そうなら名前に当たる長さ（4〜6 文字）を返す。
-/// ア で始まり、似た音を同じとみなして 1 音までの違いのもの（足す・消す・替える）
-fn sounds_like_name(rest: &str) -> Option<usize> {
-    let name = ['ア', 'ル', 'タ', 'イ', 'ル'];
+/// 先頭が「name」と聞き違えた形か。そうなら名前に当たる長さを返す。
+/// name の 1 文字目で始まり、似た音を同じとみなして 1 音までの違いのもの（足す・消す・替える）。
+/// 4 文字の名前（「アルテア」など）は、消す・足すを許すとふだんの言葉に当たりやすいので、同じ長さで 1 音だけ違うものだけ認める
+fn sounds_like_name(rest: &str, name_s: &str) -> Option<usize> {
+    let name: Vec<char> = name_s.chars().collect();
+    if name.len() < 4 {
+        return None;
+    }
     // 小さい ャュョ などは前の音に付くので、比べるときは数えない（「アルチャイル」を「アルチイル」として比べる）。返す長さは元の文字で
     let all: Vec<char> = rest.chars().take(8).collect();
-    if all.first() != Some(&'ア') {
+    if all.first() != Some(&name[0]) {
         return None;
     }
     let small = |c: &char| "ャュョァィゥェォ".contains(*c);
@@ -150,7 +157,11 @@ fn sounds_like_name(rest: &str) -> Option<usize> {
         }
         end
     };
-    (4..=head.len()).map(|n| (edit_distance_by(&head[..n], &name, same_sound), n)).filter(|(d, _)| *d <= 1).min_by_key(|(d, n)| (*d, std::cmp::Reverse(*n))).map(|(_, n)| len_of(n))
+    let (lo, hi) = if name.len() <= 4 { (name.len(), name.len()) } else { (name.len() - 1, head.len()) };
+    if head.len() < lo {
+        return None;
+    }
+    (lo..=hi.min(head.len())).map(|n| (edit_distance_by(&head[..n], &name, same_sound), n)).filter(|(d, _)| *d <= 1).min_by_key(|(d, n)| (*d, std::cmp::Reverse(*n))).map(|(_, n)| len_of(n))
 }
 
 /// 文字の並びの違い（足す・消す・替えるの回数）
@@ -371,6 +382,13 @@ mod more_tests {
         set_names("アルテア", &[]);
         assert_eq!(wake_split("アルテア、いま何時？").as_deref(), Some("いま何時？"));
         assert_eq!(wake_split("アルタイル").as_deref(), Some(""));
+        // 聞き違いは、設定した呼び方（アルテア）を基準に比べる（2026-12-04）
+        assert_eq!(wake_split("アルデア、明日の天気").as_deref(), Some("明日の天気"));
+        assert_eq!(wake_split("アルテヤ").as_deref(), Some(""));
+        assert_eq!(wake_split("アルティア").as_deref(), Some(""));
+        // 呼び方に寄っていない言葉は呼びかけにしない
+        assert_eq!(wake_split("ありがとう"), None);
+        assert_eq!(wake_split("アルバイト"), None);
         // ほかの呼び方にしたら、もとの名前では応えず、録音して覚えた聞こえ方でも応える
         set_names("シリウス", &["知り薄".into()]);
         assert_eq!(wake_split("シリウス、いま何時？").as_deref(), Some("いま何時？"));
