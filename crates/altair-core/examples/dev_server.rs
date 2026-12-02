@@ -214,7 +214,7 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     let min = 60_000;
     s.add_notice(now - 300 * min, "result", "終わりました：ボタンの色をそろえる", "push しました（3f2a9c1）", "s1", false, "", "summarized")?;
     // 先回りの知らせ（架空。M4-2）
-    s.add_notice(now - 260 * min, "summary", "朝のまとめ", "夜の知らせ 1 件・終わった作業 2・承認待ち 1・昨日 38 円（今月 4012 円）・Release まだ 1", "s5", false, "#/settings/notify", "sent")?;
+    s.add_notice(now - 260 * min, "summary", "朝のまとめ", "夜の知らせ 1 件・終わった作業 2・承認待ち 1・昨日 38 円（今月 4012 円）・Release まだ 1", "s5", false, "#/notices", "sent")?;
     s.add_notice(now - 250 * min, "release", "Release がまだです：sample-app", "v1.2.0 のあとに commit が 4 個あります（いちばん古いのは 5 日前）", "s6", false, "#/settings/repos", "sent")?;
     s.add_notice(now - 240 * min, "tidy", "片づけ忘れ：sample-tool", "commit していない変更 2 ファイルが 3 日以上そのままです", "s7", false, "#/settings/repos", "sent")?;
     s.add_notice(now - 200 * min, "budget", "月の予算の 80% を超えました", "今月 4012 円 / 5000 円", "s2", false, "#/spend", "sent")?;
@@ -289,6 +289,34 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     s.add_memory(NewMemory { kind: "fact", text: "平日の昼は仕事で PC を見られない", source: "auto", ..Default::default() })?;
     s.link_used_memories(second.id, &[m1.id, m2.id])?;
     s.add_conversation("Release ノートの見出し", "pc")?;
+    // アーティファクトの会話（架空。ピン止めしておく。2026-12-02）
+    let art = s.add_conversation("設定画面の案", "pc")?;
+    s.add_message(&art.id, "user", "sample-app の設定画面の案を、スイッチを押せる形で作って", None, None, "ok")?;
+    let v1 = r#"<style>body{font-family:"BIZ UDPGothic",sans-serif;margin:24px}h1{font-size:20px}label{display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-bottom:1px solid #8884;max-width:420px}</style>
+<h1>sample-app の設定</h1>
+<label>夜は知らせない <input type="checkbox" checked></label>
+<label>自動で更新する <input type="checkbox"></label>"#;
+    let (a, n) = s.save_artifact(&art.id, "設定画面の案", "html", v1, true)?;
+    let m = s.add_message(&art.id, "assistant", &format!("スイッチを押して試せます。\n{}", altair_core::artifact::marker(&a.id, n)), Some("deepseek/deepseek-flash"), Some(0.3 / rate), "ok")?;
+    s.set_artifact_message(&a.id, n, m.id)?;
+    s.add_message(&art.id, "user", "押したら下に「保存しました」と出して", None, None, "ok")?;
+    let v2 = format!(
+        "{v1}\n<p id=\"msg\" role=\"status\"></p>\n<script>for (const c of document.querySelectorAll('input')) c.addEventListener('change', () => {{ document.getElementById('msg').textContent = '保存しました'; }});</script>"
+    );
+    let (a, n) = s.save_artifact(&art.id, "設定画面の案", "html", &v2, true)?;
+    let icon = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#2B5CB0"/><path d="M18 40l10-16l8 12l6-8l6 12" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="46" cy="18" r="5" fill="#FAC775"/></svg>"##;
+    let (b, bn) = s.save_artifact(&art.id, "アイコンの案", "svg", icon, true)?;
+    let m = s.add_message(
+        &art.id,
+        "assistant",
+        &format!("直しました。アイコンの案も付けます。\n{}\n{}", altair_core::artifact::marker(&a.id, n), altair_core::artifact::marker(&b.id, bn)),
+        Some("deepseek/deepseek-flash"),
+        Some(0.4 / rate),
+        "ok",
+    )?;
+    s.set_artifact_message(&a.id, n, m.id)?;
+    s.set_artifact_message(&b.id, bn, m.id)?;
+    s.pin_conversation(&art.id, true)?;
     let dev = s.add_device("[端末名]", &auth::hash_secret(vega_key))?;
     s.touch_device(dev)?;
     Ok(())

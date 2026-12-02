@@ -8,6 +8,8 @@ export interface Conversation {
   repoId: string | null;
   createdMs: number;
   updatedMs: number;
+  /** ピン止めした時刻（外していれば null） */
+  pinnedMs: number | null;
   last?: { role: string; text: string; createdMs: number } | null;
 }
 

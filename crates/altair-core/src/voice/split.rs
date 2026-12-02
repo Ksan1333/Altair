@@ -2,7 +2,7 @@
 //!
 //! - 流れてくる返事から、作業の提案の印（`[[作業|…]]`）を抜く（画面にも声にも出さない。[`MarkerFilter`]）
 //! - 「。」「！」「？」と改行で区切る。1 文目だけは読点（、）でも区切って早く読み始める（M3-0：読点までなら約 0.4 秒）
-//! - コードの囲み（```）は読まず、「コードは画面に出しました」と 1 度だけ言う。記号や URL は読まない
+//! - コードの囲み（```）は読まず、「コードは画面に出しました」と 1 度だけ言う。アーティファクト（`<artifact …>…</artifact>`）も同じ。記号や URL は読まない
 
 /// 作業の提案の印の始まりと終わり
 pub const MARK_OPEN: &str = "[[";
@@ -59,11 +59,21 @@ impl MarkerFilter {
 pub struct Splitter {
     buf: String,
     sent: usize,
-    in_code: bool,
-    said_code: bool,
+    /// 読まない囲み（コード・アーティファクト）の中なら、その囲みの番号
+    inside: Option<usize>,
+    /// 囲みごとに、もう「画面に出しました」と言ったか
+    said: [bool; 2],
 }
 
 const ENDS: [char; 6] = ['。', '！', '？', '!', '?', '\n'];
+
+/// 読まない囲み：開き・閉じ・代わりに 1 度だけ言うこと。開きの行（```rust・<artifact title="…">）の残りも中身として捨てる
+const BLOCKS: [(&str, &str, &str); 2] = [("```", "```", "コードは画面に出しました。"), ("<artifact", "</artifact>", "アーティファクトは画面に出しました。")];
+
+/// buf の終わりが pat の頭と重なる長さ（閉じかけ・開きかけの印を残す）
+fn partial_tail(buf: &str, pat: &str) -> usize {
+    (1..pat.len()).rev().find(|&k| buf.ends_with(&pat[..k])).unwrap_or(0)
+}
 
 impl Splitter {
     /// 見せてよい文字の続きを足し、読める区切りを返す
@@ -71,39 +81,39 @@ impl Splitter {
         self.buf.push_str(text);
         let mut out = Vec::new();
         loop {
-            // コードの囲みの中は、閉じるまで読まない
-            if self.in_code {
-                match self.buf.find("```") {
+            // 囲みの中は、閉じるまで読まない
+            if let Some(b) = self.inside {
+                let close = BLOCKS[b].1;
+                match self.buf.find(close) {
                     Some(i) => {
-                        self.buf.drain(..i + 3);
-                        self.in_code = false;
+                        self.buf.drain(..i + close.len());
+                        self.inside = None;
                         continue;
                     }
                     None => {
-                        // 「`` 」で終わっていれば閉じかけなので残す
-                        let keep = self.buf.len() - self.buf.trim_end_matches('`').len();
+                        let keep = partial_tail(&self.buf, close);
                         let cut = self.buf.len() - keep;
                         self.buf.drain(..cut);
                         return out;
                     }
                 }
             }
-            let code_at = self.buf.find("```");
+            let block_at = BLOCKS.iter().enumerate().filter_map(|(n, (open, ..))| self.buf.find(open).map(|i| (i, n))).min();
             let first = self.sent == 0;
             let end_at = self
                 .buf
                 .char_indices()
                 .find(|&(i, c)| ENDS.contains(&c) || (first && (c == '、' || c == ',') && self.buf[..i].chars().count() >= 3))
                 .map(|(i, c)| i + c.len_utf8());
-            match (code_at, end_at) {
-                (Some(c), e) if e.is_none_or(|e| c < e) => {
-                    let before: String = self.buf.drain(..c + 3).collect();
-                    self.emit(&before[..before.len() - 3], &mut out);
-                    self.in_code = true;
-                    // 開きの行（```rust など）の言語名も、閉じるまでの中身として捨てる
-                    if !self.said_code {
-                        self.said_code = true;
-                        out.push("コードは画面に出しました。".into());
+            match (block_at, end_at) {
+                (Some((c, n)), e) if e.is_none_or(|e| c < e) => {
+                    let open = BLOCKS[n].0;
+                    let before: String = self.buf.drain(..c + open.len()).collect();
+                    self.emit(&before[..before.len() - open.len()], &mut out);
+                    self.inside = Some(n);
+                    if !self.said[n] {
+                        self.said[n] = true;
+                        out.push(BLOCKS[n].2.into());
                         self.sent += 1;
                     }
                 }
@@ -112,7 +122,7 @@ impl Splitter {
                     self.emit(&piece, &mut out);
                 }
                 _ => {
-                    // 「`」で終わっていればコードの囲みの始まりかもしれないので、待つ
+                    // 文の終わりがまだない（囲みの開きかけ「`」「<arti」もここで待つ）
                     return out;
                 }
             }
@@ -122,7 +132,7 @@ impl Splitter {
     /// 返事が終わった：残りを返す
     pub fn finish(mut self) -> Vec<String> {
         let mut out = Vec::new();
-        if !self.in_code {
+        if self.inside.is_none() {
             let rest = std::mem::take(&mut self.buf);
             self.emit(&rest, &mut out);
         }
@@ -209,5 +219,14 @@ mod tests {
         assert_eq!(speakable("**大事**な点は `npm run check` です"), "大事な点は npm run check です");
         assert_eq!(speakable("- 詳しくは https://example.invalid/a を見て"), "詳しくは リンク を見て");
         assert_eq!(speakable("---\n"), "");
+    }
+
+    #[test]
+    fn アーティファクトの中は読まず_切れ目で分かれても閉じまで飛ばす() {
+        let (spoken, ..) = run(&["案を作りました。\n<arti", "fact title=\"画面\" kind=\"html\">\n<p>本文。</p>\n</arti", "fact>\n色は変えられます。"]);
+        assert_eq!(spoken, vec!["案を作りました。", "アーティファクトは画面に出しました。", "色は変えられます。"]);
+        // 閉じないまま終わったら、中身は読まない
+        let (spoken, ..) = run(&["どうぞ。<artifact title=\"a\">\n<p>途中。"]);
+        assert_eq!(spoken, vec!["どうぞ。", "アーティファクトは画面に出しました。"]);
     }
 }

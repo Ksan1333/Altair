@@ -23,7 +23,11 @@ export function SideNav({ current, home, waiting }: { current: NavKey; home: Hom
     { key: "spend", label: "支出", icon: "spend", route: { name: "spend" } },
     { key: "memory", label: "記憶", icon: "memory", route: { name: "memory" } },
   ];
-  const settings: Item = { key: "settings", label: "設定", icon: "settings", route: { name: "settings" } };
+  // 知らせは設定の上（2026-12-02 ユーザーの希望）
+  const bottom: Item[] = [
+    { key: "notices", label: "知らせ", icon: "bell", route: { name: "notices" } },
+    { key: "settings", label: "設定", icon: "settings", route: { name: "settings" } },
+  ];
   const link = (it: Item) => (
     <a key={it.key} href={routeHash(it.route)} className={`nav-item${current === it.key ? " on" : ""}`} aria-current={current === it.key ? "page" : undefined}>
       <Icon name={it.icon} />
@@ -34,7 +38,7 @@ export function SideNav({ current, home, waiting }: { current: NavKey; home: Hom
   return (
     <nav className="sidenav" aria-label="画面">
       <div className="nav-list">{items.map(link)}</div>
-      <div className="nav-list">{link(settings)}</div>
+      <div className="nav-list">{bottom.map(link)}</div>
     </nav>
   );
 }

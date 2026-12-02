@@ -2,6 +2,7 @@
 //! 起動時に `PRAGMA quick_check` を行い、だめなら開かない（呼ぶ側が書き込みを止めて知らせる。14 章）。
 
 mod approvals;
+mod artifacts;
 mod conversations;
 mod devices;
 mod memories;
@@ -12,6 +13,7 @@ mod tasks;
 mod usage;
 
 pub use approvals::Approval;
+pub use artifacts::{Artifact, ArtifactVersion};
 pub use conversations::{Conversation, Message};
 pub use devices::Device;
 pub use memories::{Memory, NewMemory};
@@ -42,6 +44,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0006_plan_check.sql"),
     include_str!("../../migrations/0007_notifications.sql"),
     include_str!("../../migrations/0008_memory.sql"),
+    include_str!("../../migrations/0009_artifacts_pin.sql"),
 ];
 
 /// DB。1 つの接続を Mutex で守って使う（Altair の書き込みは少ないので、これで足りる）

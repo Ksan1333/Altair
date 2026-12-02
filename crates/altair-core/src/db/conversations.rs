@@ -15,6 +15,8 @@ pub struct Conversation {
     pub repo_id: Option<String>,
     pub created_ms: i64,
     pub updated_ms: i64,
+    /// ピン止めした時刻（外していれば None）。一覧ではピン止めしたものを先に並べる
+    pub pinned_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -34,11 +36,11 @@ pub struct Message {
     pub status: String,
 }
 
-const CONV_COLS: &str = "id, title, origin, repo_id, created_ms, updated_ms";
+const CONV_COLS: &str = "id, title, origin, repo_id, created_ms, updated_ms, pinned_ms";
 const MSG_COLS: &str = "id, conversation_id, role, text, created_ms, model, usd, status";
 
 fn conv_row(r: &rusqlite::Row) -> rusqlite::Result<Conversation> {
-    Ok(Conversation { id: r.get(0)?, title: r.get(1)?, origin: r.get(2)?, repo_id: r.get(3)?, created_ms: r.get(4)?, updated_ms: r.get(5)? })
+    Ok(Conversation { id: r.get(0)?, title: r.get(1)?, origin: r.get(2)?, repo_id: r.get(3)?, created_ms: r.get(4)?, updated_ms: r.get(5)?, pinned_ms: r.get(6)? })
 }
 
 fn msg_row(r: &rusqlite::Row) -> rusqlite::Result<Message> {
@@ -57,10 +59,10 @@ fn msg_row(r: &rusqlite::Row) -> rusqlite::Result<Message> {
 impl Store {
     pub fn add_conversation(&self, title: &str, origin: &str) -> Result<Conversation> {
         let now = crate::now_ms();
-        let c = Conversation { id: crate::new_id(), title: title.into(), origin: origin.into(), repo_id: None, created_ms: now, updated_ms: now };
+        let c = Conversation { id: crate::new_id(), title: title.into(), origin: origin.into(), repo_id: None, created_ms: now, updated_ms: now, pinned_ms: None };
         self.conn().execute(
-            &format!("INSERT INTO conversations ({CONV_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"),
-            params![c.id, c.title, c.origin, c.repo_id, c.created_ms, c.updated_ms],
+            &format!("INSERT INTO conversations ({CONV_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"),
+            params![c.id, c.title, c.origin, c.repo_id, c.created_ms, c.updated_ms, c.pinned_ms],
         )?;
         Ok(c)
     }
@@ -69,11 +71,27 @@ impl Store {
         Ok(self.conn().query_row(&format!("SELECT {CONV_COLS} FROM conversations WHERE id = ?1"), [id], conv_row).optional()?)
     }
 
-    /// 新しく話した順に limit 件
+    /// ピン止めしたものを先に（どちらも新しく話した順）。ピン止めしていないものは limit 件まで（ピン止めしたものは全部）
     pub fn conversations(&self, limit: i64) -> Result<Vec<Conversation>> {
         let c = self.conn();
-        let mut st = c.prepare(&format!("SELECT {CONV_COLS} FROM conversations ORDER BY updated_ms DESC, id LIMIT ?1"))?;
+        let mut st = c.prepare(&format!(
+            "SELECT {CONV_COLS} FROM (\
+               SELECT {CONV_COLS} FROM conversations WHERE pinned_ms IS NOT NULL \
+               UNION ALL SELECT * FROM (SELECT {CONV_COLS} FROM conversations WHERE pinned_ms IS NULL ORDER BY updated_ms DESC, id LIMIT ?1)\
+             ) ORDER BY pinned_ms IS NULL, updated_ms DESC, id"
+        ))?;
         Ok(st.query_map([limit], conv_row)?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// ピン止めする・外す。あれば true（もうピン止めしていれば時刻は変えない）
+    pub fn pin_conversation(&self, id: &str, pinned: bool) -> Result<bool> {
+        let c = self.conn();
+        let n = if pinned {
+            c.execute("UPDATE conversations SET pinned_ms = COALESCE(pinned_ms, ?2) WHERE id = ?1", params![id, crate::now_ms()])?
+        } else {
+            c.execute("UPDATE conversations SET pinned_ms = NULL WHERE id = ?1", [id])?
+        };
+        Ok(n > 0)
     }
 
     pub fn rename_conversation(&self, id: &str, title: &str) -> Result<bool> {
@@ -167,5 +185,30 @@ mod tests {
         assert!(s.remove_conversation(&a.id).unwrap());
         assert!(s.messages(&a.id).unwrap().is_empty());
         assert!(s.conversation(&a.id).unwrap().is_none());
+        assert!(!s.pin_conversation(&a.id, true).unwrap(), "ない会話は false");
+    }
+
+    #[test]
+    fn ピン止めした会話は先に並び_外すと話した順に戻る() {
+        let s = Store::open_in_memory().unwrap();
+        let old = s.add_conversation("古い", "pc").unwrap();
+        let mid = s.add_conversation("中", "pc").unwrap();
+        let new = s.add_conversation("新しい", "pc").unwrap();
+        for (c, t) in [(&old, 1), (&mid, 2), (&new, 3)] {
+            s.conn().execute("UPDATE conversations SET updated_ms = ?2 WHERE id = ?1", params![c.id, t]).unwrap();
+        }
+        let titles = |v: Vec<Conversation>| v.into_iter().map(|c| c.title).collect::<Vec<_>>();
+        assert!(s.pin_conversation(&old.id, true).unwrap());
+        let list = s.conversations(10).unwrap();
+        assert!(list[0].pinned_ms.is_some());
+        assert_eq!(titles(list), ["古い", "新しい", "中"]);
+        // 件数を絞っても、ピン止めしたものは落とさない
+        assert_eq!(titles(s.conversations(1).unwrap()), ["古い", "新しい"]);
+        // 2 回ピン止めしても時刻は変えない
+        let at = s.conversation(&old.id).unwrap().unwrap().pinned_ms;
+        s.pin_conversation(&old.id, true).unwrap();
+        assert_eq!(s.conversation(&old.id).unwrap().unwrap().pinned_ms, at);
+        assert!(s.pin_conversation(&old.id, false).unwrap());
+        assert_eq!(titles(s.conversations(10).unwrap()), ["新しい", "中", "古い"]);
     }
 }

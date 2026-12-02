@@ -274,12 +274,15 @@ mod api {
     }
 
     #[tokio::test]
-    async fn vega_から押して話すと_聞き取り_返事_声_終わりの順に流す() {
+    async fn 録った声を送ると_聞き取り_返事_声_終わりの順に流し_vega_からは断る() {
         let (st, f) = env().await;
         let token = vega_token(&st);
+        // Vega の押して話すはやめた（2026-12-02）
+        let (s, _) = call(&st, "POST", "/api/voice/turn", Some(&token), Body::from(speech_wav()), "audio/wav").await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
         f.heard.lock().unwrap().push_back("こんにちは".into());
         f.replies.lock().unwrap().push_back("こんにちは。元気です。".into());
-        let (s, text) = call(&st, "POST", "/api/voice/turn", Some(&token), Body::from(speech_wav()), "audio/wav").await;
+        let (s, text) = call(&st, "POST", "/api/voice/turn", None, Body::from(speech_wav()), "audio/wav").await;
         assert_eq!(s, StatusCode::OK, "{text}");
         let events: Vec<Value> = text.lines().filter_map(|l| l.strip_prefix("data: ")).map(|d| serde_json::from_str(d).unwrap()).collect();
         let kinds: Vec<&str> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
@@ -292,12 +295,12 @@ mod api {
         assert!(audio::read_wav(&wav).is_some());
         assert_eq!(events[0]["conversation"]["origin"], "voice");
         let done = events.last().unwrap();
-        assert_eq!((done["timing"]["origin"].as_str(), done["timing"]["endWaitMs"].as_i64()), (Some("vega"), Some(0)));
+        assert_eq!((done["timing"]["origin"].as_str(), done["timing"]["endWaitMs"].as_i64()), (Some("pc"), Some(0)));
         // 様子に測った時間が出る
         let (_, j) = call(&st, "GET", "/api/voice", Some(&token), Body::empty(), "application/json").await;
         let j: Value = serde_json::from_str(&j).unwrap();
         assert_eq!(j["median"]["count"], 1);
-        assert!(j["median"]["vega"].is_i64());
+        assert!(j["median"]["pc"].is_i64());
         assert_eq!(j["owner"], false);
     }
 
@@ -306,7 +309,7 @@ mod api {
         let (st, _) = env().await;
         let token = vega_token(&st);
         st.update_settings(|s| s.voice.enabled = false).unwrap();
-        let (s, _) = call(&st, "POST", "/api/voice/turn", Some(&token), Body::from(speech_wav()), "audio/wav").await;
+        let (s, _) = call(&st, "POST", "/api/voice/turn", None, Body::from(speech_wav()), "audio/wav").await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
         let (s, _) = call(&st, "PUT", "/api/voice/settings", Some(&token), js(json!({ "enabled": true })), "application/json").await;
         assert_eq!(s, StatusCode::FORBIDDEN);

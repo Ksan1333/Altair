@@ -11,13 +11,14 @@ export type Route =
   | { name: "memory" }
   | { name: "settings"; section?: SettingsSection }
   | { name: "more" }
+  | { name: "notices" }
   | { name: "approvals" };
 
-export type SettingsSection = "look" | "notify" | "voice" | "devices" | "repos" | "agent";
-const SECTIONS: SettingsSection[] = ["look", "notify", "voice", "devices", "repos", "agent"];
+export type SettingsSection = "look" | "voice" | "devices" | "repos" | "agent";
+const SECTIONS: SettingsSection[] = ["look", "voice", "devices", "repos", "agent"];
 
 /** ナビの項目（どれを選んだ形にするか） */
-export type NavKey = "home" | "chat" | "work" | "tasks" | "spend" | "memory" | "settings" | "more";
+export type NavKey = "home" | "chat" | "work" | "tasks" | "spend" | "memory" | "notices" | "settings" | "more";
 
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
@@ -28,11 +29,14 @@ export function parseRoute(hash: string): Route {
     case "spend":
     case "memory":
     case "more":
+    case "notices":
     case "approvals":
       return { name: parts[0] };
     case "work":
       return parts[1] ? { name: "work-detail", id: parts[1] } : { name: "work" };
     case "settings": {
+      // 知らせは 2026-12-02 に設定から別の画面にした（前の知らせの道 #/settings/notify もそちらへ）
+      if (parts[1] === "notify") return { name: "notices" };
       const s = parts[1] as SettingsSection | undefined;
       return s && SECTIONS.includes(s) ? { name: "settings", section: s } : { name: "settings" };
     }
@@ -59,7 +63,7 @@ export function routeHash(r: Route): string {
 /** その画面で、ナビのどれを選んだ形にするか（作業の詳しい画面は「作業」。Vega ではタスク・記憶・設定は「その他」） */
 export function navKey(r: Route, vega: boolean): NavKey {
   const key: NavKey = r.name === "work-detail" || r.name === "approvals" ? "work" : r.name;
-  if (vega && (key === "tasks" || key === "memory" || key === "settings")) return "more";
+  if (vega && (key === "tasks" || key === "memory" || key === "notices" || key === "settings")) return "more";
   return key;
 }
 

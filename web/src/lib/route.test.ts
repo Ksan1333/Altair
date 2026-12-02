@@ -23,6 +23,11 @@ describe("画面の道", () => {
     expect(parseRoute("")).toEqual({ name: "home" });
     expect(parseRoute("#/nope")).toEqual({ name: "home" });
     expect(parseRoute("#/settings/nope")).toEqual({ name: "settings" });
+    // 知らせは別の画面。前の道からも開ける
+    expect(parseRoute("#/notices")).toEqual({ name: "notices" });
+    expect(parseRoute("#/settings/notify")).toEqual({ name: "notices" });
+    expect(navKey({ name: "notices" }, false)).toBe("notices");
+    expect(navKey({ name: "notices" }, true)).toBe("more");
   });
 
   it("作業の詳しい画面は「作業」、Vega ではタスク・記憶・設定は「その他」を選んだ形", () => {

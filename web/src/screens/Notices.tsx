@@ -51,7 +51,7 @@ export function RecentNotices({ max }: { max: number }) {
     <section className="section" aria-labelledby="h-notices">
       <div className="section-head">
         <h2 id="h-notices">知らせ</h2>
-        <a href="#/settings/notify">すべて見る（{data.unread} 件）</a>
+        <a href="#/notices">すべて見る（{data.unread} 件）</a>
       </div>
       <NoticeRows items={unread} list={data} onChanged={reload} />
     </section>
@@ -77,7 +77,7 @@ function NoticeRows({ items, list, onChanged }: { items: NoticeItem[]; list: Not
     <ul className="rows notices">
       {items.map((n) => (
         <li key={n.id} className={n.readMs == null ? "unread" : undefined}>
-          <a className="row-link" href={n.link || "#/settings/notify"}>
+          <a className="row-link" href={n.link || "#/notices"}>
             <span className="row-main">
               <span className="strong">
                 {n.urgent && <span className="tag urgent">急ぎ</span>}
@@ -170,7 +170,22 @@ function PushSetting({ subscribed, onDone }: { subscribed: boolean; onDone: () =
   );
 }
 
-/** 設定の「知らせ」 */
+/** 知らせの画面（ナビの設定の上。2026-12-02 に設定から分けた） */
+export function NoticesScreen() {
+  return (
+    <div className="page">
+      <header className="page-head">
+        <div>
+          <h1>知らせ</h1>
+          <p className="sub">これまでの知らせと、知らせる種類・時間帯です。</p>
+        </div>
+      </header>
+      <NoticeSettings />
+    </div>
+  );
+}
+
+/** 知らせの中身：履歴・この端末に届ける・種類・うるさくしない */
 export function NoticeSettings() {
   const live = useLive();
   const toast = useToast();

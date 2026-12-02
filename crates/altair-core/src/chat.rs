@@ -15,6 +15,8 @@ use tokio::sync::mpsc;
 const HISTORY: usize = 20;
 /// 1 回に送れる文字の長さ
 pub const TEXT_MAX: usize = 8_000;
+/// 1 回の返事の出力の上限（トークン。アーティファクトの HTML は長くなるので決めて渡す。OpenCode に見せている出力の上限と同じ）
+const MAX_OUTPUT: u32 = 8_192;
 /// 1 つの返事のために検索させる回数（そのあと 1 回、検索なしで答えさせる）
 const SEARCH_ROUNDS: usize = 2;
 
@@ -86,8 +88,8 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
         return fail("モデルへの中継が動いていないので返事を作れません");
     };
     let mut system = match extra_system {
-        Some(x) => format!("{SYSTEM}\n{}\n{x}", now_line(crate::now_ms())),
-        None => format!("{SYSTEM}\n{}", now_line(crate::now_ms())),
+        Some(x) => format!("{SYSTEM}\n{}\n{}\n{x}", crate::artifact::SYSTEM, now_line(crate::now_ms())),
+        None => format!("{SYSTEM}\n{}\n{}", crate::artifact::SYSTEM, now_line(crate::now_ms())),
     };
     if let Some(block) = crate::memory::system_block(&used) {
         system.push('\n');
@@ -95,13 +97,18 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
     }
     let mut messages = vec![json!({ "role": "system", "content": system })];
     let start = history.len().saturating_sub(HISTORY);
-    for m in &history[start..] {
+    // アーティファクトは、同じものなら履歴のいちばん後ろの版だけを中身ごと渡すので、後ろから作る
+    let mut seen = std::collections::HashSet::new();
+    let mut past = Vec::new();
+    for m in history[start..].iter().rev() {
         // 作業の知らせとそれへの「はい・いいえ」は渡さない（雑談の返事が知らせに引きずられて混乱した。2026-12-01）
         if m.status == "error" || m.status == "notice" {
             continue;
         }
-        messages.push(json!({ "role": m.role, "content": history_text(&m.role, &m.text) }));
+        let text = crate::artifact::expand_for_model(&app.store, &history_text(&m.role, &m.text), &mut seen);
+        past.push(json!({ "role": m.role, "content": text }));
     }
+    messages.extend(past.into_iter().rev());
     // Web 検索の鍵があるときだけ、道具をモデルに見せる
     let keys = app.keys();
     let search_key = tokio::task::spawn_blocking(move || keys.read(&crate::keys::target(crate::search::KEY_NAME))).await.ok().flatten();
@@ -116,7 +123,7 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
     let mut hits: Vec<crate::search::Hit> = Vec::new();
     let mut broken = false;
     for round in 0..=SEARCH_ROUNDS {
-        let mut body = json!({ "model": model_id, "stream": true, "stream_options": { "include_usage": true }, "messages": messages });
+        let mut body = json!({ "model": model_id, "stream": true, "stream_options": { "include_usage": true }, "max_tokens": MAX_OUTPUT, "messages": messages });
         if search_key.is_some() {
             body["tools"] = json!([crate::search::tool_spec()]);
             // 最後の回は検索させず、ここまでの結果で答えさせる
@@ -205,16 +212,26 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
     let footer = crate::search::sources_footer(&hits);
     if broken {
         let note = if text.is_empty() { "返事の途中でつながりが切れました".to_string() } else { text };
-        return app.store.add_message(conversation_id, "assistant", &note, Some(&model), usd, "stopped");
+        return add_reply(app, conversation_id, &note, &model, usd, "stopped");
     }
     if text.trim().is_empty() {
         return app.store.add_message(conversation_id, "assistant", "モデルが空の返事を返しました", Some(&model), usd, "error");
     }
     let text = if footer.is_empty() { text } else { format!("{}{footer}", text.trim_end()) };
-    let msg = app.store.add_message(conversation_id, "assistant", &text, Some(&model), usd, "ok")?;
+    let msg = add_reply(app, conversation_id, &text, &model, usd, "ok")?;
     if !used.is_empty() {
         let ids: Vec<i64> = used.iter().map(|m| m.id).collect();
         let _ = app.store.link_used_memories(msg.id, &ids);
+    }
+    Ok(msg)
+}
+
+/// 返事を残す：アーティファクトを取り出して版を足し、文の中を印にしてから記録し、版に返事を結ぶ
+fn add_reply(app: &AppState, conversation_id: &str, text: &str, model: &str, usd: Option<f64>, status: &str) -> crate::Result<Message> {
+    let (text, saved) = crate::artifact::store_reply(&app.store, conversation_id, text)?;
+    let msg = app.store.add_message(conversation_id, "assistant", &text, Some(model), usd, status)?;
+    for (id, v) in saved {
+        app.store.set_artifact_message(&id, v, msg.id)?;
     }
     Ok(msg)
 }

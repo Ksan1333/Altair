@@ -291,7 +291,7 @@ async fn morning(app: &Shared, now: i64) {
     let m = gather(app, now, releases);
     let _ = app.store.summarize_night();
     let key = format!("morning:{}", crate::clock::ymd(now, JST_MS));
-    let n = Notice::new("summary", "朝のまとめ", m.line(), key).link("#/settings/notify");
+    let n = Notice::new("summary", "朝のまとめ", m.line(), key).link("#/notices");
     if send(app, n, now).await.is_some() && app.settings().voice.enabled {
         app.notifier().watch.lock().unwrap_or_else(|e| e.into_inner()).morning_speech = Some((today, m.speech()));
     }

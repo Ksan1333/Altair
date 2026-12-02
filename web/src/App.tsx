@@ -15,6 +15,7 @@ import { Chat } from "./screens/Chat";
 import { Home } from "./screens/Home";
 import { MemoryScreen } from "./screens/Memory";
 import { More } from "./screens/More";
+import { NoticesScreen } from "./screens/Notices";
 import { Pair } from "./screens/Pair";
 import { Settings } from "./screens/Settings";
 import { Spend } from "./screens/Spend";
@@ -86,6 +87,7 @@ const SCREEN_NAMES: Record<Route["name"], string> = {
   tasks: "タスク",
   spend: "支出",
   memory: "記憶",
+  notices: "知らせ",
   settings: "設定",
   more: "その他",
   approvals: "承認",
@@ -139,6 +141,8 @@ function Shell() {
         return <Settings section={route.section} />;
       case "more":
         return <More />;
+      case "notices":
+        return <NoticesScreen />;
       case "approvals":
         return <ApprovalsScreen />;
       case "chat":

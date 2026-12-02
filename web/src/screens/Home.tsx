@@ -139,7 +139,6 @@ function SimpleHome() {
           </section>
         </aside>
       </div>
-      {live.vega && <TalkButton className="talk-fab" follow />}
       <VoiceLine />
     </div>
   );

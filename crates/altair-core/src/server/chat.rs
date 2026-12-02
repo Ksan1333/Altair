@@ -49,7 +49,28 @@ pub async fn detail(_caller: Caller, State(st): State<Shared>, Path(id): Path<St
         let Some(mid) = m.message_id else { continue };
         learned.entry(mid.to_string()).or_default().push(json!({ "id": m.id, "text": m.text, "source": m.source }));
     }
-    Ok(Json(json!({ "conversation": c, "messages": messages, "proposal": proposal, "memories": { "used": used, "learned": learned } })))
+    // アーティファクト（返事の中の印 ⟦artifact:ID:版⟧ をカードにする。中身は別に読む）
+    let mut artifacts = Vec::new();
+    for a in st.store.artifacts_in(&id)? {
+        let versions = st.store.artifact_versions(&a.id)?;
+        let mut v = serde_json::to_value(&a).unwrap_or(Value::Null);
+        v["versions"] = json!(versions);
+        artifacts.push(v);
+    }
+    Ok(Json(json!({ "conversation": c, "messages": messages, "proposal": proposal, "memories": { "used": used, "learned": learned }, "artifacts": artifacts })))
+}
+
+#[derive(Deserialize)]
+pub struct Pin {
+    pinned: bool,
+}
+
+/// ピン止めする・外す（2026-12-02 ユーザーの希望）
+pub async fn pin(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>, Json(p): Json<Pin>) -> ApiResult<StatusCode> {
+    if !st.store.pin_conversation(&id, p.pinned)? {
+        return Err(ApiError::not_found("その会話はありません"));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]

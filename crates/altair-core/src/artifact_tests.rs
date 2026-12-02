@@ -1,0 +1,164 @@
+//! アーティファクトとピン止めの試験。モデルへの中継は、テストの中に立てる偽のサーバーで試す。
+
+use crate::chat::{self, ChatLink};
+use crate::db::Store;
+use crate::server::auth::{CSRF_HEADER, OWNER_COOKIE, TOKEN_COOKIE, TS_LOGIN_HEADER};
+use crate::server::{AppState, Shared};
+use crate::settings::Settings;
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{ConnectInfo, State};
+use axum::http::{Request, StatusCode, header};
+use axum::response::IntoResponse;
+use axum::routing::post;
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use tokio::sync::mpsc;
+use tower::ServiceExt;
+
+type F = Arc<Mutex<Vec<Value>>>;
+
+/// 返事を 3 つに切って流す（アーティファクトの印が切れ目をまたぐ）
+async fn completions(State(f): State<F>, axum::Json(body): axum::Json<Value>) -> impl IntoResponse {
+    let n = {
+        let mut g = f.lock().unwrap();
+        g.push(body);
+        g.len()
+    };
+    let parts = [
+        "案です。\n<arti".to_string(),
+        format!("fact title=\"ログイン画面\" kind=\"html\">\n<button>入る{n}</button>\n</arti"),
+        "fact>\n色は変えられます。".to_string(),
+    ];
+    let mut out = String::new();
+    for p in parts {
+        out.push_str(&format!("data: {}\n\n", json!({ "choices": [{ "delta": { "content": p } }] })));
+    }
+    out.push_str("data: [DONE]\n\n");
+    ([("content-type", "text/event-stream")], out)
+}
+
+async fn env() -> (Shared, F) {
+    let f: F = Arc::default();
+    let app = Router::new().route("/deepseek/chat/completions", post(completions)).with_state(f.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let st = AppState::new(Store::open_in_memory().unwrap(), Settings::default(), None, Some("owner".into()));
+    st.set_chat_link(Some(ChatLink { base: url, token: "t".into() }));
+    (st, f)
+}
+
+async fn call(st: &Shared, method: &str, uri: &str, cookie: &str, vega: bool, body: Option<Value>) -> (StatusCode, axum::http::HeaderMap, String) {
+    let mut b = Request::builder().method(method).uri(uri).header(header::COOKIE, cookie).header(CSRF_HEADER, "1");
+    if vega {
+        b = b.header(TS_LOGIN_HEADER, "someone@example.com");
+    }
+    let body = match body {
+        Some(v) => {
+            b = b.header(header::CONTENT_TYPE, "application/json");
+            Body::from(v.to_string())
+        }
+        None => Body::empty(),
+    };
+    let mut r = b.body(body).unwrap();
+    r.extensions_mut().insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 50000))));
+    let res = crate::server::router(st.clone()).oneshot(r).await.unwrap();
+    let (s, h) = (res.status(), res.headers().clone());
+    (s, h, String::from_utf8_lossy(&res.into_body().collect().await.unwrap().to_bytes()).into_owned())
+}
+
+#[tokio::test]
+async fn 返事のアーティファクトを版にして残し_履歴には最新だけを中身ごと渡す() {
+    let (st, f) = env().await;
+    let conv = st.store.add_conversation("画面の案", "pc").unwrap();
+    st.store.add_message(&conv.id, "user", "ログイン画面の案を作って", None, None, "ok").unwrap();
+    let (tx, _rx) = mpsc::channel(64);
+    let m1 = chat::reply(&st, &conv.id, None, tx).await.unwrap();
+    let arts = st.store.artifacts_in(&conv.id).unwrap();
+    assert_eq!(arts.len(), 1);
+    let a = &arts[0];
+    assert_eq!((a.title.as_str(), a.kind.as_str()), ("ログイン画面", "html"));
+    assert_eq!(m1.text, format!("案です。\n{}\n\n色は変えられます。", crate::artifact::marker(&a.id, 1)));
+    assert_eq!(st.store.artifact_body(&a.id, 1).unwrap().as_deref(), Some("<button>入る1</button>"));
+    assert_eq!(st.store.artifact_versions(&a.id).unwrap()[0].message_id, Some(m1.id));
+    {
+        let sent = f.lock().unwrap();
+        assert_eq!(sent[0]["max_tokens"], 8192);
+        assert!(sent[0]["messages"][0]["content"].as_str().unwrap().contains("<artifact title="), "指示に書き方がある");
+    }
+    // 直してもらう：同じ題名なので版 2。履歴には版 1 の中身を渡し、版 2 のあとは版 1 を短く書く
+    st.store.add_message(&conv.id, "user", "ボタンを大きく", None, None, "ok").unwrap();
+    let (tx, _rx) = mpsc::channel(64);
+    chat::reply(&st, &conv.id, None, tx).await.unwrap();
+    assert_eq!(st.store.artifact_versions(&a.id).unwrap().len(), 2);
+    assert_eq!(st.store.artifacts_in(&conv.id).unwrap().len(), 1);
+    let second = f.lock().unwrap()[1].clone();
+    let past = second["messages"][2]["content"].as_str().unwrap().to_string();
+    assert!(past.contains("<artifact title=\"ログイン画面\" kind=\"html\">\n<button>入る1</button>\n</artifact>"), "{past}");
+    st.store.add_message(&conv.id, "user", "もう一度", None, None, "ok").unwrap();
+    let (tx, _rx) = mpsc::channel(64);
+    chat::reply(&st, &conv.id, None, tx).await.unwrap();
+    let third = f.lock().unwrap()[2].clone();
+    let all: Vec<&str> = third["messages"].as_array().unwrap().iter().filter_map(|m| m["content"].as_str()).collect();
+    assert!(all[2].contains("（アーティファクト「ログイン画面」の版 1。あとで書き直した）"), "{}", all[2]);
+    assert!(all[4].contains("<button>入る2</button>"), "{}", all[4]);
+    assert_eq!(all.iter().filter(|t| t.contains("<button>")).count(), 1, "中身は 1 回だけ送る");
+}
+
+#[tokio::test]
+async fn 会話の中身にアーティファクトが出て_中身と見せる文書を読め_見せる文書は切り離して動かす() {
+    let (st, _) = env().await;
+    let conv = st.store.add_conversation("画面の案", "pc").unwrap();
+    let (a, v) = st.store.save_artifact(&conv.id, "星", "svg", "<svg viewBox=\"0 0 1 1\"/>", true).unwrap();
+    let owner = format!("{OWNER_COOKIE}=owner");
+    let (s, _, j) = call(&st, "GET", &format!("/api/conversations/{}", conv.id), &owner, false, None).await;
+    assert_eq!(s, StatusCode::OK);
+    let j: Value = serde_json::from_str(&j).unwrap();
+    assert_eq!(j["artifacts"][0]["title"], "星");
+    assert_eq!(j["artifacts"][0]["versions"][0]["version"], v);
+    let (s, _, j) = call(&st, "GET", &format!("/api/artifacts/{}/{v}", a.id), &owner, false, None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(serde_json::from_str::<Value>(&j).unwrap()["body"], "<svg viewBox=\"0 0 1 1\"/>");
+    let (s, h, doc) = call(&st, "GET", &format!("/api/artifacts/{}/{v}/view", a.id), &owner, false, None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(doc.contains("<body><svg viewBox=\"0 0 1 1\"/></body>"));
+    let csp = h.get(header::CONTENT_SECURITY_POLICY).unwrap().to_str().unwrap();
+    assert!(csp.contains("sandbox allow-scripts") && csp.contains("connect-src 'none'"), "{csp}");
+    assert_eq!(h.get("x-frame-options").unwrap(), "SAMEORIGIN");
+    assert!(h.get(header::CONTENT_TYPE).unwrap().to_str().unwrap().starts_with("text/html"));
+    // ほかの道は今までどおり枠に入れさせない
+    let (_, h, _) = call(&st, "GET", &format!("/api/artifacts/{}", a.id), &owner, false, None).await;
+    assert_eq!(h.get("x-frame-options").unwrap(), "DENY");
+    // 鍵がなければ見せない・ない版は 404
+    let (s, _, _) = call(&st, "GET", &format!("/api/artifacts/{}/{v}/view", a.id), "x=y", false, None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, _, _) = call(&st, "GET", &format!("/api/artifacts/{}/9/view", a.id), &owner, false, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn 会話はvegaからもピン止めでき_一覧の先に出る() {
+    let (st, _) = env().await;
+    st.set_tailscale_login(Some("someone@example.com".into()));
+    let token = crate::server::auth::new_secret();
+    st.store.add_device("[端末名]", &crate::server::auth::hash_secret(&token)).unwrap();
+    let vega = format!("{TOKEN_COOKIE}={token}");
+    let old = st.store.add_conversation("古い", "pc").unwrap();
+    st.store.conn().execute("UPDATE conversations SET updated_ms = 1 WHERE id = ?1", [&old.id]).unwrap();
+    st.store.add_conversation("新しい", "pc").unwrap();
+    let (s, _, _) = call(&st, "PUT", &format!("/api/conversations/{}/pin", old.id), &vega, true, Some(json!({ "pinned": true }))).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (_, _, j) = call(&st, "GET", "/api/conversations", &vega, true, None).await;
+    let j: Value = serde_json::from_str(&j).unwrap();
+    assert_eq!(j["conversations"][0]["title"], "古い");
+    assert!(j["conversations"][0]["pinnedMs"].is_i64());
+    assert!(j["conversations"][1]["pinnedMs"].is_null());
+    let (s, _, _) = call(&st, "PUT", "/api/conversations/nope/pin", &vega, true, Some(json!({ "pinned": true }))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _, _) = call(&st, "PUT", &format!("/api/conversations/{}/pin", old.id), &vega, true, Some(json!({ "pinned": false }))).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert!(st.store.conversation(&old.id).unwrap().unwrap().pinned_ms.is_none());
+}

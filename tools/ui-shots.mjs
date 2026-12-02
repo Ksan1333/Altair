@@ -101,8 +101,29 @@ shots.push({ name: "pc-work-money", vega: false, size: PC, look: { home: "simple
 shots.push({ name: "vega-work-money", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work-money" });
 shots.push({ name: "pc-work-review", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/work-review" });
 shots.push({ name: "vega-work-workflow", vega: true, size: PHONE, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/work-workflow" });
-shots.push({ name: "pc-settings-notify", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/notify" });
-shots.push({ name: "vega-settings-notify", vega: true, size: PHONE, look: { home: "simple", icon: "C", theme: "light" }, hash: "#/settings/notify" });
+shots.push({ name: "pc-notices", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/notices" });
+shots.push({ name: "vega-notices", vega: true, size: PHONE, look: { home: "simple", icon: "C", theme: "light" }, hash: "#/notices" });
+// アーティファクトとピン止め（2026-12-02）
+const OPEN_CARD = "document.querySelector('.artifact-card').click()";
+const OPEN_CODE = "document.querySelector('.artifact-card').click(); setTimeout(() => document.querySelectorAll('.artifact-tabs button')[1].click(), 400)";
+shots.push({ name: "pc-chat-artifact-list", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-artifact" });
+shots.push({ name: "pc-chat-artifact", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-artifact", eval: OPEN_CARD, wait: 1200 });
+shots.push({ name: "pc-wide-chat-artifact", vega: false, size: WIDE, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-artifact", eval: OPEN_CARD, wait: 1200 });
+shots.push({ name: "pc-narrow-chat-artifact", vega: false, size: NARROW, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/chat-artifact", eval: OPEN_CARD, wait: 1200 });
+shots.push({ name: "pc-chat-artifact-code", vega: false, size: PC, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/chat-artifact", eval: OPEN_CODE, wait: 1500 });
+shots.push({ name: "vega-chat-artifact-list", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-artifact" });
+shots.push({ name: "vega-chat-artifact", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-artifact", eval: OPEN_CARD, wait: 1200 });
+shots.push({ name: "vega-chat-list", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/chat", full: true });
+// 見せる文書だけを開いて、中のスクリプトが動き、Cookie と通信には触れられないことを確かめる
+shots.push({
+  name: "pc-artifact-view",
+  vega: false,
+  size: PC,
+  look: { home: "sky", icon: "B", theme: "dark" },
+  hash: "#/artifact-view",
+  check: "(async () => { document.querySelector('input').click(); await new Promise((r) => setTimeout(r, 100)); const msg = document.getElementById('msg').textContent; let cookie; try { cookie = document.cookie ? 'readable' : 'empty'; } catch { cookie = 'blocked'; } let net; try { await fetch('/api/conversations'); net = 'reached'; } catch { net = 'blocked'; } return JSON.stringify({ msg, cookie, net, origin: self.origin }); })()",
+});
+shots.push({ name: "pc-settings-boxes-light", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/settings/devices" });
 shots.push({ name: "pc-memory-light", vega: false, size: PC, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/memory" });
 shots.push({ name: "vega-memory-light", vega: true, size: PHONE, look: { home: "simple", icon: "C", theme: "light" }, hash: "#/memory" });
 shots.push({ name: "pc-settings-voice", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/voice" });
@@ -123,7 +144,11 @@ const review = tasks.tasks.find((t) => t.status === "review");
 const queued = tasks.tasks.find((t) => t.status === "queued");
 const workflow = tasks.tasks.find((t) => t.stuckWhy === "workflow");
 const convs = await (await fetch(`${base}/api/conversations`, { headers: { cookie: `altair_owner=${info.ownerKey}` } })).json();
-const talked = convs.conversations.find((c) => c.last);
+const talked = convs.conversations.find((c) => c.title === "ログの日付の書式について");
+// アーティファクトの会話（2026-12-02。ピン止めしてある）
+const drawn = convs.conversations.find((c) => c.title === "設定画面の案");
+const drawnDetail = await (await fetch(`${base}/api/conversations/${drawn.id}`, { headers: { cookie: `altair_owner=${info.ownerKey}` } })).json();
+const artPage = drawnDetail.artifacts.find((a) => a.kind === "html");
 
 // ---- 測る（ページの中で動かす） ----
 const MEASURE = `(() => {
@@ -218,7 +243,7 @@ try {
     }
     await send("Emulation.setDeviceMetricsOverride", { width: s.size.w, height: s.size.h, deviceScaleFactor: 1, mobile: s.vega });
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: s.look.theme === "light" ? "light" : "dark" }] });
-    const hash = { "#/work-detail": `#/work/${waiting.id}`, "#/work-plan": `#/work/${planned.id}`, "#/work-stuck": `#/work/${stuck.id}`, "#/work-money": `#/work/${money.id}`, "#/work-review": `#/work/${review.id}`, "#/work-queued": `#/work/${queued.id}`, "#/work-workflow": `#/work/${workflow.id}`, "#/chat-detail": `#/chat/${talked.id}` }[s.hash] ?? s.hash;
+    const hash = { "#/work-detail": `#/work/${waiting.id}`, "#/work-plan": `#/work/${planned.id}`, "#/work-stuck": `#/work/${stuck.id}`, "#/work-money": `#/work/${money.id}`, "#/work-review": `#/work/${review.id}`, "#/work-queued": `#/work/${queued.id}`, "#/work-workflow": `#/work/${workflow.id}`, "#/chat-detail": `#/chat/${talked.id}`, "#/chat-artifact": `#/chat/${drawn.id}`, "#/artifact-view": `api/artifacts/${artPage.id}/2/view` }[s.hash] ?? s.hash;
     // # の後ろだけが違うと読み直さないので、いったん空のページへ
     await send("Page.navigate", { url: "about:blank" });
     await sleep(100);
@@ -228,6 +253,10 @@ try {
     if (s.eval) {
       await send("Runtime.evaluate", { expression: s.eval });
       await sleep(s.wait ?? 500);
+    }
+    if (s.check) {
+      const r = await send("Runtime.evaluate", { expression: s.check, awaitPromise: true, returnByValue: true });
+      console.log(`CHECK ${s.name}: ${r.result.result.value}`);
     }
     if (s.click) {
       await send("Runtime.evaluate", { expression: `document.querySelector(${JSON.stringify(s.click)}).click()` });
@@ -264,7 +293,7 @@ try {
     const shot = await send("Page.captureScreenshot", { format: "png", ...(clip ? { clip } : {}) });
     fs.writeFileSync(path.join(out, `${s.name}.png`), Buffer.from(shot.result.data, "base64"));
     report[s.name] = res;
-    const notes = [!res.drawn && "画面が描けていない", res.bad.length && `コントラスト・大きさ ${res.bad.length}`, res.targets.length && `押せる所 ${res.targets.length}`, res.overflow && "横にはみ出し"].filter(Boolean);
+    const notes = [!res.drawn && !s.check && "画面が描けていない", res.bad.length && `コントラスト・大きさ ${res.bad.length}`, res.targets.length && `押せる所 ${res.targets.length}`, res.overflow && "横にはみ出し"].filter(Boolean);
     console.log(`${notes.length ? "NG " : "OK "} ${s.name}${notes.length ? "  " + notes.join("・") : ""}`);
   }
   ws.close();

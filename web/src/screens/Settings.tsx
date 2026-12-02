@@ -1,5 +1,6 @@
-// 設定：見た目・知らせ・声・端末と Vega・リポジトリ・エージェントを 1 ページに並べ、上の項目の名前で飛ぶ
-// （2026-12-02 ユーザーの希望「設定が見にくい。1 ページにまとめるとか」）。ペアリングの番号・tailscale serve・リポジトリの登録は PC の窓だけ。
+// 設定：見た目・声・端末と Vega・リポジトリ・エージェントを 1 ページに並べ、上の項目の名前で飛ぶ
+// （2026-12-02 ユーザーの希望「設定が見にくい。1 ページにまとめるとか」）。項目ごとに枠で囲む（同じ日「どの設定か分かりにくい」）。
+// 知らせは別の画面（#/notices。ナビの設定の上）。Vega では声の項目を出さない（Vega の押して話すはやめた）。ペアリングの番号・tailscale serve・リポジトリの登録は PC の窓だけ。
 import { useEffect, useRef, useState, type ComponentType, type FormEvent } from "react";
 import { BlackHole } from "../components/BlackHole";
 import { useToast } from "../components/Toast";
@@ -9,12 +10,10 @@ import { useLive } from "../lib/live";
 import { routeHash, type SettingsSection } from "../lib/route";
 import type { Device, Repo, TailscaleInfo } from "../lib/types";
 import { useData } from "../lib/useData";
-import { NoticeSettings } from "./Notices";
 import { VoiceSettingsView } from "./VoiceSettings";
 
 const SECTIONS: { key: SettingsSection; label: string }[] = [
   { key: "look", label: "見た目" },
-  { key: "notify", label: "知らせ" },
   { key: "voice", label: "声" },
   { key: "devices", label: "端末と Vega" },
   { key: "repos", label: "リポジトリ" },
@@ -23,7 +22,6 @@ const SECTIONS: { key: SettingsSection; label: string }[] = [
 
 const BODIES: Record<SettingsSection, ComponentType> = {
   look: LookSettings,
-  notify: NoticeSettings,
   voice: VoiceSettingsView,
   devices: DeviceSettings,
   repos: RepoSettings,
@@ -34,6 +32,8 @@ const BODIES: Record<SettingsSection, ComponentType> = {
 const anchor = (s: SettingsSection) => `set-${s}`;
 
 export function Settings({ section }: { section?: SettingsSection }) {
+  const live = useLive();
+  const sections = live.vega ? SECTIONS.filter((s) => s.key !== "voice") : SECTIONS;
   const [current, setCurrent] = useState<SettingsSection>(section ?? "look");
   const jump = (s: SettingsSection) => document.getElementById(anchor(s))?.scrollIntoView({ block: "start", behavior: "smooth" });
 
@@ -63,17 +63,17 @@ export function Settings({ section }: { section?: SettingsSection }) {
     const io = new IntersectionObserver(
       (entries) => {
         for (const e of entries) seen.set(e.target.id, e.isIntersecting);
-        const top = SECTIONS.find((s) => seen.get(anchor(s.key)));
+        const top = sections.find((s) => seen.get(anchor(s.key)));
         if (top) setCurrent(top.key);
       },
       { rootMargin: "0px 0px -70% 0px" },
     );
-    for (const s of SECTIONS) {
+    for (const s of sections) {
       const el = document.getElementById(anchor(s.key));
       if (el) io.observe(el);
     }
     return () => io.disconnect();
-  }, []);
+  }, [live.vega]);
 
   return (
     <div className="page settings-page">
@@ -82,7 +82,7 @@ export function Settings({ section }: { section?: SettingsSection }) {
         <BlackHole />
       </header>
       <nav className="tabs-inline settings-toc" aria-label="設定の項目">
-        {SECTIONS.map((s) => (
+        {sections.map((s) => (
           <a
             key={s.key}
             href={routeHash({ name: "settings", section: s.key })}
@@ -100,7 +100,7 @@ export function Settings({ section }: { section?: SettingsSection }) {
         ))}
       </nav>
       <div className="settings-body">
-      {SECTIONS.map((s) => {
+      {sections.map((s) => {
         const Body = BODIES[s.key];
         return (
           <section key={s.key} id={anchor(s.key)} className="settings-group" aria-labelledby={`h-${anchor(s.key)}`}>

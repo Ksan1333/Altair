@@ -3,6 +3,7 @@
 
 mod api;
 mod approvals;
+mod artifacts;
 pub mod auth;
 mod chat;
 mod error;
@@ -291,6 +292,10 @@ pub fn router(state: Shared) -> Router {
         .route("/api/chat", post(chat::say))
         .route("/api/conversations", get(chat::list))
         .route("/api/conversations/{id}", get(chat::detail).put(chat::rename).delete(chat::remove))
+        .route("/api/conversations/{id}/pin", put(chat::pin))
+        .route("/api/artifacts/{id}", get(artifacts::detail))
+        .route("/api/artifacts/{id}/{version}", get(artifacts::version))
+        .route("/api/artifacts/{id}/{version}/view", get(artifacts::view))
         .route("/api/pairing", post(pairing::start).delete(pairing::cancel))
         .route("/api/pair", post(pairing::pair))
         .route("/api/devices", get(pairing::devices))
@@ -348,6 +353,9 @@ async fn security_headers(req: Request, next: Next) -> Response {
     let h = res.headers_mut();
     h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
     h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
-    h.insert("x-frame-options", HeaderValue::from_static("DENY"));
+    // アーティファクトを見せる道だけは、自分で SAMEORIGIN を付ける（Altair の画面の iframe で開く）
+    if !h.contains_key("x-frame-options") {
+        h.insert("x-frame-options", HeaderValue::from_static("DENY"));
+    }
     res
 }

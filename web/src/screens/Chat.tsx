@@ -1,12 +1,16 @@
 // 会話（仕様書 10 章「会話」）。文字で話し、返事は流しながら出す。モデルを選べ、話した内容から作業を頼める。
 // PC は左に会話の一覧・右に中身。Vega は一覧と中身を別の画面にする（#/chat と #/chat/<id>）。
-// 声（M3）：入れていれば送る欄の横に話すボタン。声で頼まれた作業の提案は「頼む・やめる」で答えられる。返事の下に、使った記憶と覚えたこと（取り消せる）を出す（M4）。
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+// 声（M3）：PC で入れていれば送る欄の横に話すボタン（Vega は声を使わない）。声で頼まれた作業の提案は「頼む・やめる」で答えられる。返事の下に、使った記憶と覚えたこと（取り消せる）を出す（M4）。
+// ピン止め（2026-12-02）：一覧の右クリック（Vega は長押し）と見出しのボタンで。ピン止めした会話は一覧の上にまとめる。
+// アーティファクト（2026-12-02）：返事の中の印をカードにし、押すと PC は会話の右、Vega は画面いっぱいに中身を開く。返事で作ったら自動で開く。
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { ArtifactCard, ArtifactDraft, ArtifactPanel } from "../components/ArtifactPanel";
 import { Icon } from "../components/Icon";
 import { Menu, useMenu } from "../components/Menu";
 import { TalkButton, useVoiceStatus } from "../components/TalkButton";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
+import { lastMark, segments, type Artifact } from "../lib/artifact";
 import { say, type ChatMessage, type Conversation } from "../lib/chat";
 import { ago, clock, yen } from "../lib/format";
 import { useLive } from "../lib/live";
@@ -17,6 +21,9 @@ import { answerProposal, creditOf, focusConversation, STATE_LABEL, useVoice, typ
 import { MODELS, requestNewWork } from "./Work";
 
 const MODEL_KEY = "altair.chat.model";
+
+/** 新しい会話で作ったアーティファクトは、会話の道に移ったあとで開く（画面が作り直されるため） */
+let openAfterStart: { id: string; version: number } | null = null;
 
 function modelLabel(id: string | null): string {
   return MODELS.find((m) => m.id === id)?.label ?? id ?? "";
@@ -29,6 +36,13 @@ export function Chat({ id }: { id?: string }) {
   const { menu, setMenu, bind } = useMenu();
   const toast = useToast();
 
+  const [withPanel, setWithPanel] = useState(false);
+  const pin = (c: Conversation, pinned: boolean) =>
+    api(`/api/conversations/${c.id}/pin`, { method: "PUT", body: { pinned } })
+      .then(() => toast({ text: pinned ? `「${c.title}」をピン止めしました` : `「${c.title}」のピン止めを外しました` }))
+      .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
+      .finally(list.reload);
+
   const remove = (c: Conversation) =>
     api(`/api/conversations/${c.id}`, { method: "DELETE" })
       .then(() => {
@@ -37,6 +51,31 @@ export function Chat({ id }: { id?: string }) {
       })
       .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
       .finally(list.reload);
+
+  const pinned = convs.filter((c) => c.pinnedMs != null);
+  const others = convs.filter((c) => c.pinnedMs == null);
+  const row = (c: Conversation) => (
+    <li key={c.id}>
+      <a
+        href={`#/chat/${encodeURIComponent(c.id)}`}
+        aria-current={c.id === id ? "page" : undefined}
+        {...bind(c.title, () => [
+          { label: "開く", onSelect: () => go({ name: "chat", id: c.id }) },
+          c.pinnedMs != null ? { label: "ピン止めを外す", onSelect: () => void pin(c, false) } : { label: "ピン止めする", onSelect: () => void pin(c, true) },
+          { label: "消す", danger: true, onSelect: () => void remove(c) },
+        ])}
+      >
+        <span className="chat-title">
+          {c.pinnedMs != null && <Icon name="pin" size={14} label="ピン止め" />}
+          <span>{c.title}</span>
+        </span>
+        <span className="sub">
+          {ago(c.updatedMs)}
+          {c.origin === "vega" ? "・スマホ" : c.origin === "voice" ? "・声" : ""}
+        </span>
+      </a>
+    </li>
+  );
 
   const listView = (
     <nav className="chat-list" aria-label="会話の一覧">
@@ -47,26 +86,14 @@ export function Chat({ id }: { id?: string }) {
         </button>
       )}
       {convs.length === 0 && <p className="sub">まだ会話はありません。</p>}
-      <ul>
-        {convs.map((c) => (
-          <li key={c.id}>
-            <a
-              href={`#/chat/${encodeURIComponent(c.id)}`}
-              aria-current={c.id === id ? "page" : undefined}
-              {...bind(c.title, () => [
-                { label: "開く", onSelect: () => go({ name: "chat", id: c.id }) },
-                { label: "消す", danger: true, onSelect: () => void remove(c) },
-              ])}
-            >
-              <span className="chat-title">{c.title}</span>
-              <span className="sub">
-                {ago(c.updatedMs)}
-                {c.origin === "vega" ? "・スマホ" : c.origin === "voice" ? "・声" : ""}
-              </span>
-            </a>
-          </li>
-        ))}
-      </ul>
+      {pinned.length > 0 && (
+        <>
+          <h3 className="chat-group">ピン止め</h3>
+          <ul>{pinned.map(row)}</ul>
+          {others.length > 0 && <h3 className="chat-group">ほかの会話</h3>}
+        </>
+      )}
+      <ul>{others.map(row)}</ul>
     </nav>
   );
 
@@ -92,7 +119,7 @@ export function Chat({ id }: { id?: string }) {
 
   const current = convs.find((c) => c.id === id);
   return (
-    <div className={`page chat-page${live.vega ? "" : " chat-split"}`}>
+    <div className={`page chat-page${live.vega ? "" : " chat-split"}${withPanel ? " with-artifact" : ""}`}>
       {!live.vega && listView}
       <div className="chat-main">
         {live.vega && (
@@ -105,17 +132,43 @@ export function Chat({ id }: { id?: string }) {
             <h1>{id ? (current?.title ?? "会話") : "新しい会話"}</h1>
             <p className="sub">送るのは会話の文字と、関係しそうな記憶だけです。リポジトリの中身は送りません。</p>
           </div>
+          {current && (
+            <button
+              type="button"
+              className="btn"
+              aria-pressed={current.pinnedMs != null}
+              onClick={() => void pin(current, current.pinnedMs == null)}
+              title={current.pinnedMs != null ? "ピン止めを外す" : "一覧の上に置いておく"}
+            >
+              <Icon name="pin" />
+              {current.pinnedMs != null ? "ピン止め中" : "ピン止め"}
+            </button>
+          )}
         </header>
-        <Thread key={id ?? "new"} id={id} onStarted={(c) => go({ name: "chat", id: c.id })} onChanged={list.reload} />
+        <Thread key={id ?? "new"} id={id} onStarted={(c) => go({ name: "chat", id: c.id })} onChanged={list.reload} onPanel={setWithPanel} />
       </div>
       <Menu menu={menu} onClose={() => setMenu(null)} sheet={live.vega} />
     </div>
   );
 }
 
-function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conversation) => void; onChanged: () => void }) {
+function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted: (c: Conversation) => void; onChanged: () => void; onPanel?: (open: boolean) => void }) {
   const live = useLive();
-  const detail = useData<{ conversation: Conversation; messages: ChatMessage[]; proposal: VoiceProposal | null; memories?: MemoryNotes }>(id ? `/api/conversations/${id}` : null);
+  const detail = useData<{ conversation: Conversation; messages: ChatMessage[]; proposal: VoiceProposal | null; memories?: MemoryNotes; artifacts?: Artifact[] }>(id ? `/api/conversations/${id}` : null);
+  const artifacts = detail.data?.artifacts ?? [];
+  // 開いているアーティファクト（新しい会話で作ったものは、会話の道に移ってから開く）
+  const [opened, setOpened] = useState<{ id: string; version: number } | null>(() => {
+    const o = id ? openAfterStart : null;
+    openAfterStart = null;
+    return o;
+  });
+  const openArtifact = artifacts.find((a) => a.id === opened?.id);
+  const panelOpen = !!openArtifact;
+  useEffect(() => {
+    onPanel?.(panelOpen);
+  }, [panelOpen]);
+  useEffect(() => () => onPanel?.(false), []);
+  const closePanel = useCallback(() => setOpened(null), []);
   const toast = useToast();
   const forgetLearned = (m: { id: number; text: string }) =>
     api(`/api/memories/${m.id}`, { method: "DELETE" })
@@ -186,6 +239,12 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
           setStreaming((s) => (s ?? "") + ev.text);
         } else if (ev.type === "done") {
           setMessages((m) => [...m, ev.message]);
+          // 返事で作ったアーティファクトを開く
+          const mark = lastMark(ev.message.text);
+          if (mark) {
+            if (id) setOpened(mark);
+            else openAfterStart = mark;
+          }
         } else if (ev.type === "error") {
           setError(ev.message);
         }
@@ -215,7 +274,7 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
     requestNewWork({ title, goal: m.text });
   };
 
-  return (
+  const thread = (
     <div className="thread">
       <div className="thread-scroll">
       <ol className="messages" aria-live="polite">
@@ -230,7 +289,7 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
                 {m.status === "stopped" ? "・途中で切れました" : ""}
               </span>
             </div>
-            <p className="msg-text">{m.text}</p>
+            <MessageBody text={m.text} artifacts={artifacts} opened={opened} onOpen={setOpened} />
             {m.role === "assistant" && <MemoryLine used={detail.data?.memories?.used[m.id]} learned={detail.data?.memories?.learned[m.id]} onUndo={forgetLearned} />}
             {m.role === "user" && (
               <button type="button" className="link" onClick={() => toWork(m)}>
@@ -254,7 +313,7 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
               <span className="msg-who">Altair</span>
               <span className="sub">{searching ? `「${searching}」を Web で調べています…` : "返事を書いています…"}</span>
             </div>
-            <p className="msg-text">{streaming}</p>
+            <MessageBody text={streaming ?? ""} artifacts={artifacts} opened={opened} onOpen={setOpened} />
           </li>
         )}
       </ol>
@@ -301,10 +360,10 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
               </option>
             ))}
           </select>
-          {voiceOn && (
-            <TalkButton className="btn talk-inline" conversationId={id} model={model} follow={!id}>
+          {voiceOn && !live.vega && (
+            <TalkButton className="btn talk-inline" conversationId={id} follow={!id}>
               <Icon name="mic" />
-              {live.vega ? "押して話す" : "話す"}
+              話す
             </TalkButton>
           )}
           <button type="submit" className="btn primary" disabled={busy || !text.trim()}>
@@ -312,8 +371,43 @@ function Thread({ id, onStarted, onChanged }: { id?: string; onStarted: (c: Conv
           </button>
         </div>
       </form>
-      {voiceOn && <p className="credit sub">声：{creditOf(voiceStatus.data)}</p>}
+      {voiceOn && !live.vega && <p className="credit sub">声：{creditOf(voiceStatus.data)}</p>}
     </div>
+  );
+  if (!openArtifact || !opened) return thread;
+  return (
+    <div className="thread-with-artifact">
+      {thread}
+      <ArtifactPanel artifact={openArtifact} version={opened.version} onVersion={(v) => setOpened({ id: openArtifact.id, version: v })} onClose={closePanel} vega={live.vega} />
+    </div>
+  );
+}
+
+/** 返事の文：文の切れはし・アーティファクトのカード・書いている途中のカード */
+function MessageBody({ text, artifacts, opened, onOpen }: { text: string; artifacts: Artifact[]; opened: { id: string; version: number } | null; onOpen: (o: { id: string; version: number }) => void }) {
+  return (
+    <>
+      {segments(text).map((s, i) => {
+        if (s.type === "text") {
+          const t = s.text.replace(/^\n+|\n+$/g, "");
+          return t ? (
+            <p key={i} className="msg-text">
+              {t}
+            </p>
+          ) : null;
+        }
+        if (s.type === "draft") return <ArtifactDraft key={i} title={s.title} lines={s.lines} closed={s.closed} />;
+        return (
+          <ArtifactCard
+            key={i}
+            artifact={artifacts.find((a) => a.id === s.id)}
+            version={s.version}
+            open={opened?.id === s.id && opened.version === s.version}
+            onOpen={() => onOpen({ id: s.id, version: s.version })}
+          />
+        );
+      })}
+    </>
   );
 }
 

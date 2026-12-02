@@ -4,7 +4,7 @@
 //! - `PUT /api/voice/settings`：声の設定（Vega からはキャラクターと速さだけ）
 //! - `GET /api/voice/speakers`：VOICEVOX のキャラクター（VOICEVOX を起こす）
 //! - `POST /api/voice/preview`：選んだ声で試しに読む（`audio/wav`）
-//! - `POST /api/voice/turn?conversationId=&model=`：録った声（WAV）を送り、返事を流す（`text/event-stream`。1 行ずつ `data: {"type": …}`）：
+//! - `POST /api/voice/turn?conversationId=&model=`：録った声（WAV）を送り、返事を流す（PC の持ち主だけ。測る道具が使う。`text/event-stream`。1 行ずつ `data: {"type": …}`）：
 //!   `heard`（聞き取った文と記録したひとこと）→ `delta`（返事の続き）・`audio`（区切りの声。WAV を base64）… → `done`
 //! - `POST /api/voice/listen`・`POST /api/voice/stop`：PC で話しかける・PC で流している声を止める（PC の窓だけ）
 //! - `POST /api/voice/proposals/{会話}`：声で頼まれた作業の提案に答える（`accept` と、選び直したリポジトリ）
@@ -200,8 +200,9 @@ fn out_json(st: &Shared, o: Out) -> Value {
     }
 }
 
-/// Vega の「押して話す」：録った声を受けて、返事を流す。押して話すので、話し終わりの待ちはない（離した時が話し終わり）
-pub async fn turn(caller: Caller, State(st): State<Shared>, Query(q): Query<TurnQuery>, body: Bytes) -> ApiResult<Response> {
+/// 録った声（WAV）を受けて、返事を流す。PC の持ち主だけ（最初の声までを測る道具 `tools/m3/probe-m3.mjs` が使う）。
+/// Vega の「押して話す」は 2026-12-02 にやめた（ユーザーの希望「Vega に音声認識機能はなくていい」）。話し終わりの待ちはない
+pub async fn turn(_o: Owner, State(st): State<Shared>, Query(q): Query<TurnQuery>, body: Bytes) -> ApiResult<Response> {
     if !st.settings().voice.enabled {
         return Err(ApiError::bad_request("声は切ってあります。PC の Altair の設定の「声」で入れてください"));
     }
@@ -213,10 +214,10 @@ pub async fn turn(caller: Caller, State(st): State<Shared>, Query(q): Query<Turn
     {
         return Err(ApiError::not_found("その会話はありません"));
     }
-    tracing::info!("{} から声（{} バイト）", caller.name(), body.len());
+    tracing::info!("PC から声（{} バイト）", body.len());
     let req = TurnRequest {
         conversation_id: q.conversation_id,
-        origin: if caller.is_owner() { "pc".into() } else { "vega".into() },
+        origin: "pc".into(),
         model: q.model,
         wav: body.to_vec(),
         end_wait_ms: 0,
