@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { clearSplit, editParts, runSplit, splitSnapshot } from "./split";
+import { clearSplit, editParts, runSplit, shouldSplit, splitSnapshot } from "./split";
 
 const input = {
   repoId: "repo-1",
@@ -42,5 +42,15 @@ describe("分ける途中の状態を画面の外で持つ（画面を移って�
     resolve(new Response(JSON.stringify({ parts: [{ title: "A", goal: "a" }], notes: "" }), { status: 200 }));
     await running;
     expect(splitSnapshot()).toMatchObject({ active: false, splitting: false, parts: null });
+  });
+});
+
+describe("頼むときに自動で分けるか", () => {
+  it("短い 1 行の頼みは分けず、長い頼みと何行もある頼みは分ける", () => {
+    expect(shouldSplit("README の誤字を直す")).toBe(false);
+    expect(shouldSplit("  ")).toBe(false);
+    expect(shouldSplit("あ".repeat(60))).toBe(true);
+    expect(shouldSplit("一覧を日にちで分ける\n行のどこを押しても開く")).toBe(true);
+    expect(shouldSplit("一覧を日にちで分ける\n\n  ")).toBe(false);
   });
 });

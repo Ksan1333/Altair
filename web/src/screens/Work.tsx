@@ -10,7 +10,7 @@ import { dayGroups } from "../lib/chat";
 import { duration, isWaiting, statusLabel, tokens, yen } from "../lib/format";
 import { RUNNING, STOPPABLE, useLive } from "../lib/live";
 import { go, routeHash } from "../lib/route";
-import { clearSplit, editParts, runSplit, useSplit } from "../lib/split";
+import { clearSplit, editParts, runSplit, shouldSplit, splitSnapshot, useSplit } from "../lib/split";
 import type { Repo, Spend, Task } from "../lib/types";
 import { useData } from "../lib/useData";
 import { RepoManager } from "./Settings";
@@ -428,10 +428,6 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
   const notes = s.notes;
   const splitting = s.splitting;
   const closeParts = useCallback(() => clearSplit(), []);
-  const split = () => {
-    if (!repo || s.splitting) return;
-    void runSplit({ repoId: repo.id, goal: goal.trim(), title: title.trim(), model, limitYen, limitMin });
-  };
   const sendParts = async () => {
     if (!repo || !parts) return;
     setBusy(true);
@@ -450,12 +446,23 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!repo) return;
-    setBusy(true);
+    if (!repo || s.splitting) return;
     setError("");
+    // ボタンは「頼む」1 つ。今すぐ頼む長い頼みは、先に上のモデルに分けさせる（2026-12-03 ユーザーの希望）。
+    // 2 つ以上に分かれたら分け方を見せて確かめ、1 つならそのまま頼む。分けられなかったときも、そのまま 1 つで頼む
+    let fallback = "";
+    if (start === "now" && shouldSplit(goal)) {
+      await runSplit({ repoId: repo.id, goal: goal.trim(), title: title.trim(), model, limitYen, limitMin });
+      const r = splitSnapshot();
+      if (!r.active) return; // 分けている間に閉じた
+      if (r.parts && r.parts.length > 1) return; // 分け方を確かめる枠に替わる
+      if (r.error) fallback = "（分けられなかったので、1 つの作業として頼みました）";
+      clearSplit();
+    }
+    setBusy(true);
     try {
       const t = await api<Task>("/api/tasks", { method: "POST", body: { kind: "edit", repoId: repo.id, title: title.trim(), goal: goal.trim(), model, ...limitBody(), start, startAtMs: start === "at" ? new Date(startAt).getTime() : undefined } });
-      toast({ text: t.status === "queued" ? `「${t.title}」を予約しました` : `「${t.title}」を頼みました` });
+      toast({ text: t.status === "queued" ? `「${t.title}」を予約しました` : `「${t.title}」を頼みました${fallback}` });
       live.reload();
       onClose();
       go({ name: "work-detail", id: t.id });
@@ -541,6 +548,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
               <label className="field">
                 <span>頼むこと</span>
                 <textarea value={goal} rows={4} maxLength={4000} onChange={(e) => setGoal(e.target.value)} placeholder="何をしてほしいか、終わりの形（どうなったら終わりか）" />
+                <span className="sub">長い頼みや何行もある頼みは、今すぐ頼むとき、上のモデルが作業に分けます（分けるのに上のモデルを 1 回使います）。2 つ以上に分かれたら分け方を見せ、上から順に進めます。</span>
               </label>
               <label className="field">
                 <span>モデル</span>
@@ -593,17 +601,8 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
             </>
           )}
           <div className="form-actions">
-            <button type="submit" className="btn primary" disabled={busy || !repo || !title.trim() || !goal.trim() || (start === "at" && !startAt)}>
-              {busy ? "頼んでいます" : start === "now" ? "頼む" : "予約する"}
-            </button>
-            <button
-              type="button"
-              className="btn"
-              disabled={busy || splitting || !repo || goal.trim().length < 20}
-              onClick={() => void split()}
-              title="いくつもの頼みを 1 度に書いたとき：上のモデルが作業に分け、1 つずつ確かめて取り込みながら順に進めます"
-            >
-              {splitting ? "分けています…" : "分けて順に進める"}
+            <button type="submit" className="btn primary" disabled={busy || splitting || !repo || !title.trim() || !goal.trim() || (start === "at" && !startAt)}>
+              {splitting ? "分けるか見ています…" : busy ? "頼んでいます" : start === "now" ? "頼む" : "予約する"}
             </button>
             <button type="button" className="btn" onClick={onClose}>
               やめる

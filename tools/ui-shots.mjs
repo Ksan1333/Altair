@@ -102,12 +102,19 @@ const SPLIT = `(async () => {
     : of(u, o);
   window.dispatchEvent(new Event("altair:new-work"));
   await new Promise((r) => setTimeout(r, 500));
-  const ta = document.querySelector('form[aria-label="新しい作業"] textarea');
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, "一覧を日にちで分けて、行のどこを押しても開くようにして、変えた行も出して");
+  const form = document.querySelector('form[aria-label="新しい作業"]');
+  const ti = form.querySelector('input:not([type])');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(ti, "[作業の一覧を見やすく]");
+  ti.dispatchEvent(new Event("input", { bubbles: true }));
+  const ta = form.querySelector("textarea");
+  // 2 行あるので、頼むと先に分ける
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, "一覧を日にちで分けて、行のどこを押しても開くようにして\\n変えた行も出して");
   ta.dispatchEvent(new Event("input", { bubbles: true }));
   await new Promise((r) => setTimeout(r, 300));
-  [...document.querySelectorAll("button")].find((b) => b.textContent.includes("分けて順に進める"))?.click();
+  form.querySelector('button[type="submit"]')?.click();
 })()`;
+shots.push({ name: "pc-work-new", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work", eval: "window.dispatchEvent(new Event(\"altair:new-work\"))", wait: 800 });
+shots.push({ name: "vega-work-new", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/work", eval: "window.dispatchEvent(new Event(\"altair:new-work\"))", wait: 800 });
 shots.push({ name: "pc-work-split", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work", eval: SPLIT, wait: 1800 });
 shots.push({ name: "pc-tech-flow", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/tech", eval: "document.getElementById(\"tech-chat\")?.scrollIntoView()", wait: 500 });
 shots.push({ name: "vega-tech-flow", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/tech", eval: "document.getElementById(\"tech-listen\")?.scrollIntoView()", wait: 500 });

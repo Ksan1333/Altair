@@ -74,7 +74,16 @@ export function splitSnapshot(): SplitSnapshot {
   return snap;
 }
 
-type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+/** 「頼む」で、先に上のモデルに分けさせるか（2026-12-03 ユーザーの希望：ボタンは「頼む」1 つにし、長い頼みだけ自動で分ける）。
+ * 短い頼みは分けずにそのまま頼む（分けるのに上のモデルを 1 回使うため）。長い・何行もある頼みは、いくつもの頼みを書いたことが多い */
+export const SPLIT_MIN_CHARS = 60;
+export function shouldSplit(goal: string): boolean {
+  const g = goal.trim();
+  const lines = g.split(/\r?\n/).filter((l) => l.trim()).length;
+  return [...g].length >= SPLIT_MIN_CHARS || lines >= 2;
+}
+
+type Fetch =(input: string, init?: RequestInit) => Promise<Response>;
 
 /** 分けるのを始める。部品が消えても続くよう、ここで待つ（画面を移っても結果は残る） */
 export async function runSplit(input: SplitInput, fetcher: Fetch = fetch): Promise<void> {
