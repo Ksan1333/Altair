@@ -318,6 +318,17 @@ Windows では、OpenCode 1.19.6 の bash の道具は環境変数 `SHELL` を�
 | DEV-08 | DeepSeek の残高を取り込み、記録と突き合わせる | M2 |
 | DEV-09 | Claude Code の使った量を ccusage から取り込む | v1 |
 
+### アプリ（KsanHub、2026-12-03）
+
+- PC と Vega に「アプリ」の画面を足し、持ち主の `%USERPROFILE%\Documents\Claude\KsanHub\catalog.json` のアプリを並べる。PC はナビの「作業」のすぐ下、Vega は「その他」から
+- 開くのは PC の窓（持ち主）だけ（`POST /api/ksanhub/{id}/open`）。要求の id で catalog を引き、catalog にある値だけを使う（画面から送られたパスや URL は使わない）
+  - PC のアプリ（`launch`）は、`%名前%` を展開した exe を、その親フォルダーを作業フォルダーにして起動する（待たない）
+  - 公開ページ（kind が pages）は、`https://` で始まり cmd の特別な文字（`"`・`&`・`|`・`^`・`<`・`>`・`%`）を含まない URL だけを `cmd /c start "" <url>` で開く
+  - Altair 自身（id が `altair`）・入っていないもの・URL のない種類（web・android・concept など）は開かない。画面にも開くボタンを出さず、「いま使っています」「KsanHub から開いてください」「Android」「コンセプト」などを出す
+- Vega は一覧と公開ページのリンクだけ（PC のアプリを起動するボタンは出さない）
+- 入れる・更新・消す・バックアップ・AWS への配置はしない（catalog.json は読み取り専用）
+- API：`GET /api/ksanhub`（一覧）・`POST /api/ksanhub/{id}/open`（開く。持ち主だけ）
+
 ## 7. 長い作業を任せる
 
 長い作業は「計画→実行→確認」を金額と時間の上限つきで回し、確認に通ったものだけを取り込む。続けて 2 回落ちたら、勝手にモデルを上げずに止めて聞く。
@@ -809,6 +820,8 @@ M4 も区切りごとに commit・push する。
 - 確かめたこと：偽の上流で、切れ目をまたいで流れるアーティファクトを版にして残し、履歴には最新だけを中身ごと渡すこと。見せる道の CSP と枠の許可。ピン止めの並びと API。画面は headless Edge で PC（1280・960・2560 幅）と Vega（390 幅）を撮って見た。本物の DeepSeek でアーティファクトを作らせるのと、実機（PC の窓・スマホ）は未確認
 - 2026-12-03（7 回目）：KsanHub のアプリの一覧（6 章）。持ち主の `%USERPROFILE%\Documents\Claude\KsanHub\catalog.json` を読むだけで、アプリの名前・説明（tagline）・種類（kind）・入っているかを返す（書き換えない・入れない・消さない）。catalog の `ended`（終了したプロジェクト）は出さない。`launch`（環境変数を含む exe のパス）があれば、`%名前%` を展開した先のファイルがあるかで「入っているか」を決め、`launch` が無ければ分からない（null）。返すのは id・name・description・kind・installed と、kind が pages のときの url だけ（PC の道は出さない）。API は `GET /api/ksanhub`（`{ "apps": [...], "reason": null | "…" }`。PC と Vega の両方）。本物の環境変数を読むのはサーバーのハンドラだけで、展開は「名前→値」を引数に取る純粋な関数
 - 確かめたこと（4 回目）：`%名前%` の展開（知らない名前・閉じない % はそのまま）、catalog.json を読んで `launch` の先で「入っているか」を導出すること、kind が pages のときだけ url を返すこと、見つからないときは空と理由を返すことをテストで。本物の catalog.json・実機の PC の窓とスマホは未確認
+- 2026-12-03（8 回目）：KsanHub のアプリを開けるようにした（6 章）。PC と Vega に「アプリ」の画面を足し、PC（持ち主）は catalog の exe を起動し、公開ページをブラウザーで開ける（`POST /api/ksanhub/{id}/open`。持ち主だけ）。Vega は一覧と公開ページのリンクだけ
+  - 確かめたこと：開く対象を要求の id で catalog から引くこと（画面のパスや URL は使わない）、https 以外・cmd の特別な文字を含む URL を断ること、Altair 自身・入っていないもの・URL のない種類を断ることをテストで。実機の PC の窓とスマホは未確認
 
 ### リポジトリの準備
 

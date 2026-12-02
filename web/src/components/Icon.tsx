@@ -6,6 +6,7 @@ export type IconName =
   | "home"
   | "chat"
   | "work"
+  | "apps"
   | "tasks"
   | "spend"
   | "memory"
@@ -30,6 +31,7 @@ const PATHS: Record<IconName, string> = {
   home: "M3.5 9L10 3.5L16.5 9M5 8v8.5h3.5v-5h3v5H15V8",
   chat: "M3.5 4.5h13v9h-7l-4 3v-3h-2z",
   work: "M3 4.5h14v11H3zM6 8.5l2.5 2l-2.5 2M10.5 12.5h3.5",
+  apps: "M4 4h5v5H4zM11 4h5v5h-5zM4 11h5v5H4zM11 11h5v5h-5z",
   tasks: "M3.5 6l1.5 1.5L7.5 5M3.5 12l1.5 1.5l2.5-2.5M10 6.5h6.5M10 12.5h6.5",
   spend: "M10 2.5a7.5 7.5 0 1 0 0 15a7.5 7.5 0 1 0 0-15M6.8 5.8L10 10l3.2-4.2M10 10v4.5M7 10h6M7 12.3h6",
   memory: "M5 3.5h9.5v13H5a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 5 3.5M7 7h5M7 10h5",

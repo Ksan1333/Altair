@@ -86,6 +86,32 @@ pub fn expand(s: &str, vars: &BTreeMap<String, String>) -> String {
     out
 }
 
+/// 開く対象（PC のアプリの exe か、公開ページの URL）
+#[derive(Debug, Clone, PartialEq)]
+pub enum LaunchTarget {
+    Path(PathBuf),
+    Url(String),
+}
+
+/// id のアプリを catalog から引き、開く対象を返す（見つからない・開けないときは None）。
+/// 画面から送られたパスや URL は使わず、catalog の値だけを使う。
+pub fn launch_target(home: &Path, vars: &BTreeMap<String, String>, id: &str) -> Option<LaunchTarget> {
+    let path = catalog_path(home);
+    let text = std::fs::read_to_string(&path).ok()?;
+    let raw = serde_json::from_str::<RawCatalog>(&text).ok()?;
+    let app = raw.apps.into_iter().find(|a| a.id == id)?;
+    if app.kind == "pages" {
+        return app.url.map(LaunchTarget::Url);
+    }
+    let exe = PathBuf::from(expand(app.launch.as_deref()?, vars));
+    exe.is_file().then_some(LaunchTarget::Path(exe))
+}
+
+/// `cmd /c start` に渡してよい URL か。https で始まり、cmd の特別な文字を含まないものだけ。
+pub fn url_is_safe(url: &str) -> bool {
+    url.starts_with("https://") && !url.chars().any(|c| matches!(c, '"' | '&' | '|' | '^' | '<' | '>' | '%'))
+}
+
 /// catalog.json を読んで一覧にする。見つからない・読めない・形が違うときは空と理由を返す。ファイルは書き換えない。
 pub fn list(home: &Path, vars: &BTreeMap<String, String>) -> (Vec<CatalogApp>, Option<String>) {
     let path = catalog_path(home);
@@ -166,6 +192,48 @@ mod tests {
         assert_eq!(apps[3].kind, "unknown-kind");
         assert_eq!(apps[3].installed, None);
         assert_eq!(apps[3].description, "");
+    }
+
+    #[test]
+    fn 開く対象は_catalog_の値だけで決める() {
+        let home = tempfile::tempdir().unwrap();
+        let ksanhub = home.path().join("Documents").join("Claude").join("KsanHub");
+        std::fs::create_dir_all(&ksanhub).unwrap();
+        let exe = home.path().join("Apps").join("InstaVault.exe");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"x").unwrap();
+        let catalog = serde_json::json!({
+            "apps": [
+                { "id": "instavault", "name": "InstaVault", "kind": "nsis", "launch": "%APPDIR%\\Apps\\InstaVault.exe" },
+                { "id": "basho", "name": "Basho", "kind": "pages", "url": "https://example.com/" },
+                { "id": "gone", "name": "Gone", "kind": "nsis", "launch": "%APPDIR%\\Apps\\Gone.exe" },
+                { "id": "web", "name": "Web", "kind": "web" },
+                { "id": "altair", "name": "Altair", "kind": "velopack", "launch": "%APPDIR%\\Apps\\InstaVault.exe" }
+            ]
+        });
+        std::fs::write(ksanhub.join("catalog.json"), serde_json::to_vec(&catalog).unwrap()).unwrap();
+        let appdir = home.path().to_string_lossy().into_owned();
+        let v = vars(&[("APPDIR", appdir.as_str())]);
+
+        assert_eq!(launch_target(home.path(), &v, "instavault"), Some(LaunchTarget::Path(exe)));
+        assert_eq!(launch_target(home.path(), &v, "basho"), Some(LaunchTarget::Url("https://example.com/".into())));
+        // 展開した先がない・url のない種類・知らない id は開けない
+        assert_eq!(launch_target(home.path(), &v, "gone"), None);
+        assert_eq!(launch_target(home.path(), &v, "web"), None);
+        assert_eq!(launch_target(home.path(), &v, "nope"), None);
+        // altair も catalog の値としては引ける（断るかどうかはサーバーが決める）
+        assert!(matches!(launch_target(home.path(), &v, "altair"), Some(LaunchTarget::Path(_))));
+    }
+
+    #[test]
+    fn cmd_に渡してよい_url_かを決める() {
+        assert!(url_is_safe("https://example.com/"));
+        assert!(url_is_safe("https://example.com/a?b=c"));
+        assert!(!url_is_safe("http://example.com/"));
+        assert!(!url_is_safe("javascript:alert(1)"));
+        for bad in ["https://x/\"", "https://x/&", "https://x/|", "https://x/^", "https://x/<", "https://x/>", "https://x/%"] {
+            assert!(!url_is_safe(bad), "{bad}");
+        }
     }
 
     #[test]

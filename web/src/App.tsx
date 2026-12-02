@@ -10,6 +10,7 @@ import { api, ApiError, type Look, type Me } from "./lib/api";
 import { LiveProvider, RUNNING, useLive, waitingCount } from "./lib/live";
 import { applyLook, savedLook, surfaceFromCookie } from "./lib/look";
 import { go, navKey, useRoute, type Route } from "./lib/route";
+import { Apps } from "./screens/Apps";
 import { Approvals as ApprovalsScreen } from "./screens/Approvals";
 import { Chat } from "./screens/Chat";
 import { Home } from "./screens/Home";
@@ -84,6 +85,7 @@ const SCREEN_NAMES: Record<Route["name"], string> = {
   chat: "会話",
   work: "作業",
   "work-detail": "作業",
+  apps: "アプリ",
   spend: "支出",
   memory: "記憶",
   notices: "お知らせ",
@@ -133,6 +135,8 @@ function Shell() {
         return <Work />;
       case "work-detail":
         return <WorkDetail id={route.id} />;
+      case "apps":
+        return <Apps />;
       case "spend":
         return <Spend />;
       case "settings":

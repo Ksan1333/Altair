@@ -340,6 +340,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/repos/clone", post(repos::clone))
         .route("/api/repos/{id}", put(repos::update).delete(repos::remove))
         .route("/api/ksanhub", get(ksanhub::list))
+        .route("/api/ksanhub/{id}/open", post(ksanhub::open))
         .route("/api/tasks", get(tasks::list).post(tasks::create))
         .route("/api/tasks/split", post(tasks::split))
         .route("/api/tasks/batch", post(tasks::batch))

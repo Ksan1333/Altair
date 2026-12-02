@@ -31,6 +31,7 @@
 - 作業：作業用ユーザーで Rust のリポジトリを確かめられる（作業の場所に入れた作業用ユーザーの Rust を使い、crate は作業の前に取っておく。`docs/work-user.md`）。分けた作業に上限を渡せる。
 - 呼び方を設定で変えられる（既定は「アルテア」）。「声で覚える」で、声に出したときの聞こえ方を覚えさせられる（文字だけを残す）。
 - KsanHub のアプリの一覧：持ち主の `Documents\Claude\KsanHub\catalog.json` を読むだけで、アプリの名前・説明（tagline）・種類（kind）・入っているかを返す（`GET /api/ksanhub`。catalog は書き換えない・入れない・消さない）。「入っているか」は `launch` のパスを環境変数で展開し、そのファイルがあるかで決める（`launch` が無ければ分からない＝null）。返すのは id・name・description・kind・installed と、kind が pages のときの url だけ（PC の道は出さない）。
+- KsanHub のアプリを開けるようにした：PC と Vega に「アプリ」の画面を足し、PC（持ち主）は PC のアプリを起動し、公開ページをブラウザーで開く（`POST /api/ksanhub/{id}/open`。開く対象は要求の id で catalog から引き、catalog にある値だけを使う）。Vega は一覧と公開ページのリンクだけ。Altair 自身・入っていないもの・URL のない種類は開かない。
 
 ### Changed
 

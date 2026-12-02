@@ -25,6 +25,18 @@ export interface Me {
   version: string;
 }
 
+/** KsanHub のアプリ（GET /api/ksanhub の 1 件） */
+export interface KsanHubApp {
+  id: string;
+  name: string;
+  description: string;
+  kind: string;
+  /** 入っているか（launch が無ければ null＝分からない） */
+  installed: boolean | null;
+  /** kind が pages のときの公開の URL */
+  url?: string;
+}
+
 /** サーバーが断ったとき。message は画面にそのまま出せる日本語 */
 export class ApiError extends Error {
   readonly status: number;

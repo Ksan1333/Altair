@@ -703,3 +703,43 @@ async fn ksanhub_はホームが分からなければ空と理由() {
     assert_eq!(j["apps"].as_array().unwrap().len(), 0);
     assert_eq!(j["reason"], "ホームのフォルダーが分かりません");
 }
+
+#[tokio::test]
+async fn ksanhub_の_open_は_catalog_の値だけで開き_危ないものは断る() {
+    let st = state();
+    let home = tempfile::tempdir().unwrap();
+    let ksanhub = home.path().join("Documents").join("Claude").join("KsanHub");
+    std::fs::create_dir_all(&ksanhub).unwrap();
+    let catalog = json!({
+        "apps": [
+            { "id": "altair", "name": "Altair", "kind": "velopack", "launch": "%APPDIR%\\Altair.exe" },
+            { "id": "gone", "name": "Gone", "kind": "nsis", "launch": "%APPDIR%\\Gone.exe" },
+            { "id": "bad", "name": "Bad", "kind": "pages", "url": "http://example.com/" },
+            { "id": "web", "name": "Web", "kind": "web" }
+        ]
+    });
+    std::fs::write(ksanhub.join("catalog.json"), serde_json::to_vec(&catalog).unwrap()).unwrap();
+    st.set_home(Some(home.path().to_path_buf()));
+
+    let open = |id: &str| json_req("POST", &format!("/api/ksanhub/{id}/open"), &owner_cookie());
+
+    // Altair 自身は断る
+    let (s, _, j) = send(&st, LOOPBACK, open("altair"), Body::empty()).await;
+    assert_eq!((s, j["error"]["code"].clone()), (StatusCode::FORBIDDEN, json!("forbidden")));
+
+    // 入っていない・URL のない種類・知らない id は見つからない
+    for id in ["gone", "web", "nope"] {
+        let (s, _, j) = send(&st, LOOPBACK, open(id), Body::empty()).await;
+        assert_eq!((s, j["error"]["code"].clone()), (StatusCode::NOT_FOUND, json!("not_found")), "{id}");
+    }
+
+    // https でない URL は断る
+    let (s, _, j) = send(&st, LOOPBACK, open("bad"), Body::empty()).await;
+    assert_eq!((s, j["error"]["code"].clone()), (StatusCode::BAD_REQUEST, json!("bad_request")));
+
+    // Vega からは開けない
+    let token = auth::new_secret();
+    st.store.add_device("[端末名]", &auth::hash_secret(&token)).unwrap();
+    let vega = json_req("POST", "/api/ksanhub/gone/open", &format!("{TOKEN_COOKIE}={token}")).header(TS_LOGIN_HEADER, LOGIN);
+    assert_eq!(send(&st, LOOPBACK, vega, Body::empty()).await.0, StatusCode::FORBIDDEN);
+}
