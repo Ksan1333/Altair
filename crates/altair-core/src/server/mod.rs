@@ -36,6 +36,7 @@ use axum::response::Response;
 use axum::routing::{any, delete, get, post, put};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, RwLock};
 use tokio::sync::oneshot;
 use tower_http::compression::CompressionLayer;
@@ -83,6 +84,8 @@ pub struct AppState {
     update: std::sync::Mutex<crate::selfupdate::Status>,
     /// Altair を終える（窓の側が入れる。最新にしたあと起動し直すのに使う）
     quit_hook: RwLock<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// 記憶の候補作りを進めているか（1 つの Altair で 1 つだけ。試験ではそれぞれ別に持つ）
+    pub(crate) memory_tick_busy: AtomicBool,
 }
 
 pub type Shared = Arc<AppState>;
@@ -115,6 +118,7 @@ impl AppState {
             chat_stops: std::sync::Mutex::default(),
             update: std::sync::Mutex::default(),
             quit_hook: RwLock::new(None),
+            memory_tick_busy: AtomicBool::new(false),
         })
     }
 

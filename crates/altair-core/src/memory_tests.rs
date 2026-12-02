@@ -92,6 +92,51 @@ async fn 止まった会話から候補を作り_鍵らしいものと取り消�
 }
 
 #[tokio::test]
+async fn 別の会話の候補作りはお互いを邪魔しない() {
+    // 返事を少し待たせるサーバー（A）。返事を待っている間に別の会話（B）の候補作りが進めることを確かめる
+    let received = Arc::new(tokio::sync::Notify::new());
+    let a_received = received.clone();
+    let a_app = Router::new()
+        .route(
+            "/deepseek/chat/completions",
+            post(move |State(f): State<F>, axum::Json(body): axum::Json<Value>| {
+                async move {
+                    f.lock().unwrap().push(body);
+                    a_received.notify_one();
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                    let answer = json!({ "memories": [{ "kind": "preference", "text": "夜は早く寝る" }] });
+                    ([("content-type", "application/json")], json!({ "choices": [{ "message": { "content": answer.to_string() } }] }).to_string())
+                }
+            }),
+        )
+        .with_state(Arc::<Mutex<Vec<Value>>>::default());
+    let a_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a_url = format!("http://{}", a_listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(a_listener, a_app).await.unwrap() });
+    let a = AppState::new(Store::open_in_memory().unwrap(), Settings::default(), None, Some("owner".into()));
+    a.set_chat_link(Some(ChatLink { base: a_url, token: "t".into() }));
+    let a_conv = a.store.add_conversation("試し", "pc").unwrap();
+    a.store.add_message(&a_conv.id, "user", "夜は早く寝てる", None, None, "ok").unwrap();
+    a.store.add_message(&a_conv.id, "assistant", "そうですね。", None, None, "ok").unwrap();
+
+    let (b, _b_f) = env().await;
+    let b_gone = b.store.add_memory(NewMemory { kind: "decision", text: "前に取り消したこと", source: "auto", ..Default::default() }).unwrap();
+    b.store.delete_memory(b_gone.id).unwrap();
+    let b_conv = b.store.add_conversation("試し", "pc").unwrap();
+    b.store.add_message(&b_conv.id, "user", "毎朝紅茶を飲んでるんだ", None, None, "ok").unwrap();
+    b.store.add_message(&b_conv.id, "assistant", "いいですね。", None, None, "ok").unwrap();
+
+    // A の候補作りを始め、返事を待たせているところで B の候補作りを進める
+    let a2 = a.clone();
+    let a_tick = tokio::spawn(async move { crate::memory::tick(&a2, crate::now_ms() + crate::memory::IDLE_MS + 1_000).await });
+    received.notified().await;
+    crate::memory::tick(&b, crate::now_ms() + crate::memory::IDLE_MS + 1_000).await;
+    let texts: Vec<String> = b.store.memories().unwrap().into_iter().map(|m| m.text).collect();
+    assert_eq!(texts, vec!["朝は紅茶を飲む".to_string()]);
+    a_tick.await.unwrap();
+}
+
+#[tokio::test]
 async fn 送り先がローカルだけのリポジトリの会話では_記憶を添えず候補も作らない() {
     let (st, f) = env().await;
     let dir = tempfile::tempdir().unwrap();

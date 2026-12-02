@@ -272,8 +272,7 @@ pub fn parse_candidates(answer: &str) -> Vec<(String, String)> {
 
 /// 見張り（30 秒ごと）：止まった会話から覚える候補を作る。1 回に 1 つだけ
 pub async fn tick(app: &AppState, now: i64) {
-    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if BUSY.swap(true, std::sync::atomic::Ordering::AcqRel) {
+    if app.memory_tick_busy.swap(true, std::sync::atomic::Ordering::AcqRel) {
         return;
     }
     let list = app.store.conversations_to_remember(now, IDLE_MS, 1).unwrap_or_default();
@@ -289,7 +288,7 @@ pub async fn tick(app: &AppState, now: i64) {
             Err(e) => tracing::warn!("記憶: 候補を作れませんでした: {e}"),
         }
     }
-    BUSY.store(false, std::sync::atomic::Ordering::Release);
+    app.memory_tick_busy.store(false, std::sync::atomic::Ordering::Release);
 }
 
 /// 会話から候補を作って覚える。覚えた数を返す
