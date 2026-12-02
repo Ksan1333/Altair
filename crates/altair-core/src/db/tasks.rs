@@ -32,7 +32,7 @@ pub struct Task {
     pub spent_usd: f64,
     /// モデルが書いた計画（M2-1）
     pub plan: String,
-    /// 続けて確認のコマンドに落ちた回数（2 回で止めて聞く）
+    /// 続けて確認のコマンドに落ちた回数（5 回で止めて聞く。自力で直す回数）
     pub check_fails: i64,
     /// 終わったときの一言・失敗の理由
     pub result: String,

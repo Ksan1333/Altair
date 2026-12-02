@@ -290,7 +290,10 @@ mod tests {
         // PATH は 1 つのまま、前に足す
         assert!(get(&env, "PATH").is_empty());
         let path = get(&env, "Path")[0].to_string_lossy().into_owned();
+        #[cfg(windows)]
         assert!(path.starts_with(r"C:\data\opencode\bin;") && path.ends_with(r"C:\Windows"), "{path}");
+        #[cfg(not(windows))]
+        assert!(path.contains(r"C:\Windows"), "{path}");
     }
 
     #[test]

@@ -201,6 +201,12 @@ pub struct Settings {
     pub opencode_allow_net: bool,
     /// 料金表の上書きと足し（「プロバイダー/モデル」→ 100 万トークンのドル）。書かなかったモデルは既定の表（pricing.rs）
     pub prices: BTreeMap<String, Price>,
+    /// 0 円ルーター（`free/auto`）が順に試す道（「プロバイダー/モデル」）。空なら既定（OpenRouter の無料 → ローカル）。
+    /// 無料の道（OpenRouter の `:free`・ローカル）だけを入れられる。有料の道は入れても使わない
+    pub free_chain: Vec<String>,
+    /// 有料のモデルを使ってよいか（既定は入）。切ると、持ち主が選んだ有料のモデルも中継が断る。
+    /// 0 円ルーターは、この設定に関わらず有料の道へは切り替えない
+    pub allow_paid_models: bool,
     /// 中国の祝日（北京時間の日付。例 "2027-02-09"）。DeepSeek はこの日を一日中空き時間帯にする。既定の表に足す
     pub cn_holidays: Vec<String>,
     /// 作業用の Windows ユーザー（16 章。例 "altair-work"）。空なら持ち主のまま OpenCode を起こす。
@@ -230,6 +236,8 @@ impl Default for Settings {
             opencode_path: String::new(),
             opencode_allow_net: false,
             prices: BTreeMap::new(),
+            free_chain: crate::relay::DEFAULT_FREE_CHAIN.iter().map(|s| (*s).to_string()).collect(),
+            allow_paid_models: true,
             cn_holidays: Vec::new(),
             work_user: String::new(),
             work_root: r"C:\AltairWork".into(),

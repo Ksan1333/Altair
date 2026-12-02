@@ -22,7 +22,10 @@ pub fn valid_name(u: &str) -> bool {
 
 /// 作業の場所として使えるか（絶対パスで、台本を壊す文字がない）
 pub fn valid_root(p: &str) -> bool {
-    Path::new(p).is_absolute() && !p.chars().any(|c| matches!(c, '\'' | '"' | '`' | '$' | '\n' | '\r' | ';'))
+    // Windows のドライブ付きの絶対パスは、Linux で読んでも絶対パスとして扱う（試験と、設定を移したときのため）
+    let bytes = p.as_bytes();
+    let drive = bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/');
+    (drive || Path::new(p).is_absolute()) && !p.chars().any(|c| matches!(c, '\'' | '"' | '`' | '$' | '\n' | '\r' | ';'))
 }
 
 /// 合言葉：32 文字。大文字・小文字・数字・記号を 1 つ以上（Windows の複雑さの決まりに合うように）。紛らわしい字は使わない
