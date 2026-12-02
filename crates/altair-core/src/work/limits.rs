@@ -246,6 +246,11 @@ pub async fn resume(app: &Shared, id: &str, limit_yen: Option<i64>, limit_min: O
         .and_then(|(_, _, b)| b["from"].as_str().map(str::to_string))
         .filter(|_| t.status == "interrupted")
         .unwrap_or_else(|| "running".into());
+    // 取り込みの途中で止まり、worktree のフォルダーがもうない（後片付けの途中で止まった、など）。
+    // push は済んでいるかもしれず、続けても確認のコマンドが動かない（2026-12-02 に「ディレクトリ名が無効です」で失敗した）
+    if from == "merging" && t.worktree.as_deref().is_some_and(|w| !std::path::Path::new(w).is_dir()) {
+        return Err(WorkError::Refused("作業の場所（worktree）がもうありません。取り込みの後片付けの途中で止まったので、push は済んでいるかもしれません。既定のブランチの履歴を確かめてください".into()));
+    }
     let (to, agent, text): (&str, Option<&str>, &str) = match from.as_str() {
         "planning" => ("planning", Some(PLAN_AGENT), "中断していたので、計画の続きを書いてください。まだファイルは変えません。"),
         "plan" => ("plan", None, ""),

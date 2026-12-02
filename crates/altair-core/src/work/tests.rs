@@ -387,6 +387,13 @@ async fn 止めると中断になり_起動したら動いていた作業も中�
     // 捨てると止めました
     let d = discard(&st, &a.id).await.unwrap();
     assert_eq!(d.status, "canceled");
+    // 取り込みの途中で止まり、worktree のフォルダーがもうないものは、再開しない（push は済んでいるかもしれない）
+    let m = active_task(&st, &repo, "merging");
+    assert!(!std::path::Path::new(m.worktree.as_deref().unwrap()).exists());
+    interrupt_orphans(&st);
+    let Err(WorkError::Refused(why)) = resume(&st, &m.id, None, None).await else { panic!("再開してしまった") };
+    assert!(why.contains("push は済んでいるかもしれません"), "{why}");
+    assert_eq!(st.store.task(&m.id).unwrap().unwrap().status, "interrupted");
 }
 
 #[test]

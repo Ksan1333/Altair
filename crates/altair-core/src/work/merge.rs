@@ -254,7 +254,9 @@ async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Re
     Ok(())
 }
 
-/// push のあと：worktree とブランチを消し、結果の文を書く
+/// push のあと：結果の文を書いて終わりにし、それから worktree とブランチを消す。
+/// 先に終わりにする（2026-12-03）：後片付けで止まると、push は済んでいるのに取り込み中のまま残り、
+/// 再起動で中断になって、再開すると消えた worktree で確認を回して失敗になっていた
 async fn finish(app: &Shared, t: &Task, repo: &Repo, wt: &Path, head: &str, summary: &str) {
     let short: String = head.chars().take(7).collect();
     let mut text = format!("{} の {} に push しました（{short}）。", repo.name, repo.default_branch);
@@ -267,16 +269,37 @@ async fn finish(app: &Shared, t: &Task, repo: &Repo, wt: &Path, head: &str, summ
     if repo.needs_release {
         text.push_str("Release はまだです。");
     }
-    // worktree を消す前に、やりとりを写しておく
-    super::talk::snapshot(app, t).await;
-    let (source, wt2, branch) = (super::source_repo(app, repo), wt.to_path_buf(), t.branch.clone().unwrap_or_default());
-    let removed = tokio::task::spawn_blocking(move || git::remove_worktree(&source, &wt2, &branch)).await.ok().and_then(Result::ok).is_some();
-    if removed {
-        let _ = app.store.clear_task_worktree(&t.id);
-    }
     let _ = app.store.set_task_status(&t.id, "done", &["merging", "review"], Some(&text));
-    let _ = app.store.add_task_event(&t.id, "merged", &json!({ "commit": head, "worktreeRemoved": removed, "summary": summary }));
+    let _ = app.store.add_task_event(&t.id, "merged", &json!({ "commit": head, "summary": summary }));
     tracing::info!("作業 {} を取り込みました（{short}）", t.id);
+    // 後片付けは待たずに裏で行う（時間がかかっても、次の取り込みや分けた作業の続きを止めない）
+    let (app, t, source) = (app.clone(), t.clone(), super::source_repo(app, repo));
+    let wt = wt.to_path_buf();
+    tokio::spawn(async move { clean_up(&app, &t, source, wt).await });
+}
+
+/// 後片付けにかける時間の上限（過ぎたら記録だけ残し、worktree は残す）
+const CLEAN_UP_WAIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// 取り込んだ作業の worktree とブランチを消す（消す前に、やりとりを写しておく）
+async fn clean_up(app: &Shared, t: &Task, source: PathBuf, wt: PathBuf) {
+    let id = t.id.clone();
+    let work = async {
+        super::talk::snapshot(app, t).await;
+        let branch = t.branch.clone().unwrap_or_default();
+        tokio::task::spawn_blocking(move || git::remove_worktree(&source, &wt, &branch)).await.ok().and_then(Result::ok).is_some()
+    };
+    let removed = match tokio::time::timeout(CLEAN_UP_WAIT, work).await {
+        Ok(r) => r,
+        Err(_) => {
+            tracing::warn!("作業 {id} の worktree を {} 分で消し終えられませんでした（取り込みは済んでいます）", CLEAN_UP_WAIT.as_secs() / 60);
+            false
+        }
+    };
+    if removed {
+        let _ = app.store.clear_task_worktree(&id);
+    }
+    let _ = app.store.add_task_event(&id, "cleaned", &json!({ "worktreeRemoved": removed }));
 }
 
 /// 「見てから」の作業を取り込む（承認）か、止めて聞いている取り込みをもう一度試す

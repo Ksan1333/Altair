@@ -134,7 +134,14 @@ async fn 見てからのリポジトリは承認を待ち_承認したらpushし
     let done = approve(&st, &t.id).await.unwrap();
     assert_eq!(done.status, "done", "{}", done.result);
     assert!(done.result.contains("push しました") && done.result.contains("Release はまだ") && done.result.contains("古くなっています"), "{}", done.result);
-    assert_eq!(done.worktree, None);
+    // 後片付けは終わりにしてから裏で行う
+    for _ in 0..200 {
+        if st.store.task_events(&t.id).unwrap().iter().any(|(_, k, _)| k == "cleaned") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(st.store.task(&t.id).unwrap().unwrap().worktree, None);
     assert!(!r.wt.exists());
     assert_ne!(origin_head(&r), before);
     // もう一度は取り込めない
