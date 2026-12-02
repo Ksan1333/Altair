@@ -28,13 +28,13 @@ export function ArtifactCard({ artifact, version, open, onOpen }: { artifact?: A
 }
 
 /** 書いている途中のカード（中身の代わりに行の数） */
-export function ArtifactDraft({ title, lines, closed }: { title: string; lines: number; closed: boolean }) {
+export function ArtifactDraft({ title, lines, closed, edit }: { title: string; lines: number; closed: boolean; edit?: boolean }) {
   return (
     <div className="artifact-card draft" role="status">
       <Icon name="artifact" size={20} />
       <span className="artifact-card-main">
         <span className="strong">{title || "アーティファクト"}</span>
-        <span className="sub">{closed ? "書き終えました。残しています…" : `書いています…（${lines} 行）`}</span>
+        <span className="sub">{closed ? "書き終えました。残しています…" : edit ? `一部を直しています…（${lines} 行）` : `書いています…（${lines} 行）`}</span>
       </span>
     </div>
   );

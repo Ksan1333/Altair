@@ -3,7 +3,7 @@
 //! 会話の返事の中で、モデルが `<artifact title="…" kind="html|svg"> … </artifact>` と書いたものを取り出して残し、
 //! 返事の文ではその場所を印（`⟦artifact:<id>:<版>⟧`）に置き換える。画面は印をカードにし、中身は別の窓（iframe）で動かす。
 //! 中身はモデルが書いたものなので、本体とは切り離して動かす：見せる道（`/api/artifacts/{id}/{版}/view`）は
-//! CSP の sandbox で持ち主の分からない場所（opaque origin）にし、通信も外の読み込みも許さない（[`VIEW_CSP`]）。
+//! CSP の sandbox で持ち主の分からない場所（opaque origin）にし、通信も外の読み込みも許さない（[`view_csp`]）。
 
 use crate::db::Store;
 
@@ -17,24 +17,53 @@ pub const MAX_PER_REPLY: usize = 3;
 /// 題名の長さ（文字）
 pub const TITLE_MAX: usize = 60;
 
-/// 見せる道の CSP。スクリプトとスタイルは中に書いたものだけ。外へは通信も読み込みもしない。
-/// sandbox（allow-same-origin なし）で、Altair の Cookie・API・画面には触れられない
-pub const VIEW_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-scripts";
+/// Altair が配る、アーティファクトの中で使えるライブラリの道（`web/public/artifact-libs/`。`tools/artifact-libs.mjs` が
+/// node_modules から作る）。中身はオープンソースのライブラリだけで、持ち主のデータは入らない
+pub const LIB_PATH: &str = "/artifact-libs/";
+
+/// 見せる道の CSP。スクリプトは中に書いたものと、Altair が配るライブラリ（[`LIB_PATH`]）だけ。外へは通信も読み込みもしない。
+/// sandbox（allow-same-origin なし）で、Altair の Cookie・API・画面には触れられない。React の部品は JSX をその場で
+/// JavaScript に変えて動かすので 'unsafe-eval' を許す（sandbox と connect-src 'none' の中だけ）。
+/// `host` は頼みの Host（PC は 127.0.0.1:番号、Vega は tailscale の名前）。ライブラリの道だけを許すために使う
+pub fn view_csp(host: &str) -> String {
+    let host: String = host.chars().filter(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(*c)).collect();
+    let libs = if host.is_empty() { String::new() } else { format!(" http://{host}{LIB_PATH} https://{host}{LIB_PATH}") };
+    format!(
+        "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'{libs}; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-scripts"
+    )
+}
 
 /// モデルへの決まり（会話の指示に足す）
-pub const SYSTEM: &str = "- 画面の案・操作できる試作品・アイコン・図など「見て触るもの」を頼まれたら、返事の中にアーティファクトを書きます。形は次のとおりです（印は行の頭に書き、コードの囲み ``` で包みません）。\n\
+pub const SYSTEM: &str = "- 画面の案・操作できる試作品・アイコン・図・まとまった文書など「見て触るもの」を頼まれたら、返事の中にアーティファクトを書きます。形は次のとおりです（印は行の頭に書き、コードの囲み ``` で包みません）。\n\
 <artifact title=\"短い題名\" kind=\"html\">\n\
-（1 つで完結した HTML。CSS と JavaScript も中に書く）\n\
+（中身）\n\
 </artifact>\n\
-- アイコン・ロゴ・図は kind=\"svg\" にし、viewBox を付けた SVG を 1 つだけ書きます。\n\
+- kind は次から選びます。\n\
+  - html：1 つで完結した HTML（CSS と JavaScript も中に書く）。\n\
+  - react：React の部品 1 つ（JSX・TypeScript 可）。`import { useState } from \"react\"` のように読み込み、`export default function App()` を書きます。見た目は Tailwind の class（className）で書けます。使えるのは react・react-dom と chart.js（`import Chart from \"chart.js/auto\"`）だけです。アイコンは中に SVG で描きます。\n\
+  - svg：アイコン・ロゴ・図。viewBox を付けた SVG を 1 つだけ。\n\
+  - markdown：読み物・手順書・まとめ（Markdown。```mermaid の囲みは図になります）。\n\
+  - mermaid：流れ図・順序図などの Mermaid の図だけ。\n\
+- html でも Tailwind の class と Chart.js（グローバルの Chart）、class=\"mermaid\" の図が使えます（Altair が中に用意します）。\n\
 - アーティファクトは外のファイル・CDN・フォント・画像の URL を読み込めず、通信もできません。画像は SVG か data: で中に書きます。\n\
-- 直すよう頼まれたら、同じ題名で全体を書き直します（一部だけを書きません）。別のものを作るときは別の題名にします。\n\
+- 直すよう頼まれたら、変えるところが少ないときは mode=\"edit\" を付け、変える所だけを次の形で書きます（前の中身にそのまま 1 か所だけある文を「前」に書く。いくつ並べてもよい）。\n\
+<artifact title=\"同じ題名\" mode=\"edit\">\n\
+<<<<<<< 前\n\
+（今の中身の一部をそのまま）\n\
+=======\n\
+（書き換えた後）\n\
+>>>>>>> 後\n\
+</artifact>\n\
+- 変える所が多いときは、同じ題名で全体を書き直します。別のものを作るときは別の題名にします。\n\
 - 返事の文は短くし、アーティファクトの中身を文で繰り返しません。小さなコードの例や、ファイルに入れるコードはアーティファクトにしません。";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Html,
     Svg,
+    React,
+    Markdown,
+    Mermaid,
 }
 
 impl Kind {
@@ -42,10 +71,19 @@ impl Kind {
         match self {
             Kind::Html => "html",
             Kind::Svg => "svg",
+            Kind::React => "react",
+            Kind::Markdown => "markdown",
+            Kind::Mermaid => "mermaid",
         }
     }
     pub fn parse(s: &str) -> Kind {
-        if s == "svg" { Kind::Svg } else { Kind::Html }
+        match s {
+            "svg" => Kind::Svg,
+            "react" | "jsx" | "tsx" => Kind::React,
+            "markdown" | "md" => Kind::Markdown,
+            "mermaid" => Kind::Mermaid,
+            _ => Kind::Html,
+        }
     }
 }
 
@@ -57,6 +95,8 @@ pub struct Block {
     pub body: String,
     /// 閉じの印があり、上限で切っていない
     pub complete: bool,
+    /// 一部だけ直す（mode="edit"。中身は「前／後」の組）
+    pub edit: bool,
 }
 
 /// 返事の切れはし
@@ -103,7 +143,8 @@ pub fn split(text: &str) -> Vec<Piece> {
             None => Kind::Html,
         };
         let title = title_of(attr(attrs, "title").as_deref().unwrap_or(""), kind);
-        out.push(Piece::Artifact(Block { title, kind, body, complete }));
+        let edit = attr(attrs, "mode").is_some_and(|m| m.trim().eq_ignore_ascii_case("edit"));
+        out.push(Piece::Artifact(Block { title, kind, body, complete, edit }));
         found += 1;
         rest = next;
     }
@@ -170,7 +211,15 @@ fn attr(attrs: &str, name: &str) -> Option<String> {
 
 fn title_of(raw: &str, kind: Kind) -> String {
     let t: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    let t = if t.is_empty() { if kind == Kind::Svg { "図".to_string() } else { "画面".to_string() } } else { t };
+    let t = if t.is_empty() {
+        match kind {
+            Kind::Svg | Kind::Mermaid => "図".to_string(),
+            Kind::Markdown => "文書".to_string(),
+            _ => "画面".to_string(),
+        }
+    } else {
+        t
+    };
     t.chars().take(TITLE_MAX).collect()
 }
 
@@ -213,10 +262,30 @@ pub fn store_reply(store: &Store, conversation_id: &str, text: &str) -> crate::R
         match p {
             Piece::Text(t) => out.push_str(&t),
             Piece::Artifact(b) => {
-                let (a, v) = store.save_artifact(conversation_id, &b.title, b.kind.as_str(), &b.body, b.complete)?;
                 if !out.is_empty() && !out.ends_with('\n') {
                     out.push('\n');
                 }
+                // 一部だけ直す：同じ題名のいちばん新しい版に当てて、全体を新しい版にする
+                let saved_one = if b.edit {
+                    let base = store.latest_artifact_by_title(conversation_id, &b.title)?;
+                    let applied = match (&base, b.complete) {
+                        (None, _) => Err(format!("「{}」というアーティファクトがこの会話にありません", b.title)),
+                        (Some(_), false) => Err("書き換えが途中で切れました".to_string()),
+                        (Some((_, _, body)), true) => apply_edits(body, &b.body),
+                    };
+                    // 元がないときは applied がすでに Err
+                    match (base, applied) {
+                        (Some((a, _, _)), Ok(body)) => Some(store.save_artifact(conversation_id, &b.title, &a.kind, &body, true)?),
+                        (_, applied) => {
+                            let why = applied.err().unwrap_or_default();
+                            out.push_str(&format!("（アーティファクト「{}」を一部だけ直せませんでした：{why}。全体を書き直すよう頼んでください）\n", b.title));
+                            None
+                        }
+                    }
+                } else {
+                    Some(store.save_artifact(conversation_id, &b.title, b.kind.as_str(), &b.body, b.complete)?)
+                };
+                let Some((a, v)) = saved_one else { continue };
                 out.push_str(&marker(&a.id, v));
                 out.push('\n');
                 saved.push((a.id, v));
@@ -259,9 +328,111 @@ pub fn expand_for_model(store: &Store, text: &str, seen: &mut std::collections::
     out
 }
 
-/// 見せる文書。HTML の断片と SVG は、文字コード・幅・明るさ（端末に合わせる）を付けた文書に包む
+/// 一部だけ直す：`<<<<<<< 前` … `=======` … `>>>>>>> 後` の組を順に当てる。「前」は今の中身にちょうど 1 か所だけあること
+pub fn apply_edits(base: &str, edits: &str) -> Result<String, String> {
+    const BEFORE: &str = "<<<<<<<";
+    const MID: &str = "=======";
+    const AFTER: &str = ">>>>>>>";
+    let lines: Vec<&str> = edits.lines().collect();
+    let mut out = base.replace("\r\n", "\n");
+    let mut i = 0;
+    let mut n = 0;
+    while i < lines.len() {
+        if !lines[i].trim_start().starts_with(BEFORE) {
+            i += 1;
+            continue;
+        }
+        let mid = (i + 1..lines.len()).find(|&j| lines[j].trim() == MID).ok_or("「=======」がありません")?;
+        let end = (mid + 1..lines.len()).find(|&j| lines[j].trim_start().starts_with(AFTER)).ok_or("「>>>>>>> 後」がありません")?;
+        let old = lines[i + 1..mid].join("\n");
+        let new = lines[mid + 1..end].join("\n");
+        if old.trim().is_empty() {
+            return Err("「前」が空です".into());
+        }
+        match out.matches(old.as_str()).count() {
+            0 => return Err(format!("{} 番目の「前」が今の中身に見つかりません", n + 1)),
+            1 => out = out.replacen(old.as_str(), &new, 1),
+            _ => return Err(format!("{} 番目の「前」が今の中身に 2 か所以上あります", n + 1)),
+        }
+        n += 1;
+        i = end + 1;
+    }
+    if n == 0 {
+        return Err("書き換える所（<<<<<<< 前）がありません".into());
+    }
+    Ok(out)
+}
+
+/// 中で使うライブラリ
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Libs {
+    pub tailwind: bool,
+    pub chart: bool,
+    pub marked: bool,
+    pub mermaid: bool,
+    pub react: bool,
+}
+
+/// class の中に Tailwind の名前が 3 つ以上あれば Tailwind を使っているとみなす
+fn uses_tailwind(body: &str) -> bool {
+    const HINTS: [&str; 24] = [
+        "flex", "grid", "hidden", "block", "items-", "justify-", "gap-", "p-", "px-", "py-", "pt-", "pb-", "m-", "mx-", "my-", "mt-", "mb-", "w-", "h-", "text-", "bg-",
+        "rounded", "shadow", "border",
+    ];
+    let mut hits = 0;
+    for key in ["class=\"", "className=\"", "className={`", "class='"] {
+        let mut s = body;
+        while let Some(i) = s.find(key) {
+            let rest = &s[i + key.len()..];
+            let end = rest.find(['"', '\'', '`']).unwrap_or(rest.len());
+            for tok in rest[..end].split_whitespace() {
+                let t = tok.rsplit(':').next().unwrap_or(tok);
+                if HINTS.iter().any(|h| if h.ends_with('-') { t.starts_with(h) } else { t == *h || t.starts_with(&format!("{h}-")) }) {
+                    hits += 1;
+                }
+            }
+            if hits >= 3 {
+                return true;
+            }
+            s = &rest[end..];
+        }
+    }
+    false
+}
+
+/// 種類と中身から、中に用意するライブラリを決める
+pub fn libs_for(kind: Kind, body: &str) -> Libs {
+    let chart = body.contains("new Chart(") || body.contains("chart.js");
+    match kind {
+        Kind::Svg => Libs::default(),
+        Kind::React => Libs { react: true, tailwind: true, chart, ..Libs::default() },
+        Kind::Markdown => Libs { marked: true, mermaid: body.contains("```mermaid"), ..Libs::default() },
+        Kind::Mermaid => Libs { mermaid: true, ..Libs::default() },
+        Kind::Html => Libs { tailwind: uses_tailwind(body), chart, mermaid: body.contains("class=\"mermaid\""), ..Libs::default() },
+    }
+}
+
+fn lib_tags(l: Libs) -> String {
+    let mut s = String::new();
+    for (on, name) in [(l.tailwind, "tailwind"), (l.chart, "chart"), (l.marked, "marked"), (l.mermaid, "mermaid"), (l.react, "react")] {
+        if on {
+            s.push_str(&format!("<script src=\"{LIB_PATH}{name}.js\"></script>"));
+        }
+    }
+    s
+}
+
+/// 中身を `<script>` の中の JavaScript の文字列にする（`</script>` で切れないように `</` を書き換える）
+fn js_string(body: &str) -> String {
+    serde_json::to_string(body).unwrap_or_else(|_| "\"\"".into()).replace("</", "<\\/")
+}
+
+/// 見せる文書。HTML の断片と SVG は、文字コード・幅・明るさ（端末に合わせる）を付けた文書に包む。
+/// React・Markdown・Mermaid は Altair が配るライブラリで描く文書にする
 pub fn view_document(kind: Kind, body: &str) -> String {
     const HEAD: &str = "<!doctype html><html lang=\"ja\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\">";
+    const ERR: &str = "<style>.altair-error{font:13px/1.6 monospace;white-space:pre-wrap;color:#c42b1c;padding:16px}</style>";
+    let libs = lib_tags(libs_for(kind, body));
     match kind {
         Kind::Svg => format!(
             "{HEAD}<style>html,body{{height:100%;margin:0}}body{{display:grid;place-items:center}}body>svg{{width:min(72vw,72vh);height:auto;max-height:90vh}}</style></head><body>{body}</body></html>"
@@ -269,11 +440,38 @@ pub fn view_document(kind: Kind, body: &str) -> String {
         Kind::Html => {
             let head = body.trim_start().get(..64).unwrap_or(body.trim_start()).to_ascii_lowercase();
             if head.starts_with("<!doctype") || head.starts_with("<html") {
-                body.to_string()
+                if libs.is_empty() {
+                    return body.to_string();
+                }
+                // ライブラリは <head> のすぐ後ろ（中のスクリプトより先）に入れる
+                let lower = body.to_ascii_lowercase();
+                match lower.find("<head").and_then(|i| lower[i..].find('>').map(|j| i + j + 1)) {
+                    Some(at) => format!("{}{libs}{}", &body[..at], &body[at..]),
+                    None => format!("{libs}{body}"),
+                }
             } else {
-                format!("{HEAD}</head><body>{body}</body></html>")
+                format!("{HEAD}{libs}</head><body>{body}</body></html>")
             }
         }
+        Kind::React => format!(
+            "{HEAD}{libs}{ERR}<style>body{{margin:0}}</style></head><body><div id=\"root\"></div><script>AltairArtifact.run({})</script></body></html>",
+            js_string(body)
+        ),
+        Kind::Markdown => format!(
+            "{HEAD}{libs}<style>body{{max-width:760px;margin:0 auto;padding:24px;font:15px/1.8 \"BIZ UDPGothic\",sans-serif}}pre{{padding:12px;overflow:auto;border-radius:6px;background:color-mix(in srgb,currentColor 8%,transparent)}}code{{font-family:\"Cascadia Mono\",monospace;font-size:13px}}table{{border-collapse:collapse}}th,td{{border:1px solid color-mix(in srgb,currentColor 30%,transparent);padding:4px 8px}}img{{max-width:100%}}</style></head><body><main id=\"md\"></main><script>\
+const src={};const md=document.getElementById('md');md.innerHTML=marked.parse(src);\
+if(window.mermaid){{const dark=matchMedia('(prefers-color-scheme: dark)').matches;mermaid.initialize({{startOnLoad:false,theme:dark?'dark':'default'}});\
+md.querySelectorAll('code.language-mermaid').forEach(c=>{{const d=document.createElement('div');d.className='mermaid';d.textContent=c.textContent;c.parentElement.replaceWith(d)}});mermaid.run();}}\
+</script></body></html>",
+            js_string(body)
+        ),
+        Kind::Mermaid => format!(
+            "{HEAD}{libs}{ERR}<style>body{{margin:0;padding:16px;display:grid;place-items:center;min-height:90vh}}</style></head><body><div id=\"d\" class=\"mermaid\"></div><script>\
+const d=document.getElementById('d');d.textContent={};const dark=matchMedia('(prefers-color-scheme: dark)').matches;\
+mermaid.initialize({{startOnLoad:false,theme:dark?'dark':'default'}});mermaid.run({{nodes:[d]}}).catch(e=>{{d.className='altair-error';d.textContent='図を描けませんでした：'+(e&&e.message||e)}});\
+</script></body></html>",
+            js_string(body)
+        ),
     }
 }
 
@@ -296,7 +494,7 @@ mod tests {
         let p = split(t);
         assert_eq!(p.len(), 3);
         assert_eq!(p[0], Piece::Text("案です。\n".into()));
-        assert_eq!(p[1], Piece::Artifact(Block { title: "ログイン画面".into(), kind: Kind::Html, body: "<button>入る</button>".into(), complete: true }));
+        assert_eq!(p[1], Piece::Artifact(Block { title: "ログイン画面".into(), kind: Kind::Html, body: "<button>入る</button>".into(), complete: true, edit: false }));
         assert_eq!(p[2], Piece::Text("\n色は変えられます。".into()));
         // 種類がなくても中身が svg なら svg。題名がなければ決まりの名前
         let p = split("<artifact title='星'><svg viewBox=\"0 0 1 1\"/></artifact>");
@@ -368,6 +566,99 @@ mod tests {
         let full = "  <!DOCTYPE html><html><body>x</body></html>";
         assert_eq!(view_document(Kind::Html, full), full);
         assert!(view_document(Kind::Svg, "<svg/>").contains("<body><svg/></body>"));
-        assert!(VIEW_CSP.contains("sandbox allow-scripts") && VIEW_CSP.contains("connect-src 'none'") && !VIEW_CSP.contains("allow-same-origin"));
+        let csp = view_csp("127.0.0.1:8790");
+        assert!(csp.contains("sandbox allow-scripts") && csp.contains("connect-src 'none'") && !csp.contains("allow-same-origin"));
+        assert!(csp.contains("http://127.0.0.1:8790/artifact-libs/ https://127.0.0.1:8790/artifact-libs/"));
+        // Host に変な文字があっても CSP を壊さない
+        assert!(!view_csp("a; script-src *").contains("script-src *"));
+    }
+
+    #[test]
+    fn 種類ごとに使うライブラリを決めて文書に入れる() {
+        assert_eq!(Kind::parse("tsx"), Kind::React);
+        assert_eq!(Kind::parse("md"), Kind::Markdown);
+        assert_eq!(libs_for(Kind::Html, "<div class=\"flex gap-2 p-4\">x</div>"), Libs { tailwind: true, ..Libs::default() });
+        assert_eq!(libs_for(Kind::Html, "<div class=\"card\">x</div>"), Libs::default());
+        assert!(libs_for(Kind::Html, "<canvas></canvas><script>new Chart(c,{})</script>").chart);
+        assert_eq!(libs_for(Kind::React, "export default function App(){}"), Libs { react: true, tailwind: true, ..Libs::default() });
+        assert_eq!(libs_for(Kind::Markdown, "# a
+```mermaid
+graph TD
+```"), Libs { marked: true, mermaid: true, ..Libs::default() });
+        // React の中身は JavaScript の文字列にして渡す（</script> で切れない）
+        let doc = view_document(Kind::React, "const s = \"</script>\";
+export default function App(){ return <p>{s}</p> }");
+        assert!(doc.contains("<script src=\"/artifact-libs/react.js\"></script>") && doc.contains("AltairArtifact.run("));
+        assert!(!doc.contains("\"</script>\""));
+        // 完結した HTML でも、ライブラリは <head> のすぐ後ろに入れる
+        let doc = view_document(Kind::Html, "<!doctype html><html><head><title>t</title></head><body><div class=\"flex p-2 text-sm\"></div></body></html>");
+        assert!(doc.contains("<head><script src=\"/artifact-libs/tailwind.js\"></script><title>"));
+        assert!(view_document(Kind::Mermaid, "graph TD
+A-->B").contains("mermaid.js"));
+    }
+
+    #[test]
+    fn 一部だけ直す組を当て_見つからない_重なるときは断る() {
+        let base = "<h1>題</h1>
+<p>本文</p>
+<p>本文</p>
+<button>押す</button>";
+        let e = "<<<<<<< 前
+<h1>題</h1>
+=======
+<h1>新しい題</h1>
+>>>>>>> 後
+<<<<<<< 前
+<button>押す</button>
+=======
+<button>保存</button>
+>>>>>>> 後";
+        assert_eq!(apply_edits(base, e).unwrap(), "<h1>新しい題</h1>
+<p>本文</p>
+<p>本文</p>
+<button>保存</button>");
+        assert!(apply_edits(base, "<<<<<<< 前
+<p>本文</p>
+=======
+x
+>>>>>>> 後").unwrap_err().contains("2 か所以上"));
+        assert!(apply_edits(base, "<<<<<<< 前
+ない
+=======
+x
+>>>>>>> 後").unwrap_err().contains("見つかりません"));
+        assert!(apply_edits(base, "全部書き直し").is_err());
+    }
+
+    #[test]
+    fn 一部だけ直すと新しい版になり_元がなければ文で知らせる() {
+        let s = Store::open_in_memory().unwrap();
+        let c = s.add_conversation("試し", "pc").unwrap();
+        store_reply(&s, &c.id, "<artifact title=\"画面\" kind=\"react\">
+export default function App(){ return <p>古い</p> }
+</artifact>").unwrap();
+        let (t, saved) = store_reply(&s, &c.id, "直しました。
+<artifact title=\"画面\" mode=\"edit\">
+<<<<<<< 前
+<p>古い</p>
+=======
+<p>新しい</p>
+>>>>>>> 後
+</artifact>").unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].1, 2);
+        assert!(t.contains(&marker(&saved[0].0, 2)));
+        let a = s.artifact(&saved[0].0).unwrap().unwrap();
+        assert_eq!(a.kind, "react", "種類は元のまま");
+        assert_eq!(s.artifact_body(&a.id, 2).unwrap().unwrap(), "export default function App(){ return <p>新しい</p> }");
+        let (t, saved) = store_reply(&s, &c.id, "<artifact title=\"ない\" mode=\"edit\">
+<<<<<<< 前
+x
+=======
+y
+>>>>>>> 後
+</artifact>").unwrap();
+        assert!(saved.is_empty());
+        assert!(t.contains("一部だけ直せませんでした"));
     }
 }

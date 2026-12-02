@@ -46,8 +46,10 @@ pub async fn static_handler(method: Method, uri: Uri) -> Response {
     if let Ok(v) = HeaderValue::from_str(mime.as_ref()) {
         h.insert(header::CONTENT_TYPE, v);
     }
-    // 版を上げたらすぐ新しい画面になるように、毎回確かめさせる
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    // 版を上げたらすぐ新しい画面になるように、毎回確かめさせる。アーティファクトのライブラリ（mermaid は 5MB ほど）は
+    // 中身が変わらないので 1 日覚えさせる（Vega で開くたびに読み直さない）
+    let cache = if name.starts_with("artifact-libs/") { "public, max-age=86400" } else { "no-cache" };
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     if name.ends_with(".html") {
         h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
     }

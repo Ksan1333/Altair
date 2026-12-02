@@ -201,3 +201,54 @@ fn 終わった理由と考えている行を読む() {
     assert!(chat::is_reasoning(r#"data: {"choices":[{"delta":{"reasoning_content":"x"}}]}"#));
     assert!(!chat::is_reasoning(r#"data: {"choices":[{"delta":{"content":"x"}}]}"#));
 }
+
+#[tokio::test]
+async fn 直して送り直すと後ろを消し_作り直すと最後の返事だけ入れ替え_探せる() {
+    let (st, f) = env().await;
+    let owner = format!("{OWNER_COOKIE}=owner");
+    let (s, _, _) = call(&st, "POST", "/api/chat", &owner, false, Some(json!({ "text": "ログイン画面を作って" }))).await;
+    assert_eq!(s, StatusCode::OK);
+    let conv = st.store.conversations(10).unwrap()[0].clone();
+    call(&st, "POST", "/api/chat", &owner, false, Some(json!({ "conversationId": conv.id, "text": "色を変えて" }))).await;
+    let msgs = st.store.messages(&conv.id).unwrap();
+    assert_eq!(msgs.len(), 4);
+    // 作り直す：最後の返事だけを消して作り直す
+    let (s, _, _) = call(&st, "POST", &format!("/api/conversations/{}/regenerate", conv.id), &owner, false, Some(json!({}))).await;
+    assert_eq!(s, StatusCode::OK);
+    let after = st.store.messages(&conv.id).unwrap();
+    assert_eq!(after.len(), 4);
+    assert_eq!(after[2].id, msgs[2].id, "自分のひとことはそのまま");
+    assert_ne!(after[3].text, msgs[3].text, "返事は作り直した");
+    // 直して送り直す：最初のひとことを直すと、その後ろは消えて返事が 1 つだけになる
+    let (s, _, _) = call(&st, "POST", "/api/chat", &owner, false, Some(json!({ "conversationId": conv.id, "text": "登録画面を作って", "editMessageId": msgs[0].id }))).await;
+    assert_eq!(s, StatusCode::OK);
+    let edited = st.store.messages(&conv.id).unwrap();
+    assert_eq!(edited.len(), 2);
+    assert_eq!((edited[0].id, edited[0].text.as_str()), (msgs[0].id, "登録画面を作って"));
+    assert_eq!(f.lock().unwrap().iter().filter(|b| b["stream"] == true).count(), 4, "返事を頼んだのは 4 回（2 つ・作り直し・直し。題名の頼みは数えない）");
+    // 返事ではないひとことは直せない
+    let (s, _, _) = call(&st, "POST", "/api/chat", &owner, false, Some(json!({ "conversationId": conv.id, "text": "x", "editMessageId": edited[1].id }))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    // 探す：ひとことの文字と題名に当たる。% は特別な字にしない
+    let (s, _, j) = call(&st, "GET", "/api/conversations/search?q=%E7%99%BB%E9%8C%B2", &owner, false, None).await;
+    assert_eq!(s, StatusCode::OK);
+    let j: Value = serde_json::from_str(&j).unwrap();
+    assert_eq!(j["results"][0]["conversation"]["id"], conv.id.as_str());
+    assert!(j["results"][0]["message"]["snippet"].as_str().unwrap().contains("登録"));
+    let (_, _, j) = call(&st, "GET", "/api/conversations/search?q=%25", &owner, false, None).await;
+    assert_eq!(serde_json::from_str::<Value>(&j).unwrap()["results"].as_array().unwrap().len(), 0);
+    // 止める：頼みを受けて、次の返事の途中で見る
+    let (s, _, _) = call(&st, "POST", &format!("/api/conversations/{}/stop", conv.id), &owner, false, None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert!(st.chat_stop_requested(&conv.id, true));
+    assert!(st.chat_stop_requested(&conv.id, false));
+    assert!(!st.chat_stop_requested(&conv.id, true));
+}
+
+#[test]
+fn 当たった所の前後を短く切る() {
+    let t = format!("{}登録画面{}", "あ".repeat(50), "い".repeat(50));
+    let s = crate::server::chat::snippet(&t, "登録");
+    assert!(s.starts_with('…') && s.ends_with('…') && s.contains("登録画面"));
+    assert_eq!(crate::server::chat::snippet("短い\n文", "文"), "短い 文");
+}

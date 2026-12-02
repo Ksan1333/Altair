@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fileName, lastMark, segments } from "./artifact";
+import { fileName, kindLabel, lastMark, segments } from "./artifact";
 
 describe("アーティファクトの印", () => {
   it("残した返事の印をカードに分ける", () => {
@@ -16,16 +16,16 @@ describe("アーティファクトの印", () => {
   it("書いている途中は中身の代わりに題名と行の数を出す", () => {
     expect(segments('作ります。\n<artifact title="ログイン画面" kind="html">\n<div>\n<p>a</p>\n')).toEqual([
       { type: "text", text: "作ります。\n" },
-      { type: "draft", title: "ログイン画面", kind: "html", lines: 2, closed: false },
+      { type: "draft", title: "ログイン画面", kind: "html", lines: 2, closed: false, edit: false },
     ]);
     // 開きの印の途中
     expect(segments("作ります。<artifact tit")).toEqual([
       { type: "text", text: "作ります。" },
-      { type: "draft", title: "", kind: "html", lines: 0, closed: false },
+      { type: "draft", title: "", kind: "html", lines: 0, closed: false, edit: false },
     ]);
     // 閉じたあとの文は出す。種類がなくても中身が svg なら svg
     expect(segments("<artifact title='星'>\n<svg viewBox=\"0 0 1 1\"/>\n</artifact>\nどうぞ")).toEqual([
-      { type: "draft", title: "星", kind: "svg", lines: 1, closed: true },
+      { type: "draft", title: "星", kind: "svg", lines: 1, closed: true, edit: false },
       { type: "text", text: "\nどうぞ" },
     ]);
     // 似た言葉は印にしない
@@ -35,5 +35,16 @@ describe("アーティファクトの印", () => {
   it("保存するファイルの名前", () => {
     expect(fileName('ログイン/画面:"案"', "html", 2)).toBe("ログイン画面案-v2.html");
     expect(fileName("  ", "svg", 1)).toBe("artifact-v1.svg");
+  });
+});
+
+describe("新しい種類と一部だけ直す", () => {
+  it("React・文書・図の種類と、直している途中を見分ける", () => {
+    const s = segments('<artifact title="画面" mode="edit">\n<<<<<<< 前\nx');
+    expect(s).toEqual([{ type: "draft", title: "画面", kind: "html", lines: 2, closed: false, edit: true }]);
+    expect((segments('<artifact title="a" kind="tsx">\nexport default 1')[0] as { kind: string }).kind).toBe("react");
+    expect(kindLabel("markdown")).toBe("文書");
+    expect(fileName("手順", "markdown", 2)).toBe("手順-v2.md");
+    expect(fileName("部品", "react", 1)).toBe("部品-v1.jsx");
   });
 });

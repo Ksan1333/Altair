@@ -325,7 +325,42 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     s.set_artifact_message(&a.id, n, m.id)?;
     s.set_artifact_message(&b.id, bn, m.id)?;
     s.pin_conversation(&art.id, true)?;
-    let dev = s.add_device("[端末名]", &auth::hash_secret(vega_key))?;
+    // 新しい種類のアーティファクト（React・Tailwind・グラフ・文書・図。架空。2026-12-02）
+    let kinds = s.add_conversation("描き方の見本", "pc")?;
+    s.add_message(&kinds.id, "user", "数え札と、手順の文書と、流れの図を作って", None, None, "ok")?;
+    let react = r#"import { useState } from "react";
+import Chart from "chart.js/auto";
+import { useEffect, useRef } from "react";
+
+export default function App() {
+  const [n, setN] = useState(3);
+  const ref = useRef(null);
+  useEffect(() => {
+    const c = new Chart(ref.current, { type: "bar", data: { labels: ["月", "火", "水"], datasets: [{ label: "回数", data: [n, n + 2, n + 1] }] }, options: { animation: false } });
+    return () => c.destroy();
+  }, [n]);
+  return (
+    <div className="p-6 max-w-md mx-auto space-y-4">
+      <h1 className="text-xl font-bold text-slate-800">数え札</h1>
+      <button id="inc" className="px-4 py-2 rounded-lg bg-blue-600 text-white" onClick={() => setN(n + 1)}>{n} 回</button>
+      <canvas ref={ref} height="160"></canvas>
+    </div>
+  );
+}"#;
+    let md = "# sample-app の手順\n\n1. 取ってくる\n2. **確かめる**\n3. 出す\n\n```mermaid\nflowchart LR\n  A[取る] --> B[確かめる] --> C[出す]\n```\n";
+    let flow = "sequenceDiagram\n  participant P as PC\n  participant V as Vega\n  V->>P: 話す\n  P-->>V: 返事\n";
+    let mut marks = Vec::new();
+    let mut saved = Vec::new();
+    for (title, kind, body) in [("数え札", "react", react), ("手順", "markdown", md), ("流れ", "mermaid", flow)] {
+        let (a, n) = s.save_artifact(&kinds.id, title, kind, body, true)?;
+        marks.push(altair_core::artifact::marker(&a.id, n));
+        saved.push((a.id, n));
+    }
+    let m = s.add_message(&kinds.id, "assistant", &format!("3 つ作りました。\n{}", marks.join("\n")), Some("deepseek/deepseek-flash"), Some(0.5 / rate), "ok")?;
+    for (id, n) in saved {
+        s.set_artifact_message(&id, n, m.id)?;
+    }
+    let dev =s.add_device("[端末名]", &auth::hash_secret(vega_key))?;
     s.touch_device(dev)?;
     Ok(())
 }

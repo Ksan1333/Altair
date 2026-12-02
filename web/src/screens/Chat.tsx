@@ -10,8 +10,8 @@ import { Menu, useMenu } from "../components/Menu";
 import { TalkButton, useVoiceStatus } from "../components/TalkButton";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
-import { lastMark, segments, type Artifact } from "../lib/artifact";
-import { dayGroups, FILE_MAX, fileParts, FILES_MAX, isTextFile, say, type Attached, type ChatMessage, type Conversation } from "../lib/chat";
+import { kindLabel, lastMark, segments, type Artifact } from "../lib/artifact";
+import { dayGroups, FILE_MAX, fileParts, FILES_MAX, isTextFile, say, toMarkdown, type Attached, type ChatMessage, type Conversation, type SearchResult } from "../lib/chat";
 import { ago, clock, yen } from "../lib/format";
 import { useLive } from "../lib/live";
 import { go } from "../lib/route";
@@ -24,6 +24,9 @@ const MODEL_KEY = "altair.chat.model";
 /** 返事の最初の言葉がこれより遅いと謝る（本体の chat::SLOW_AFTER と同じ） */
 const SLOW_MS = 6000;
 const SLOW_LINE = "ごめんね、時間がかかってるよ。";
+/** 「止める」で止めた返事の印（本体の chat::STOPPED_NOTE・STOPPED_EMPTY と同じ） */
+const STOP_MARK = "（ここで止めました）";
+const STOP_EMPTY = "（返事を書く前に止めました）";
 
 /** 新しい会話で作ったアーティファクトは、会話の道に移ったあとで開く（画面が作り直されるため） */
 let openAfterStart: { id: string; version: number } | null = null;
@@ -55,6 +58,35 @@ export function Chat({ id }: { id?: string }) {
       .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
       .finally(list.reload);
 
+  // 会話を探す（題名とひとことの文字。2026-12-02）
+  const [query, setQuery] = useState("");
+  const q = query.trim();
+  const found = useData<{ results: SearchResult[] }>(q ? `/api/conversations/search?q=${encodeURIComponent(q)}` : null);
+
+  // 会話を Markdown に書き出す（アーティファクトは中身ごと）
+  const exportMd = async (c: Conversation) => {
+    try {
+      const d = await api<{ messages: ChatMessage[]; artifacts?: Artifact[] }>(`/api/conversations/${c.id}`);
+      const bodies: Record<string, { title: string; kind: string; body: string }> = {};
+      for (const a of d.artifacts ?? []) {
+        for (const ver of a.versions) {
+          const b = await api<{ body: string }>(`/api/artifacts/${a.id}/${ver.version}`);
+          bodies[`${a.id}:${ver.version}`] = { title: a.title, kind: a.kind, body: b.body };
+        }
+      }
+      const md = toMarkdown(c.title, d.messages, bodies, (ms) => new Date(ms).toLocaleString("ja-JP"));
+      const url = URL.createObjectURL(new Blob([md], { type: "text/markdown;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${c.title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim().slice(0, 60) || "会話"}.md`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast({ text: `「${c.title}」を Markdown で書き出しました` });
+    } catch (e) {
+      toast({ text: e instanceof Error ? e.message : String(e) });
+    }
+  };
+
   const pinned = convs.filter((c) => c.pinnedMs != null);
   const others = convs.filter((c) => c.pinnedMs == null);
   const row = (c: Conversation) => (
@@ -65,6 +97,7 @@ export function Chat({ id }: { id?: string }) {
         {...bind(c.title, () => [
           { label: "開く", onSelect: () => go({ name: "chat", id: c.id }) },
           c.pinnedMs != null ? { label: "ピン止めを外す", onSelect: () => void pin(c, false) } : { label: "ピン止めする", onSelect: () => void pin(c, true) },
+          { label: "Markdown で書き出す", onSelect: () => void exportMd(c) },
           { label: "消す", danger: true, onSelect: () => void remove(c) },
         ])}
       >
@@ -88,6 +121,34 @@ export function Chat({ id }: { id?: string }) {
           <Icon name="plus" /> 新しい会話
         </button>
       )}
+      <input
+        type="search"
+        className="chat-search"
+        aria-label="会話を探す"
+        placeholder="会話を探す"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+      />
+      {q ? (
+        <>
+          <h3 className="chat-group">「{q}」を探した結果</h3>
+          {found.data && found.data.results.length === 0 && <p className="sub">見つかりませんでした。</p>}
+          <ul>
+            {(found.data?.results ?? []).map((r) => (
+              <li key={r.conversation.id}>
+                <a href={`#/chat/${encodeURIComponent(r.conversation.id)}`} aria-current={r.conversation.id === id ? "page" : undefined}>
+                  <span className="chat-title">
+                    <span>{r.conversation.title}</span>
+                  </span>
+                  <span className="sub">{r.message ? `${r.message.role === "user" ? "あなた" : "Altair"}：${r.message.snippet}` : ago(r.conversation.updatedMs)}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <>
       {convs.length === 0 && <p className="sub">まだ会話はありません。</p>}
       {pinned.length > 0 && (
         <>
@@ -102,6 +163,8 @@ export function Chat({ id }: { id?: string }) {
           <ul>{g.items.map(row)}</ul>
         </Fragment>
       ))}
+        </>
+      )}
     </nav>
   );
 
@@ -141,16 +204,22 @@ export function Chat({ id }: { id?: string }) {
             <p className="sub">送るのは会話の文字と、関係しそうな記憶だけです。リポジトリの中身は送りません。</p>
           </div>
           {current && (
-            <button
-              type="button"
-              className="btn"
-              aria-pressed={current.pinnedMs != null}
-              onClick={() => void pin(current, current.pinnedMs == null)}
-              title={current.pinnedMs != null ? "ピン止めを外す" : "一覧の上に置いておく"}
-            >
-              <Icon name="pin" />
-              {current.pinnedMs != null ? "ピン止め中" : "ピン止め"}
-            </button>
+            <div className="head-actions">
+              <button type="button" className="btn" onClick={() => void exportMd(current)} title="会話を Markdown のファイルにする（アーティファクトは中身ごと）">
+                <Icon name="file" />
+                書き出す
+              </button>
+              <button
+                type="button"
+                className="btn"
+                aria-pressed={current.pinnedMs != null}
+                onClick={() => void pin(current, current.pinnedMs == null)}
+                title={current.pinnedMs != null ? "ピン止めを外す" : "一覧の上に置いておく"}
+              >
+                <Icon name="pin" />
+                {current.pinnedMs != null ? "ピン止め中" : "ピン止め"}
+              </button>
+            </div>
           )}
         </header>
         <Thread key={id ?? "new"} id={id} onStarted={(c) => go({ name: "chat", id: c.id })} onChanged={list.reload} onPanel={setWithPanel} />
@@ -267,22 +336,38 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
     refresh();
   }, [v.state]);
 
-  const send = async (e?: FormEvent) => {
-    e?.preventDefault();
-    const t = text.trim();
-    if ((!t && files.length === 0) || busy) return;
-    const sending = files;
+  // 直して送り直すひとこと（2026-12-02）。押すとそのひとことを送る欄に入れる
+  const [editing, setEditing] = useState<ChatMessage | null>(null);
+  const abort = useRef<AbortController | null>(null);
+
+  /** 返事を流して受ける。how は「ふつうに送る」「直して送り直す」「作り直す」 */
+  const run = async (how: { kind: "say"; text: string; files: Attached[]; editId?: number } | { kind: "regenerate" }) => {
     setError("");
     setStreaming("");
     localStorage.setItem(MODEL_KEY, model);
+    const ctl = new AbortController();
+    abort.current = ctl;
     let started: Conversation | null = null;
+    // 直す・作り直すときは、その後ろを画面からも先に消す
+    if (how.kind === "regenerate") {
+      const lastUser = [...messages].reverse().find((m) => m.role === "user");
+      if (lastUser) setMessages((ms) => ms.filter((m) => m.id <= lastUser.id));
+    } else if (how.editId != null) {
+      const editId = how.editId;
+      setMessages((ms) => ms.filter((m) => m.id < editId));
+    }
     try {
-      await say({ conversationId: id, text: t, model, files: sending }, (ev) => {
+      const body = how.kind === "say" ? { conversationId: id, text: how.text, model, files: how.files, editMessageId: how.editId } : { model };
+      const url = how.kind === "say" ? "/api/chat" : `/api/conversations/${id}/regenerate`;
+      await say(body, (ev) => {
         if (ev.type === "start") {
           started = ev.conversation;
-          setText("");
-          setFiles([]);
-          setMessages((m) => [...m, ev.message]);
+          if (how.kind === "say") {
+            setText("");
+            setFiles([]);
+            setEditing(null);
+            setMessages((m) => [...m, ev.message]);
+          }
         } else if (ev.type === "searching") {
           setSearching(ev.query);
         } else if (ev.type === "thinking") {
@@ -300,10 +385,12 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
         } else if (ev.type === "error") {
           setError(ev.message);
         }
-      });
+      }, ctl.signal, url);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      // 止めたときは、本体が止めた所までを残す（読み直して出す）
+      if (!ctl.signal.aborted) setError(err instanceof Error ? err.message : String(err));
     } finally {
+      abort.current = null;
       setStreaming(null);
       setSearching(null);
       setThinking(false);
@@ -317,6 +404,39 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
     }
   };
 
+  const send = (e?: FormEvent) => {
+    e?.preventDefault();
+    const t = text.trim();
+    if ((!t && files.length === 0) || busy) return;
+    void run({ kind: "say", text: t, files, editId: editing?.id });
+  };
+
+  // 止める：本体に頼み（次の切れ目で止まり、そこまでを残す）、少し待っても終わらなければ受けるのをやめる
+  const stop = () => {
+    const cid = id ?? null;
+    if (cid) void api(`/api/conversations/${cid}/stop`, { method: "POST" }).catch(() => undefined);
+    const ctl = abort.current;
+    window.setTimeout(() => ctl?.abort(), cid ? 4000 : 0);
+  };
+
+  const regenerate = () => {
+    if (!id || busy) return;
+    void run({ kind: "regenerate" });
+  };
+
+  const startEdit = (m: ChatMessage) => {
+    setEditing(m);
+    // 付けたファイルは書いた文だけを直す（ファイルはそのまま付け直す）
+    const parts = fileParts(m.text);
+    setText(parts.filter((p) => p.type === "text").map((p) => (p as { text: string }).text).join("").trim());
+    setFiles(parts.flatMap((p) => (p.type === "file" ? [{ name: p.name, text: p.body }] : [])));
+  };
+  const cancelEdit = () => {
+    setEditing(null);
+    setText("");
+    setFiles([]);
+  };
+
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     // Enter で送る。Shift+Enter は改行（日本語の変換中は送らない）
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -325,6 +445,8 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
     }
   };
 
+  const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
+
   const toWork = (m: ChatMessage) => {
     const title = m.text.split("\n")[0].slice(0, 40);
     requestNewWork({ title, goal: m.text });
@@ -332,6 +454,27 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
 
   const thread = (
     <div className="thread">
+      {/* この会話で作ったファイル（アーティファクト）。会話が長くなっても埋もれないよう上に並べる（2026-12-02） */}
+      {artifacts.length > 0 && (
+        <nav className="artifact-strip" aria-label="この会話で作ったファイル">
+          <span className="sub">ファイル {artifacts.length}</span>
+          <ul>
+            {artifacts.map((a) => {
+              const last = a.versions[a.versions.length - 1]?.version ?? 1;
+              const on = opened?.id === a.id;
+              return (
+                <li key={a.id}>
+                  <button type="button" className="chip" aria-pressed={on} onClick={() => (on ? setOpened(null) : setOpened({ id: a.id, version: last }))} title={`${a.title}（${kindLabel(a.kind)}・版 ${last}）`}>
+                    <Icon name="artifact" size={14} />
+                    <span>{a.title}</span>
+                    <span className="sub">{kindLabel(a.kind)}{last > 1 ? `・v${last}` : ""}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
+      )}
       <div className="thread-scroll">
       <ol className="messages" aria-live="polite">
         {messages.map((m) => (
@@ -342,15 +485,29 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
                 {clock(m.createdMs)}
                 {m.role === "assistant" && m.model ? `・${modelLabel(m.model)}` : ""}
                 {m.yen != null ? `・${yen(m.yen)}` : ""}
-                {m.status === "stopped" ? "・途中で切れました" : ""}
+                {m.status === "stopped" ? (m.text.endsWith(STOP_MARK) || m.text === STOP_EMPTY ? "・止めました" : "・途中で切れました") : ""}
               </span>
             </div>
             <MessageBody text={m.text} artifacts={artifacts} opened={opened} onOpen={setOpened} />
             {m.role === "assistant" && <MemoryLine used={detail.data?.memories?.used[m.id]} learned={detail.data?.memories?.learned[m.id]} onUndo={forgetLearned} />}
             {m.role === "user" && (
-              <button type="button" className="link" onClick={() => toWork(m)}>
-                作業にする
-              </button>
+              <div className="msg-actions">
+                <button type="button" className="link" onClick={() => toWork(m)}>
+                  作業にする
+                </button>
+                {id && !busy && m.status !== "notice" && (
+                  <button type="button" className="link" onClick={() => startEdit(m)}>
+                    直して送り直す
+                  </button>
+                )}
+              </div>
+            )}
+            {m.role === "assistant" && id && !busy && m.id === lastAssistantId && (
+              <div className="msg-actions">
+                <button type="button" className="link" onClick={regenerate} title="この返事を消して、もう一度作ります">
+                  作り直す
+                </button>
+              </div>
             )}
           </li>
         ))}
@@ -427,6 +584,14 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
             ))}
           </ul>
         )}
+        {editing && (
+          <p className="composer-editing sub" role="status">
+            前のひとことを直しています。送ると、その後ろの会話は消えて返事を作り直します。
+            <button type="button" className="link" onClick={cancelEdit}>
+              やめる
+            </button>
+          </p>
+        )}
         <textarea
           aria-label="Altair に話すこと"
           value={text}
@@ -473,9 +638,16 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
               話す
             </TalkButton>
           )}
-          <button type="submit" className="btn primary" disabled={busy || (!text.trim() && files.length === 0)}>
-            送る
-          </button>
+          {busy ? (
+            <button type="button" className="btn" onClick={stop} title="返事をここで止めます（書いた所までは残ります）">
+              <Icon name="stop" />
+              止める
+            </button>
+          ) : (
+            <button type="submit" className="btn primary" disabled={!text.trim() && files.length === 0}>
+              {editing ? "直して送る" : "送る"}
+            </button>
+          )}
         </div>
       </form>
       {voiceOn && !live.vega && <p className="credit sub">声：{creditOf(voiceStatus.data)}</p>}
@@ -529,7 +701,7 @@ function TextBody({ text, artifacts, opened, onOpen }: { text: string; artifacts
             </p>
           ) : null;
         }
-        if (s.type === "draft") return <ArtifactDraft key={i} title={s.title} lines={s.lines} closed={s.closed} />;
+        if (s.type === "draft") return <ArtifactDraft key={i} title={s.title} lines={s.lines} closed={s.closed} edit={s.edit} />;
         return (
           <ArtifactCard
             key={i}

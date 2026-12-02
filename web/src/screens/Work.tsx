@@ -1,5 +1,5 @@
 // 作業：Altair に頼んだ作業の一覧と、新しい作業を頼む。行は右クリック（Vega は長押し）でメニュー、Enter で開く。
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Icon } from "../components/Icon";
 import { Menu, useMenu, type MenuItem } from "../components/Menu";
 import { Stage } from "../components/Stage";
@@ -168,6 +168,11 @@ export function Work() {
   // 下のリポジトリから頼むと、新しい作業の欄をそのリポジトリで開き直す
   const [newKey, setNewKey] = useState(0);
   const [managing, setManaging] = useState(false);
+  // 開いたら見える所まで送る（下に開くので）
+  const manageRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (managing) manageRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [managing]);
   const repos = useData<{ repos: Repo[] }>("/api/repos", 60000);
   const now = Date.now();
   useEffect(() => {
@@ -199,8 +204,17 @@ export function Work() {
         </div>
       </header>
       {creating && <NewWork key={newKey} onClose={() => setCreating(false)} onManage={() => setManaging(true)} />}
+      <section className="section">
+        <h2>動いている作業</h2>
+        {active.length ? <WorkRows tasks={active} now={now} /> : <p className="sub">いま動いている作業はありません。</p>}
+      </section>
+      <section className="section">
+        <h2>終わった作業</h2>
+        {past.length ? <WorkRows tasks={past} now={now} /> : <p className="sub">まだありません。</p>}
+      </section>
+      {/* 登録・変更は下のリポジトリのすぐ上に開く（2026-12-02 ユーザーの希望「上ではなく下に」） */}
       {managing && (
-        <section className="panel repo-manage" aria-label="リポジトリの登録と変更">
+        <section ref={manageRef} className="panel repo-manage" aria-label="リポジトリの登録と変更">
           <div className="section-head">
             <h2>リポジトリの登録と変更</h2>
             <button type="button" className="btn" onClick={() => setManaging(false)}>
@@ -210,14 +224,6 @@ export function Work() {
           <RepoManager onChanged={repos.reload} />
         </section>
       )}
-      <section className="section">
-        <h2>動いている作業</h2>
-        {active.length ? <WorkRows tasks={active} now={now} /> : <p className="sub">いま動いている作業はありません。</p>}
-      </section>
-      <section className="section">
-        <h2>終わった作業</h2>
-        {past.length ? <WorkRows tasks={past} now={now} /> : <p className="sub">まだありません。</p>}
-      </section>
       {/* 登録したリポジトリ（下に止めておく。2026-12-02 ユーザーの希望）。押すとそのリポジトリで新しい作業を開く */}
       <footer className="repo-dock" aria-label="リポジトリ">
         <span className="repo-dock-label sub">リポジトリ</span>

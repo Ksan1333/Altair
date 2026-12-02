@@ -5,7 +5,7 @@ mod api;
 mod approvals;
 mod artifacts;
 pub mod auth;
-mod chat;
+pub(crate) mod chat;
 mod error;
 mod keys;
 mod memories;
@@ -73,6 +73,8 @@ pub struct AppState {
     notifier: crate::notify::Notifier,
     /// 声（M3）
     voice: crate::voice::VoiceHub,
+    /// 「止める」を押された会話（返事を作っている途中で見て、止める。2026-12-02）
+    chat_stops: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 pub type Shared = Arc<AppState>;
@@ -101,7 +103,19 @@ impl AppState {
             work_user: RwLock::new(None),
             notifier: crate::notify::Notifier::default(),
             voice: crate::voice::VoiceHub::default(),
+            chat_stops: std::sync::Mutex::default(),
         })
+    }
+
+    /// 会話の返事を止めるよう頼む（作っている途中の返事が次の切れ目で止まる）
+    pub fn request_chat_stop(&self, conversation_id: &str) {
+        self.chat_stops.lock().unwrap_or_else(|e| e.into_inner()).insert(conversation_id.to_string());
+    }
+
+    /// 止めるよう頼まれていたら true を返し、頼みを消す（`peek` が true なら消さない）
+    pub fn chat_stop_requested(&self, conversation_id: &str, peek: bool) -> bool {
+        let mut g = self.chat_stops.lock().unwrap_or_else(|e| e.into_inner());
+        if peek { g.contains(conversation_id) } else { g.remove(conversation_id) }
     }
 
     pub fn voice(&self) -> &crate::voice::VoiceHub {
@@ -293,6 +307,9 @@ pub fn router(state: Shared) -> Router {
         .route("/api/conversations", get(chat::list))
         .route("/api/conversations/{id}", get(chat::detail).put(chat::rename).delete(chat::remove))
         .route("/api/conversations/{id}/pin", put(chat::pin))
+        .route("/api/conversations/search", get(chat::search))
+        .route("/api/conversations/{id}/regenerate", post(chat::regenerate))
+        .route("/api/conversations/{id}/stop", post(chat::stop))
         .route("/api/artifacts/{id}", get(artifacts::detail))
         .route("/api/artifacts/{id}/{version}", get(artifacts::version))
         .route("/api/artifacts/{id}/{version}/view", get(artifacts::view))

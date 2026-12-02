@@ -53,10 +53,19 @@ export function parseSse<T = ChatEvent>(buffer: string): { events: T[]; rest: st
 }
 
 /** 話して、返事を流しながら受け取る。onEvent は届いた順に呼ぶ */
-export async function say(body: { conversationId?: string; text: string; model?: string; files?: Attached[] }, onEvent: (e: ChatEvent) => void, signal?: AbortSignal): Promise<void> {
+/**
+ * 話して返事を流して受ける。`url` を変えると作り直し（`/api/conversations/{id}/regenerate`）にも使う。
+ * `editMessageId` を付けると、そのひとことを直して送り直す（後ろの会話は消える）
+ */
+export async function say(
+  body: { conversationId?: string; text?: string; model?: string; files?: Attached[]; editMessageId?: number },
+  onEvent: (e: ChatEvent) => void,
+  signal?: AbortSignal,
+  url = "/api/chat",
+): Promise<void> {
   let res: Response;
   try {
-    res = await fetch("/api/chat", {
+    res = await fetch(url, {
       method: "POST",
       headers: { "X-Altair": "1", "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -146,4 +155,36 @@ export function fileParts(text: string): FilePart[] {
   }
   if (at < text.length) out.push({ type: "text", text: text.slice(at) });
   return out;
+}
+
+/** 書き出す会話のひとこと（Markdown にする） */
+export interface ExportMessage {
+  role: string;
+  text: string;
+  createdMs: number;
+}
+
+/**
+ * 会話を Markdown にする（2026-12-02）。アーティファクトの印は、渡した中身（なければ題名だけ）に戻す。
+ * `bodies` は「ID:版」から（題名・種類・中身）
+ */
+export function toMarkdown(title: string, messages: ExportMessage[], bodies: Record<string, { title: string; kind: string; body: string }>, fmt: (ms: number) => string): string {
+  const fence: Record<string, string> = { react: "jsx", markdown: "markdown", mermaid: "mermaid", svg: "svg", html: "html" };
+  const out = [`# ${title}`, ""];
+  for (const m of messages) {
+    out.push(`## ${m.role === "user" ? "あなた" : "Altair"}（${fmt(m.createdMs)}）`, "");
+    const text = m.text.replace(/⟦artifact:([^⟧:]+):(\d+)⟧/g, (_, id: string, v: string) => {
+      const b = bodies[`${id}:${v}`];
+      if (!b) return `（アーティファクト。版 ${v}）`;
+      return `**アーティファクト「${b.title}」版 ${v}**\n\n\`\`\`\`${fence[b.kind] ?? ""}\n${b.body}\n\`\`\`\``;
+    });
+    out.push(text.trim(), "");
+  }
+  return out.join("\n");
+}
+
+/** 会話を探した結果（GET /api/conversations/search） */
+export interface SearchResult {
+  conversation: Conversation;
+  message: { id: number; role: string; snippet: string; createdMs: number } | null;
 }

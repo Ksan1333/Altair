@@ -145,6 +145,40 @@ impl Store {
         Ok(st.query_map([conversation_id], msg_row)?.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// 会話の中で、そのひとことより後ろを消す（直して送り直す・作り直すとき。2026-12-02）。消した数
+    pub fn remove_messages_after(&self, conversation_id: &str, message_id: i64) -> Result<usize> {
+        Ok(self.conn().execute("DELETE FROM messages WHERE conversation_id = ?1 AND id > ?2", params![conversation_id, message_id])?)
+    }
+
+    /// 会話を探す（題名とひとことの文字。新しい順）。戻り値は（会話、当たったひとこと（題名だけに当たったら None））
+    pub fn search_conversations(&self, query: &str, limit: usize) -> Result<Vec<(Conversation, Option<Message>)>> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        // LIKE の特別な字を消す
+        let pat = format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+        let c = self.conn();
+        let mut st = c.prepare(&format!(
+            "SELECT {CONV_COLS}, (SELECT id FROM messages m WHERE m.conversation_id = conversations.id AND m.text LIKE ?1 ESCAPE '\\' ORDER BY m.id DESC LIMIT 1) AS hit \
+             FROM conversations WHERE title LIKE ?1 ESCAPE '\\' OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = conversations.id AND m.text LIKE ?1 ESCAPE '\\') \
+             ORDER BY updated_ms DESC LIMIT ?2"
+        ))?;
+        let rows: Vec<(Conversation, Option<i64>)> = st
+            .query_map(params![pat, limit as i64], |r| Ok((conv_row(r)?, r.get::<_, Option<i64>>(CONV_COLS.split(',').count())?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        drop(st);
+        let mut out = Vec::new();
+        for (conv, hit) in rows {
+            let msg = match hit {
+                Some(id) => c.query_row(&format!("SELECT {MSG_COLS} FROM messages WHERE id = ?1"), [id], msg_row).optional()?,
+                None => None,
+            };
+            out.push((conv, msg));
+        }
+        Ok(out)
+    }
+
     /// 会話の最後のひとこと（一覧に出す）
     pub fn last_message(&self, conversation_id: &str) -> Result<Option<Message>> {
         Ok(self

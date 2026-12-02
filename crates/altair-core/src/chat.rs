@@ -62,6 +62,9 @@ pub const SLOW_LINE: &str = "ごめんね、時間がかかってるよ。";
 /// 出力の上限で止まったのに、本文がないときの文（2026-12-02：出力の上限を 8,192 にしたら、DeepSeek が考える部分で
 /// 上限を使い切り、本文が空になった。上限は付けないことにした）
 pub const CUT_EMPTY: &str = "考える量がモデルの上限に達して、返事を書く前に止まりました。頼みを小さく分けて、もう一度送ってください";
+/// 「止める」で止めたときの文（2026-12-02）
+pub const STOPPED_EMPTY: &str = "（返事を書く前に止めました）";
+pub const STOPPED_NOTE: &str = "（ここで止めました）";
 /// 出力の上限で、本文の途中で止まったときに足す文
 pub const CUT_NOTE: &str = "（返事が長くなりすぎて、ここで止まりました）";
 
@@ -134,6 +137,9 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
     let mut hits: Vec<crate::search::Hit> = Vec::new();
     let mut broken = false;
     let mut cut = false;
+    // 「止める」（2026-12-02）。前の返事で残った頼みは消してから始める
+    let mut stopped = false;
+    app.chat_stop_requested(conversation_id, false);
     for round in 0..=SEARCH_ROUNDS {
         let mut body = json!({ "model": model_id, "stream": true, "stream_options": { "include_usage": true }, "messages": messages });
         if search_key.is_some() {
@@ -174,6 +180,10 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
                 broken = true;
                 break;
             };
+            if app.chat_stop_requested(conversation_id, true) {
+                stopped = true;
+                break;
+            }
             pending.extend_from_slice(&chunk);
             while let Some(pos) = pending.iter().position(|&b| b == b'\n') {
                 let line: Vec<u8> = pending.drain(..=pos).collect();
@@ -194,7 +204,7 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
             }
         }
         text.push_str(&said);
-        if broken || calls.is_empty() || search_key.is_none() {
+        if broken || stopped || calls.is_empty() || search_key.is_none() {
             break;
         }
         // 道具の呼び出し：検索して、結果を渡してもう一度頼む
@@ -230,6 +240,11 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
     let (usd, calls) = app.store.conversation_usd_since(conversation_id, started)?;
     let usd = (calls > 0).then_some(usd);
     let footer = crate::search::sources_footer(&hits);
+    if stopped {
+        app.chat_stop_requested(conversation_id, false);
+        let note = if text.trim().is_empty() { STOPPED_EMPTY.to_string() } else { format!("{}\n{STOPPED_NOTE}", text.trim_end()) };
+        return add_reply(app, conversation_id, &note, &model, usd, "stopped");
+    }
     if broken {
         let note = if text.is_empty() { "返事の途中でつながりが切れました".to_string() } else { text };
         return add_reply(app, conversation_id, &note, &model, usd, "stopped");

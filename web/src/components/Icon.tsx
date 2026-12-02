@@ -20,7 +20,9 @@ export type IconName =
   | "bell"
   | "pin"
   | "artifact"
-  | "file";
+  | "file"
+  | "stop"
+  | "search";
 
 const PATHS: Record<IconName, string> = {
   sky: "M10 2.5a7.5 7.5 0 1 0 0 15a7.5 7.5 0 1 0 0-15M10 10L7.5 5.5M13 8.2a.6.6 0 1 0 0 .01",
@@ -43,6 +45,8 @@ const PATHS: Record<IconName, string> = {
   pin: "M7.5 3h5l-1 5l3 3H5.5l3-3zM10 11v6.5",
   artifact: "M3 4h14v12H3zM3 7.5h14M8 10.5l-2 1.5l2 1.5M12 10.5l2 1.5l-2 1.5",
   file: "M5 2.5h6.5L15 6v11.5H5zM11.5 2.5V6H15M7.5 10h5M7.5 13h5",
+  stop: "M6 6h8v8H6z",
+  search: "M8.5 3.5a5 5 0 1 0 0 10a5 5 0 1 0 0-10M12.2 12.2l4.3 4.3",
 };
 
 export function Icon({ name, size = 16, label }: { name: IconName; size?: number; label?: string }) {

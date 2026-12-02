@@ -14,18 +14,30 @@ export interface Artifact {
   id: string;
   conversationId: string;
   title: string;
-  kind: "html" | "svg";
+  kind: ArtifactKind;
   createdMs: number;
   updatedMs: number;
   versions: ArtifactVersion[];
+}
+
+/** 種類（本体の artifact::Kind と同じ） */
+export type ArtifactKind = "html" | "svg" | "react" | "markdown" | "mermaid";
+
+function kindOf(raw: string, body: string): ArtifactKind {
+  const k = raw.toLowerCase();
+  if (k === "svg" || (!k && body.trimStart().startsWith("<svg"))) return "svg";
+  if (k === "react" || k === "jsx" || k === "tsx") return "react";
+  if (k === "markdown" || k === "md") return "markdown";
+  if (k === "mermaid") return "mermaid";
+  return "html";
 }
 
 export type Segment =
   | { type: "text"; text: string }
   /** 残したもの */
   | { type: "artifact"; id: string; version: number }
-  /** 書いている途中（閉じたものも、残すまではこれ） */
-  | { type: "draft"; title: string; kind: "html" | "svg"; lines: number; closed: boolean };
+  /** 書いている途中（閉じたものも、残すまではこれ）。edit は一部だけ直している */
+  | { type: "draft"; title: string; kind: ArtifactKind; lines: number; closed: boolean; edit: boolean };
 
 const MARK = /⟦artifact:([^⟧:]+):(\d+)⟧/g;
 const OPEN = "<artifact";
@@ -75,17 +87,17 @@ export function segments(text: string): Segment[] {
     const gt = after.indexOf(">");
     if (gt < 0) {
       // 開きの印を書いている途中
-      out.push({ type: "draft", title: "", kind: "html", lines: 0, closed: false });
+      out.push({ type: "draft", title: "", kind: "html", lines: 0, closed: false, edit: false });
       return out;
     }
     const tag = after.slice(OPEN.length, gt);
     const inner = after.slice(gt + 1);
     const end = inner.indexOf(CLOSE);
     const body = end < 0 ? inner : inner.slice(0, end);
-    const kindAttr = attr(tag, "kind").toLowerCase();
-    const kind = kindAttr === "svg" || (!kindAttr && body.trimStart().startsWith("<svg")) ? "svg" : "html";
+    const kind = kindOf(attr(tag, "kind"), body);
     const lines = body.replace(/^\n+|\n+$/g, "").split("\n").filter((l) => l.trim()).length;
-    out.push({ type: "draft", title: attr(tag, "title").trim(), kind, lines, closed: end >= 0 });
+    const edit = attr(tag, "mode").trim().toLowerCase() === "edit";
+    out.push({ type: "draft", title: attr(tag, "title").trim(), kind, lines, closed: end >= 0, edit });
     if (end < 0) return out;
     rest = inner.slice(end + CLOSE.length);
   }
@@ -102,11 +114,13 @@ export function lastMark(text: string): { id: string; version: number } | null {
 
 /** 種類の名前 */
 export function kindLabel(kind: string): string {
-  return kind === "svg" ? "SVG" : "HTML";
+  return ({ svg: "SVG", react: "React", markdown: "文書", mermaid: "図" } as Record<string, string>)[kind] ?? "HTML";
 }
+
+const EXT: Record<string, string> = { svg: "svg", react: "jsx", markdown: "md", mermaid: "mmd" };
 
 /** 保存するファイルの名前（使えない字を除く） */
 export function fileName(title: string, kind: string, version: number): string {
   const base = title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim().slice(0, 60) || "artifact";
-  return `${base}-v${version}.${kind === "svg" ? "svg" : "html"}`;
+  return `${base}-v${version}.${EXT[kind] ?? "html"}`;
 }

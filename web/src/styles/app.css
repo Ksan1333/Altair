@@ -499,6 +499,11 @@ a.sb-item:hover {
   max-width: clamp(1280px, 72vw, 1800px);
   margin-inline: auto;
 }
+/* 星座早見盤のホーム以外は、文字の後ろに本当に薄い膜を張る（2026-12-02 ユーザーの希望「たまに見づらい」） */
+.page:not(.sky) {
+  background: var(--film);
+  border-radius: var(--radius-surface);
+}
 [data-surface="vega"] .page {
   padding: var(--space-4) var(--space-4) var(--space-8);
 }
@@ -1433,6 +1438,14 @@ button.link {
   display: flex;
   justify-content: space-between;
   gap: var(--space-2);
+}
+/* 狭いとき（アーティファクトを右に開いたときなど）はモデルの選び口を縮め、送るボタンを切らない */
+.composer-row select {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.composer-row .btn {
+  flex: none;
 }
 [data-surface="vega"] .composer-row select {
   flex: 1;
@@ -2409,6 +2422,8 @@ code.select {
 [data-theme="light"] .section,
 [data-theme="light"] .chat-list,
 [data-theme="light"] .thread-scroll,
+[data-theme="light"] .artifact-strip,
+[data-theme="light"] .repo-dock,
 [data-theme="light"] .legend,
 [data-theme="light"] .voice-line,
 [data-theme="light"] .crumbs,
@@ -2428,6 +2443,8 @@ code.select {
 [data-surface="vega"][data-theme="light"] .section,
 [data-surface="vega"][data-theme="light"] .chat-list,
 [data-surface="vega"][data-theme="light"] .thread-scroll,
+[data-surface="vega"][data-theme="light"] .artifact-strip,
+[data-surface="vega"][data-theme="light"] .repo-dock,
 [data-surface="vega"][data-theme="light"] .legend,
 [data-surface="vega"][data-theme="light"] .voice-line,
 [data-surface="vega"][data-theme="light"] .crumbs,
@@ -2652,21 +2669,15 @@ details.more li + li {
 }
 
 /* ---------- 作業の画面の下のリポジトリ（2026-12-02） ---------- */
-/* 下に止めておく。押すとそのリポジトリで新しい作業を開く。登録・変更は右のボタン（PC だけ） */
+/* 画面のいちばん下に置く（地の色は付けない。止めておくと上の中身が透けて重なるので、止めない。2026-12-02）。
+   押すとそのリポジトリで新しい作業を開く。登録・変更は右のボタン（PC だけ）で、すぐ上に開く */
 .repo-dock {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
   display: flex;
   align-items: center;
   gap: var(--space-3);
   margin: var(--space-6) calc(-1 * var(--space-2)) 0;
   padding: var(--space-3) var(--space-2);
   border-top: 1px solid var(--line);
-  background: var(--bg);
-}
-[data-theme="light"] .repo-dock {
-  background: var(--sky-panel);
 }
 .repo-dock-label {
   flex: none;
@@ -2703,7 +2714,7 @@ details.more li + li {
   outline-offset: 2px;
 }
 .repo-manage {
-  margin-bottom: var(--space-6);
+  margin-top: var(--space-6);
 }
 
 /* ---------- 会話に付けるファイル（2026-12-02） ---------- */
@@ -2755,4 +2766,69 @@ details.more li + li {
   border: 0;
   background: none;
   font-size: inherit;
+}
+
+/* ---------- 会話：ファイルの一覧・探す・直す・作り直す（2026-12-02） ---------- */
+/* 会話で作ったアーティファクトを見出しの下に並べる（横に送れる） */
+.artifact-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-bottom: var(--space-3);
+  margin-bottom: var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+.artifact-strip > .sub {
+  flex: none;
+}
+.artifact-strip ul {
+  display: flex;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-x: auto;
+}
+.artifact-strip .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 260px;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.artifact-strip .chip > span:not(.sub) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.artifact-strip .chip:hover,
+.artifact-strip .chip[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.artifact-strip .chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+[data-surface="vega"] .artifact-strip .chip {
+  min-height: 48px;
+}
+.chat-search {
+  width: 100%;
+}
+.msg-actions {
+  display: flex;
+  gap: var(--space-3);
+}
+.composer-editing {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-2);
 }

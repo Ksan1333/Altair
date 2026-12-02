@@ -134,6 +134,14 @@ shots.push({
   hash: "#/artifact-view",
   check: "(async () => { document.querySelector('input').click(); await new Promise((r) => setTimeout(r, 100)); const msg = document.getElementById('msg').textContent; let cookie; try { cookie = document.cookie ? 'readable' : 'empty'; } catch { cookie = 'blocked'; } let net; try { await fetch('/api/conversations'); net = 'reached'; } catch { net = 'blocked'; } return JSON.stringify({ msg, cookie, net, origin: self.origin }); })()",
 });
+// 新しい種類（2026-12-02）：ライブラリがサンドボックスの中で読めて、React が動き、グラフ・文書・図が描けることを確かめる
+const KIND_CHECK = "(async () => { for (let i = 0; i < 60 && document.readyState !== 'complete'; i++) await new Promise((r) => setTimeout(r, 250)); await new Promise((r) => setTimeout(r, 1500)); const inc = document.getElementById('inc'); if (inc) { inc.click(); await new Promise((r) => setTimeout(r, 200)); } return JSON.stringify({ ready: document.readyState, res: performance.getEntriesByType('resource').map((e) => e.name.split('/').pop() + ':' + Math.round(e.duration)).join(' '), libs: [typeof marked, typeof mermaid, typeof Chart].join(','), md: document.getElementById('md')?.innerHTML.slice(0, 80) ?? null, err: document.querySelector('.altair-error')?.textContent ?? null, button: inc?.textContent ?? null, canvas: !!document.querySelector('canvas'), svg: document.querySelectorAll('svg').length, h1: document.querySelector('h1')?.textContent ?? null, tw: document.querySelector('h1') ? getComputedStyle(document.querySelector('h1')).fontWeight : null }); })()";
+for (const k of ["react", "markdown", "mermaid"]) {
+  shots.push({ name: `pc-artifact-view-${k}`, vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: `#/artifact-${k}`, check: KIND_CHECK, wait: 3000, content: true });
+}
+shots.push({ name: "pc-chat-kinds", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-kinds", eval: "document.querySelectorAll('.artifact-strip .chip')[0].click()", wait: 3500 });
+shots.push({ name: "pc-chat-search", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat", eval: "(() => { const i = document.querySelector('.chat-search'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, '手順'); i.dispatchEvent(new Event('input', { bubbles: true })); })()", wait: 1200 });
+shots.push({ name: "pc-work-manage", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/work", eval: "[...document.querySelectorAll('.repo-dock .btn')].find((b) => b.textContent.includes('登録'))?.click()", wait: 1200 });
 shots.push({ name: "pc-settings-boxes-light", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/settings/devices" });
 shots.push({ name: "pc-memory-light", vega: false, size: PC, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/memory" });
 shots.push({ name: "vega-memory-light", vega: true, size: PHONE, look: { home: "simple", icon: "C", theme: "light" }, hash: "#/memory" });
@@ -162,6 +170,9 @@ const drawn = convs.conversations.find((c) => c.title === "設定画面の案");
 const filed = convs.conversations.find((c) => c.title === "Release ノートの見出し");
 const drawnDetail = await (await fetch(`${base}/api/conversations/${drawn.id}`, { headers: { cookie: `altair_owner=${info.ownerKey}` } })).json();
 const artPage = drawnDetail.artifacts.find((a) => a.kind === "html");
+const kindsConv = convs.conversations.find((c) => c.title === "描き方の見本");
+const kindsDetail = await (await fetch(`${base}/api/conversations/${kindsConv.id}`, { headers: { cookie: `altair_owner=${info.ownerKey}` } })).json();
+const kindView = (k) => `api/artifacts/${kindsDetail.artifacts.find((a) => a.kind === k).id}/1/view`;
 
 // ---- 測る（ページの中で動かす） ----
 const MEASURE = `(() => {
@@ -231,8 +242,11 @@ try {
   await new Promise((res, rej) => ((ws.onopen = res), (ws.onerror = rej)));
   let id = 1;
   const pending = new Map();
+  const pageErrors = [];
   ws.onmessage = (ev) => {
     const m = JSON.parse(ev.data);
+    if (m.method === "Runtime.exceptionThrown") pageErrors.push(m.params.exceptionDetails.exception?.description?.split("\n")[0] ?? m.params.exceptionDetails.text);
+    if (m.method === "Log.entryAdded" && m.params.entry.level === "error") pageErrors.push(m.params.entry.text.slice(0, 200));
     if (m.id && pending.has(m.id)) {
       pending.get(m.id)(m);
       pending.delete(m.id);
@@ -241,6 +255,8 @@ try {
   const send = (method, params = {}) => new Promise((r) => ((pending.set(id, r), ws.send(JSON.stringify({ id: id++, method, params })))));
   await send("Network.enable");
   await send("Page.enable");
+  await send("Runtime.enable");
+  await send("Log.enable");
 
   for (const s of shots) {
     if (only && !only.has(s.name)) continue;
@@ -256,7 +272,7 @@ try {
     }
     await send("Emulation.setDeviceMetricsOverride", { width: s.size.w, height: s.size.h, deviceScaleFactor: 1, mobile: s.vega });
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: s.look.theme === "light" ? "light" : "dark" }] });
-    const hash = { "#/work-detail": `#/work/${waiting.id}`, "#/work-plan": `#/work/${planned.id}`, "#/work-stuck": `#/work/${stuck.id}`, "#/work-money": `#/work/${money.id}`, "#/work-review": `#/work/${review.id}`, "#/work-queued": `#/work/${queued.id}`, "#/work-workflow": `#/work/${workflow.id}`, "#/chat-detail": `#/chat/${talked.id}`, "#/chat-artifact": `#/chat/${drawn.id}`, "#/chat-file": `#/chat/${filed.id}`, "#/artifact-view": `api/artifacts/${artPage.id}/2/view` }[s.hash] ?? s.hash;
+    const hash = { "#/work-detail": `#/work/${waiting.id}`, "#/work-plan": `#/work/${planned.id}`, "#/work-stuck": `#/work/${stuck.id}`, "#/work-money": `#/work/${money.id}`, "#/work-review": `#/work/${review.id}`, "#/work-queued": `#/work/${queued.id}`, "#/work-workflow": `#/work/${workflow.id}`, "#/chat-detail": `#/chat/${talked.id}`, "#/chat-artifact": `#/chat/${drawn.id}`, "#/chat-file": `#/chat/${filed.id}`, "#/artifact-view": `api/artifacts/${artPage.id}/2/view`, "#/artifact-react": kindView("react"), "#/artifact-markdown": kindView("markdown"), "#/artifact-mermaid": kindView("mermaid"), "#/chat-kinds": `#/chat/${kindsConv.id}` }[s.hash] ?? s.hash;
     // # の後ろだけが違うと読み直さないので、いったん空のページへ
     await send("Page.navigate", { url: "about:blank" });
     await sleep(100);
@@ -269,7 +285,7 @@ try {
     }
     if (s.check) {
       const r = await send("Runtime.evaluate", { expression: s.check, awaitPromise: true, returnByValue: true });
-      console.log(`CHECK ${s.name}: ${r.result.result.value}`);
+      console.log(`CHECK ${s.name}: ${r.result.result.value}${pageErrors.length ? ` errors=${JSON.stringify(pageErrors.splice(0))}` : ""}`);
     }
     if (s.click) {
       await send("Runtime.evaluate", { expression: `document.querySelector(${JSON.stringify(s.click)}).click()` });
@@ -306,7 +322,7 @@ try {
     const shot = await send("Page.captureScreenshot", { format: "png", ...(clip ? { clip } : {}) });
     fs.writeFileSync(path.join(out, `${s.name}.png`), Buffer.from(shot.result.data, "base64"));
     report[s.name] = res;
-    const notes = [!res.drawn && !s.check && "画面が描けていない", res.bad.length && `コントラスト・大きさ ${res.bad.length}`, res.targets.length && `押せる所 ${res.targets.length}`, res.overflow && "横にはみ出し"].filter(Boolean);
+    const notes = [!res.drawn && !s.check && "画面が描けていない", !s.content && res.bad.length && `コントラスト・大きさ ${res.bad.length}`, res.targets.length && `押せる所 ${res.targets.length}`, res.overflow && "横にはみ出し"].filter(Boolean);
     console.log(`${notes.length ? "NG " : "OK "} ${s.name}${notes.length ? "  " + notes.join("・") : ""}`);
   }
   ws.close();

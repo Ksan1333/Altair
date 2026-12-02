@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayGroups, fileParts, isTextFile, parseSse } from "./chat";
+import { dayGroups, fileParts, isTextFile, parseSse, toMarkdown } from "./chat";
 
 describe("流れてくる返事を読む", () => {
   it("終わった塊だけを読み、途中の行は残す", () => {
@@ -48,5 +48,24 @@ describe("付けたファイル", () => {
   it("文字のファイルか見分ける", () => {
     expect(isTextFile("abc")).toBe(true);
     expect(isTextFile("\u0000PNG")).toBe(false);
+  });
+});
+
+describe("Markdown に書き出す", () => {
+  it("見出し・ひとこと・アーティファクトの中身", () => {
+    const md = toMarkdown(
+      "設定画面の案",
+      [
+        { role: "user", text: "作って", createdMs: 0 },
+        { role: "assistant", text: "どうぞ。\n⟦artifact:a1:2⟧\n⟦artifact:zz:1⟧", createdMs: 1 },
+      ],
+      { "a1:2": { title: "画面", kind: "react", body: "export default 1" } },
+      (ms) => `t${ms}`,
+    );
+    expect(md).toContain("# 設定画面の案");
+    expect(md).toContain("## あなた（t0）\n\n作って");
+    expect(md).toContain("**アーティファクト「画面」版 2**");
+    expect(md).toContain("````jsx\nexport default 1\n````");
+    expect(md).toContain("（アーティファクト。版 1）");
   });
 });

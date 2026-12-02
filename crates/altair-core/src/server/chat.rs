@@ -108,6 +108,8 @@ pub struct Say {
     /// 付けたファイル（文字のファイルだけ）
     #[serde(default)]
     files: Vec<chat::Attached>,
+    /// 直して送り直すひとこと（その後ろの会話は消える）
+    edit_message_id: Option<i64>,
 }
 
 fn sse(v: &Value) -> Bytes {
@@ -129,14 +131,83 @@ pub async fn say(caller: Caller, State(st): State<Shared>, Json(s): Json<Say>) -
         Some(id) => st.store.conversation(id)?.ok_or_else(|| ApiError::not_found("その会話はありません"))?,
         None => st.store.add_conversation(&chat::title_of(&text), if caller.is_owner() { "pc" } else { "vega" })?,
     };
-    let mine = st.store.add_message(&conv.id, "user", &text, None, None, "ok")?;
+    let mine = match s.edit_message_id {
+        // 前のひとことを直して送り直す：そのひとことを書き換え、後ろの会話を消す（2026-12-02）
+        Some(mid) => {
+            let old = st.store.messages(&conv.id)?.into_iter().find(|m| m.id == mid && m.role == "user").ok_or_else(|| ApiError::not_found("直すひとことがありません"))?;
+            st.store.set_message_text(old.id, &text)?;
+            st.store.remove_messages_after(&conv.id, old.id)?;
+            Message { text: text.clone(), ..old }
+        }
+        None => st.store.add_message(&conv.id, "user", &text, None, None, "ok")?,
+    };
     tracing::info!("{} から会話（{}）", caller.name(), conv.id);
+    Ok(stream_reply(st, conv, mine, s.model))
+}
 
+/// 返事を作り直す（最後の自分のひとことの後ろを消して、もう一度作る。2026-12-02）
+pub async fn regenerate(caller: Caller, State(st): State<Shared>, Path(id): Path<String>, Json(r): Json<Regenerate>) -> ApiResult<Response> {
+    let conv = st.store.conversation(&id)?.ok_or_else(|| ApiError::not_found("その会話はありません"))?;
+    let mine = st.store.messages(&id)?.into_iter().rev().find(|m| m.role == "user").ok_or_else(|| ApiError::bad_request("作り直す返事がありません"))?;
+    st.store.remove_messages_after(&id, mine.id)?;
+    tracing::info!("{} が会話の返事を作り直す（{id}）", caller.name());
+    Ok(stream_reply(st, conv, mine, r.model))
+}
+
+#[derive(Deserialize)]
+pub struct Regenerate {
+    model: Option<String>,
+}
+
+/// 返事を作っている途中なら止める（次の切れ目で止まり、そこまでを残す）
+pub async fn stop(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    st.store.conversation(&id)?.ok_or_else(|| ApiError::not_found("その会話はありません"))?;
+    st.request_chat_stop(&id);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub struct SearchQuery {
+    #[serde(default)]
+    q: String,
+}
+
+/// 会話を探す（題名とひとことの文字）。当たったひとことは前後を短く切って返す
+pub async fn search(_caller: Caller, State(st): State<Shared>, axum::extract::Query(q): axum::extract::Query<SearchQuery>) -> ApiResult<Json<Value>> {
+    let found = st.store.search_conversations(&q.q, 30)?;
+    let results: Vec<Value> = found
+        .into_iter()
+        .map(|(c, m)| {
+            let hit = m.map(|m| json!({ "id": m.id, "role": m.role, "snippet": snippet(&m.text, q.q.trim()), "createdMs": m.created_ms }));
+            json!({ "conversation": c, "message": hit })
+        })
+        .collect();
+    Ok(Json(json!({ "results": results })))
+}
+
+/// 当たった所の前後 30 文字ほど（改行は空白にする）
+pub fn snippet(text: &str, query: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let lower: String = text.to_lowercase();
+    let at = lower.find(&query.to_lowercase()).map(|b| lower[..b].chars().count()).unwrap_or(0);
+    let from = at.saturating_sub(30);
+    let to = (at + query.chars().count() + 30).min(chars.len());
+    let mut s: String = chars[from..to].iter().map(|c| if c.is_whitespace() { ' ' } else { *c }).collect();
+    if from > 0 {
+        s.insert(0, '…');
+    }
+    if to < chars.len() {
+        s.push('…');
+    }
+    s
+}
+
+/// 自分のひとこと（記録したもの）に続けて返事を作り、流す
+fn stream_reply(st: Shared, conv: crate::db::Conversation, mine: Message, model: Option<String>) -> Response {
     let (out_tx, out_rx) = mpsc::channel::<Bytes>(64);
     let _ = out_tx.try_send(sse(&json!({ "type": "start", "conversation": conv, "message": message_view(&st, &mine) })));
     let (ev_tx, mut ev_rx) = mpsc::channel::<Event>(64);
     let id = conv.id.clone();
-    let model = s.model.clone();
     let st2 = st.clone();
     // 返事を作る仕事は画面と切り離す（画面が切れても最後まで作って残す）
     let making = tokio::spawn(async move { chat::reply(&st2, &id, model.as_deref(), ev_tx).await });
@@ -175,5 +246,5 @@ pub async fn say(caller: Caller, State(st): State<Shared>, Json(s): Json<Say>) -
     let body = Body::from_stream(futures_util::stream::unfold(out_rx, |mut rx| async move {
         rx.recv().await.map(|b| (Ok::<_, std::convert::Infallible>(b), rx))
     }));
-    Ok(([(header::CONTENT_TYPE, "text/event-stream"), (header::CACHE_CONTROL, "no-cache")], body).into_response())
+    ([(header::CONTENT_TYPE, "text/event-stream"), (header::CACHE_CONTROL, "no-cache")], body).into_response()
 }

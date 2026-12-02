@@ -73,6 +73,25 @@ impl Store {
         Ok((a, version))
     }
 
+    /// 会話の中で同じ題名のもののいちばん新しい版（アーティファクト・版・中身）。一部だけ直すときの元にする
+    pub fn latest_artifact_by_title(&self, conversation_id: &str, title: &str) -> Result<Option<(Artifact, i64, String)>> {
+        let c = self.conn();
+        let a = c
+            .query_row(
+                &format!("SELECT {COLS} FROM artifacts WHERE conversation_id = ?1 AND title = ?2 ORDER BY updated_ms DESC LIMIT 1"),
+                params![conversation_id, title],
+                row,
+            )
+            .optional()?;
+        let Some(a) = a else { return Ok(None) };
+        let v = c
+            .query_row("SELECT version, body FROM artifact_versions WHERE artifact_id = ?1 ORDER BY version DESC LIMIT 1", [&a.id], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })
+            .optional()?;
+        Ok(v.map(|(version, body)| (a, version, body)))
+    }
+
     /// 版を作った返事を結ぶ（返事を記録したあとで呼ぶ）
     pub fn set_artifact_message(&self, artifact_id: &str, version: i64, message_id: i64) -> Result<()> {
         self.conn().execute(
