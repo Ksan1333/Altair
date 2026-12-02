@@ -18,7 +18,7 @@ import { taskMenu } from "./Work";
 
 type Tab = "talk" | "log" | "files";
 
-export function WorkDetail({ id }: { id: string }) {
+export function WorkDetail({ id, embedded = false }: { id: string; embedded?: boolean }) {
   const live = useLive();
   const toast = useToast();
   const d = useData<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}`, 4000);
@@ -29,7 +29,7 @@ export function WorkDetail({ id }: { id: string }) {
 
   if (d.error && !t) {
     return (
-      <div className="page">
+      <div className={embedded ? "detail" : "page"}>
         <p className="error" role="alert">
           {d.error.message}
         </p>
@@ -37,7 +37,7 @@ export function WorkDetail({ id }: { id: string }) {
       </div>
     );
   }
-  if (!t) return <div className="page sub">読み込んでいます</div>;
+  if (!t) return <div className={`${embedded ? "detail" : "page"} sub`}>読み込んでいます</div>;
 
   const reload = () => {
     d.reload();
@@ -55,15 +55,15 @@ export function WorkDetail({ id }: { id: string }) {
   const times = stageTimes(t, started);
 
   return (
-    <div className="page detail">
+    <div className={embedded ? "detail" : "page detail"}>
       <header className="page-head">
         <div>
-          {!live.vega && (
+          {!embedded && !live.vega && (
             <nav className="crumbs sub" aria-label="場所">
               <a href={routeHash({ name: "home" })}>{homeName}</a> › <a href={routeHash({ name: "work" })}>作業</a>
             </nav>
           )}
-          {live.vega && (
+          {!embedded && live.vega && (
             <a className="back" href={routeHash({ name: "work" })}>
               <Icon name="back" size={20} />
               作業

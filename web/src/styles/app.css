@@ -3032,6 +3032,39 @@ details.more li + li {
   color: var(--accent);
 }
 
+/* ---------- 作業：左に一覧、右に選んだ作業の詳しい内容（PC。2026-12-03） ---------- */
+.work-split {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+/* 右を読むあいだ、左の一覧は動かさない（一覧が長ければ一覧の中だけで動かす） */
+.work-split > .work-list {
+  position: sticky;
+  top: var(--space-4);
+  max-height: calc(100vh - 32px - 28px - var(--space-8));
+  overflow-y: auto;
+}
+.work-list > .chat-group:first-child {
+  margin-top: 0;
+}
+.work-main {
+  min-width: 0;
+}
+.work-empty {
+  padding: var(--space-8) var(--space-2);
+}
+/* 右の列は幅が狭いので、詳しい画面の 2 列をやめて縦に並べる */
+.work-main .detail-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 1500px) {
+  .work-main .detail-grid {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+}
+
 /* ---------- 作業の一覧：日にちの見出しと、行のどこでも開く（2026-12-03） ---------- */
 .work-table .day-row th {
   padding-top: var(--space-4);

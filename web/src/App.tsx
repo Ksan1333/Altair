@@ -22,7 +22,6 @@ import { Pair } from "./screens/Pair";
 import { Settings } from "./screens/Settings";
 import { Spend } from "./screens/Spend";
 import { requestNewWork, Work } from "./screens/Work";
-import { WorkDetail } from "./screens/WorkDetail";
 
 type Boot = { kind: "loading" } | { kind: "ready"; me: Me; look: Look } | { kind: "pair" } | { kind: "error"; message: string };
 
@@ -134,7 +133,7 @@ function Shell() {
       case "work":
         return <Work />;
       case "work-detail":
-        return <WorkDetail id={route.id} />;
+        return <Work id={route.id} />;
       case "apps":
         return <Apps />;
       case "spend":

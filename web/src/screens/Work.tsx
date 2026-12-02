@@ -7,13 +7,14 @@ import { Stage } from "../components/Stage";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
 import { dayGroups } from "../lib/chat";
-import { duration, tokens, yen } from "../lib/format";
+import { duration, isWaiting, statusLabel, tokens, yen } from "../lib/format";
 import { RUNNING, STOPPABLE, useLive } from "../lib/live";
 import { go, routeHash } from "../lib/route";
 import { clearSplit, editParts, runSplit, useSplit } from "../lib/split";
 import type { Repo, Spend, Task } from "../lib/types";
 import { useData } from "../lib/useData";
 import { RepoManager } from "./Settings";
+import { WorkDetail } from "./WorkDetail";
 
 // Ctrl+N（ほかの画面からも）で新しい作業の欄を開く
 let pendingNew = false;
@@ -215,8 +216,58 @@ function MergeAll({ tasks }: { tasks: Task[] }) {
   );
 }
 
-export function Work() {
+/** 左の一覧（PC）の 1 行。どこを押しても開き、右クリック（Vega は長押し）でメニュー */
+function WorkSideList({ tasks, now, selected, grouped = false }: { tasks: Task[]; now: number; selected?: string; grouped?: boolean }) {
   const live = useLive();
+  const toast = useToast();
+  const { menu, setMenu, bind } = useMenu();
+  if (tasks.length === 0) return null;
+  const groups = grouped ? dayGroups(tasks, now) : [{ label: "", items: tasks }];
+  return (
+    <>
+      {groups.map((g) => (
+        <Fragment key={g.label}>
+          {g.label && <h3 className="chat-group">{g.label}</h3>}
+          <ul>
+            {g.items.map((t) => (
+              <li key={t.id} {...bind(t.title, () => taskMenu(t, live.reload, toast))}>
+                <a href={routeHash({ name: "work-detail", id: t.id })} aria-current={t.id === selected ? "page" : undefined}>
+                  <span className="chat-title">
+                    <span className="strong">{t.title}</span>
+                  </span>
+                  <span className="sub">
+                    <span className={isWaiting(t.status) ? "wait" : t.status === "failed" ? "bad" : ""}>{statusLabel(t.status)}</span>
+                    {t.repoName ? ` · ${t.repoName}` : ""}
+                    {t.chain ? ` · ${t.chain.seq}/${t.chain.total}` : ""}
+                  </span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </Fragment>
+      ))}
+      <Menu menu={menu} onClose={() => setMenu(null)} sheet={live.vega} />
+    </>
+  );
+}
+
+// PC でも窓が狭いときは、一覧と詳しい画面を分ける（2 列にすると段階の星座線が入らない）
+function useWideSplit() {
+  const query = "(min-width: 1181px)";
+  const [wide, setWide] = useState(() => window.matchMedia?.(query).matches ?? true);
+  useEffect(() => {
+    const mq = window.matchMedia?.(query);
+    if (!mq) return;
+    const on = () => setWide(mq.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  return wide;
+}
+
+export function Work({ id }: { id?: string }) {
+  const live = useLive();
+  const wide = useWideSplit();
   // 分ける途中なら、画面を移って戻ってきても新しい作業の欄を開き直す（2026-12-03）
   const split = useSplit();
   const [creating, setCreating] = useState(() => pendingNew || split.active);
@@ -245,64 +296,98 @@ export function Work() {
   // 終わった作業は、最後に動いた日の新しい順（日にちで分けるため）
   const past = mine.filter((t) => !RUNNING.includes(t.status)).sort((a, b) => b.updatedMs - a.updatedMs);
   const showNew = creating || split.active;
-  return (
-    <div className="page">
-      <header className="page-head">
-        <div>
-          <h1>作業</h1>
-          <p className="sub">Altair に頼んだ作業です。動いているもの {active.length} 件。</p>
-        </div>
-        <div className="head-actions">
-          <MergeAll tasks={mine.filter((t) => t.status === "review")} />
-          <button type="button" className="btn primary" onClick={() => setCreating(true)} title="新しい作業（Ctrl+N）">
-            <Icon name="plus" />
-            新しい作業
-          </button>
-        </div>
-      </header>
-      {showNew && <NewWork key={newKey} onClose={closeNew} onManage={() => setManaging(true)} />}
-      <section className="section">
-        <h2>動いている作業</h2>
-        {active.length ? <WorkRows tasks={active} now={now} /> : <p className="sub">いま動いている作業はありません。</p>}
-      </section>
-      <section className="section">
-        <h2>終わった作業</h2>
-        {past.length ? <WorkRows tasks={past} now={now} grouped /> : <p className="sub">まだありません。</p>}
-      </section>
-      {/* 登録・変更は画面の上に重ねる枠で開く（2026-12-03 ユーザーの希望「モーダルで出して」） */}
-      {managing && (
-        <Modal title="リポジトリの登録と変更" onClose={closeManage} wide>
-          <RepoManager onChanged={repos.reload} />
-        </Modal>
+  const header = (
+    <header className="page-head">
+      <div>
+        <h1>作業</h1>
+        <p className="sub">Altair に頼んだ作業です。動いているもの {active.length} 件。</p>
+      </div>
+      <div className="head-actions">
+        <MergeAll tasks={mine.filter((t) => t.status === "review")} />
+        <button type="button" className="btn primary" onClick={() => setCreating(true)} title="新しい作業（Ctrl+N）">
+          <Icon name="plus" />
+          新しい作業
+        </button>
+      </div>
+    </header>
+  );
+  const newWork = showNew && <NewWork key={newKey} onClose={closeNew} onManage={() => setManaging(true)} />;
+  // 登録・変更は画面の上に重ねる枠で開く（2026-12-03 ユーザーの希望「モーダルで出して」）
+  const manage = managing && (
+    <Modal title="リポジトリの登録と変更" onClose={closeManage} wide>
+      <RepoManager onChanged={repos.reload} />
+    </Modal>
+  );
+  // 登録したリポジトリ（下に止めておく。2026-12-02 ユーザーの希望）。押すとそのリポジトリで新しい作業を開く
+  const repoDock = (
+    <footer className="repo-dock" aria-label="リポジトリ">
+      <span className="repo-dock-label sub">リポジトリ</span>
+      <ul className="repo-dock-list">
+        {(repos.data?.repos ?? []).map((r) => (
+          <li key={r.id}>
+            <button
+              type="button"
+              className="chip"
+              title={`${r.name} で新しい作業を頼む`}
+              onClick={() => {
+                localStorage.setItem(LAST_REPO, r.id);
+                setNewKey((k) => k + 1);
+                setCreating(true);
+              }}
+            >
+              {r.name}
+            </button>
+          </li>
+        ))}
+        {repos.data && repos.data.repos.length === 0 && <li className="sub">まだありません</li>}
+      </ul>
+      {!live.vega && (
+        <button type="button" className="btn" onClick={() => setManaging((m) => !m)} aria-expanded={managing}>
+          登録・変更
+        </button>
       )}
-      {/* 登録したリポジトリ（下に止めておく。2026-12-02 ユーザーの希望）。押すとそのリポジトリで新しい作業を開く */}
-      <footer className="repo-dock" aria-label="リポジトリ">
-        <span className="repo-dock-label sub">リポジトリ</span>
-        <ul className="repo-dock-list">
-          {(repos.data?.repos ?? []).map((r) => (
-            <li key={r.id}>
-              <button
-                type="button"
-                className="chip"
-                title={`${r.name} で新しい作業を頼む`}
-                onClick={() => {
-                  localStorage.setItem(LAST_REPO, r.id);
-                  setNewKey((k) => k + 1);
-                  setCreating(true);
-                }}
-              >
-                {r.name}
-              </button>
-            </li>
-          ))}
-          {repos.data && repos.data.repos.length === 0 && <li className="sub">まだありません</li>}
-        </ul>
-        {!live.vega && (
-          <button type="button" className="btn" onClick={() => setManaging((m) => !m)} aria-expanded={managing}>
-            登録・変更
-          </button>
-        )}
-      </footer>
+    </footer>
+  );
+
+  // Vega と、狭い PC の窓は一覧と詳しい画面を別にする
+  if (live.vega || !wide) {
+    if (id) return <WorkDetail id={id} />;
+    return (
+      <div className="page">
+        {header}
+        {newWork}
+        <section className="section">
+          <h2>動いている作業</h2>
+          {active.length ? <WorkRows tasks={active} now={now} /> : <p className="sub">いま動いている作業はありません。</p>}
+        </section>
+        <section className="section">
+          <h2>終わった作業</h2>
+          {past.length ? <WorkRows tasks={past} now={now} grouped /> : <p className="sub">まだありません。</p>}
+        </section>
+        {manage}
+        {repoDock}
+      </div>
+    );
+  }
+
+  // PC は会話と同じく、左に一覧・右に選んだ作業の詳しい内容を出す（2026-12-03）
+  return (
+    <div className="page work-page">
+      {header}
+      {newWork}
+      <div className="work-split">
+        <nav className="chat-list work-list" aria-label="作業の一覧">
+          <h3 className="chat-group">動いている作業</h3>
+          {active.length ? <WorkSideList tasks={active} now={now} selected={id} /> : <p className="sub">いま動いている作業はありません。</p>}
+          <h3 className="chat-group">終わった作業</h3>
+          {past.length ? <WorkSideList tasks={past} now={now} selected={id} grouped /> : <p className="sub">まだありません。</p>}
+        </nav>
+        <div className="work-main">
+          {id ? <WorkDetail key={id} id={id} embedded /> : <p className="sub work-empty">左の一覧から作業を選ぶと、ここに詳しい内容が出ます。</p>}
+        </div>
+      </div>
+      {manage}
+      {repoDock}
     </div>
   );
 }
