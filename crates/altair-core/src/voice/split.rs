@@ -49,7 +49,11 @@ impl MarkerFilter {
 
     /// 終わり：残り（閉じなかった印は捨てる）と、見つけた印の中身
     pub fn finish(mut self) -> (String, Option<String>) {
-        let rest = if self.held.starts_with(MARK_OPEN) { String::new() } else { std::mem::take(&mut self.held) };
+        let rest = if self.held.starts_with(MARK_OPEN) {
+            String::new()
+        } else {
+            std::mem::take(&mut self.held)
+        };
         (rest, self.marker)
     }
 }
@@ -68,11 +72,21 @@ pub struct Splitter {
 const ENDS: [char; 6] = ['。', '！', '？', '!', '?', '\n'];
 
 /// 読まない囲み：開き・閉じ・代わりに 1 度だけ言うこと。開きの行（```rust・<artifact title="…">）の残りも中身として捨てる
-const BLOCKS: [(&str, &str, &str); 2] = [("```", "```", "コードは画面に出しました。"), ("<artifact", "</artifact>", "アーティファクトは画面に出しました。")];
+const BLOCKS: [(&str, &str, &str); 2] = [
+    ("```", "```", "コードは画面に出しました。"),
+    (
+        "<artifact",
+        "</artifact>",
+        "アーティファクトは画面に出しました。",
+    ),
+];
 
 /// buf の終わりが pat の頭と重なる長さ（閉じかけ・開きかけの印を残す）
 fn partial_tail(buf: &str, pat: &str) -> usize {
-    (1..pat.len()).rev().find(|&k| buf.ends_with(&pat[..k])).unwrap_or(0)
+    (1..pat.len())
+        .rev()
+        .find(|&k| buf.ends_with(&pat[..k]))
+        .unwrap_or(0)
 }
 
 impl Splitter {
@@ -98,12 +112,19 @@ impl Splitter {
                     }
                 }
             }
-            let block_at = BLOCKS.iter().enumerate().filter_map(|(n, (open, ..))| self.buf.find(open).map(|i| (i, n))).min();
+            let block_at = BLOCKS
+                .iter()
+                .enumerate()
+                .filter_map(|(n, (open, ..))| self.buf.find(open).map(|i| (i, n)))
+                .min();
             let first = self.sent == 0;
             let end_at = self
                 .buf
                 .char_indices()
-                .find(|&(i, c)| ENDS.contains(&c) || (first && (c == '、' || c == ',') && self.buf[..i].chars().count() >= 3))
+                .find(|&(i, c)| {
+                    ENDS.contains(&c)
+                        || (first && (c == '、' || c == ',') && self.buf[..i].chars().count() >= 3)
+                })
                 .map(|(i, c)| i + c.len_utf8());
             match (block_at, end_at) {
                 (Some((c, n)), e) if e.is_none_or(|e| c < e) => {
@@ -155,12 +176,27 @@ pub fn speakable(s: &str) -> String {
         if w.starts_with("http://") || w.starts_with("https://") {
             words.push("リンク".to_string());
         } else {
-            words.push(w.chars().filter(|c| !matches!(c, '*' | '#' | '`' | '>' | '_' | '|' | '~')).collect());
+            words.push(
+                w.chars()
+                    .filter(|c| !matches!(c, '*' | '#' | '`' | '>' | '_' | '|' | '~'))
+                    .collect(),
+            );
         }
     }
-    let joined = words.into_iter().filter(|w: &String| !w.is_empty()).collect::<Vec<_>>().join(" ");
-    let joined = joined.trim_start_matches(['-', '・', ' ']).trim().to_string();
-    if joined.chars().any(char::is_alphanumeric) { joined } else { String::new() }
+    let joined = words
+        .into_iter()
+        .filter(|w: &String| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let joined = joined
+        .trim_start_matches(['-', '・', ' '])
+        .trim()
+        .to_string();
+    if joined.chars().any(char::is_alphanumeric) {
+        joined
+    } else {
+        String::new()
+    }
 }
 
 #[cfg(test)]
@@ -186,9 +222,26 @@ mod tests {
 
     #[test]
     fn 一文目は読点でも区切り_あとは文で区切る() {
-        let (spoken, shown, _) = run(&["分かり", "ました、今日", "の作業は三件です。", "テストは、まだです", "。最後"]);
-        assert_eq!(spoken, vec!["分かりました、", "今日の作業は三件です。", "テストは、まだです。", "最後"]);
-        assert_eq!(shown, "分かりました、今日の作業は三件です。テストは、まだです。最後");
+        let (spoken, shown, _) = run(&[
+            "分かり",
+            "ました、今日",
+            "の作業は三件です。",
+            "テストは、まだです",
+            "。最後",
+        ]);
+        assert_eq!(
+            spoken,
+            vec![
+                "分かりました、",
+                "今日の作業は三件です。",
+                "テストは、まだです。",
+                "最後"
+            ]
+        );
+        assert_eq!(
+            shown,
+            "分かりました、今日の作業は三件です。テストは、まだです。最後"
+        );
     }
 
     #[test]
@@ -199,10 +252,19 @@ mod tests {
 
     #[test]
     fn 作業の印は画面にも声にも出さず_中身を取り出す() {
-        let (spoken, shown, marker) = run(&["説明書を直す作業にしますか？", "\n[", "[作業|sample", "-app|説明書|README を短く]", "]"]);
+        let (spoken, shown, marker) = run(&[
+            "説明書を直す作業にしますか？",
+            "\n[",
+            "[作業|sample",
+            "-app|説明書|README を短く]",
+            "]",
+        ]);
         assert_eq!(spoken, vec!["説明書を直す作業にしますか？"]);
         assert_eq!(shown, "説明書を直す作業にしますか？\n");
-        assert_eq!(marker.as_deref(), Some("作業|sample-app|説明書|README を短く"));
+        assert_eq!(
+            marker.as_deref(),
+            Some("作業|sample-app|説明書|README を短く")
+        );
         // 閉じなかった印は捨てる。「[」1 つはふつうの字
         let (_, shown, marker) = run(&["配列は [1] です。[[作業|途中"]);
         assert_eq!((shown.as_str(), marker), ("配列は [1] です。", None));
@@ -210,23 +272,55 @@ mod tests {
 
     #[test]
     fn コードは読まずに一度だけ断る() {
-        let (spoken, ..) = run(&["こう書きます。\n``", "`rust\nfn main() {}\n", "```\n", "```\nlet a = 1;\n```\n終わりです。"]);
-        assert_eq!(spoken, vec!["こう書きます。", "コードは画面に出しました。", "終わりです。"]);
+        let (spoken, ..) = run(&[
+            "こう書きます。\n``",
+            "`rust\nfn main() {}\n",
+            "```\n",
+            "```\nlet a = 1;\n```\n終わりです。",
+        ]);
+        assert_eq!(
+            spoken,
+            vec![
+                "こう書きます。",
+                "コードは画面に出しました。",
+                "終わりです。"
+            ]
+        );
     }
 
     #[test]
     fn 記号と_url_は読まない() {
-        assert_eq!(speakable("**大事**な点は `npm run check` です"), "大事な点は npm run check です");
-        assert_eq!(speakable("- 詳しくは https://example.invalid/a を見て"), "詳しくは リンク を見て");
+        assert_eq!(
+            speakable("**大事**な点は `npm run check` です"),
+            "大事な点は npm run check です"
+        );
+        assert_eq!(
+            speakable("- 詳しくは https://example.invalid/a を見て"),
+            "詳しくは リンク を見て"
+        );
         assert_eq!(speakable("---\n"), "");
     }
 
     #[test]
     fn アーティファクトの中は読まず_切れ目で分かれても閉じまで飛ばす() {
-        let (spoken, ..) = run(&["案を作りました。\n<arti", "fact title=\"画面\" kind=\"html\">\n<p>本文。</p>\n</arti", "fact>\n色は変えられます。"]);
-        assert_eq!(spoken, vec!["案を作りました。", "アーティファクトは画面に出しました。", "色は変えられます。"]);
+        let (spoken, ..) = run(&[
+            "案を作りました。\n<arti",
+            "fact title=\"画面\" kind=\"html\">\n<p>本文。</p>\n</arti",
+            "fact>\n色は変えられます。",
+        ]);
+        assert_eq!(
+            spoken,
+            vec![
+                "案を作りました。",
+                "アーティファクトは画面に出しました。",
+                "色は変えられます。"
+            ]
+        );
         // 閉じないまま終わったら、中身は読まない
         let (spoken, ..) = run(&["どうぞ。<artifact title=\"a\">\n<p>途中。"]);
-        assert_eq!(spoken, vec!["どうぞ。", "アーティファクトは画面に出しました。"]);
+        assert_eq!(
+            spoken,
+            vec!["どうぞ。", "アーティファクトは画面に出しました。"]
+        );
     }
 }

@@ -2,9 +2,9 @@
 //! `web/dist` がまだないとき（画面を作る前の cargo test）は空で、画面の道は 404 になる。
 
 use axum::body::Body;
+use axum::extract::State;
 use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use axum::extract::State;
 use rust_embed::RustEmbed;
 use serde_json::{Value, json};
 
@@ -34,10 +34,12 @@ pub async fn static_handler(method: Method, uri: Uri) -> Response {
     let (file, name) = match Assets::get(path) {
         Some(f) => (f, path),
         // 拡張子のない道は画面の中の移動とみなし、index.html を返す
-        None if !path.rsplit('/').next().unwrap_or("").contains('.') => match Assets::get("index.html") {
-            Some(f) => (f, "index.html"),
-            None => return StatusCode::NOT_FOUND.into_response(),
-        },
+        None if !path.rsplit('/').next().unwrap_or("").contains('.') => {
+            match Assets::get("index.html") {
+                Some(f) => (f, "index.html"),
+                None => return StatusCode::NOT_FOUND.into_response(),
+            }
+        }
         None => return StatusCode::NOT_FOUND.into_response(),
     };
     let mime = mime_guess::from_path(name).first_or_octet_stream();
@@ -48,10 +50,17 @@ pub async fn static_handler(method: Method, uri: Uri) -> Response {
     }
     // 版を上げたらすぐ新しい画面になるように、毎回確かめさせる。アーティファクトのライブラリ（mermaid は 5MB ほど）は
     // 中身が変わらないので 1 日覚えさせる（Vega で開くたびに読み直さない）
-    let cache = if name.starts_with("artifact-libs/") { "public, max-age=86400" } else { "no-cache" };
+    let cache = if name.starts_with("artifact-libs/") {
+        "public, max-age=86400"
+    } else {
+        "no-cache"
+    };
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     if name.ends_with(".html") {
-        h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
+        h.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(CSP),
+        );
     }
     res
 }
@@ -83,7 +92,10 @@ pub async fn manifest(State(st): State<Shared>) -> Response {
     });
     let mut res = Response::new(Body::from(body.to_string()));
     let h = res.headers_mut();
-    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/manifest+json"));
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/manifest+json"),
+    );
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     res
 }

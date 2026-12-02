@@ -67,7 +67,10 @@ pub fn via_tailscale(headers: &HeaderMap) -> bool {
 
 /// 自分の PC の中（ループバック）以外からの接続を断り、`tailscale serve` を通った要求は自分のログインのときだけ通す
 pub async fn peer_guard(State(st): State<Shared>, req: Request, next: Next) -> Response {
-    let loopback = req.extensions().get::<ConnectInfo<SocketAddr>>().is_some_and(|c| c.0.ip().is_loopback());
+    let loopback = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .is_some_and(|c| c.0.ip().is_loopback());
     if !loopback {
         return ApiError::forbidden("この PC の外からは直接つなげません").into_response();
     }
@@ -87,7 +90,8 @@ pub async fn peer_guard(State(st): State<Shared>, req: Request, next: Next) -> R
 /// 他のサイトのページは、独自のヘッダーを付けた要求を送れない（送るには CORS の確認が要り、Altair は答えない）
 pub async fn csrf_guard(req: Request, next: Next) -> Response {
     let changes = !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
-    if changes && req.uri().path().starts_with("/api/") && !req.headers().contains_key(CSRF_HEADER) {
+    if changes && req.uri().path().starts_with("/api/") && !req.headers().contains_key(CSRF_HEADER)
+    {
         return ApiError::forbidden("この操作は Altair の画面からだけできます").into_response();
     }
     next.run(req).await
@@ -115,8 +119,11 @@ impl Caller {
 }
 
 fn is_owner(parts: &Parts, st: &Shared) -> bool {
-    let Some(key) = st.owner_key() else { return false };
-    !via_tailscale(&parts.headers) && cookie(&parts.headers, OWNER_COOKIE).is_some_and(|v| ct_eq(&v, key))
+    let Some(key) = st.owner_key() else {
+        return false;
+    };
+    !via_tailscale(&parts.headers)
+        && cookie(&parts.headers, OWNER_COOKIE).is_some_and(|v| ct_eq(&v, key))
 }
 
 impl FromRequestParts<Shared> for Caller {
@@ -126,10 +133,18 @@ impl FromRequestParts<Shared> for Caller {
         if is_owner(parts, st) {
             return Ok(Caller::Owner);
         }
-        let token = cookie(&parts.headers, TOKEN_COOKIE).or_else(|| bearer(&parts.headers)).ok_or_else(ApiError::unauthorized)?;
-        let device = st.store.device_by_token_hash(&hash_secret(&token))?.ok_or_else(ApiError::unauthorized)?;
+        let token = cookie(&parts.headers, TOKEN_COOKIE)
+            .or_else(|| bearer(&parts.headers))
+            .ok_or_else(ApiError::unauthorized)?;
+        let device = st
+            .store
+            .device_by_token_hash(&hash_secret(&token))?
+            .ok_or_else(ApiError::unauthorized)?;
         st.store.touch_device(device.id)?;
-        Ok(Caller::Device { id: device.id, name: device.name })
+        Ok(Caller::Device {
+            id: device.id,
+            name: device.name,
+        })
     }
 }
 
@@ -140,7 +155,13 @@ impl FromRequestParts<Shared> for Owner {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, st: &Shared) -> Result<Self, Self::Rejection> {
-        if is_owner(parts, st) { Ok(Owner) } else { Err(ApiError::forbidden("PC の Altair の窓からだけできる操作です")) }
+        if is_owner(parts, st) {
+            Ok(Owner)
+        } else {
+            Err(ApiError::forbidden(
+                "PC の Altair の窓からだけできる操作です",
+            ))
+        }
     }
 }
 
@@ -162,7 +183,10 @@ mod tests {
     #[test]
     fn cookie_を名前で読む() {
         let mut h = HeaderMap::new();
-        h.insert(header::COOKIE, "a=1; altair_owner=xyz; b=2".parse().unwrap());
+        h.insert(
+            header::COOKIE,
+            "a=1; altair_owner=xyz; b=2".parse().unwrap(),
+        );
         assert_eq!(cookie(&h, OWNER_COOKIE).as_deref(), Some("xyz"));
         assert_eq!(cookie(&h, TOKEN_COOKIE), None);
     }

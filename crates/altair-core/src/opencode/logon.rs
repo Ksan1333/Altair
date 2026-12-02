@@ -10,11 +10,13 @@ use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_TIMEOUT};
-use windows_sys::Win32::Security::{LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, LogonUserW};
+use windows_sys::Win32::Security::{
+    LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, LogonUserW,
+};
 use windows_sys::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessWithLogonW, GetExitCodeProcess, LOGON_WITH_PROFILE, PROCESS_INFORMATION, ResumeThread,
-    STARTUPINFOW,
+    CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessWithLogonW,
+    GetExitCodeProcess, LOGON_WITH_PROFILE, PROCESS_INFORMATION, ResumeThread, STARTUPINFOW,
     TerminateProcess, WaitForSingleObject,
 };
 
@@ -24,10 +26,24 @@ fn wide(s: &OsStr) -> Vec<u16> {
 
 /// そのユーザーの環境変数（プロフィールの USERPROFILE・APPDATA・PATH など）を読む
 pub fn user_env(user: &str, password: &str) -> std::io::Result<Vec<(OsString, OsString)>> {
-    let (u, d, p) = (wide(OsStr::new(user)), wide(OsStr::new(".")), wide(OsStr::new(password)));
+    let (u, d, p) = (
+        wide(OsStr::new(user)),
+        wide(OsStr::new(".")),
+        wide(OsStr::new(password)),
+    );
     let mut token: HANDLE = std::ptr::null_mut();
     // SAFETY: 文字列はどれも 0 で終わる UTF-16。成功したら token は CloseHandle で閉じる
-    if unsafe { LogonUserW(u.as_ptr(), d.as_ptr(), p.as_ptr(), LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, &mut token) } == 0 {
+    if unsafe {
+        LogonUserW(
+            u.as_ptr(),
+            d.as_ptr(),
+            p.as_ptr(),
+            LOGON32_LOGON_INTERACTIVE,
+            LOGON32_PROVIDER_DEFAULT,
+            &mut token,
+        )
+    } == 0
+    {
         return Err(std::io::Error::last_os_error());
     }
     let mut block: *mut core::ffi::c_void = std::ptr::null_mut();
@@ -38,7 +54,10 @@ pub fn user_env(user: &str, password: &str) -> std::io::Result<Vec<(OsString, Os
     if ok == 0 || block.is_null() {
         // ログオンは通ったが、そのユーザーの環境を読めない（プロフィールの読み込みの具合で「アクセスが拒否されました」になる。
         // 2026-12-01、OpenCode を起こしたあとの確認のコマンドで起きた）。PC 全体の変数とそのユーザーのプロフィールの場所から組み立てる
-        tracing::info!("作業用ユーザーの環境を読めないので、組み立てます（{}）", std::io::Error::last_os_error());
+        tracing::info!(
+            "作業用ユーザーの環境を読めないので、組み立てます（{}）",
+            std::io::Error::last_os_error()
+        );
         return Ok(super::env::fallback_user_env(user, std::env::vars_os()));
     }
     // 環境の塊は「名前=値\0名前=値\0\0」の UTF-16
@@ -129,8 +148,19 @@ impl Drop for LogonChild {
 }
 
 /// `command_line` を `user` で起こす。止めた形で起こして Job に入れ、入れられてから動かす
-pub fn spawn_as(user: &str, password: &str, command_line: &str, cwd: &Path, vars: &[(OsString, OsString)], job: Option<&Job>) -> std::io::Result<LogonChild> {
-    let (u, d, p) = (wide(OsStr::new(user)), wide(OsStr::new(".")), wide(OsStr::new(password)));
+pub fn spawn_as(
+    user: &str,
+    password: &str,
+    command_line: &str,
+    cwd: &Path,
+    vars: &[(OsString, OsString)],
+    job: Option<&Job>,
+) -> std::io::Result<LogonChild> {
+    let (u, d, p) = (
+        wide(OsStr::new(user)),
+        wide(OsStr::new(".")),
+        wide(OsStr::new(password)),
+    );
     let mut cmd = wide(OsStr::new(command_line));
     let dir = wide(cwd.as_os_str());
     let env = env_block(vars);
@@ -158,10 +188,15 @@ pub fn spawn_as(user: &str, password: &str, command_line: &str, cwd: &Path, vars
     if ok == 0 {
         return Err(std::io::Error::last_os_error());
     }
-    let child = LogonChild { process: pi.hProcess, pid: pi.dwProcessId };
+    let child = LogonChild {
+        process: pi.hProcess,
+        pid: pi.dwProcessId,
+    };
     let in_job = job.is_some_and(|j| j.assign(pi.hProcess as std::os::windows::io::RawHandle));
     if job.is_some() && !in_job {
-        tracing::warn!("作業用ユーザーの OpenCode を Job に入れられませんでした（Altair が落ちると残ることがあります）");
+        tracing::warn!(
+            "作業用ユーザーの OpenCode を Job に入れられませんでした（Altair が落ちると残ることがあります）"
+        );
     }
     // SAFETY: pi.hThread は止めて起こした最初のスレッド。動かしてから閉じる
     unsafe {
@@ -187,7 +222,10 @@ mod tests {
         let text = String::from_utf16(&b).unwrap();
         assert_eq!(text, "A=1\0b=2\0\0");
         assert_eq!(env_block(&[]), [0, 0]);
-        assert_eq!(quote(r"C:\a b\x.exe").as_deref(), Some("\"C:\\a b\\x.exe\""));
+        assert_eq!(
+            quote(r"C:\a b\x.exe").as_deref(),
+            Some("\"C:\\a b\\x.exe\"")
+        );
         assert_eq!(quote("a\"b"), None);
     }
 }

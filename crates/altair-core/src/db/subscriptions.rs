@@ -16,7 +16,13 @@ pub struct Subscription {
 }
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Subscription> {
-    Ok(Subscription { id: r.get(0)?, name: r.get(1)?, monthly_yen: r.get(2)?, started_ms: r.get(3)?, ended_ms: r.get(4)? })
+    Ok(Subscription {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        monthly_yen: r.get(2)?,
+        started_ms: r.get(3)?,
+        ended_ms: r.get(4)?,
+    })
 }
 
 const COLS: &str = "id, name, monthly_yen, started_ms, ended_ms";
@@ -24,7 +30,9 @@ const COLS: &str = "id, name, monthly_yen, started_ms, ended_ms";
 impl Store {
     pub fn subscriptions(&self) -> Result<Vec<Subscription>> {
         let c = self.conn();
-        let mut st = c.prepare(&format!("SELECT {COLS} FROM subscriptions ORDER BY started_ms, id"))?;
+        let mut st = c.prepare(&format!(
+            "SELECT {COLS} FROM subscriptions ORDER BY started_ms, id"
+        ))?;
         Ok(st.query_map([], row)?.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -34,10 +42,18 @@ impl Store {
         let mut st = c.prepare(&format!(
             "SELECT {COLS} FROM subscriptions WHERE started_ms < ?2 AND (ended_ms IS NULL OR ended_ms >= ?1) ORDER BY started_ms, id"
         ))?;
-        Ok(st.query_map(params![from_ms, to_ms], row)?.collect::<rusqlite::Result<_>>()?)
+        Ok(st
+            .query_map(params![from_ms, to_ms], row)?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn add_subscription(&self, name: &str, monthly_yen: i64, started_ms: i64, ended_ms: Option<i64>) -> Result<i64> {
+    pub fn add_subscription(
+        &self,
+        name: &str,
+        monthly_yen: i64,
+        started_ms: i64,
+        ended_ms: Option<i64>,
+    ) -> Result<i64> {
         let c = self.conn();
         c.execute(
             "INSERT INTO subscriptions (name, monthly_yen, started_ms, ended_ms) VALUES (?1, ?2, ?3, ?4)",
@@ -55,7 +71,10 @@ impl Store {
     }
 
     pub fn remove_subscription(&self, id: i64) -> Result<bool> {
-        Ok(self.conn().execute("DELETE FROM subscriptions WHERE id = ?1", [id])? > 0)
+        Ok(self
+            .conn()
+            .execute("DELETE FROM subscriptions WHERE id = ?1", [id])?
+            > 0)
     }
 }
 
@@ -67,11 +86,26 @@ mod tests {
     #[test]
     fn 月に_1_日でも続いていれば入れる() {
         let s = Store::open_in_memory().unwrap();
-        let a = s.add_subscription("[契約 A]", 3000, jst(2026, 10, 15, 0, 0), None).unwrap();
-        let b = s.add_subscription("[契約 B]", 1600, jst(2026, 11, 1, 0, 0), Some(jst(2026, 11, 1, 12, 0))).unwrap();
-        s.add_subscription("[契約 C]", 500, jst(2026, 12, 1, 0, 0), None).unwrap();
+        let a = s
+            .add_subscription("[契約 A]", 3000, jst(2026, 10, 15, 0, 0), None)
+            .unwrap();
+        let b = s
+            .add_subscription(
+                "[契約 B]",
+                1600,
+                jst(2026, 11, 1, 0, 0),
+                Some(jst(2026, 11, 1, 12, 0)),
+            )
+            .unwrap();
+        s.add_subscription("[契約 C]", 500, jst(2026, 12, 1, 0, 0), None)
+            .unwrap();
         let (from, to) = month_range_jst(2026, 11);
-        let ids: Vec<i64> = s.subscriptions_in(from, to).unwrap().iter().map(|x| x.id).collect();
+        let ids: Vec<i64> = s
+            .subscriptions_in(from, to)
+            .unwrap()
+            .iter()
+            .map(|x| x.id)
+            .collect();
         assert_eq!(ids, vec![a, b]);
 
         let mut changed = s.subscriptions().unwrap()[0].clone();

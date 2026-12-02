@@ -22,14 +22,21 @@ pub fn apply(w: &tauri::WebviewWindow, look: &Look) {
 
 #[cfg(windows)]
 fn set_caption_colors(w: &tauri::WebviewWindow, caption: u32, text: u32) {
-    use windows_sys::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DwmSetWindowAttribute};
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DwmSetWindowAttribute,
+    };
     let Ok(hwnd) = w.hwnd() else { return };
     for (attr, rgb) in [(DWMWA_CAPTION_COLOR, caption), (DWMWA_TEXT_COLOR, text)] {
         // COLORREF は 0x00BBGGRR
         let colorref: u32 = ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF);
         // 失敗しても（Windows 10 など）既定の色のままにする
         unsafe {
-            DwmSetWindowAttribute(hwnd.0 as _, attr as _, (&colorref as *const u32).cast(), std::mem::size_of::<u32>() as u32);
+            DwmSetWindowAttribute(
+                hwnd.0 as _,
+                attr as _,
+                (&colorref as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
         }
     }
 }

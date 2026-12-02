@@ -34,12 +34,22 @@ fn command(dir: &Path, git_dir: Option<&Path>) -> Command {
     let mut c = Command::new("git");
     c.arg("-C").arg(dir);
     if let Some(gd) = git_dir {
-        c.arg(format!("--git-dir={}", gd.display())).arg(format!("--work-tree={}", dir.display()));
+        c.arg(format!("--git-dir={}", gd.display()))
+            .arg(format!("--work-tree={}", dir.display()));
     }
     // safe.directory：作業用ユーザーが書いた worktree・写しも、持ち主の Altair から扱えるように
-    c.args(["-c", &hooks, "-c", "core.fsmonitor=false", "-c", "core.quotepath=false", "-c", "safe.directory=*"])
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(std::process::Stdio::null());
+    c.args([
+        "-c",
+        &hooks,
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.quotepath=false",
+        "-c",
+        "safe.directory=*",
+    ])
+    .env("GIT_TERMINAL_PROMPT", "0")
+    .stdin(std::process::Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -62,8 +72,15 @@ fn output(mut c: Command, args: &[&str]) -> GitResult<String> {
     c.args(args);
     let out = c.output().map_err(|e| GitError::Spawn(e.to_string()))?;
     if !out.status.success() {
-        let message: String = String::from_utf8_lossy(&out.stderr).trim().chars().take(400).collect();
-        return Err(GitError::Failed { args: args.join(" "), message });
+        let message: String = String::from_utf8_lossy(&out.stderr)
+            .trim()
+            .chars()
+            .take(400)
+            .collect();
+        return Err(GitError::Failed {
+            args: args.join(" "),
+            message,
+        });
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
@@ -83,7 +100,13 @@ pub fn common_dir(repo: &Path) -> GitResult<PathBuf> {
     if repo.join("HEAD").is_file() && repo.join("objects").is_dir() {
         return Ok(repo.to_path_buf());
     }
-    Ok(PathBuf::from(run(repo, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim()))
+    Ok(PathBuf::from(
+        run(
+            repo,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )?
+        .trim(),
+    ))
 }
 
 fn same_path(a: &str, b: &Path) -> bool {
@@ -98,19 +121,33 @@ fn same_path(a: &str, b: &Path) -> bool {
 /// worktree の git のフォルダーを、共通のフォルダーの側から探す（worktree の `.git` ファイルは読まない）。
 /// `gitdir`（worktree を指し返す）と `commondir`（共通のフォルダーを指す）が合っているかも確かめる
 pub fn worktree(common: &Path, dir: &Path) -> GitResult<Wt> {
-    let bad = |m: &str| GitError::Failed { args: "worktree".into(), message: m.to_string() };
-    let name = dir.file_name().ok_or_else(|| bad("worktree の場所が正しくありません"))?;
+    let bad = |m: &str| GitError::Failed {
+        args: "worktree".into(),
+        message: m.to_string(),
+    };
+    let name = dir
+        .file_name()
+        .ok_or_else(|| bad("worktree の場所が正しくありません"))?;
     let git_dir = common.join("worktrees").join(name);
-    let back = std::fs::read_to_string(git_dir.join("gitdir")).map_err(|_| bad("worktree の git のフォルダーが見つかりません"))?;
+    let back = std::fs::read_to_string(git_dir.join("gitdir"))
+        .map_err(|_| bad("worktree の git のフォルダーが見つかりません"))?;
     if !same_path(&back, &dir.join(".git")) {
-        return Err(bad("worktree の git のフォルダーが、この worktree を指していません"));
+        return Err(bad(
+            "worktree の git のフォルダーが、この worktree を指していません",
+        ));
     }
-    let cd = std::fs::read_to_string(git_dir.join("commondir")).map_err(|_| bad("worktree の git のフォルダーが壊れています"))?;
+    let cd = std::fs::read_to_string(git_dir.join("commondir"))
+        .map_err(|_| bad("worktree の git のフォルダーが壊れています"))?;
     let cd = cd.trim();
     if cd != "../.." && !same_path(cd, common) {
-        return Err(bad("worktree の git のフォルダーが、元のリポジトリを指していません"));
+        return Err(bad(
+            "worktree の git のフォルダーが、元のリポジトリを指していません",
+        ));
     }
-    Ok(Wt { dir: dir.to_path_buf(), git_dir })
+    Ok(Wt {
+        dir: dir.to_path_buf(),
+        git_dir,
+    })
 }
 
 /// 作業用ユーザーの写し（bare）の config に置いてよい設定。これ以外（`core.sshCommand`・`credential.helper`・
@@ -130,14 +167,23 @@ const MIRROR_KEYS: &[&str] = &[
 
 /// 写しの origin にするもの：元のリポジトリの origin、なければ元のリポジトリ
 pub fn mirror_origin(src: &Path) -> String {
-    let url = run(src, &["remote", "get-url", "origin"]).map(|u| u.trim().to_string()).unwrap_or_default();
-    if url.is_empty() { src.to_string_lossy().into_owned() } else { url }
+    let url = run(src, &["remote", "get-url", "origin"])
+        .map(|u| u.trim().to_string())
+        .unwrap_or_default();
+    if url.is_empty() {
+        src.to_string_lossy().into_owned()
+    } else {
+        url
+    }
 }
 
 /// 写しの config が、Altair が書いたとおり（置いてよい設定だけ・origin が元のもの）か確かめる。
 /// config はファイルとして読むだけで、写しの中では git を動かさない
 pub fn check_mirror_config(mirror: &Path, origin: &str) -> GitResult<()> {
-    let bad = |m: String| GitError::Failed { args: "config".into(), message: m };
+    let bad = |m: String| GitError::Failed {
+        args: "config".into(),
+        message: m,
+    };
     let file = mirror.join("config");
     let f = file.to_string_lossy().into_owned();
     // 写しの外（一時フォルダー）で、ファイルとしてだけ読む（--file は include をたどらない）
@@ -160,11 +206,16 @@ pub fn check_mirror_config(mirror: &Path, origin: &str) -> GitResult<()> {
         let (k, v) = line.split_once('=').unwrap_or((line, ""));
         let k = k.to_ascii_lowercase();
         if !MIRROR_KEYS.contains(&k.as_str()) {
-            return Err(bad(format!("写しの設定に、Altair が書いていないもの（{k}）があります。写し（{}）を消してから頼み直してください", mirror.display())));
+            return Err(bad(format!(
+                "写しの設定に、Altair が書いていないもの（{k}）があります。写し（{}）を消してから頼み直してください",
+                mirror.display()
+            )));
         }
         if k == "remote.origin.url" {
             if v != origin {
-                return Err(bad("写しの origin が、元のリポジトリのものと違います".into()));
+                return Err(bad(
+                    "写しの origin が、元のリポジトリのものと違います".into()
+                ));
             }
             url_ok = true;
         }
@@ -177,17 +228,23 @@ pub fn check_mirror_config(mirror: &Path, origin: &str) -> GitResult<()> {
 
 /// リポジトリのいちばん上のフォルダー（git のリポジトリでなければエラー）
 pub fn toplevel(dir: &Path) -> GitResult<PathBuf> {
-    Ok(PathBuf::from(run(dir, &["rev-parse", "--show-toplevel"])?.trim()))
+    Ok(PathBuf::from(
+        run(dir, &["rev-parse", "--show-toplevel"])?.trim(),
+    ))
 }
 
 /// 既定のブランチ：origin の HEAD が指すもの、なければ今のブランチ
 pub fn default_branch(repo: &Path) -> GitResult<String> {
-    if let Ok(r) = run(repo, &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
-        && let Some(b) = r.trim().strip_prefix("origin/")
+    if let Ok(r) = run(
+        repo,
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+    ) && let Some(b) = r.trim().strip_prefix("origin/")
     {
         return Ok(b.to_string());
     }
-    let b = run(repo, &["rev-parse", "--abbrev-ref", "HEAD"])?.trim().to_string();
+    let b = run(repo, &["rev-parse", "--abbrev-ref", "HEAD"])?
+        .trim()
+        .to_string();
     Ok(if b == "HEAD" { "main".into() } else { b })
 }
 
@@ -198,21 +255,46 @@ pub fn valid_branch(repo: &Path, name: &str) -> bool {
 
 /// 作業の worktree を作る。origin があれば既定のブランチの最新を取りに行き（失敗しても手元のもので続ける）、
 /// その先頭から新しいブランチで作る。返すのは元にしたコミット
-pub fn add_worktree(repo: &Path, default_branch: &str, path: &Path, branch: &str) -> GitResult<String> {
-    let has_origin = run(repo, &["remote"]).map(|r| r.lines().any(|l| l.trim() == "origin")).unwrap_or(false);
+pub fn add_worktree(
+    repo: &Path,
+    default_branch: &str,
+    path: &Path,
+    branch: &str,
+) -> GitResult<String> {
+    let has_origin = run(repo, &["remote"])
+        .map(|r| r.lines().any(|l| l.trim() == "origin"))
+        .unwrap_or(false);
     let mut base_ref = default_branch.to_string();
     if has_origin {
         if let Err(e) = run(repo, &["fetch", "--quiet", "origin", default_branch]) {
             tracing::warn!("最新を取りに行けませんでした（手元のもので作ります）: {e}");
         }
         let remote = format!("origin/{default_branch}");
-        if run(repo, &["rev-parse", "--verify", "--quiet", &format!("{remote}^{{commit}}")]).is_ok() {
+        if run(
+            repo,
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{remote}^{{commit}}"),
+            ],
+        )
+        .is_ok()
+        {
             base_ref = remote;
         }
     }
-    let base = run(repo, &["rev-parse", "--verify", &format!("{base_ref}^{{commit}}")])?.trim().to_string();
+    let base = run(
+        repo,
+        &["rev-parse", "--verify", &format!("{base_ref}^{{commit}}")],
+    )?
+    .trim()
+    .to_string();
     let p = path.to_string_lossy();
-    run(repo, &["worktree", "add", "--quiet", "-b", branch, &p, &base])?;
+    run(
+        repo,
+        &["worktree", "add", "--quiet", "-b", branch, &p, &base],
+    )?;
     Ok(base)
 }
 
@@ -231,9 +313,19 @@ pub fn ensure_mirror(src: &Path, mirror: &Path) -> GitResult<()> {
             std::fs::create_dir_all(parent).map_err(|e| GitError::Spawn(e.to_string()))?;
         }
         let m = mirror.to_string_lossy();
-        run(src, &["clone", "--quiet", "--bare", "--no-local", &src_s, &m])?;
+        run(
+            src,
+            &["clone", "--quiet", "--bare", "--no-local", &src_s, &m],
+        )?;
         run(mirror, &["remote", "set-url", "origin", &origin])?;
-        run(mirror, &["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"])?;
+        run(
+            mirror,
+            &[
+                "config",
+                "remote.origin.fetch",
+                "+refs/heads/*:refs/remotes/origin/*",
+            ],
+        )?;
     }
     // 元のリポジトリの手元のブランチを取り込む（worktree で使っているブランチは除く）
     let checked_out: Vec<String> = run(mirror, &["worktree", "list", "--porcelain"])
@@ -241,11 +333,16 @@ pub fn ensure_mirror(src: &Path, mirror: &Path) -> GitResult<()> {
         .lines()
         .filter_map(|l| l.strip_prefix("branch refs/heads/").map(str::to_string))
         .collect();
-    let branches = run(src, &["for-each-ref", "--format=%(refname:short)", "refs/heads"])?;
+    let branches = run(
+        src,
+        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+    )?;
     let specs: Vec<String> = branches
         .lines()
         .map(str::trim)
-        .filter(|b| !b.is_empty() && !b.starts_with("altair/") && !checked_out.iter().any(|c| c == b))
+        .filter(|b| {
+            !b.is_empty() && !b.starts_with("altair/") && !checked_out.iter().any(|c| c == b)
+        })
         .map(|b| format!("+refs/heads/{b}:refs/heads/{b}"))
         .collect();
     if !specs.is_empty() {
@@ -262,7 +359,8 @@ pub fn remove_worktree(repo: &Path, path: &Path, branch: &str) -> GitResult<()> 
     if path.exists() && run(repo, &["worktree", "remove", "--force", &p]).is_err() {
         // .git ファイルが書き換えられていると git は消さないので、フォルダーを消してから git に忘れさせる
         // （remove_dir_all はリンクの先へは入らない）
-        std::fs::remove_dir_all(path).map_err(|e| GitError::Spawn(format!("{} を消せません: {e}", path.display())))?;
+        std::fs::remove_dir_all(path)
+            .map_err(|e| GitError::Spawn(format!("{} を消せません: {e}", path.display())))?;
     }
     // git が消したと言っても、深い node_modules などが残ることがある（2026-12-01 に捨てた作業のフォルダーが 9 個残っていた）
     if path.exists()
@@ -296,30 +394,56 @@ pub fn changed_files(wt: &Wt, base: &str) -> GitResult<Vec<Changed>> {
         .filter_map(|l| {
             let mut it = l.splitn(3, '\t');
             let (a, r, p) = (it.next()?, it.next()?, it.next()?);
-            Some(Changed { path: p.to_string(), added: a.parse().ok(), removed: r.parse().ok(), untracked: false })
+            Some(Changed {
+                path: p.to_string(),
+                added: a.parse().ok(),
+                removed: r.parse().ok(),
+                untracked: false,
+            })
         })
         .collect();
-    for p in run_wt(wt, &["ls-files", "--others", "--exclude-standard"])?.lines().filter(|l| !l.is_empty()) {
-        let lines = std::fs::read(worktree.join(p)).ok().filter(|b| !b.contains(&0)).map(|b| bytecount_lines(&b));
-        files.push(Changed { path: p.to_string(), added: lines, removed: lines.map(|_| 0), untracked: true });
+    for p in run_wt(wt, &["ls-files", "--others", "--exclude-standard"])?
+        .lines()
+        .filter(|l| !l.is_empty())
+    {
+        let lines = std::fs::read(worktree.join(p))
+            .ok()
+            .filter(|b| !b.contains(&0))
+            .map(|b| bytecount_lines(&b));
+        files.push(Changed {
+            path: p.to_string(),
+            added: lines,
+            removed: lines.map(|_| 0),
+            untracked: true,
+        });
     }
     Ok(files)
 }
 
 fn bytecount_lines(b: &[u8]) -> u64 {
     let n = b.iter().filter(|&&c| c == b'\n').count() as u64;
-    if b.last().is_some_and(|&c| c != b'\n') { n + 1 } else { n }
+    if b.last().is_some_and(|&c| c != b'\n') {
+        n + 1
+    } else {
+        n
+    }
 }
 
 /// worktree の中の相対パスとして安全か（外へ出ない・オプションに見えない）
 pub fn safe_rel_path(p: &str) -> bool {
     let path = Path::new(p);
-    !p.is_empty() && !p.starts_with('-') && path.is_relative() && path.components().all(|c| matches!(c, std::path::Component::Normal(_)))
+    !p.is_empty()
+        && !p.starts_with('-')
+        && path.is_relative()
+        && path
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
 /// 1 つのファイルの差分（unified diff）。git が知らないファイルは全体を足した形で出す
 pub fn file_diff(wt: &Wt, base: &str, rel: &str) -> GitResult<String> {
-    let tracked = run_wt(wt, &["ls-files", "--error-unmatch", "--", rel]).is_ok() || run_wt(wt, &["cat-file", "-e", &format!("{base}:{rel}")]).is_ok();
+    let tracked = run_wt(wt, &["ls-files", "--error-unmatch", "--", rel]).is_ok()
+        || run_wt(wt, &["cat-file", "-e", &format!("{base}:{rel}")]).is_ok();
     if tracked {
         return run_wt(wt, &["diff", base, "--", rel]);
     }
@@ -339,10 +463,31 @@ pub(crate) mod tests {
         let repo = dir.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         run(&repo, &["init", "--quiet", "-b", "main"]).unwrap();
-        std::fs::write(repo.join("README.md"), "# 試し\n\n```sh\nnpm run check\n```\n").unwrap();
-        std::fs::write(repo.join("package.json"), r#"{"scripts":{"check":"echo ok","test":"echo t"}}"#).unwrap();
+        std::fs::write(
+            repo.join("README.md"),
+            "# 試し\n\n```sh\nnpm run check\n```\n",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("package.json"),
+            r#"{"scripts":{"check":"echo ok","test":"echo t"}}"#,
+        )
+        .unwrap();
         run(&repo, &["add", "."]).unwrap();
-        run(&repo, &["-c", "user.name=altair-test", "-c", "user.email=altair-test@example.invalid", "commit", "--quiet", "-m", "最初"]).unwrap();
+        run(
+            &repo,
+            &[
+                "-c",
+                "user.name=altair-test",
+                "-c",
+                "user.email=altair-test@example.invalid",
+                "commit",
+                "--quiet",
+                "-m",
+                "最初",
+            ],
+        )
+        .unwrap();
         repo
     }
 
@@ -359,18 +504,58 @@ pub(crate) mod tests {
         std::fs::write(wt.join("新しい.txt"), "a\nb").unwrap();
         let w = worktree(&common_dir(&repo).unwrap(), &wt).unwrap();
         let files = changed_files(&w, &base).unwrap();
-        assert_eq!(files[0], Changed { path: "README.md".into(), added: Some(1), removed: Some(4), untracked: false });
-        assert_eq!(files[1], Changed { path: "新しい.txt".into(), added: Some(2), removed: Some(0), untracked: true });
-        assert!(file_diff(&w, &base, "README.md").unwrap().contains("+変えた"));
+        assert_eq!(
+            files[0],
+            Changed {
+                path: "README.md".into(),
+                added: Some(1),
+                removed: Some(4),
+                untracked: false
+            }
+        );
+        assert_eq!(
+            files[1],
+            Changed {
+                path: "新しい.txt".into(),
+                added: Some(2),
+                removed: Some(0),
+                untracked: true
+            }
+        );
+        assert!(
+            file_diff(&w, &base, "README.md")
+                .unwrap()
+                .contains("+変えた")
+        );
         assert!(file_diff(&w, &base, "新しい.txt").unwrap().contains("+a"));
         // worktree の .git ファイルを書き換えて別の git のフォルダーを指させても、Altair は元のフォルダーを使う
         let evil = dir.path().join("evil");
-        run(dir.path(), &["init", "--quiet", "--bare", &evil.to_string_lossy()]).unwrap();
+        run(
+            dir.path(),
+            &["init", "--quiet", "--bare", &evil.to_string_lossy()],
+        )
+        .unwrap();
         std::fs::write(wt.join(".git"), format!("gitdir: {}\n", evil.display())).unwrap();
-        assert_eq!(run_wt(&w, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap().trim(), "altair/t1");
-        assert!(run(&wt, &["rev-parse", "--abbrev-ref", "HEAD"]).map(|h| h.trim() != "altair/t1").unwrap_or(true), ".git ファイルを読む git は別のフォルダーを見る");
+        assert_eq!(
+            run_wt(&w, &["rev-parse", "--abbrev-ref", "HEAD"])
+                .unwrap()
+                .trim(),
+            "altair/t1"
+        );
+        assert!(
+            run(&wt, &["rev-parse", "--abbrev-ref", "HEAD"])
+                .map(|h| h.trim() != "altair/t1")
+                .unwrap_or(true),
+            ".git ファイルを読む git は別のフォルダーを見る"
+        );
         // 指し返しが合わない worktree は扱わない
-        assert!(worktree(&common_dir(&repo).unwrap(), &dir.path().join("work").join("ほか")).is_err());
+        assert!(
+            worktree(
+                &common_dir(&repo).unwrap(),
+                &dir.path().join("work").join("ほか")
+            )
+            .is_err()
+        );
         remove_worktree(&repo, &wt, "altair/t1").unwrap();
         assert!(!wt.exists());
         assert!(run(&repo, &["rev-parse", "--verify", "--quiet", "altair/t1"]).is_err());
@@ -392,24 +577,66 @@ pub(crate) mod tests {
         // 元に新しいコミットができたら、もう一度呼ぶと写しにも入る（worktree で使っているブランチはそのまま）
         std::fs::write(repo.join("b.txt"), "b").unwrap();
         run(&repo, &["add", "."]).unwrap();
-        run(&repo, &["-c", "user.name=altair-test", "-c", "user.email=altair-test@example.invalid", "commit", "--quiet", "-m", "次"]).unwrap();
+        run(
+            &repo,
+            &[
+                "-c",
+                "user.name=altair-test",
+                "-c",
+                "user.email=altair-test@example.invalid",
+                "commit",
+                "--quiet",
+                "-m",
+                "次",
+            ],
+        )
+        .unwrap();
         ensure_mirror(&repo, &mirror).unwrap();
         let head = run(&repo, &["rev-parse", "main"]).unwrap();
         assert_eq!(run(&mirror, &["rev-parse", "main"]).unwrap(), head);
-        let base2 = add_worktree(&mirror, "main", &dir.path().join("work").join("wt").join("r-2"), "altair/m2").unwrap();
+        let base2 = add_worktree(
+            &mirror,
+            "main",
+            &dir.path().join("work").join("wt").join("r-2"),
+            "altair/m2",
+        )
+        .unwrap();
         assert_ne!(base, base2);
         assert_eq!(base2, head.trim());
         // 写しの worktree も、共通のフォルダー（写し）の側から探せる
-        assert_eq!(worktree(&common_dir(&mirror).unwrap(), &wt).unwrap().git_dir, mirror.join("worktrees").join("r-1"));
+        assert_eq!(
+            worktree(&common_dir(&mirror).unwrap(), &wt)
+                .unwrap()
+                .git_dir,
+            mirror.join("worktrees").join("r-1")
+        );
         // 作業用ユーザーが写しの config にコマンドを動かせる設定を足したら、写しを使わない
         let cfg = mirror.join("config");
         let good = std::fs::read_to_string(&cfg).unwrap();
-        for evil in ["[core]\n\tsshCommand = calc\n", "[include]\n\tpath = C:/x\n", "[credential]\n\thelper = !calc\n", "[remote \"origin\"]\n\tuploadpack = calc\n"] {
+        for evil in [
+            "[core]\n\tsshCommand = calc\n",
+            "[include]\n\tpath = C:/x\n",
+            "[credential]\n\thelper = !calc\n",
+            "[remote \"origin\"]\n\tuploadpack = calc\n",
+        ] {
             std::fs::write(&cfg, format!("{good}{evil}")).unwrap();
             assert!(ensure_mirror(&repo, &mirror).is_err(), "{evil}");
         }
-        run(dir.path(), &["config", "--file", &cfg.to_string_lossy(), "remote.origin.url", "C:/ほか"]).unwrap();
-        assert!(ensure_mirror(&repo, &mirror).is_err(), "origin を変えたもの");
+        run(
+            dir.path(),
+            &[
+                "config",
+                "--file",
+                &cfg.to_string_lossy(),
+                "remote.origin.url",
+                "C:/ほか",
+            ],
+        )
+        .unwrap();
+        assert!(
+            ensure_mirror(&repo, &mirror).is_err(),
+            "origin を変えたもの"
+        );
         std::fs::write(&cfg, &good).unwrap();
         ensure_mirror(&repo, &mirror).unwrap();
     }

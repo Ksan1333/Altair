@@ -23,7 +23,19 @@ pub const KINDS: [&str; 4] = ["preference", "decision", "fact", "project"];
 pub fn is_secret(text: &str) -> bool {
     let lower = text.to_lowercase();
     // 「パスワードは〜」「token: 〜」のように値を書いているもの
-    for w in ["パスワード", "password", "passwd", "暗証番号", "api key", "apikey", "api_key", "secret", "トークン", "token", "合言葉"] {
+    for w in [
+        "パスワード",
+        "password",
+        "passwd",
+        "暗証番号",
+        "api key",
+        "apikey",
+        "api_key",
+        "secret",
+        "トークン",
+        "token",
+        "合言葉",
+    ] {
         if let Some(i) = lower.find(w) {
             let rest = &lower[i + w.len()..];
             let rest = rest.trim_start_matches([' ', '：', ':', '=', 'は', '「', '"', '\'']);
@@ -32,14 +44,33 @@ pub fn is_secret(text: &str) -> bool {
             }
         }
     }
-    text.split(|c: char| c.is_whitespace() || "「」『』（）()、。,\"'`".contains(c)).any(|w| {
-        let w = w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && !"-_+/=.".contains(c));
-        // よく知られた形
-        let known = ["sk-", "sk_", "ghp_", "gho_", "github_pat_", "xox", "AKIA", "AIza", "eyJ", "glpat-", "-----BEGIN"].iter().any(|p| w.starts_with(p) && w.len() >= 16);
-        // 長くて英字と数字が混ざった文字列（ハッシュ・鍵らしいもの）
-        let long = w.len() >= 24 && w.chars().all(|c| c.is_ascii_alphanumeric() || "-_+/=".contains(c)) && w.chars().any(|c| c.is_ascii_digit()) && w.chars().any(|c| c.is_ascii_alphabetic());
-        known || long
-    })
+    text.split(|c: char| c.is_whitespace() || "「」『』（）()、。,\"'`".contains(c))
+        .any(|w| {
+            let w = w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && !"-_+/=.".contains(c));
+            // よく知られた形
+            let known = [
+                "sk-",
+                "sk_",
+                "ghp_",
+                "gho_",
+                "github_pat_",
+                "xox",
+                "AKIA",
+                "AIza",
+                "eyJ",
+                "glpat-",
+                "-----BEGIN",
+            ]
+            .iter()
+            .any(|p| w.starts_with(p) && w.len() >= 16);
+            // 長くて英字と数字が混ざった文字列（ハッシュ・鍵らしいもの）
+            let long = w.len() >= 24
+                && w.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-_+/=".contains(c))
+                && w.chars().any(|c| c.is_ascii_digit())
+                && w.chars().any(|c| c.is_ascii_alphabetic());
+            known || long
+        })
 }
 
 /// 「覚えて」「忘れて」
@@ -51,10 +82,33 @@ pub enum Command {
 
 /// 持ち主のひとことが「〜を覚えて」「〜を忘れて」なら、その中身を取り出す
 pub fn command_of(text: &str) -> Option<Command> {
-    let t = text.trim().trim_end_matches(['。', '！', '!', '．', '.', ' ', '　']);
+    let t = text
+        .trim()
+        .trim_end_matches(['。', '！', '!', '．', '.', ' ', '　']);
     for (verbs, make) in [
-        (&["を覚えておいて", "って覚えておいて", "と覚えておいて", "を覚えて", "って覚えて", "と覚えて", "覚えておいて", "覚えて"][..], Command::Remember as fn(String) -> Command),
-        (&["を忘れて", "って忘れて", "のことは忘れて", "は忘れて", "忘れて"][..], Command::Forget as fn(String) -> Command),
+        (
+            &[
+                "を覚えておいて",
+                "って覚えておいて",
+                "と覚えておいて",
+                "を覚えて",
+                "って覚えて",
+                "と覚えて",
+                "覚えておいて",
+                "覚えて",
+            ][..],
+            Command::Remember as fn(String) -> Command,
+        ),
+        (
+            &[
+                "を忘れて",
+                "って忘れて",
+                "のことは忘れて",
+                "は忘れて",
+                "忘れて",
+            ][..],
+            Command::Forget as fn(String) -> Command,
+        ),
     ] {
         for v in verbs {
             for tail in ["", "ください", "くれる？", "くれる", "ね", "おいてね"] {
@@ -68,8 +122,13 @@ pub fn command_of(text: &str) -> Option<Command> {
         // 「覚えて：〜」「忘れて、〜」
         for v in verbs.iter().filter(|v| v.starts_with(['覚', '忘'])) {
             // 区切り（：・、）があるときだけ（「覚えていますか」を覚える頼みにしない）
-            if let Some(body) = t.strip_prefix(v).filter(|b| b.starts_with(['：', ':', '、', ','])) {
-                let body = body.trim_start_matches(['：', ':', '、', ',', ' ', '　']).trim();
+            if let Some(body) = t
+                .strip_prefix(v)
+                .filter(|b| b.starts_with(['：', ':', '、', ',']))
+            {
+                let body = body
+                    .trim_start_matches(['：', ':', '、', ',', ' ', '　'])
+                    .trim();
                 if !body.is_empty() {
                     return Some(make(body.to_string()));
                 }
@@ -81,11 +140,43 @@ pub fn command_of(text: &str) -> Option<Command> {
 
 /// 中身から種類を見当で決める（「覚えて」で直接覚えるとき）
 pub fn guess_kind(text: &str) -> &'static str {
-    if ["好き", "嫌い", "苦手", "がいい", "ほうがいい", "してほしい", "しないで", "にして"].iter().any(|w| text.contains(w)) {
+    if [
+        "好き",
+        "嫌い",
+        "苦手",
+        "がいい",
+        "ほうがいい",
+        "してほしい",
+        "しないで",
+        "にして",
+    ]
+    .iter()
+    .any(|w| text.contains(w))
+    {
         "preference"
-    } else if ["決めた", "ことにする", "ことにした", "にする", "使わない", "使う"].iter().any(|w| text.contains(w)) {
+    } else if [
+        "決めた",
+        "ことにする",
+        "ことにした",
+        "にする",
+        "使わない",
+        "使う",
+    ]
+    .iter()
+    .any(|w| text.contains(w))
+    {
         "decision"
-    } else if ["リポジトリ", "プロジェクト", "アプリ", "サーバー", "Release", "配置"].iter().any(|w| text.contains(w)) {
+    } else if [
+        "リポジトリ",
+        "プロジェクト",
+        "アプリ",
+        "サーバー",
+        "Release",
+        "配置",
+    ]
+    .iter()
+    .any(|w| text.contains(w))
+    {
         "project"
     } else {
         "fact"
@@ -100,7 +191,10 @@ pub fn tidy(text: &str) -> String {
 
 /// 全文検索（trigram）の式：言葉の 3 文字ずつを OR でつなぐ（短すぎる・記号だけなら None）
 pub fn fts_query(text: &str) -> Option<String> {
-    let chars: Vec<char> = text.chars().filter(|c| !c.is_whitespace() && !"、。，．,.!?！？「」『』（）()\"'`*:：;；".contains(*c)).collect();
+    let chars: Vec<char> = text
+        .chars()
+        .filter(|c| !c.is_whitespace() && !"、。，．,.!?！？「」『』（）()\"'`*:：;；".contains(*c))
+        .collect();
     if chars.len() < 3 {
         return None;
     }
@@ -116,7 +210,12 @@ pub fn fts_query(text: &str) -> Option<String> {
             break;
         }
     }
-    (!seen.is_empty()).then(|| seen.into_iter().map(|s| format!("\"{}\"", s.replace('"', ""))).collect::<Vec<_>>().join(" OR "))
+    (!seen.is_empty()).then(|| {
+        seen.into_iter()
+            .map(|s| format!("\"{}\"", s.replace('"', "")))
+            .collect::<Vec<_>>()
+            .join(" OR ")
+    })
 }
 
 /// 頼みごとに添える記憶：固定したものと、関係しそうなもの（重ねない）
@@ -125,11 +224,19 @@ pub fn related(app: &AppState, ask: &str) -> Vec<Memory> {
     let pinned = out.len();
     let mut found = Vec::new();
     if let Some(q) = fts_query(ask) {
-        found.extend(app.store.search_memories(&q, RELATED_MAX).unwrap_or_default());
+        found.extend(
+            app.store
+                .search_memories(&q, RELATED_MAX)
+                .unwrap_or_default(),
+        );
     }
     // 「紅茶」「東京」のような 2 文字の言葉は trigram で当たらないので、文字の一部で探す
     for w in short_words(ask) {
-        found.extend(app.store.find_memories_like(&w, RELATED_MAX).unwrap_or_default());
+        found.extend(
+            app.store
+                .find_memories_like(&w, RELATED_MAX)
+                .unwrap_or_default(),
+        );
     }
     for m in found {
         if out.len() - pinned >= RELATED_MAX as usize {
@@ -150,10 +257,20 @@ pub fn related_to_work(app: &AppState, repo_name: &str, ask: &str) -> Vec<Memory
     let pinned = out.len();
     let mut found = Vec::new();
     if repo_name.chars().count() >= 2 {
-        found.extend(app.store.find_memories_like(repo_name, RELATED_MAX).unwrap_or_default());
+        found.extend(
+            app.store
+                .find_memories_like(repo_name, RELATED_MAX)
+                .unwrap_or_default(),
+        );
     }
     if let Some(q) = fts_query(ask) {
-        found.extend(app.store.search_memories(&q, RELATED_MAX).unwrap_or_default().into_iter().filter(|m| matches!(m.kind.as_str(), "decision" | "preference")));
+        found.extend(
+            app.store
+                .search_memories(&q, RELATED_MAX)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|m| matches!(m.kind.as_str(), "decision" | "preference")),
+        );
     }
     for m in found {
         if out.len() - pinned >= RELATED_MAX as usize {
@@ -169,7 +286,12 @@ pub fn related_to_work(app: &AppState, repo_name: &str, ask: &str) -> Vec<Memory
 /// ひらがなと記号で区切った、ちょうど 2 文字の言葉（漢字・カタカナ・英数字。10 個まで）
 pub fn short_words(text: &str) -> Vec<String> {
     let mut words = Vec::new();
-    for run in text.split(|c: char| c.is_whitespace() || ('\u{3041}'..='\u{309F}').contains(&c) || (c.is_ascii_punctuation()) || "、。，．！？「」『』（）・：；〜".contains(c)) {
+    for run in text.split(|c: char| {
+        c.is_whitespace()
+            || ('\u{3041}'..='\u{309F}').contains(&c)
+            || (c.is_ascii_punctuation())
+            || "、。，．！？「」『』（）・：；〜".contains(c)
+    }) {
         if run.chars().count() == 2 && !words.iter().any(|w: &String| w == run) {
             words.push(run.to_string());
         }
@@ -185,7 +307,9 @@ pub fn system_block(list: &[Memory]) -> Option<String> {
     if list.is_empty() {
         return None;
     }
-    let mut s = String::from("- 持ち主について覚えていること（必要なときだけ使い、関係なければ触れません）：\n");
+    let mut s = String::from(
+        "- 持ち主について覚えていること（必要なときだけ使い、関係なければ触れません）：\n",
+    );
     for m in list {
         s.push_str(&format!("  - {}\n", m.text));
     }
@@ -204,10 +328,17 @@ pub fn local_only(app: &AppState, conversation_id: &str) -> bool {
 }
 
 /// 「覚えて」：覚えて、返事の文を返す（返事の id は呼ぶ側が付ける）
-pub fn remember_now(app: &AppState, conversation_id: &str, body: &str) -> Result<(String, Option<Memory>), crate::Error> {
+pub fn remember_now(
+    app: &AppState,
+    conversation_id: &str,
+    body: &str,
+) -> Result<(String, Option<Memory>), crate::Error> {
     let text = tidy(body);
     if text.is_empty() {
-        return Ok(("何を覚えればよいですか？「〜を覚えて」と言ってください。".into(), None));
+        return Ok((
+            "何を覚えればよいですか？「〜を覚えて」と言ってください。".into(),
+            None,
+        ));
     }
     if is_secret(&text) {
         return Ok(("鍵やパスワードらしいものは覚えません。".into(), None));
@@ -215,7 +346,13 @@ pub fn remember_now(app: &AppState, conversation_id: &str, body: &str) -> Result
     if let Some(same) = app.store.memories()?.into_iter().find(|m| m.text == text) {
         return Ok((format!("もう覚えています：「{}」", same.text), None));
     }
-    let m = app.store.add_memory(NewMemory { kind: guess_kind(&text), text: &text, source: "manual", conversation_id: Some(conversation_id), message_id: None })?;
+    let m = app.store.add_memory(NewMemory {
+        kind: guess_kind(&text),
+        text: &text,
+        source: "manual",
+        conversation_id: Some(conversation_id),
+        message_id: None,
+    })?;
     Ok((format!("覚えました：「{}」", m.text), Some(m)))
 }
 
@@ -223,9 +360,13 @@ pub fn remember_now(app: &AppState, conversation_id: &str, body: &str) -> Result
 pub fn forget_now(app: &AppState, body: &str) -> Result<String, crate::Error> {
     let body = tidy(body);
     // 「もう忘れて」「それ忘れて」のように、ひらがなだけの短い言葉では違う記憶を消しかねないので聞き返す
-    let hiragana_only = body.chars().all(|c| ('\u{3041}'..='\u{309F}').contains(&c) || c.is_whitespace());
+    let hiragana_only = body
+        .chars()
+        .all(|c| ('\u{3041}'..='\u{309F}').contains(&c) || c.is_whitespace());
     if body.is_empty() || (hiragana_only && body.chars().count() < 6) {
-        return Ok("何を忘れればよいですか？「〜を忘れて」と、中身の言葉を入れて言ってください。".into());
+        return Ok(
+            "何を忘れればよいですか？「〜を忘れて」と、中身の言葉を入れて言ってください。".into(),
+        );
     }
     let hit = match fts_query(&body) {
         Some(q) => app.store.search_memories(&q, 1)?.into_iter().next(),
@@ -253,8 +394,12 @@ const EXTRACT_SYSTEM: &str = "あなたは会話から、持ち主について�
 pub fn parse_candidates(answer: &str) -> Vec<(String, String)> {
     let start = answer.find('{');
     let end = answer.rfind('}');
-    let Some((s, e)) = start.zip(end).filter(|(s, e)| s < e) else { return Vec::new() };
-    let Ok(v) = serde_json::from_str::<Value>(&answer[s..=e]) else { return Vec::new() };
+    let Some((s, e)) = start.zip(end).filter(|(s, e)| s < e) else {
+        return Vec::new();
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&answer[s..=e]) else {
+        return Vec::new();
+    };
     v["memories"]
         .as_array()
         .map(|list| {
@@ -262,7 +407,8 @@ pub fn parse_candidates(answer: &str) -> Vec<(String, String)> {
                 .filter_map(|m| {
                     let kind = m["kind"].as_str()?.trim();
                     let text = tidy(m["text"].as_str()?);
-                    (KINDS.contains(&kind) && !text.is_empty() && text.chars().count() <= 80).then(|| (kind.to_string(), text))
+                    (KINDS.contains(&kind) && !text.is_empty() && text.chars().count() <= 80)
+                        .then(|| (kind.to_string(), text))
                 })
                 .take(CANDIDATES_MAX)
                 .collect()
@@ -272,10 +418,16 @@ pub fn parse_candidates(answer: &str) -> Vec<(String, String)> {
 
 /// 見張り（30 秒ごと）：止まった会話から覚える候補を作る。1 回に 1 つだけ
 pub async fn tick(app: &AppState, now: i64) {
-    if app.memory_tick_busy.swap(true, std::sync::atomic::Ordering::AcqRel) {
+    if app
+        .memory_tick_busy
+        .swap(true, std::sync::atomic::Ordering::AcqRel)
+    {
         return;
     }
-    let list = app.store.conversations_to_remember(now, IDLE_MS, 1).unwrap_or_default();
+    let list = app
+        .store
+        .conversations_to_remember(now, IDLE_MS, 1)
+        .unwrap_or_default();
     for id in list {
         // 先に印を付ける（失敗しても同じ会話で何度も呼ばない）
         let _ = app.store.set_conversation_remembered(&id, now);
@@ -288,28 +440,64 @@ pub async fn tick(app: &AppState, now: i64) {
             Err(e) => tracing::warn!("記憶: 候補を作れませんでした: {e}"),
         }
     }
-    app.memory_tick_busy.store(false, std::sync::atomic::Ordering::Release);
+    app.memory_tick_busy
+        .store(false, std::sync::atomic::Ordering::Release);
 }
 
 /// 会話から候補を作って覚える。覚えた数を返す
 pub async fn extract(app: &AppState, conversation_id: &str) -> Result<usize, String> {
-    let Some(link) = app.chat_link() else { return Err("モデルへの中継が動いていません".into()) };
-    let history = app.store.messages(conversation_id).map_err(|e| e.to_string())?;
+    let Some(link) = app.chat_link() else {
+        return Err("モデルへの中継が動いていません".into());
+    };
+    let history = app
+        .store
+        .messages(conversation_id)
+        .map_err(|e| e.to_string())?;
     // 持ち主のひとことと Altair の返事（作業の知らせ・失敗は除く）。長すぎないよう後ろの 20 件
     let lines: Vec<String> = history
         .iter()
         .filter(|m| m.status == "ok")
-        .map(|m| format!("{}：{}", if m.role == "user" { "持ち主" } else { "Altair" }, m.text.chars().take(600).collect::<String>()))
+        .map(|m| {
+            format!(
+                "{}：{}",
+                if m.role == "user" {
+                    "持ち主"
+                } else {
+                    "Altair"
+                },
+                m.text.chars().take(600).collect::<String>()
+            )
+        })
         .collect();
     if lines.is_empty() {
         return Ok(0);
     }
     let tail = lines[lines.len().saturating_sub(20)..].join("\n");
-    let known: Vec<String> = app.store.memories().unwrap_or_default().into_iter().take(60).map(|m| format!("- {}", m.text)).collect();
-    let user = format!("# すでに覚えていること\n{}\n\n# 会話\n{tail}", if known.is_empty() { "（なし）".to_string() } else { known.join("\n") });
-    let (provider, model) = crate::opencode::config::DEFAULT_MODEL.split_once('/').unwrap_or(("deepseek", "deepseek-chat"));
+    let known: Vec<String> = app
+        .store
+        .memories()
+        .unwrap_or_default()
+        .into_iter()
+        .take(60)
+        .map(|m| format!("- {}", m.text))
+        .collect();
+    let user = format!(
+        "# すでに覚えていること\n{}\n\n# 会話\n{tail}",
+        if known.is_empty() {
+            "（なし）".to_string()
+        } else {
+            known.join("\n")
+        }
+    );
+    let (provider, model) = crate::opencode::config::DEFAULT_MODEL
+        .split_once('/')
+        .unwrap_or(("deepseek", "deepseek-chat"));
     let body = json!({ "model": model, "stream": false, "messages": [{ "role": "system", "content": EXTRACT_SYSTEM }, { "role": "user", "content": user }], "response_format": { "type": "json_object" } });
-    let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(90)).build().map_err(|e| e.to_string())?;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(90))
+        .build()
+        .map_err(|e| e.to_string())?;
     let resp = client
         .post(format!("{}/{provider}/chat/completions", link.base))
         .bearer_auth(&link.token)
@@ -323,16 +511,31 @@ pub async fn extract(app: &AppState, conversation_id: &str) -> Result<usize, Str
         return Err(format!("{} が返りました", resp.status()));
     }
     let v: Value = resp.json().await.map_err(|e| e.to_string())?;
-    let answer = v["choices"][0]["message"]["content"].as_str().unwrap_or_default();
+    let answer = v["choices"][0]["message"]["content"]
+        .as_str()
+        .unwrap_or_default();
     // 覚えたことを出す返事：会話の最後の Altair の返事
-    let last_reply = history.iter().rev().find(|m| m.role == "assistant" && m.status == "ok").map(|m| m.id);
+    let last_reply = history
+        .iter()
+        .rev()
+        .find(|m| m.role == "assistant" && m.status == "ok")
+        .map(|m| m.id);
     let existing = app.store.memories().unwrap_or_default();
     let mut n = 0;
     for (kind, text) in parse_candidates(answer) {
-        if is_secret(&text) || app.store.memory_rejected(&text).unwrap_or(false) || existing.iter().any(|m| m.text == text) {
+        if is_secret(&text)
+            || app.store.memory_rejected(&text).unwrap_or(false)
+            || existing.iter().any(|m| m.text == text)
+        {
             continue;
         }
-        let added = app.store.add_memory(NewMemory { kind: &kind, text: &text, source: "auto", conversation_id: Some(conversation_id), message_id: last_reply });
+        let added = app.store.add_memory(NewMemory {
+            kind: &kind,
+            text: &text,
+            source: "auto",
+            conversation_id: Some(conversation_id),
+            message_id: last_reply,
+        });
         if added.is_ok() {
             n += 1;
         }
@@ -359,11 +562,26 @@ mod tests {
 
     #[test]
     fn 覚えて_忘れての中身を取り出す() {
-        assert_eq!(command_of("朝は紅茶が好きって覚えておいて"), Some(Command::Remember("朝は紅茶が好き".into())));
-        assert_eq!(command_of("返事は短めにすることを覚えて。"), Some(Command::Remember("返事は短めにすること".into())));
-        assert_eq!(command_of("覚えて：Basho は東京に置く"), Some(Command::Remember("Basho は東京に置く".into())));
-        assert_eq!(command_of("紅茶のことは忘れて"), Some(Command::Forget("紅茶".into())));
-        assert_eq!(command_of("さっきの紅茶の話を忘れてください"), Some(Command::Forget("さっきの紅茶の話".into())));
+        assert_eq!(
+            command_of("朝は紅茶が好きって覚えておいて"),
+            Some(Command::Remember("朝は紅茶が好き".into()))
+        );
+        assert_eq!(
+            command_of("返事は短めにすることを覚えて。"),
+            Some(Command::Remember("返事は短めにすること".into()))
+        );
+        assert_eq!(
+            command_of("覚えて：Basho は東京に置く"),
+            Some(Command::Remember("Basho は東京に置く".into()))
+        );
+        assert_eq!(
+            command_of("紅茶のことは忘れて"),
+            Some(Command::Forget("紅茶".into()))
+        );
+        assert_eq!(
+            command_of("さっきの紅茶の話を忘れてください"),
+            Some(Command::Forget("さっきの紅茶の話".into()))
+        );
         assert_eq!(command_of("覚えて"), Some(Command::Remember(String::new())));
         assert_eq!(command_of("覚えていますか？"), None);
         assert_eq!(command_of("忘れていた件を教えて"), None);
@@ -387,15 +605,24 @@ mod tests {
 
     #[test]
     fn 二文字の言葉を取り出す() {
-        assert_eq!(short_words("おすすめの紅茶を教えて"), vec!["紅茶".to_string()]);
-        assert_eq!(short_words("東京の天気、サーバーは？"), vec!["東京".to_string(), "天気".to_string()]);
+        assert_eq!(
+            short_words("おすすめの紅茶を教えて"),
+            vec!["紅茶".to_string()]
+        );
+        assert_eq!(
+            short_words("東京の天気、サーバーは？"),
+            vec!["東京".to_string(), "天気".to_string()]
+        );
         assert!(short_words("ありがとう").is_empty());
     }
 
     #[test]
     fn 候補の答えから種類と文を取り出す() {
         let a = "```json\n{\"memories\":[{\"kind\":\"preference\",\"text\":\"返事は短いほうがいい\"},{\"kind\":\"weather\",\"text\":\"晴れ\"},{\"kind\":\"fact\",\"text\":\"\"}]}\n```";
-        assert_eq!(parse_candidates(a), vec![("preference".to_string(), "返事は短いほうがいい".to_string())]);
+        assert_eq!(
+            parse_candidates(a),
+            vec![("preference".to_string(), "返事は短いほうがいい".to_string())]
+        );
         assert!(parse_candidates("{\"memories\":[]}").is_empty());
         assert!(parse_candidates("ありません").is_empty());
     }

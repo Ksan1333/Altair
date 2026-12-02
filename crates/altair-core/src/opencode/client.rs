@@ -43,33 +43,68 @@ pub struct Client {
 impl std::fmt::Debug for Client {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // パスワードは出さない
-        f.debug_struct("Client").field("base", &self.base).finish_non_exhaustive()
+        f.debug_struct("Client")
+            .field("base", &self.base)
+            .finish_non_exhaustive()
     }
 }
 
 impl Client {
     pub fn new(base: &str, password: &str) -> Self {
         use base64::Engine;
-        let auth = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("opencode:{password}")));
+        let auth = format!(
+            "Basic {}",
+            base64::engine::general_purpose::STANDARD.encode(format!("opencode:{password}"))
+        );
         // 127.0.0.1 だけと話すので、利用者のプロキシーの設定は使わない。出来事の流れは長く続くので、読みの時間切れは付けない
-        let http = reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(5)).build().unwrap_or_default();
-        Self { base: base.trim_end_matches('/').to_string(), auth, http }
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(5))
+            .build()
+            .unwrap_or_default();
+        Self {
+            base: base.trim_end_matches('/').to_string(),
+            auth,
+            http,
+        }
     }
 
     pub fn base(&self) -> &str {
         &self.base
     }
 
-    async fn call(&self, method: Method, path: &str, query: &[(&str, &str)], body: Option<Value>) -> ClientResult<Value> {
-        let mut req = self.http.request(method, format!("{}{path}", self.base)).query(query).header("authorization", &self.auth).timeout(Duration::from_secs(30));
+    async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, &str)],
+        body: Option<Value>,
+    ) -> ClientResult<Value> {
+        let mut req = self
+            .http
+            .request(method, format!("{}{path}", self.base))
+            .query(query)
+            .header("authorization", &self.auth)
+            .timeout(Duration::from_secs(30));
         if let Some(b) = body {
-            req = req.header("content-type", "application/json").body(b.to_string());
+            req = req
+                .header("content-type", "application/json")
+                .body(b.to_string());
         }
-        let res = req.send().await.map_err(|e| ClientError::Network(e.to_string()))?;
+        let res = req
+            .send()
+            .await
+            .map_err(|e| ClientError::Network(e.to_string()))?;
         let status = res.status();
-        let text = res.text().await.map_err(|e| ClientError::Network(e.to_string()))?;
+        let text = res
+            .text()
+            .await
+            .map_err(|e| ClientError::Network(e.to_string()))?;
         if !status.is_success() {
-            return Err(ClientError::Status { status: status.as_u16(), body: text.chars().take(500).collect() });
+            return Err(ClientError::Status {
+                status: status.as_u16(),
+                body: text.chars().take(500).collect(),
+            });
         }
         if text.is_empty() {
             return Ok(Value::Null);
@@ -82,17 +117,45 @@ impl Client {
     }
 
     /// セッションを作る（作業のフォルダーは directory。その作業だけの規則は permission）。返すのはセッションの ID
-    pub async fn create_session(&self, directory: &str, title: &str, agent: &str, model: (&str, &str), permission: Option<Value>) -> ClientResult<String> {
+    pub async fn create_session(
+        &self,
+        directory: &str,
+        title: &str,
+        agent: &str,
+        model: (&str, &str),
+        permission: Option<Value>,
+    ) -> ClientResult<String> {
         let mut body = json!({ "title": title, "agent": agent, "model": { "providerID": model.0, "id": model.1 } });
         if let Some(p) = permission {
             body["permission"] = p;
         }
-        let v = self.call(Method::POST, "/session", &[("directory", directory)], Some(body)).await?;
-        v["id"].as_str().map(String::from).ok_or_else(|| ClientError::Status { status: 200, body: "セッションの ID がありません".into() })
+        let v = self
+            .call(
+                Method::POST,
+                "/session",
+                &[("directory", directory)],
+                Some(body),
+            )
+            .await?;
+        v["id"]
+            .as_str()
+            .map(String::from)
+            .ok_or_else(|| ClientError::Status {
+                status: 200,
+                body: "セッションの ID がありません".into(),
+            })
     }
 
     /// 頼む（受け付けたらすぐ返る。終わりは出来事の session.idle で知る）。system はリポジトリの AGENTS.md など
-    pub async fn prompt_async(&self, session: &str, directory: &str, text: &str, agent: &str, model: (&str, &str), system: Option<&str>) -> ClientResult<()> {
+    pub async fn prompt_async(
+        &self,
+        session: &str,
+        directory: &str,
+        text: &str,
+        agent: &str,
+        model: (&str, &str),
+        system: Option<&str>,
+    ) -> ClientResult<()> {
         let mut body = json!({
             "parts": [{ "type": "text", "text": text }],
             "agent": agent,
@@ -101,31 +164,68 @@ impl Client {
         if let Some(s) = system {
             body["system"] = json!(s);
         }
-        self.call(Method::POST, &format!("/session/{session}/prompt_async"), &[("directory", directory)], Some(body)).await.map(|_| ())
+        self.call(
+            Method::POST,
+            &format!("/session/{session}/prompt_async"),
+            &[("directory", directory)],
+            Some(body),
+        )
+        .await
+        .map(|_| ())
     }
 
     /// 承認に答える。reply は "once"・"reject"（Altair は "always" を使わない）。reject には理由を付けられる
-    pub async fn reply_permission(&self, request_id: &str, directory: &str, reply: &str, message: Option<&str>) -> ClientResult<()> {
+    pub async fn reply_permission(
+        &self,
+        request_id: &str,
+        directory: &str,
+        reply: &str,
+        message: Option<&str>,
+    ) -> ClientResult<()> {
         let mut body = json!({ "reply": reply });
         if let Some(m) = message {
             body["message"] = json!(m);
         }
-        self.call(Method::POST, &format!("/permission/{request_id}/reply"), &[("directory", directory)], Some(body)).await.map(|_| ())
+        self.call(
+            Method::POST,
+            &format!("/permission/{request_id}/reply"),
+            &[("directory", directory)],
+            Some(body),
+        )
+        .await
+        .map(|_| ())
     }
 
     /// 止める
     pub async fn abort(&self, session: &str, directory: &str) -> ClientResult<()> {
-        self.call(Method::POST, &format!("/session/{session}/abort"), &[("directory", directory)], None).await.map(|_| ())
+        self.call(
+            Method::POST,
+            &format!("/session/{session}/abort"),
+            &[("directory", directory)],
+            None,
+        )
+        .await
+        .map(|_| ())
     }
 
     /// セッションの発言の一覧
     pub async fn messages(&self, session: &str, directory: &str) -> ClientResult<Value> {
-        self.call(Method::GET, &format!("/session/{session}/message"), &[("directory", directory)], None).await
+        self.call(
+            Method::GET,
+            &format!("/session/{session}/message"),
+            &[("directory", directory)],
+            None,
+        )
+        .await
     }
 
     /// 出来事の流れを読み、1 つずつ tx に送る。流れが切れたら Ok で返る（つなぎ直すのは呼ぶ側）。
     /// 受け手がいなくなったら止まる
-    pub async fn stream_events(&self, directory: &str, tx: &mpsc::Sender<Event>) -> ClientResult<()> {
+    pub async fn stream_events(
+        &self,
+        directory: &str,
+        tx: &mpsc::Sender<Event>,
+    ) -> ClientResult<()> {
         let res = self
             .http
             .get(format!("{}/event", self.base))
@@ -137,17 +237,36 @@ impl Client {
             .map_err(|e| ClientError::Network(e.to_string()))?;
         if !res.status().is_success() {
             let status = res.status().as_u16();
-            return Err(ClientError::Status { status, body: res.text().await.unwrap_or_default().chars().take(500).collect() });
+            return Err(ClientError::Status {
+                status,
+                body: res
+                    .text()
+                    .await
+                    .unwrap_or_default()
+                    .chars()
+                    .take(500)
+                    .collect(),
+            });
         }
         let mut parser = SseParser::default();
         let mut body = res.bytes_stream();
         while let Some(chunk) = body.next().await {
             let chunk = chunk.map_err(|e| ClientError::Network(e.to_string()))?;
             for data in parser.feed(&chunk) {
-                let Ok(v) = serde_json::from_str::<Value>(&data) else { continue };
+                let Ok(v) = serde_json::from_str::<Value>(&data) else {
+                    continue;
+                };
                 let kind = v["type"].as_str().unwrap_or_default().to_string();
                 let props = v.get("properties").cloned().unwrap_or(Value::Null);
-                if tx.send(Event { directory: directory.to_string(), kind, props }).await.is_err() {
+                if tx
+                    .send(Event {
+                        directory: directory.to_string(),
+                        kind,
+                        props,
+                    })
+                    .await
+                    .is_err()
+                {
                     return Ok(());
                 }
             }
@@ -198,7 +317,14 @@ mod tests {
             let mut p = SseParser::default();
             let mut got = p.feed(&text.as_bytes()[..cut]);
             got.extend(p.feed(&text.as_bytes()[cut..]));
-            assert_eq!(got, vec!["{\"type\":\"a\"}".to_string(), "{\"type\":\n\"b\"}".to_string()], "{cut}");
+            assert_eq!(
+                got,
+                vec![
+                    "{\"type\":\"a\"}".to_string(),
+                    "{\"type\":\n\"b\"}".to_string()
+                ],
+                "{cut}"
+            );
         }
     }
 

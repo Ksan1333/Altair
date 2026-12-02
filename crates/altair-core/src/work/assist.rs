@@ -102,15 +102,30 @@ fn roots(app: &Shared) -> Vec<Root> {
         .unwrap_or_default()
         .into_iter()
         .filter(|r| r.destination == "open")
-        .map(|r| Root { name: r.name, id: r.id, path: r.path.into(), branch: r.default_branch })
+        .map(|r| Root {
+            name: r.name,
+            id: r.id,
+            path: r.path.into(),
+            branch: r.default_branch,
+        })
         .collect();
     if let Some(home) = app.home() {
         let hub = home.join("Documents").join("Claude").join("KsanHub");
         let same = |p: &std::path::Path| p.canonicalize().ok() == hub.canonicalize().ok();
         // 登録したリポジトリと同じ場所なら足さない。送り先を「制限なし」以外にして登録してあるなら、その決まりに従って足さない
-        let registered = app.store.repos().unwrap_or_default().iter().any(|r| same(std::path::Path::new(&r.path)));
+        let registered = app
+            .store
+            .repos()
+            .unwrap_or_default()
+            .iter()
+            .any(|r| same(std::path::Path::new(&r.path)));
         if hub.is_dir() && !registered {
-            out.push(Root { name: "KsanHub".into(), id: "ksanhub".into(), path: hub, branch: "main".into() });
+            out.push(Root {
+                name: "KsanHub".into(),
+                id: "ksanhub".into(),
+                path: hub,
+                branch: "main".into(),
+            });
         }
     }
     out
@@ -120,7 +135,11 @@ fn root_of(app: &Shared, key: &str) -> Result<Root, String> {
     let key = key.trim();
     let k = key.to_lowercase();
     // scoop-bucket は KsanHub の clone のリポジトリ名
-    let k = if k == "scoop-bucket" { "ksanhub".to_string() } else { k };
+    let k = if k == "scoop-bucket" {
+        "ksanhub".to_string()
+    } else {
+        k
+    };
     roots(app)
         .into_iter()
         .find(|r| r.id == key || r.name.to_lowercase() == k || r.id == k)
@@ -132,7 +151,11 @@ fn repo_for_work(app: &Shared, key: &str) -> Result<crate::db::Repo, String> {
     let key = key.trim();
     let k = key.to_lowercase();
     let repos = app.store.repos().map_err(|e| e.to_string())?;
-    let hit = repos.into_iter().find(|r| r.id == key || r.name.to_lowercase() == k || (k == "scoop-bucket" && r.name.eq_ignore_ascii_case("KsanHub")));
+    let hit = repos.into_iter().find(|r| {
+        r.id == key
+            || r.name.to_lowercase() == k
+            || (k == "scoop-bucket" && r.name.eq_ignore_ascii_case("KsanHub"))
+    });
     hit.ok_or_else(|| format!("{key} は登録したリポジトリにないので、作業にできません。設定のリポジトリで登録してから頼んでください"))
 }
 
@@ -158,7 +181,12 @@ fn status_name(s: &str) -> &str {
 
 /// 会話から見てよい作業か（ローカルだけのリポジトリの作業は、ローカルだけの会話からだけ）
 fn visible(app: &Shared, t: &Task, local_chat: bool) -> bool {
-    t.assignee == "altair" && (local_chat || t.repo_id.as_deref().and_then(|r| app.store.repo(r).ok().flatten()).is_none_or(|r| r.destination != "local"))
+    t.assignee == "altair"
+        && (local_chat
+            || t.repo_id
+                .as_deref()
+                .and_then(|r| app.store.repo(r).ok().flatten())
+                .is_none_or(|r| r.destination != "local"))
 }
 
 fn find(app: &Shared, id: &str, local_chat: bool) -> Result<Task, String> {
@@ -166,8 +194,15 @@ fn find(app: &Shared, id: &str, local_chat: bool) -> Result<Task, String> {
     if id.len() < 4 {
         return Err("作業の id が短すぎます。work_list で確かめてください".into());
     }
-    let tasks = app.store.tasks(Some("altair"), None).map_err(|e| e.to_string())?;
-    let found: Vec<Task> = tasks.into_iter().filter(|t| t.id == id || t.id.starts_with(id) || t.id.ends_with(id)).filter(|t| visible(app, t, local_chat)).collect();
+    let tasks = app
+        .store
+        .tasks(Some("altair"), None)
+        .map_err(|e| e.to_string())?;
+    let found: Vec<Task> = tasks
+        .into_iter()
+        .filter(|t| t.id == id || t.id.starts_with(id) || t.id.ends_with(id))
+        .filter(|t| visible(app, t, local_chat))
+        .collect();
     match found.len() {
         1 => Ok(found.into_iter().next().unwrap_or_default()),
         0 => Err("その作業は見つかりません。work_list で確かめてください".into()),
@@ -176,7 +211,12 @@ fn find(app: &Shared, id: &str, local_chat: bool) -> Result<Task, String> {
 }
 
 fn summary(app: &Shared, t: &Task) -> Value {
-    let repo = t.repo_id.as_deref().and_then(|r| app.store.repo(r).ok().flatten()).map(|r| r.name).unwrap_or_default();
+    let repo = t
+        .repo_id
+        .as_deref()
+        .and_then(|r| app.store.repo(r).ok().flatten())
+        .map(|r| r.name)
+        .unwrap_or_default();
     let yen = super::spent_yen(app, t);
     json!({
         "id": t.id,
@@ -203,15 +243,24 @@ pub async fn run(app: &Shared, name: &str, arguments: &str, local_chat: bool) ->
     let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
     let out = match name {
         REPOS => {
-            let list: Vec<Value> = roots(app).iter().map(|r| json!({ "name": r.name, "id": r.id, "branch": r.branch })).collect();
+            let list: Vec<Value> = roots(app)
+                .iter()
+                .map(|r| json!({ "name": r.name, "id": r.id, "branch": r.branch }))
+                .collect();
             json!({ "repos": list })
         }
         FIND => match root_of(app, args["repo"].as_str().unwrap_or_default()) {
             Ok(root) => {
                 let word = args["word"].as_str().unwrap_or_default().to_string();
                 let path = root.path.clone();
-                let found = tokio::task::spawn_blocking(move || crate::repofs::find(&path, &word)).await.unwrap_or_default();
-                tracing::info!("会話: {} の中を名前で探しました（{} 件）", root.name, found.len());
+                let found = tokio::task::spawn_blocking(move || crate::repofs::find(&path, &word))
+                    .await
+                    .unwrap_or_default();
+                tracing::info!(
+                    "会話: {} の中を名前で探しました（{} 件）",
+                    root.name,
+                    found.len()
+                );
                 json!({ "repo": root.name, "found": found, "more": found.len() >= crate::repofs::FIND_MAX })
             }
             Err(e) => json!({ "error": e }),
@@ -245,11 +294,18 @@ pub async fn run(app: &Shared, name: &str, arguments: &str, local_chat: bool) ->
             Err(e) => json!({ "error": e }),
         },
         START => match repo_for_work(app, args["repo"].as_str().unwrap_or_default()) {
-            Ok(repo) if repo.destination == "local" && !local_chat => json!({ "error": "このリポジトリの送り先は「ローカルだけ」なので、この会話からは作業にできません" }),
+            Ok(repo) if repo.destination == "local" && !local_chat => {
+                json!({ "error": "このリポジトリの送り先は「ローカルだけ」なので、この会話からは作業にできません" })
+            }
             Ok(repo) => {
                 let req = super::EditRequest {
                     repo_id: repo.id.clone(),
-                    title: args["title"].as_str().unwrap_or_default().chars().take(100).collect(),
+                    title: args["title"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(100)
+                        .collect(),
                     goal: args["goal"].as_str().unwrap_or_default().to_string(),
                     model: None,
                     limit_yen: None,
@@ -272,7 +328,12 @@ pub async fn run(app: &Shared, name: &str, arguments: &str, local_chat: bool) ->
             match app.store.tasks(Some("altair"), None) {
                 Ok(mut list) => {
                     list.sort_by_key(|t| std::cmp::Reverse(t.updated_ms));
-                    let shown: Vec<Value> = list.iter().filter(|t| visible(app, t, local_chat)).take(limit).map(|t| summary(app, t)).collect();
+                    let shown: Vec<Value> = list
+                        .iter()
+                        .filter(|t| visible(app, t, local_chat))
+                        .take(limit)
+                        .map(|t| summary(app, t))
+                        .collect();
                     json!({ "tasks": shown })
                 }
                 Err(e) => json!({ "error": e.to_string() }),
@@ -280,7 +341,11 @@ pub async fn run(app: &Shared, name: &str, arguments: &str, local_chat: bool) ->
         }
         SAY => {
             let text = args["text"].as_str().unwrap_or_default();
-            match find(app, args["task_id"].as_str().unwrap_or_default(), local_chat) {
+            match find(
+                app,
+                args["task_id"].as_str().unwrap_or_default(),
+                local_chat,
+            ) {
                 Ok(t) => match super::say(app, &t.id, text).await {
                     Ok(t) => {
                         tracing::info!("会話から作業 {} に話しかけました", t.id);
@@ -293,13 +358,19 @@ pub async fn run(app: &Shared, name: &str, arguments: &str, local_chat: bool) ->
         }
         _ => {
             let action = args["action"].as_str().unwrap_or_default();
-            match find(app, args["task_id"].as_str().unwrap_or_default(), local_chat) {
+            match find(
+                app,
+                args["task_id"].as_str().unwrap_or_default(),
+                local_chat,
+            ) {
                 Ok(t) => {
                     let r = match action {
                         "approve_plan" => super::answer_plan(app, &t.id, true, None).await,
                         "merge" => super::approve_merge(app, &t.id).await,
                         "stop" => super::stop(app, &t.id).await,
-                        _ => Err(WorkError::Refused("action は approve_plan・merge・stop のどれかです".into())),
+                        _ => Err(WorkError::Refused(
+                            "action は approve_plan・merge・stop のどれかです".into(),
+                        )),
                     };
                     match r {
                         Ok(t) => {

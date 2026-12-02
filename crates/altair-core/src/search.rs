@@ -82,17 +82,28 @@ pub async fn search(base: &str, key: &str, query: &str, deep: bool) -> Result<Fo
     let status = resp.status().as_u16();
     match status {
         200 => {}
-        401 | 403 => return Err("検索の鍵が通りませんでした（鍵の置き場の Tavily の鍵を確かめてください）".into()),
+        401 | 403 => {
+            return Err(
+                "検索の鍵が通りませんでした（鍵の置き場の Tavily の鍵を確かめてください）".into(),
+            );
+        }
         429 | 432 | 433 => return Err("検索の回数の上限に達しました".into()),
         _ => return Err(format!("検索に失敗しました（{status}）")),
     }
-    let v: Value = resp.json().await.map_err(|_| "検索の答えを読めませんでした".to_string())?;
+    let v: Value = resp
+        .json()
+        .await
+        .map_err(|_| "検索の答えを読めませんでした".to_string())?;
     Ok(parse(&v))
 }
 
 /// Tavily の答えを読む
 pub fn parse(v: &Value) -> Found {
-    let answer = v["answer"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    let answer = v["answer"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
     let hits = v["results"]
         .as_array()
         .map(|a| {
@@ -102,7 +113,16 @@ pub fn parse(v: &Value) -> Found {
                     if !(url.starts_with("https://") || url.starts_with("http://")) {
                         return None;
                     }
-                    Some(Hit { title: r["title"].as_str().unwrap_or(&url).trim().to_string(), url, content: r["content"].as_str().unwrap_or("").chars().take(CONTENT_CHARS).collect() })
+                    Some(Hit {
+                        title: r["title"].as_str().unwrap_or(&url).trim().to_string(),
+                        url,
+                        content: r["content"]
+                            .as_str()
+                            .unwrap_or("")
+                            .chars()
+                            .take(CONTENT_CHARS)
+                            .collect(),
+                    })
                 })
                 .collect()
         })
@@ -114,13 +134,21 @@ pub fn parse(v: &Value) -> Found {
             a.iter()
                 .filter_map(|i| i.as_str().or_else(|| i["url"].as_str()))
                 .map(str::trim)
-                .filter(|u| u.starts_with("https://") && !u.contains(char::is_whitespace) && u.len() <= 1_000)
+                .filter(|u| {
+                    u.starts_with("https://")
+                        && !u.contains(char::is_whitespace)
+                        && u.len() <= 1_000
+                })
                 .map(String::from)
                 .take(MAX_IMAGES)
                 .collect()
         })
         .unwrap_or_default();
-    Found { answer, hits, images }
+    Found {
+        answer,
+        hits,
+        images,
+    }
 }
 
 /// モデルに返す道具の結果
@@ -177,7 +205,11 @@ pub fn sources_footer_with(hits: &[Hit], images: &[String], max: usize, numbered
         shown.push(u);
         lines.push_str(&format!("\n- {IMAGE_MARK}{u}"));
     }
-    if lines.is_empty() { String::new() } else { format!("{SOURCES_HEAD}{lines}") }
+    if lines.is_empty() {
+        String::new()
+    } else {
+        format!("{SOURCES_HEAD}{lines}")
+    }
 }
 
 #[cfg(test)]
@@ -186,10 +218,19 @@ mod tests {
 
     #[test]
     fn 道具の引数から検索の言葉を取り出す() {
-        assert_eq!(query_of(r#"{"query":" 東京 天気 明日 "}"#).as_deref(), Some("東京 天気 明日"));
+        assert_eq!(
+            query_of(r#"{"query":" 東京 天気 明日 "}"#).as_deref(),
+            Some("東京 天気 明日")
+        );
         assert_eq!(query_of(r#"{"query":""}"#), None);
         assert_eq!(query_of("壊れた"), None);
-        assert_eq!(query_of(&format!(r#"{{"query":"{}"}}"#, "あ".repeat(300))).unwrap().chars().count(), 200);
+        assert_eq!(
+            query_of(&format!(r#"{{"query":"{}"}}"#, "あ".repeat(300)))
+                .unwrap()
+                .chars()
+                .count(),
+            200
+        );
     }
 
     #[test]
@@ -212,13 +253,41 @@ mod tests {
 
     #[test]
     fn 出典は同じ_url_をまとめる() {
-        let h = |u: &str| Hit { title: "題".into(), url: u.into(), content: String::new() };
-        let s = sources_footer(&[h("https://a.example"), h("https://a.example"), h("https://b.example")], &[]);
-        assert_eq!(s, format!("{SOURCES_HEAD}\n- 題 https://a.example\n- 題 https://b.example"));
+        let h = |u: &str| Hit {
+            title: "題".into(),
+            url: u.into(),
+            content: String::new(),
+        };
+        let s = sources_footer(
+            &[
+                h("https://a.example"),
+                h("https://a.example"),
+                h("https://b.example"),
+            ],
+            &[],
+        );
+        assert_eq!(
+            s,
+            format!("{SOURCES_HEAD}\n- 題 https://a.example\n- 題 https://b.example")
+        );
         assert_eq!(sources_footer(&[], &[]), "");
-        let s = sources_footer(&[], &["https://img.example/a.jpg".into(), "https://img.example/a.jpg".into()]);
-        assert_eq!(s, format!("{SOURCES_HEAD}\n- {IMAGE_MARK}https://img.example/a.jpg"));
-        let f = parse(&json!({ "images": ["https://i.example/1.png", { "url": "https://i.example/2.png" }, "http://i.example/3.png", "javascript:x"] }));
-        assert_eq!(f.images, vec!["https://i.example/1.png", "https://i.example/2.png"]);
+        let s = sources_footer(
+            &[],
+            &[
+                "https://img.example/a.jpg".into(),
+                "https://img.example/a.jpg".into(),
+            ],
+        );
+        assert_eq!(
+            s,
+            format!("{SOURCES_HEAD}\n- {IMAGE_MARK}https://img.example/a.jpg")
+        );
+        let f = parse(
+            &json!({ "images": ["https://i.example/1.png", { "url": "https://i.example/2.png" }, "http://i.example/3.png", "javascript:x"] }),
+        );
+        assert_eq!(
+            f.images,
+            vec!["https://i.example/1.png", "https://i.example/2.png"]
+        );
     }
 }

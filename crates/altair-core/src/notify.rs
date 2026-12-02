@@ -52,8 +52,22 @@ pub struct Notice {
 }
 
 impl Notice {
-    pub fn new(kind: &'static str, title: impl Into<String>, body: impl Into<String>, key: impl Into<String>) -> Self {
-        Self { kind, title: title.into(), body: one_line(&body.into()), key: key.into(), urgent: false, link: String::new(), window_ms: DAY_MS, no_toast: false }
+    pub fn new(
+        kind: &'static str,
+        title: impl Into<String>,
+        body: impl Into<String>,
+        key: impl Into<String>,
+    ) -> Self {
+        Self {
+            kind,
+            title: title.into(),
+            body: one_line(&body.into()),
+            key: key.into(),
+            urgent: false,
+            link: String::new(),
+            window_ms: DAY_MS,
+            no_toast: false,
+        }
     }
     pub fn urgent(mut self) -> Self {
         self.urgent = true;
@@ -71,7 +85,11 @@ impl Notice {
 
 /// 1 行にし、80 文字で切る
 fn one_line(s: &str) -> String {
-    let line = s.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    let line = s
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
     let mut out: String = line.chars().take(80).collect();
     if line.chars().count() > 80 {
         out.push('…');
@@ -155,7 +173,10 @@ pub fn decide(app: &AppState, n: &Notice, now: i64) -> crate::Result<Fate> {
     if s.muted.iter().any(|k| k == n.kind) {
         return Ok(Fate::Drop);
     }
-    if app.store.notice_key_since(&n.key, now.saturating_sub(n.window_ms))? {
+    if app
+        .store
+        .notice_key_since(&n.key, now.saturating_sub(n.window_ms))?
+    {
         return Ok(Fate::Drop);
     }
     if n.urgent {
@@ -187,7 +208,19 @@ pub async fn send_with_fate(app: &Shared, n: Notice, now: i64) -> Option<(i64, F
     if fate == Fate::Drop {
         return None;
     }
-    let id = app.store.add_notice(now, n.kind, &n.title, &n.body, &n.key, n.urgent, &n.link, fate.state()).ok()?;
+    let id = app
+        .store
+        .add_notice(
+            now,
+            n.kind,
+            &n.title,
+            &n.body,
+            &n.key,
+            n.urgent,
+            &n.link,
+            fate.state(),
+        )
+        .ok()?;
     if fate == Fate::Sent {
         deliver(app, &n).await;
     }
@@ -196,7 +229,12 @@ pub async fn send_with_fate(app: &Shared, n: Notice, now: i64) -> Option<(i64, F
 
 /// PC と Vega に出す
 pub async fn deliver(app: &Shared, n: &Notice) {
-    let toast = app.notifier().toast.read().unwrap_or_else(|e| e.into_inner()).clone();
+    let toast = app
+        .notifier()
+        .toast
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     if let Some(f) = &toast
         && !n.no_toast
     {
@@ -210,13 +248,38 @@ pub async fn deliver(app: &Shared, n: &Notice) {
 }
 
 /// 作業の記録 1 つを知らせに変える
-pub fn from_event(event_id: i64, task_id: &str, title: &str, result: &str, kind: &str, body: &Value) -> Option<Notice> {
+pub fn from_event(
+    event_id: i64,
+    task_id: &str,
+    title: &str,
+    result: &str,
+    kind: &str,
+    body: &Value,
+) -> Option<Notice> {
     let link = format!("#/work/{task_id}");
     let key = format!("event:{event_id}");
     let n = match kind {
-        "approval.asked" => Notice::new("approval", format!("承認待ち：{title}"), "エージェントがコマンドの許可を求めています", key).urgent(),
-        "plan.ready" => Notice::new("approval", format!("計画の承認待ち：{title}"), "計画を読んで、進めるか決めてください", key).urgent(),
-        "merge.review" => Notice::new("approval", format!("取り込みの承認待ち：{title}"), "確認が通りました。取り込むか決めてください", key).urgent(),
+        "approval.asked" => Notice::new(
+            "approval",
+            format!("承認待ち：{title}"),
+            "エージェントがコマンドの許可を求めています",
+            key,
+        )
+        .urgent(),
+        "plan.ready" => Notice::new(
+            "approval",
+            format!("計画の承認待ち：{title}"),
+            "計画を読んで、進めるか決めてください",
+            key,
+        )
+        .urgent(),
+        "merge.review" => Notice::new(
+            "approval",
+            format!("取り込みの承認待ち：{title}"),
+            "確認が通りました。取り込むか決めてください",
+            key,
+        )
+        .urgent(),
         "stuck" => {
             let why = match body.get("why").and_then(Value::as_str).unwrap_or("") {
                 "check" => "確認のコマンドに続けて落ちました",
@@ -231,13 +294,38 @@ pub fn from_event(event_id: i64, task_id: &str, title: &str, result: &str, kind:
             };
             Notice::new("result", format!("止めて聞いています：{title}"), why, key).urgent()
         }
-        "failed" => Notice::new("result", format!("失敗しました：{title}"), if result.is_empty() { "作業が失敗しました" } else { result }, key).urgent(),
+        "failed" => Notice::new(
+            "result",
+            format!("失敗しました：{title}"),
+            if result.is_empty() {
+                "作業が失敗しました"
+            } else {
+                result
+            },
+            key,
+        )
+        .urgent(),
         "merged" => {
             let c = body.get("commit").and_then(Value::as_str).unwrap_or("");
-            Notice::new("result", format!("終わりました：{title}"), format!("push しました（{}）", c.chars().take(7).collect::<String>()), key)
+            Notice::new(
+                "result",
+                format!("終わりました：{title}"),
+                format!("push しました（{}）", c.chars().take(7).collect::<String>()),
+                key,
+            )
         }
-        "merge.nothing" => Notice::new("result", format!("終わりました：{title}"), "変更がなかったので、取り込むものはありませんでした", key),
-        "done" => Notice::new("result", format!("終わりました：{title}"), "モデルが終わりました（確認のコマンドがないので、確かめていません）", key),
+        "merge.nothing" => Notice::new(
+            "result",
+            format!("終わりました：{title}"),
+            "変更がなかったので、取り込むものはありませんでした",
+            key,
+        ),
+        "done" => Notice::new(
+            "result",
+            format!("終わりました：{title}"),
+            "モデルが終わりました（確認のコマンドがないので、確かめていません）",
+            key,
+        ),
         _ => return None,
     };
     Some(n.link(link))
@@ -246,24 +334,42 @@ pub fn from_event(event_id: i64, task_id: &str, title: &str, result: &str, kind:
 /// 見張りから 30 秒ごとに呼ぶ
 pub async fn scan(app: &Shared, now: i64) {
     // 作業の記録
-    let last = app.notifier().watch.lock().unwrap_or_else(|e| e.into_inner()).last_event;
+    let last = app
+        .notifier()
+        .watch
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .last_event;
     let Some(last) = last else {
         // 起動したときは、それまでの記録を知らせない
         if let Ok(max) = app.store.last_task_event_id() {
-            app.notifier().watch.lock().unwrap_or_else(|e| e.into_inner()).last_event = Some(max);
+            app.notifier()
+                .watch
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .last_event = Some(max);
         }
         return;
     };
     let events = app.store.task_events_after(last).unwrap_or_default();
     if let Some((id, ..)) = events.last() {
-        app.notifier().watch.lock().unwrap_or_else(|e| e.into_inner()).last_event = Some(*id);
+        app.notifier()
+            .watch
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .last_event = Some(*id);
     }
     for (id, task_id, kind, body) in events {
-        let Some(t) = app.store.task(&task_id).ok().flatten() else { continue };
+        let Some(t) = app.store.task(&task_id).ok().flatten() else {
+            continue;
+        };
         // 声を使っていれば読み上げるので、PC の Windows の通知は出さない（画面の知らせと Vega には出す）
         let spoken = app.settings().voice.enabled;
         if let Some(n) = from_event(id, &task_id, &t.title, &t.result, &kind, &body) {
-            let n = Notice { no_toast: spoken, ..n };
+            let n = Notice {
+                no_toast: spoken,
+                ..n
+            };
             // 声を使っていれば読み上げ、承認待ちなら声で答えられるようにする（夜にまとめたものは読まない）
             if let Some((_, Fate::Sent)) = send_with_fate(app, n, now).await {
                 crate::voice::ask::announce(app, &kind, &task_id, &body);
@@ -273,7 +379,11 @@ pub async fn scan(app: &Shared, now: i64) {
     budget(app, now).await;
     ahead::tick(app, now).await;
     let due = {
-        let mut w = app.notifier().watch.lock().unwrap_or_else(|e| e.into_inner());
+        let mut w = app
+            .notifier()
+            .watch
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let due = now - w.last_balance_ms >= BALANCE_EVERY_MS;
         if due {
             w.last_balance_ms = now;
@@ -297,11 +407,40 @@ async fn budget(app: &Shared, now: i64) {
     let spent = app.store.api_usd_between(from, to).unwrap_or(0.0) * rate;
     let cap = f64::from(s.budget.monthly_yen);
     if cap > 0.0 {
-        let text = format!("今月 {} 円 / {} 円", spent.round() as i64, s.budget.monthly_yen);
+        let text = format!(
+            "今月 {} 円 / {} 円",
+            spent.round() as i64,
+            s.budget.monthly_yen
+        );
         if spent >= cap {
-            send(app, Notice::new("budget", "月の予算に達しました", format!("{text}。外部のモデルを使う新しい作業は止まります"), format!("budget100:{y}-{m}")).urgent().once_ever().link("#/spend"), now).await;
+            send(
+                app,
+                Notice::new(
+                    "budget",
+                    "月の予算に達しました",
+                    format!("{text}。外部のモデルを使う新しい作業は止まります"),
+                    format!("budget100:{y}-{m}"),
+                )
+                .urgent()
+                .once_ever()
+                .link("#/spend"),
+                now,
+            )
+            .await;
         } else if spent >= cap * 0.8 {
-            send(app, Notice::new("budget", "月の予算の 80% を超えました", text, format!("budget80:{y}-{m}")).once_ever().link("#/spend"), now).await;
+            send(
+                app,
+                Notice::new(
+                    "budget",
+                    "月の予算の 80% を超えました",
+                    text,
+                    format!("budget80:{y}-{m}"),
+                )
+                .once_ever()
+                .link("#/spend"),
+                now,
+            )
+            .await;
         }
     }
     for t in app.store.tasks(Some("altair"), None).unwrap_or_default() {
@@ -311,7 +450,12 @@ async fn budget(app: &Shared, now: i64) {
         let (limit, _) = crate::work::limits(app, &t);
         let used = crate::work::spent_yen(app, &t);
         if limit > 0 && used >= limit as f64 * 0.8 && used < limit as f64 {
-            let n = Notice::new("budget", format!("作業の上限に近づいています：{}", t.title), format!("{} 円 / {limit} 円", used.round() as i64), format!("task80:{}", t.id));
+            let n = Notice::new(
+                "budget",
+                format!("作業の上限に近づいています：{}", t.title),
+                format!("{} 円 / {limit} 円", used.round() as i64),
+                format!("task80:{}", t.id),
+            );
             send(app, n.once_ever().link(format!("#/work/{}", t.id)), now).await;
         }
     }
@@ -319,8 +463,16 @@ async fn budget(app: &Shared, now: i64) {
 
 /// DeepSeek の残高を聞いて記録し、設定の額を下回ったら知らせる
 async fn balance(app: &Shared, now: i64) {
-    let Some(key) = app.keys().read(&crate::keys::target("deepseek")) else { return };
-    let url = app.notifier().balance_url.read().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| "https://api.deepseek.com/user/balance".into());
+    let Some(key) = app.keys().read(&crate::keys::target("deepseek")) else {
+        return;
+    };
+    let url = app
+        .notifier()
+        .balance_url
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_else(|| "https://api.deepseek.com/user/balance".into());
     let usd = match fetch_balance(&url, &key).await {
         Ok(Some(v)) => v,
         Ok(None) => return,
@@ -332,15 +484,28 @@ async fn balance(app: &Shared, now: i64) {
     let _ = app.store.add_balance("deepseek", now, usd);
     let floor = app.settings().notify.balance_floor_usd;
     if usd < floor {
-        let n = Notice::new("balance", "DeepSeek の残高が少なくなりました", format!("残り ${usd:.2}（知らせる額 ${floor:.2}）"), "balance:deepseek");
+        let n = Notice::new(
+            "balance",
+            "DeepSeek の残高が少なくなりました",
+            format!("残り ${usd:.2}（知らせる額 ${floor:.2}）"),
+            "balance:deepseek",
+        );
         send(app, n.link("#/spend"), now).await;
     }
 }
 
 /// 残高（ドル）。ドルの残高がなければ None
 pub async fn fetch_balance(url: &str, key: &str) -> Result<Option<f64>, String> {
-    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
-    let resp = client.get(url).bearer_auth(key).send().await.map_err(|e| e.to_string())?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .get(url)
+        .bearer_auth(key)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("{} が返りました", resp.status()));
     }
@@ -351,10 +516,16 @@ pub async fn fetch_balance(url: &str, key: &str) -> Result<Option<f64>, String> 
 
 /// `{"balance_infos":[{"currency":"USD","total_balance":"4.20"}]}` からドルの残高
 pub fn parse_balance(v: &Value) -> Option<f64> {
-    v.get("balance_infos")?.as_array()?.iter().find(|b| b.get("currency").and_then(Value::as_str) == Some("USD")).and_then(|b| {
-        let t = b.get("total_balance")?;
-        t.as_str().and_then(|s| s.parse().ok()).or_else(|| t.as_f64())
-    })
+    v.get("balance_infos")?
+        .as_array()?
+        .iter()
+        .find(|b| b.get("currency").and_then(Value::as_str) == Some("USD"))
+        .and_then(|b| {
+            let t = b.get("total_balance")?;
+            t.as_str()
+                .and_then(|s| s.parse().ok())
+                .or_else(|| t.as_f64())
+        })
 }
 
 #[cfg(test)]

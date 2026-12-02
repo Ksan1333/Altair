@@ -18,7 +18,10 @@ impl Store {
     /// 端末を足す。戻り値は ID
     pub fn add_device(&self, name: &str, token_hash: &str) -> Result<i64> {
         let c = self.conn();
-        c.execute("INSERT INTO devices (name, token_hash, created_ms) VALUES (?1, ?2, ?3)", params![name, token_hash, now_ms()])?;
+        c.execute(
+            "INSERT INTO devices (name, token_hash, created_ms) VALUES (?1, ?2, ?3)",
+            params![name, token_hash, now_ms()],
+        )?;
         Ok(c.last_insert_rowid())
     }
 
@@ -29,27 +32,48 @@ impl Store {
             .query_row(
                 "SELECT id, name, created_ms, last_used_ms FROM devices WHERE token_hash = ?1",
                 [token_hash],
-                |r| Ok(Device { id: r.get(0)?, name: r.get(1)?, created_ms: r.get(2)?, last_used_ms: r.get(3)? }),
+                |r| {
+                    Ok(Device {
+                        id: r.get(0)?,
+                        name: r.get(1)?,
+                        created_ms: r.get(2)?,
+                        last_used_ms: r.get(3)?,
+                    })
+                },
             )
             .optional()?)
     }
 
     /// 最後に使った時刻を今にする
     pub fn touch_device(&self, id: i64) -> Result<()> {
-        self.conn().execute("UPDATE devices SET last_used_ms = ?1 WHERE id = ?2", params![now_ms(), id])?;
+        self.conn().execute(
+            "UPDATE devices SET last_used_ms = ?1 WHERE id = ?2",
+            params![now_ms(), id],
+        )?;
         Ok(())
     }
 
     pub fn devices(&self) -> Result<Vec<Device>> {
         let c = self.conn();
-        let mut st = c.prepare("SELECT id, name, created_ms, last_used_ms FROM devices ORDER BY id")?;
-        let rows = st.query_map([], |r| Ok(Device { id: r.get(0)?, name: r.get(1)?, created_ms: r.get(2)?, last_used_ms: r.get(3)? }))?;
+        let mut st =
+            c.prepare("SELECT id, name, created_ms, last_used_ms FROM devices ORDER BY id")?;
+        let rows = st.query_map([], |r| {
+            Ok(Device {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                created_ms: r.get(2)?,
+                last_used_ms: r.get(3)?,
+            })
+        })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     /// 端末を解除する（すぐ効く）。あれば true
     pub fn remove_device(&self, id: i64) -> Result<bool> {
-        Ok(self.conn().execute("DELETE FROM devices WHERE id = ?1", [id])? > 0)
+        Ok(self
+            .conn()
+            .execute("DELETE FROM devices WHERE id = ?1", [id])?
+            > 0)
     }
 }
 
@@ -62,9 +86,18 @@ mod tests {
         let s = Store::open_in_memory().unwrap();
         let id = s.add_device("[端末名]", "abc").unwrap();
         let d = s.device_by_token_hash("abc").unwrap().unwrap();
-        assert_eq!((d.id, d.name.as_str(), d.last_used_ms), (id, "[端末名]", None));
+        assert_eq!(
+            (d.id, d.name.as_str(), d.last_used_ms),
+            (id, "[端末名]", None)
+        );
         s.touch_device(id).unwrap();
-        assert!(s.device_by_token_hash("abc").unwrap().unwrap().last_used_ms.is_some());
+        assert!(
+            s.device_by_token_hash("abc")
+                .unwrap()
+                .unwrap()
+                .last_used_ms
+                .is_some()
+        );
         assert!(s.device_by_token_hash("other").unwrap().is_none());
         assert_eq!(s.devices().unwrap().len(), 1);
         assert!(s.remove_device(id).unwrap());

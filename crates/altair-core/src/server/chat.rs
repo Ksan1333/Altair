@@ -34,20 +34,37 @@ pub async fn list(_caller: Caller, State(st): State<Shared>) -> ApiResult<Json<V
     Ok(Json(json!({ "conversations": out })))
 }
 
-pub async fn detail(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let c = st.store.conversation(&id)?.ok_or_else(|| ApiError::not_found("その会話はありません"))?;
-    let messages: Vec<Value> = st.store.messages(&id)?.iter().map(|m| message_view(&st, m)).collect();
+pub async fn detail(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let c = st
+        .store
+        .conversation(&id)?
+        .ok_or_else(|| ApiError::not_found("その会話はありません"))?;
+    let messages: Vec<Value> = st
+        .store
+        .messages(&id)?
+        .iter()
+        .map(|m| message_view(&st, m))
+        .collect();
     // 声で頼まれて、答えを待っている作業の提案（M3-4）
     let proposal = st.voice().proposal(&id);
     // 返事ごとの、使った記憶と覚えたこと（MEM-01・MEM-03。画面は返事の下に出す）
     let mut used = std::collections::BTreeMap::<String, Vec<Value>>::new();
     for (mid, m) in st.store.used_memories_in(&id)? {
-        used.entry(mid.to_string()).or_default().push(json!({ "id": m.id, "text": m.text }));
+        used.entry(mid.to_string())
+            .or_default()
+            .push(json!({ "id": m.id, "text": m.text }));
     }
     let mut learned = std::collections::BTreeMap::<String, Vec<Value>>::new();
     for m in st.store.learned_memories_in(&id)? {
         let Some(mid) = m.message_id else { continue };
-        learned.entry(mid.to_string()).or_default().push(json!({ "id": m.id, "text": m.text, "source": m.source }));
+        learned
+            .entry(mid.to_string())
+            .or_default()
+            .push(json!({ "id": m.id, "text": m.text, "source": m.source }));
     }
     // アーティファクト（返事の中の印 ⟦artifact:ID:版⟧ をカードにする。中身は別に読む）
     let mut artifacts = Vec::new();
@@ -57,7 +74,9 @@ pub async fn detail(_caller: Caller, State(st): State<Shared>, Path(id): Path<St
         v["versions"] = json!(versions);
         artifacts.push(v);
     }
-    Ok(Json(json!({ "conversation": c, "messages": messages, "proposal": proposal, "memories": { "used": used, "learned": learned }, "artifacts": artifacts })))
+    Ok(Json(
+        json!({ "conversation": c, "messages": messages, "proposal": proposal, "memories": { "used": used, "learned": learned }, "artifacts": artifacts }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -66,7 +85,12 @@ pub struct Pin {
 }
 
 /// ピン止めする・外す（2026-12-02 ユーザーの希望）
-pub async fn pin(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>, Json(p): Json<Pin>) -> ApiResult<StatusCode> {
+pub async fn pin(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+    Json(p): Json<Pin>,
+) -> ApiResult<StatusCode> {
     if !st.store.pin_conversation(&id, p.pinned)? {
         return Err(ApiError::not_found("その会話はありません"));
     }
@@ -78,7 +102,12 @@ pub struct Rename {
     title: String,
 }
 
-pub async fn rename(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>, Json(r): Json<Rename>) -> ApiResult<StatusCode> {
+pub async fn rename(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+    Json(r): Json<Rename>,
+) -> ApiResult<StatusCode> {
     let title = r.title.trim();
     if title.is_empty() || title.chars().count() > 100 {
         return Err(ApiError::bad_request("題名は 1〜100 文字にしてください"));
@@ -89,7 +118,11 @@ pub async fn rename(_caller: Caller, State(st): State<Shared>, Path(id): Path<St
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn remove(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+pub async fn remove(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+) -> ApiResult<StatusCode> {
     if !st.store.remove_conversation(&id)? {
         return Err(ApiError::not_found("その会話はありません"));
     }
@@ -119,17 +152,26 @@ fn sse(v: &Value) -> Bytes {
     Bytes::from(format!("data: {v}\n\n"))
 }
 
-pub async fn say(caller: Caller, State(st): State<Shared>, Json(s): Json<Say>) -> ApiResult<Response> {
+pub async fn say(
+    caller: Caller,
+    State(st): State<Shared>,
+    Json(s): Json<Say>,
+) -> ApiResult<Response> {
     let typed = s.text.trim().to_string();
     if typed.is_empty() && s.files.is_empty() {
         return Err(ApiError::bad_request("話すことを書いてください"));
     }
     // 書いた文の長さだけを見る（付けたファイルは 1 つずつ別に上限がある）
     if typed.chars().count() > TEXT_MAX {
-        return Err(ApiError::bad_request(format!("1 回に送れるのは {TEXT_MAX} 文字までです")));
+        return Err(ApiError::bad_request(format!(
+            "1 回に送れるのは {TEXT_MAX} 文字までです"
+        )));
     }
     if s.files.len() > chat::FILES_MAX {
-        return Err(ApiError::bad_request(format!("ファイルは 1 回に {} つまでです", chat::FILES_MAX)));
+        return Err(ApiError::bad_request(format!(
+            "ファイルは 1 回に {} つまでです",
+            chat::FILES_MAX
+        )));
     }
     // 画像は DB に置いて印だけを文に残し、PDF は文字を取り出して文字のファイルにする（2026-12-03）
     let mut texts: Vec<chat::Attached> = Vec::new();
@@ -140,38 +182,73 @@ pub async fn say(caller: Caller, State(st): State<Shared>, Json(s): Json<Say>) -
             continue;
         };
         use base64::Engine as _;
-        let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|_| ApiError::bad_request(format!("「{}」を読めませんでした", f.name)))?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64.trim())
+            .map_err(|_| ApiError::bad_request(format!("「{}」を読めませんでした", f.name)))?;
         match crate::upload::sniff(&bytes) {
             Some(crate::upload::Kind::Image(mime)) => {
                 if bytes.len() > crate::upload::IMAGE_MAX {
-                    return Err(ApiError::bad_request(format!("「{}」が大きすぎます（画像は 1 枚 5MB まで）", f.name)));
+                    return Err(ApiError::bad_request(format!(
+                        "「{}」が大きすぎます（画像は 1 枚 5MB まで）",
+                        f.name
+                    )));
                 }
                 images.push((f.name, mime, bytes));
             }
             Some(crate::upload::Kind::Pdf) => {
                 if bytes.len() > crate::upload::PDF_MAX {
-                    return Err(ApiError::bad_request(format!("「{}」が大きすぎます（PDF は 20MB まで）", f.name)));
+                    return Err(ApiError::bad_request(format!(
+                        "「{}」が大きすぎます（PDF は 20MB まで）",
+                        f.name
+                    )));
                 }
                 let name = f.name.clone();
-                let got = tokio::task::spawn_blocking(move || crate::upload::pdf_text(&bytes)).await.map_err(ApiError::internal)?;
-                let mut text = got.map_err(|e| ApiError::bad_request(format!("「{name}」：{e}")))?;
+                let got = tokio::task::spawn_blocking(move || crate::upload::pdf_text(&bytes))
+                    .await
+                    .map_err(ApiError::internal)?;
+                let mut text =
+                    got.map_err(|e| ApiError::bad_request(format!("「{name}」：{e}")))?;
                 // 長い PDF は頭だけ（1 つのファイルの上限に合わせる）
                 if text.chars().count() > chat::FILE_MAX {
                     let note = "\n（長いので、ここから先は省きました）";
-                    text = text.chars().take(chat::FILE_MAX - note.chars().count()).collect::<String>() + note;
+                    text = text
+                        .chars()
+                        .take(chat::FILE_MAX - note.chars().count())
+                        .collect::<String>()
+                        + note;
                 }
-                texts.push(chat::Attached { name: f.name, text, data: None });
+                texts.push(chat::Attached {
+                    name: f.name,
+                    text,
+                    data: None,
+                });
             }
-            None => return Err(ApiError::bad_request(format!("「{}」は送れません（送れるのは文字のファイル・画像（PNG・JPEG・WebP・GIF）・PDF です）", f.name))),
+            None => {
+                return Err(ApiError::bad_request(format!(
+                    "「{}」は送れません（送れるのは文字のファイル・画像（PNG・JPEG・WebP・GIF）・PDF です）",
+                    f.name
+                )));
+            }
         }
     }
     let mut text = chat::with_files(&typed, &texts).map_err(ApiError::bad_request)?;
     // 題名は書いた文の頭（ファイルだけなら最初のファイルの名前。title_of が読み分ける）
     let conv = match s.conversation_id.as_deref() {
-        Some(id) => st.store.conversation(id)?.ok_or_else(|| ApiError::not_found("その会話はありません"))?,
+        Some(id) => st
+            .store
+            .conversation(id)?
+            .ok_or_else(|| ApiError::not_found("その会話はありません"))?,
         None => {
-            let title = if text.is_empty() { images.first().map(|i| crate::upload::clean_name(&i.0)).unwrap_or_default() } else { chat::title_of(&text) };
-            st.store.add_conversation(&title, if caller.is_owner() { "pc" } else { "vega" })?
+            let title = if text.is_empty() {
+                images
+                    .first()
+                    .map(|i| crate::upload::clean_name(&i.0))
+                    .unwrap_or_default()
+            } else {
+                chat::title_of(&text)
+            };
+            st.store
+                .add_conversation(&title, if caller.is_owner() { "pc" } else { "vega" })?
         }
     };
     for (name, mime, bytes) in &images {
@@ -184,25 +261,48 @@ pub async fn say(caller: Caller, State(st): State<Shared>, Json(s): Json<Say>) -
     let mine = match s.edit_message_id {
         // 前のひとことを直して送り直す：そのひとことを書き換え、後ろの会話を消す（2026-12-02）
         Some(mid) => {
-            let old = st.store.messages(&conv.id)?.into_iter().find(|m| m.id == mid && m.role == "user").ok_or_else(|| ApiError::not_found("直すひとことがありません"))?;
+            let old = st
+                .store
+                .messages(&conv.id)?
+                .into_iter()
+                .find(|m| m.id == mid && m.role == "user")
+                .ok_or_else(|| ApiError::not_found("直すひとことがありません"))?;
             st.store.set_message_text(old.id, &text)?;
             st.store.remove_messages_after(&conv.id, old.id)?;
-            Message { text: text.clone(), ..old }
+            Message {
+                text: text.clone(),
+                ..old
+            }
         }
-        None => st.store.add_message(&conv.id, "user", &text, None, None, "ok")?,
+        None => st
+            .store
+            .add_message(&conv.id, "user", &text, None, None, "ok")?,
     };
     tracing::info!("{} から会話（{}）", caller.name(), conv.id);
     Ok(stream_reply(st, conv, mine, s.model, s.research))
 }
 
 /// 会話に付けた画像を返す（鍵のある人だけ。画像の種類は置くときに中身で確かめてある）
-pub async fn upload(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Response> {
-    let u = st.store.upload(&id)?.ok_or_else(|| ApiError::not_found("その画像はありません"))?;
+pub async fn upload(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    let u = st
+        .store
+        .upload(&id)?
+        .ok_or_else(|| ApiError::not_found("その画像はありません"))?;
     Ok((
         [
             (header::CONTENT_TYPE, u.mime),
-            (header::CACHE_CONTROL, "private, max-age=31536000, immutable".to_string()),
-            (header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox".to_string()),
+            (
+                header::CACHE_CONTROL,
+                "private, max-age=31536000, immutable".to_string(),
+            ),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; sandbox".to_string(),
+            ),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
         ],
         u.data,
@@ -211,9 +311,23 @@ pub async fn upload(_caller: Caller, State(st): State<Shared>, Path(id): Path<St
 }
 
 /// 返事を作り直す（最後の自分のひとことの後ろを消して、もう一度作る。2026-12-02）
-pub async fn regenerate(caller: Caller, State(st): State<Shared>, Path(id): Path<String>, Json(r): Json<Regenerate>) -> ApiResult<Response> {
-    let conv = st.store.conversation(&id)?.ok_or_else(|| ApiError::not_found("その会話はありません"))?;
-    let mine = st.store.messages(&id)?.into_iter().rev().find(|m| m.role == "user").ok_or_else(|| ApiError::bad_request("作り直す返事がありません"))?;
+pub async fn regenerate(
+    caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+    Json(r): Json<Regenerate>,
+) -> ApiResult<Response> {
+    let conv = st
+        .store
+        .conversation(&id)?
+        .ok_or_else(|| ApiError::not_found("その会話はありません"))?;
+    let mine = st
+        .store
+        .messages(&id)?
+        .into_iter()
+        .rev()
+        .find(|m| m.role == "user")
+        .ok_or_else(|| ApiError::bad_request("作り直す返事がありません"))?;
     st.store.remove_messages_after(&id, mine.id)?;
     tracing::info!("{} が会話の返事を作り直す（{id}）", caller.name());
     Ok(stream_reply(st, conv, mine, r.model, false))
@@ -225,8 +339,14 @@ pub struct Regenerate {
 }
 
 /// 返事を作っている途中なら止める（次の切れ目で止まり、そこまでを残す）
-pub async fn stop(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<StatusCode> {
-    st.store.conversation(&id)?.ok_or_else(|| ApiError::not_found("その会話はありません"))?;
+pub async fn stop(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+) -> ApiResult<StatusCode> {
+    st.store
+        .conversation(&id)?
+        .ok_or_else(|| ApiError::not_found("その会話はありません"))?;
     st.request_chat_stop(&id);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -238,7 +358,11 @@ pub struct SearchQuery {
 }
 
 /// 会話を探す（題名とひとことの文字）。当たったひとことは前後を短く切って返す
-pub async fn search(_caller: Caller, State(st): State<Shared>, axum::extract::Query(q): axum::extract::Query<SearchQuery>) -> ApiResult<Json<Value>> {
+pub async fn search(
+    _caller: Caller,
+    State(st): State<Shared>,
+    axum::extract::Query(q): axum::extract::Query<SearchQuery>,
+) -> ApiResult<Json<Value>> {
     let found = st.store.search_conversations(&q.q, 30)?;
     let results: Vec<Value> = found
         .into_iter()
@@ -258,13 +382,20 @@ pub struct ImageQuery {
 /// 検索で見つけた画像の写し（2026-12-03 ユーザーの希望「写真も載せて」）。画面は外の画像を直接読めない（CSP）ので本体が取ってくる。
 /// 取ってくるのは、Altair の返事の出典に「画像: <URL>」と書いた https の URL だけ（ほかの場所へ取りに行く道にしない）。
 /// 5MB まで、画像の形（SVG を除く）だけ。返すときは中で何も動かないようにする
-pub async fn search_image(_caller: Caller, State(st): State<Shared>, axum::extract::Query(q): axum::extract::Query<ImageQuery>) -> ApiResult<Response> {
+pub async fn search_image(
+    _caller: Caller,
+    State(st): State<Shared>,
+    axum::extract::Query(q): axum::extract::Query<ImageQuery>,
+) -> ApiResult<Response> {
     const MAX: usize = 5 * 1024 * 1024;
     let url = q.url.trim();
     if !url.starts_with("https://") || url.contains(char::is_whitespace) {
         return Err(ApiError::bad_request("https の画像だけを取ってきます"));
     }
-    if !st.store.assistant_mentions(&format!("{}{url}", crate::search::IMAGE_MARK))? {
+    if !st
+        .store
+        .assistant_mentions(&format!("{}{url}", crate::search::IMAGE_MARK))?
+    {
         return Err(ApiError::not_found("その画像は返事にありません"));
     }
     let client = reqwest::Client::builder()
@@ -273,18 +404,41 @@ pub async fn search_image(_caller: Caller, State(st): State<Shared>, axum::extra
         .redirect(reqwest::redirect::Policy::limited(3))
         .build()
         .map_err(|_| ApiError::bad_request("画像を取りに行けませんでした"))?;
-    let resp = client.get(url).header(header::USER_AGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64)").send().await.map_err(|_| ApiError::not_found("画像を取りに行けませんでした"))?;
+    let resp = client
+        .get(url)
+        .header(
+            header::USER_AGENT,
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+        )
+        .send()
+        .await
+        .map_err(|_| ApiError::not_found("画像を取りに行けませんでした"))?;
     if !resp.status().is_success() {
         return Err(ApiError::not_found("画像がありませんでした"));
     }
-    let kind = resp.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
-    if !matches!(kind.as_str(), "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "image/avif") {
+    let kind = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if !matches!(
+        kind.as_str(),
+        "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "image/avif"
+    ) {
         return Err(ApiError::not_found("画像ではありませんでした"));
     }
     if resp.content_length().is_some_and(|n| n as usize > MAX) {
         return Err(ApiError::not_found("画像が大きすぎます"));
     }
-    let bytes = resp.bytes().await.map_err(|_| ApiError::not_found("画像を読めませんでした"))?;
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|_| ApiError::not_found("画像を読めませんでした"))?;
     if bytes.len() > MAX {
         return Err(ApiError::not_found("画像が大きすぎます"));
     }
@@ -292,7 +446,10 @@ pub async fn search_image(_caller: Caller, State(st): State<Shared>, axum::extra
         [
             (header::CONTENT_TYPE, kind),
             (header::CACHE_CONTROL, "private, max-age=86400".to_string()),
-            (header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox".to_string()),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; sandbox".to_string(),
+            ),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
         ],
         bytes,
@@ -304,10 +461,16 @@ pub async fn search_image(_caller: Caller, State(st): State<Shared>, axum::extra
 pub fn snippet(text: &str, query: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let lower: String = text.to_lowercase();
-    let at = lower.find(&query.to_lowercase()).map(|b| lower[..b].chars().count()).unwrap_or(0);
+    let at = lower
+        .find(&query.to_lowercase())
+        .map(|b| lower[..b].chars().count())
+        .unwrap_or(0);
     let from = at.saturating_sub(30);
     let to = (at + query.chars().count() + 30).min(chars.len());
-    let mut s: String = chars[from..to].iter().map(|c| if c.is_whitespace() { ' ' } else { *c }).collect();
+    let mut s: String = chars[from..to]
+        .iter()
+        .map(|c| if c.is_whitespace() { ' ' } else { *c })
+        .collect();
     if from > 0 {
         s.insert(0, '…');
     }
@@ -318,9 +481,17 @@ pub fn snippet(text: &str, query: &str) -> String {
 }
 
 /// 自分のひとこと（記録したもの）に続けて返事を作り、流す
-fn stream_reply(st: Shared, conv: crate::db::Conversation, mine: Message, model: Option<String>, research: bool) -> Response {
+fn stream_reply(
+    st: Shared,
+    conv: crate::db::Conversation,
+    mine: Message,
+    model: Option<String>,
+    research: bool,
+) -> Response {
     let (out_tx, out_rx) = mpsc::channel::<Bytes>(64);
-    let _ = out_tx.try_send(sse(&json!({ "type": "start", "conversation": conv, "message": message_view(&st, &mine) })));
+    let _ = out_tx.try_send(sse(
+        &json!({ "type": "start", "conversation": conv, "message": message_view(&st, &mine) }),
+    ));
     let (ev_tx, mut ev_rx) = mpsc::channel::<Event>(64);
     let id = conv.id.clone();
     let st2 = st.clone();
@@ -365,7 +536,16 @@ fn stream_reply(st: Shared, conv: crate::db::Conversation, mine: Message, model:
         }
     });
     let body = Body::from_stream(futures_util::stream::unfold(out_rx, |mut rx| async move {
-        rx.recv().await.map(|b| (Ok::<_, std::convert::Infallible>(b), rx))
+        rx.recv()
+            .await
+            .map(|b| (Ok::<_, std::convert::Infallible>(b), rx))
     }));
-    ([(header::CONTENT_TYPE, "text/event-stream"), (header::CACHE_CONTROL, "no-cache")], body).into_response()
+    (
+        [
+            (header::CONTENT_TYPE, "text/event-stream"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        body,
+    )
+        .into_response()
 }

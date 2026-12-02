@@ -57,7 +57,8 @@ impl Store {
         let mut n = 0;
         for mut r in self.repos()? {
             let before = r.allow_commands.len();
-            r.allow_commands.retain(|c| !crate::opencode::config::harmful_allow(c));
+            r.allow_commands
+                .retain(|c| !crate::opencode::config::harmful_allow(c));
             if r.allow_commands.len() != before {
                 n += before - r.allow_commands.len();
                 self.update_repo(&r)?;
@@ -73,17 +74,36 @@ impl Store {
     }
 
     pub fn repo(&self, id: &str) -> Result<Option<Repo>> {
-        Ok(self.conn().query_row(&format!("SELECT {COLS} FROM repos WHERE id = ?1"), [id], row).optional()?)
+        Ok(self
+            .conn()
+            .query_row(
+                &format!("SELECT {COLS} FROM repos WHERE id = ?1"),
+                [id],
+                row,
+            )
+            .optional()?)
     }
 
     pub fn repo_by_path(&self, path: &str) -> Result<Option<Repo>> {
-        Ok(self.conn().query_row(&format!("SELECT {COLS} FROM repos WHERE path = ?1 COLLATE NOCASE"), [path], row).optional()?)
+        Ok(self
+            .conn()
+            .query_row(
+                &format!("SELECT {COLS} FROM repos WHERE path = ?1 COLLATE NOCASE"),
+                [path],
+                row,
+            )
+            .optional()?)
     }
 
     /// 足す（id・日時はここで決める）
     pub fn add_repo(&self, r: &Repo) -> Result<Repo> {
         let now = crate::now_ms();
-        let repo = Repo { id: crate::new_id(), created_ms: now, updated_ms: now, ..r.clone() };
+        let repo = Repo {
+            id: crate::new_id(),
+            created_ms: now,
+            updated_ms: now,
+            ..r.clone()
+        };
         self.write_repo("INSERT INTO repos", &repo)?;
         Ok(repo)
     }
@@ -112,7 +132,9 @@ impl Store {
 
     fn write_repo(&self, verb: &str, r: &Repo) -> Result<()> {
         self.conn().execute(
-            &format!("{verb} ({COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"),
+            &format!(
+                "{verb} ({COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
+            ),
             params![
                 r.id,
                 r.name,
@@ -134,7 +156,10 @@ impl Store {
 
     /// 登録を外す（作業はリポジトリなしで残る）
     pub fn remove_repo(&self, id: &str) -> Result<bool> {
-        Ok(self.conn().execute("DELETE FROM repos WHERE id = ?1", [id])? > 0)
+        Ok(self
+            .conn()
+            .execute("DELETE FROM repos WHERE id = ?1", [id])?
+            > 0)
     }
 }
 
@@ -167,11 +192,21 @@ mod tests {
         let r = s.add_repo(&sample("C:/repos/sample")).unwrap();
         assert_eq!(s.repo(&r.id).unwrap().unwrap(), r);
         assert_eq!(s.repo_by_path("c:/REPOS/sample").unwrap().unwrap().id, r.id);
-        assert!(s.add_repo(&sample("C:/repos/sample")).is_err(), "同じ場所は 2 度登録しない");
-        let changed = Repo { destination: "local".into(), allow_commands: vec![], ..r.clone() };
+        assert!(
+            s.add_repo(&sample("C:/repos/sample")).is_err(),
+            "同じ場所は 2 度登録しない"
+        );
+        let changed = Repo {
+            destination: "local".into(),
+            allow_commands: vec![],
+            ..r.clone()
+        };
         assert!(s.update_repo(&changed).unwrap());
         let got = s.repo(&r.id).unwrap().unwrap();
-        assert_eq!((got.destination.as_str(), got.allow_commands.len()), ("local", 0));
+        assert_eq!(
+            (got.destination.as_str(), got.allow_commands.len()),
+            ("local", 0)
+        );
         assert!(s.remove_repo(&r.id).unwrap());
         assert!(s.repos().unwrap().is_empty());
     }

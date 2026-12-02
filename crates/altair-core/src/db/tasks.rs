@@ -86,7 +86,12 @@ impl Store {
     /// 足す（id・日時はここで決める）
     pub fn insert_task(&self, t: &Task) -> Result<Task> {
         let now = crate::now_ms();
-        let task = Task { id: crate::new_id(), created_ms: now, updated_ms: now, ..t.clone() };
+        let task = Task {
+            id: crate::new_id(),
+            created_ms: now,
+            updated_ms: now,
+            ..t.clone()
+        };
         self.conn().execute(
             &format!("INSERT INTO tasks ({COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)"),
             params![
@@ -118,7 +123,14 @@ impl Store {
     }
 
     pub fn task(&self, id: &str) -> Result<Option<Task>> {
-        Ok(self.conn().query_row(&format!("SELECT {COLS} FROM tasks WHERE id = ?1"), [id], row).optional()?)
+        Ok(self
+            .conn()
+            .query_row(
+                &format!("SELECT {COLS} FROM tasks WHERE id = ?1"),
+                [id],
+                row,
+            )
+            .optional()?)
     }
 
     /// 一覧（新しい順）。assignee・status で絞れる
@@ -127,11 +139,20 @@ impl Store {
         let mut st = c.prepare(&format!(
             "SELECT {COLS} FROM tasks WHERE (?1 IS NULL OR assignee = ?1) AND (?2 IS NULL OR status = ?2) ORDER BY created_ms DESC, id DESC"
         ))?;
-        Ok(st.query_map(params![assignee, status], row)?.collect::<rusqlite::Result<_>>()?)
+        Ok(st
+            .query_map(params![assignee, status], row)?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     /// 作業の場所を書く（worktree を作り、OpenCode のセッションを作ったあと）
-    pub fn set_task_work(&self, id: &str, worktree: &str, branch: &str, base_commit: &str, oc_session: Option<&str>) -> Result<()> {
+    pub fn set_task_work(
+        &self,
+        id: &str,
+        worktree: &str,
+        branch: &str,
+        base_commit: &str,
+        oc_session: Option<&str>,
+    ) -> Result<()> {
         self.conn().execute(
             "UPDATE tasks SET worktree = ?2, branch = ?3, base_commit = ?4, oc_session = ?5, updated_ms = ?6 WHERE id = ?1",
             params![id, worktree, branch, base_commit, oc_session, crate::now_ms()],
@@ -140,11 +161,21 @@ impl Store {
     }
 
     /// 状態を変える。from を渡したら、今の状態がそのどれかのときだけ変える。変えたら true
-    pub fn set_task_status(&self, id: &str, status: &str, from: &[&str], result: Option<&str>) -> Result<bool> {
+    pub fn set_task_status(
+        &self,
+        id: &str,
+        status: &str,
+        from: &[&str],
+        result: Option<&str>,
+    ) -> Result<bool> {
         let c = self.conn();
         let now = crate::now_ms();
-        let current: Option<String> = c.query_row("SELECT status FROM tasks WHERE id = ?1", [id], |r| r.get(0)).optional()?;
-        let Some(current) = current else { return Ok(false) };
+        let current: Option<String> = c
+            .query_row("SELECT status FROM tasks WHERE id = ?1", [id], |r| r.get(0))
+            .optional()?;
+        let Some(current) = current else {
+            return Ok(false);
+        };
         if !from.is_empty() && !from.contains(&current.as_str()) {
             return Ok(false);
         }
@@ -156,18 +187,29 @@ impl Store {
 
     /// モデルが書いた計画を入れる
     pub fn set_task_plan(&self, id: &str, plan: &str) -> Result<()> {
-        self.conn().execute("UPDATE tasks SET plan = ?2, updated_ms = ?3 WHERE id = ?1", params![id, plan, crate::now_ms()])?;
+        self.conn().execute(
+            "UPDATE tasks SET plan = ?2, updated_ms = ?3 WHERE id = ?1",
+            params![id, plan, crate::now_ms()],
+        )?;
         Ok(())
     }
 
     /// 続けて確認に落ちた回数を入れる
     pub fn set_check_fails(&self, id: &str, n: i64) -> Result<()> {
-        self.conn().execute("UPDATE tasks SET check_fails = ?2, updated_ms = ?3 WHERE id = ?1", params![id, n, crate::now_ms()])?;
+        self.conn().execute(
+            "UPDATE tasks SET check_fails = ?2, updated_ms = ?3 WHERE id = ?1",
+            params![id, n, crate::now_ms()],
+        )?;
         Ok(())
     }
 
     /// 金額と時間の上限を変える（上限で止めた作業を続けるとき）
-    pub fn set_task_limits(&self, id: &str, limit_yen: Option<i64>, limit_min: Option<i64>) -> Result<()> {
+    pub fn set_task_limits(
+        &self,
+        id: &str,
+        limit_yen: Option<i64>,
+        limit_min: Option<i64>,
+    ) -> Result<()> {
         self.conn().execute(
             "UPDATE tasks SET limit_yen = ?2, limit_min = ?3, updated_ms = ?4 WHERE id = ?1",
             params![id, limit_yen, limit_min, crate::now_ms()],
@@ -177,12 +219,21 @@ impl Store {
 
     /// 作業のモデルを変える（止めて聞いたあと、上のモデルでやり直すとき）
     pub fn set_task_model(&self, id: &str, model: &str) -> Result<()> {
-        self.conn().execute("UPDATE tasks SET model = ?2, updated_ms = ?3 WHERE id = ?1", params![id, model, crate::now_ms()])?;
+        self.conn().execute(
+            "UPDATE tasks SET model = ?2, updated_ms = ?3 WHERE id = ?1",
+            params![id, model, crate::now_ms()],
+        )?;
         Ok(())
     }
 
     /// 自分のタスクの題名・優先度・期限を変える
-    pub fn edit_task(&self, id: &str, title: &str, priority: i64, due_ms: Option<i64>) -> Result<bool> {
+    pub fn edit_task(
+        &self,
+        id: &str,
+        title: &str,
+        priority: i64,
+        due_ms: Option<i64>,
+    ) -> Result<bool> {
         Ok(self.conn().execute(
             "UPDATE tasks SET title = ?2, priority = ?3, due_ms = ?4, updated_ms = ?5 WHERE id = ?1",
             params![id, title, priority, due_ms, crate::now_ms()],
@@ -191,12 +242,18 @@ impl Store {
 
     /// worktree を消したので、場所を空にする
     pub fn clear_task_worktree(&self, id: &str) -> Result<()> {
-        self.conn().execute("UPDATE tasks SET worktree = NULL, updated_ms = ?2 WHERE id = ?1", params![id, crate::now_ms()])?;
+        self.conn().execute(
+            "UPDATE tasks SET worktree = NULL, updated_ms = ?2 WHERE id = ?1",
+            params![id, crate::now_ms()],
+        )?;
         Ok(())
     }
 
     pub fn remove_task(&self, id: &str) -> Result<bool> {
-        Ok(self.conn().execute("DELETE FROM tasks WHERE id = ?1", [id])? > 0)
+        Ok(self
+            .conn()
+            .execute("DELETE FROM tasks WHERE id = ?1", [id])?
+            > 0)
     }
 
     /// 作業の使った量の合計（ok の呼び出しだけ）
@@ -217,16 +274,42 @@ mod tests {
     #[test]
     fn 足して状態を決まった順にだけ変える() {
         let s = Store::open_in_memory().unwrap();
-        let t = s.insert_task(&Task { title: "[作業]".into(), assignee: "altair".into(), status: "running".into(), ..Default::default() }).unwrap();
-        s.insert_task(&Task { title: "[自分の TODO]".into(), assignee: "me".into(), status: "todo".into(), ..Default::default() }).unwrap();
+        let t = s
+            .insert_task(&Task {
+                title: "[作業]".into(),
+                assignee: "altair".into(),
+                status: "running".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        s.insert_task(&Task {
+            title: "[自分の TODO]".into(),
+            assignee: "me".into(),
+            status: "todo".into(),
+            ..Default::default()
+        })
+        .unwrap();
         assert_eq!(s.tasks(Some("altair"), None).unwrap().len(), 1);
         assert_eq!(s.tasks(None, Some("todo")).unwrap()[0].assignee, "me");
-        assert!(s.set_task_status(&t.id, "approval", &["running"], None).unwrap());
-        assert!(!s.set_task_status(&t.id, "done", &["running"], None).unwrap());
-        assert!(s.set_task_status(&t.id, "done", &[], Some("終わり")).unwrap());
+        assert!(
+            s.set_task_status(&t.id, "approval", &["running"], None)
+                .unwrap()
+        );
+        assert!(
+            !s.set_task_status(&t.id, "done", &["running"], None)
+                .unwrap()
+        );
+        assert!(
+            s.set_task_status(&t.id, "done", &[], Some("終わり"))
+                .unwrap()
+        );
         let got = s.task(&t.id).unwrap().unwrap();
-        assert_eq!((got.status.as_str(), got.result.as_str()), ("done", "終わり"));
-        s.set_task_work(&t.id, "C:/w", "altair/x", "abc", Some("ses_1")).unwrap();
+        assert_eq!(
+            (got.status.as_str(), got.result.as_str()),
+            ("done", "終わり")
+        );
+        s.set_task_work(&t.id, "C:/w", "altair/x", "abc", Some("ses_1"))
+            .unwrap();
         assert_eq!(s.task_by_session("ses_1").unwrap().unwrap().id, t.id);
         assert_eq!(s.task_usage(&t.id).unwrap(), TaskUsage::default());
     }
@@ -238,7 +321,10 @@ mod tests {
         s.set_batch_original("b1", "元の頼み").unwrap();
         assert_eq!(s.batch_original("b1").unwrap().as_deref(), Some("元の頼み"));
         s.set_batch_original("b1", "直した元の頼み").unwrap();
-        assert_eq!(s.batch_original("b1").unwrap().as_deref(), Some("直した元の頼み"));
+        assert_eq!(
+            s.batch_original("b1").unwrap().as_deref(),
+            Some("直した元の頼み")
+        );
     }
 }
 
@@ -278,16 +364,27 @@ impl Store {
     pub fn transcripts(&self, task_id: &str) -> Result<Vec<(String, String)>> {
         let c = self.conn();
         let mut st = c.prepare("SELECT session_id, body FROM task_transcripts WHERE task_id = ?1 ORDER BY created_ms, rowid")?;
-        let rows = st.query_map([task_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<Vec<_>, _>>()?;
+        let rows = st
+            .query_map([task_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows)
     }
 
     pub fn task_chain(&self, task_id: &str) -> Result<Option<Chain>> {
         Ok(self
             .conn()
-            .query_row("SELECT after_id, batch_id, seq, total FROM task_chain WHERE task_id = ?1", [task_id], |r| {
-                Ok(Chain { after_id: r.get(0)?, batch_id: r.get(1)?, seq: r.get(2)?, total: r.get(3)? })
-            })
+            .query_row(
+                "SELECT after_id, batch_id, seq, total FROM task_chain WHERE task_id = ?1",
+                [task_id],
+                |r| {
+                    Ok(Chain {
+                        after_id: r.get(0)?,
+                        batch_id: r.get(1)?,
+                        seq: r.get(2)?,
+                        total: r.get(3)?,
+                    })
+                },
+            )
             .optional()?)
     }
 
@@ -304,7 +401,11 @@ impl Store {
     pub fn batch_original(&self, batch_id: &str) -> Result<Option<String>> {
         Ok(self
             .conn()
-            .query_row("SELECT original FROM task_batches WHERE batch_id = ?1", [batch_id], |r| r.get(0))
+            .query_row(
+                "SELECT original FROM task_batches WHERE batch_id = ?1",
+                [batch_id],
+                |r| r.get(0),
+            )
             .optional()?)
     }
 }

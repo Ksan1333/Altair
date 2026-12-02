@@ -20,7 +20,11 @@ fn is_word_byte(b: u8) -> bool {
 
 fn is_uuid(w: &str) -> bool {
     let parts: Vec<&str> = w.split('-').collect();
-    parts.len() == 5 && [8, 4, 4, 4, 12].iter().zip(&parts).all(|(n, p)| p.len() == *n && p.bytes().all(|b| b.is_ascii_hexdigit()))
+    parts.len() == 5
+        && [8, 4, 4, 4, 12]
+            .iter()
+            .zip(&parts)
+            .all(|(n, p)| p.len() == *n && p.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 fn is_git_sha(w: &str) -> bool {
@@ -143,11 +147,23 @@ mod tests {
     #[test]
     fn 鍵らしい語だけを伏せる() {
         let token = "q3Jx9_Lk2-ZpQ8vN0aBcDeFgHiJkLmNoPqRsTuVwXyZ"; // 43 字（端末の鍵の形）
-        assert_eq!(redact(&format!("端末の鍵 {token} を受けた")), "端末の鍵 *** を受けた");
-        assert_eq!(redact("key=sk-0123456789abcdef0123456789abcdef;"), "key=***;");
-        assert_eq!(redact("Authorization: Bearer sk-live1234567890abcd"), "Authorization: Bearer ***");
+        assert_eq!(
+            redact(&format!("端末の鍵 {token} を受けた")),
+            "端末の鍵 *** を受けた"
+        );
+        assert_eq!(
+            redact("key=sk-0123456789abcdef0123456789abcdef;"),
+            "key=***;"
+        );
+        assert_eq!(
+            redact("Authorization: Bearer sk-live1234567890abcd"),
+            "Authorization: Bearer ***"
+        );
         // Z.ai の形（ID.秘密）も、まとめて伏せる
-        assert_eq!(redact("0123456789abcdef0123456789abcdef.AbCdEf0123456789"), "***");
+        assert_eq!(
+            redact("0123456789abcdef0123456789abcdef.AbCdEf0123456789"),
+            "***"
+        );
         // SHA-256（鍵のハッシュ）も伏せる
         assert_eq!(redact(&"ab12".repeat(16)), "***");
     }
@@ -185,7 +201,12 @@ mod tests {
             std::fs::write(p, "x").unwrap();
         }
         let now = SystemTime::now() + Duration::from_secs(8 * 24 * 3600);
-        std::fs::File::options().write(true).open(&new).unwrap().set_modified(now - Duration::from_secs(3600)).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&new)
+            .unwrap()
+            .set_modified(now - Duration::from_secs(3600))
+            .unwrap();
         assert_eq!(prune(dir.path(), now).unwrap(), 1);
         assert!(!old.exists());
         assert!(new.exists());

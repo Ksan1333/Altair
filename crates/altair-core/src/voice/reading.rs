@@ -47,20 +47,50 @@ const WORDS: &[(&str, &str)] = &[
 
 /// 言葉の読み（表にあれば）
 pub fn reading_of(word: &str) -> Option<&'static str> {
-    WORDS.iter().find(|(w, _)| w.eq_ignore_ascii_case(word)).map(|(_, r)| *r)
+    WORDS
+        .iter()
+        .find(|(w, _)| w.eq_ignore_ascii_case(word))
+        .map(|(_, r)| *r)
 }
 
 /// コマンドとみなす頭の語（2 語以上続いたら「このコマンド」と読む）
-const COMMANDS: &[&str] = &["npm", "pnpm", "npx", "corepack", "git", "gh", "cargo", "node", "yarn", "python", "pip", "dotnet", "make", "bash", "sh", "cmd", "powershell", "rustup", "tauri"];
+const COMMANDS: &[&str] = &[
+    "npm",
+    "pnpm",
+    "npx",
+    "corepack",
+    "git",
+    "gh",
+    "cargo",
+    "node",
+    "yarn",
+    "python",
+    "pip",
+    "dotnet",
+    "make",
+    "bash",
+    "sh",
+    "cmd",
+    "powershell",
+    "rustup",
+    "tauri",
+];
 
 /// ファイルの名前・道のりか（`README.md`・`src/App.tsx`。`v1.2` のような数字だけの拡張子は除く）
 fn is_file(tok: &str) -> bool {
-    let tok = tok.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '/' && c != '\\' && c != '.' && c != '_' && c != '-');
+    let tok = tok.trim_matches(|c: char| {
+        !c.is_ascii_alphanumeric() && c != '/' && c != '\\' && c != '.' && c != '_' && c != '-'
+    });
     if tok.contains('/') || tok.contains('\\') {
         return tok.chars().any(|c| c.is_ascii_alphabetic());
     }
     match tok.rsplit_once('.') {
-        Some((stem, ext)) => !stem.is_empty() && (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()) && ext.chars().any(|c| c.is_ascii_alphabetic()),
+        Some((stem, ext)) => {
+            !stem.is_empty()
+                && (1..=5).contains(&ext.len())
+                && ext.chars().all(|c| c.is_ascii_alphanumeric())
+                && ext.chars().any(|c| c.is_ascii_alphabetic())
+        }
         None => false,
     }
 }
@@ -82,7 +112,11 @@ fn name_run(run: &str, out: &mut String) {
             out.push(' ');
         }
         first = false;
-        out.push_str(if is_file(part) { "このファイル" } else { part });
+        out.push_str(if is_file(part) {
+            "このファイル"
+        } else {
+            part
+        });
     }
 }
 
@@ -96,7 +130,13 @@ pub fn name_out(text: &str) -> String {
         if c == '`' {
             name_run(&std::mem::take(&mut run), &mut out);
             let inner: String = chars.by_ref().take_while(|&d| d != '`').collect();
-            out.push_str(if is_file(inner.trim()) { "このファイル" } else if inner.trim().is_empty() { "" } else { "このコマンド" });
+            out.push_str(if is_file(inner.trim()) {
+                "このファイル"
+            } else if inner.trim().is_empty() {
+                ""
+            } else {
+                "このコマンド"
+            });
         } else if c.is_ascii() && (c.is_ascii_graphic() || c == ' ') {
             run.push(c);
         } else {
@@ -115,7 +155,9 @@ pub fn apply_ruby(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(open) = rest.find('《') {
-        let Some(close_rel) = rest[open..].find('》') else { break };
+        let Some(close_rel) = rest[open..].find('》') else {
+            break;
+        };
         let close = open + close_rel;
         let reading = &rest[open + '《'.len_utf8()..close];
         let before = &rest[..open];
@@ -124,7 +166,9 @@ pub fn apply_ruby(text: &str) -> String {
         let start = trimmed
             .char_indices()
             .rev()
-            .take_while(|(_, c)| c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '-' | '+' | '&'))
+            .take_while(|(_, c)| {
+                c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '-' | '+' | '&')
+            })
             .last()
             .map_or(trimmed.len(), |(i, _)| i);
         let name = trimmed[start..].trim_start();
@@ -148,7 +192,12 @@ pub fn for_speech(text: &str) -> String {
     let mut word = String::new();
     let flush = |word: &mut String, out: &mut String| {
         if !word.is_empty() {
-            out.push_str(WORDS.iter().find(|(w, _)| w.eq_ignore_ascii_case(word)).map_or(word.as_str(), |(_, r)| r));
+            out.push_str(
+                WORDS
+                    .iter()
+                    .find(|(w, _)| w.eq_ignore_ascii_case(word))
+                    .map_or(word.as_str(), |(_, r)| r),
+            );
             word.clear();
         }
     };
@@ -171,18 +220,36 @@ mod tests {
 
     #[test]
     fn よく出る英語を読みにする() {
-        assert_eq!(for_speech("README に一文を足します"), "リードミー に一文を足します");
-        assert_eq!(for_speech("Basho の readme を直す"), "バショウ の リードミー を直す");
+        assert_eq!(
+            for_speech("README に一文を足します"),
+            "リードミー に一文を足します"
+        );
+        assert_eq!(
+            for_speech("Basho の readme を直す"),
+            "バショウ の リードミー を直す"
+        );
         assert_eq!(for_speech("pnpm を使います"), "ピーエヌピーエム を使います");
-        assert_eq!(for_speech("GitHub に push しました"), "ギットハブ に プッシュ しました");
+        assert_eq!(
+            for_speech("GitHub に push しました"),
+            "ギットハブ に プッシュ しました"
+        );
     }
 
     #[test]
     fn ファイル名とコマンドは_このファイル_このコマンドと読む() {
         assert_eq!(for_speech("README.md を編集"), "このファイル を編集");
-        assert_eq!(for_speech("docs/spec.md と src\\App.tsx を直します"), "このファイル と このファイル を直します");
-        assert_eq!(for_speech("pnpm --version を実行してよいですか？"), "このコマンド を実行してよいですか？");
-        assert_eq!(for_speech("`npm run check` が通りました"), "このコマンド が通りました");
+        assert_eq!(
+            for_speech("docs/spec.md と src\\App.tsx を直します"),
+            "このファイル と このファイル を直します"
+        );
+        assert_eq!(
+            for_speech("pnpm --version を実行してよいですか？"),
+            "このコマンド を実行してよいですか？"
+        );
+        assert_eq!(
+            for_speech("`npm run check` が通りました"),
+            "このコマンド が通りました"
+        );
         assert_eq!(for_speech("`App.tsx`を開きます"), "このファイルを開きます");
         // 版や数字はファイルにしない
         assert_eq!(for_speech("v1.2 にしました"), "v1.2 にしました");
@@ -190,8 +257,16 @@ mod tests {
 
     #[test]
     fn モデルが付けた読みを使う() {
-        assert_eq!(apply_ruby("Keychron《キークロン》 K2 がおすすめ"), "キークロン K2 がおすすめ");
-        assert_eq!(apply_ruby("では Keychron K2《キークロン ケーツー》と HHKB《エイチエイチケービー》です"), "では キークロン ケーツーと エイチエイチケービーです");
+        assert_eq!(
+            apply_ruby("Keychron《キークロン》 K2 がおすすめ"),
+            "キークロン K2 がおすすめ"
+        );
+        assert_eq!(
+            apply_ruby(
+                "では Keychron K2《キークロン ケーツー》と HHKB《エイチエイチケービー》です"
+            ),
+            "では キークロン ケーツーと エイチエイチケービーです"
+        );
         assert_eq!(apply_ruby("日本語《にほんご》"), "日本語にほんご");
         assert_eq!(apply_ruby("閉じない《読み"), "閉じない《読み");
         assert_eq!(for_speech("Lofree《ローフリー》 Flow"), "ローフリー Flow");

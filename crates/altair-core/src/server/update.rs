@@ -25,7 +25,11 @@ pub struct StartBody {
     force: bool,
 }
 
-pub async fn start(_caller: Caller, State(st): State<Shared>, body: Option<Json<StartBody>>) -> ApiResult<Json<Value>> {
+pub async fn start(
+    _caller: Caller,
+    State(st): State<Shared>,
+    body: Option<Json<StartBody>>,
+) -> ApiResult<Json<Value>> {
     let force = body.map(|b| b.0.force).unwrap_or(false);
     let s = crate::selfupdate::start(&st, force).map_err(ApiError::bad_request)?;
     Ok(Json(json!({ "status": s })))

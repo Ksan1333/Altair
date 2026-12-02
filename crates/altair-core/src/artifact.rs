@@ -26,8 +26,15 @@ pub const LIB_PATH: &str = "/artifact-libs/";
 /// JavaScript に変えて動かすので 'unsafe-eval' を許す（sandbox と connect-src 'none' の中だけ）。
 /// `host` は頼みの Host（PC は 127.0.0.1:番号、Vega は tailscale の名前）。ライブラリの道だけを許すために使う
 pub fn view_csp(host: &str) -> String {
-    let host: String = host.chars().filter(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(*c)).collect();
-    let libs = if host.is_empty() { String::new() } else { format!(" http://{host}{LIB_PATH} https://{host}{LIB_PATH}") };
+    let host: String = host
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(*c))
+        .collect();
+    let libs = if host.is_empty() {
+        String::new()
+    } else {
+        format!(" http://{host}{LIB_PATH} https://{host}{LIB_PATH}")
+    };
     format!(
         "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'{libs}; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-scripts"
     )
@@ -145,7 +152,13 @@ pub fn split(text: &str) -> Vec<Piece> {
         };
         let title = title_of(attr(attrs, "title").as_deref().unwrap_or(""), kind);
         let edit = attr(attrs, "mode").is_some_and(|m| m.trim().eq_ignore_ascii_case("edit"));
-        out.push(Piece::Artifact(Block { title, kind, body, complete, edit }));
+        out.push(Piece::Artifact(Block {
+            title,
+            kind,
+            body,
+            complete,
+            edit,
+        }));
         found += 1;
         rest = next;
     }
@@ -237,7 +250,9 @@ pub fn markers(text: &str) -> Vec<(std::ops::Range<usize>, String, i64)> {
     while let Some(i) = text[from..].find(HEAD) {
         let start = from + i;
         let body_at = start + HEAD.len();
-        let Some(end) = text[body_at..].find('⟧') else { break };
+        let Some(end) = text[body_at..].find('⟧') else {
+            break;
+        };
         let inner = &text[body_at..body_at + end];
         let stop = body_at + end + '⟧'.len_utf8();
         if let Some((id, v)) = inner.rsplit_once(':')
@@ -252,7 +267,11 @@ pub fn markers(text: &str) -> Vec<(std::ops::Range<usize>, String, i64)> {
 
 /// 返事を残す前に：アーティファクトを取り出して DB に版を足し、文の中を印に置き換える。
 /// 戻り値は（印に置き換えた文、足した（ID・版））
-pub fn store_reply(store: &Store, conversation_id: &str, text: &str) -> crate::Result<(String, Vec<(String, i64)>)> {
+pub fn store_reply(
+    store: &Store,
+    conversation_id: &str,
+    text: &str,
+) -> crate::Result<(String, Vec<(String, i64)>)> {
     let pieces = split(text);
     if !pieces.iter().any(|p| matches!(p, Piece::Artifact(_))) {
         return Ok((text.to_string(), Vec::new()));
@@ -270,13 +289,22 @@ pub fn store_reply(store: &Store, conversation_id: &str, text: &str) -> crate::R
                 let saved_one = if b.edit {
                     let base = store.latest_artifact_by_title(conversation_id, &b.title)?;
                     let applied = match (&base, b.complete) {
-                        (None, _) => Err(format!("「{}」というアーティファクトがこの会話にありません", b.title)),
+                        (None, _) => Err(format!(
+                            "「{}」というアーティファクトがこの会話にありません",
+                            b.title
+                        )),
                         (Some(_), false) => Err("書き換えが途中で切れました".to_string()),
                         (Some((_, _, body)), true) => apply_edits(body, &b.body),
                     };
                     // 元がないときは applied がすでに Err
                     match (base, applied) {
-                        (Some((a, _, _)), Ok(body)) => Some(store.save_artifact(conversation_id, &b.title, &a.kind, &body, true)?),
+                        (Some((a, _, _)), Ok(body)) => Some(store.save_artifact(
+                            conversation_id,
+                            &b.title,
+                            &a.kind,
+                            &body,
+                            true,
+                        )?),
                         (_, applied) => {
                             let why = applied.err().unwrap_or_default();
                             out.push_str(&format!("（アーティファクト「{}」を一部だけ直せませんでした：{why}。全体を書き直すよう頼んでください）\n", b.title));
@@ -284,7 +312,13 @@ pub fn store_reply(store: &Store, conversation_id: &str, text: &str) -> crate::R
                         }
                     }
                 } else {
-                    Some(store.save_artifact(conversation_id, &b.title, b.kind.as_str(), &b.body, b.complete)?)
+                    Some(store.save_artifact(
+                        conversation_id,
+                        &b.title,
+                        b.kind.as_str(),
+                        &b.body,
+                        b.complete,
+                    )?)
                 };
                 let Some((a, v)) = saved_one else { continue };
                 out.push_str(&marker(&a.id, v));
@@ -298,7 +332,11 @@ pub fn store_reply(store: &Store, conversation_id: &str, text: &str) -> crate::R
 
 /// モデルに渡す履歴の文：印を中身に戻す。同じアーティファクトは、履歴の中でいちばん後ろの印だけを中身にし、
 /// 前のものは「書き直した」と短く書く（同じものを何度も送らない）。`seen` は後ろから見た ID を持つ
-pub fn expand_for_model(store: &Store, text: &str, seen: &mut std::collections::HashSet<String>) -> String {
+pub fn expand_for_model(
+    store: &Store,
+    text: &str,
+    seen: &mut std::collections::HashSet<String>,
+) -> String {
     let found = markers(text);
     if found.is_empty() {
         return text.to_string();
@@ -320,9 +358,17 @@ pub fn expand_for_model(store: &Store, text: &str, seen: &mut std::collections::
         if full[i]
             && let Ok(Some(body)) = store.artifact_body(id, *v)
         {
-            out.push_str(&format!("<artifact title=\"{}\" kind=\"{}\">\n{}\n{CLOSE}", a.title.replace('"', "'"), a.kind, body));
+            out.push_str(&format!(
+                "<artifact title=\"{}\" kind=\"{}\">\n{}\n{CLOSE}",
+                a.title.replace('"', "'"),
+                a.kind,
+                body
+            ));
         } else {
-            out.push_str(&format!("（アーティファクト「{}」の版 {v}。あとで書き直した）", a.title));
+            out.push_str(&format!(
+                "（アーティファクト「{}」の版 {v}。あとで書き直した）",
+                a.title
+            ));
         }
     }
     out.push_str(&text[last..]);
@@ -343,8 +389,12 @@ pub fn apply_edits(base: &str, edits: &str) -> Result<String, String> {
             i += 1;
             continue;
         }
-        let mid = (i + 1..lines.len()).find(|&j| lines[j].trim() == MID).ok_or("「=======」がありません")?;
-        let end = (mid + 1..lines.len()).find(|&j| lines[j].trim_start().starts_with(AFTER)).ok_or("「>>>>>>> 後」がありません")?;
+        let mid = (i + 1..lines.len())
+            .find(|&j| lines[j].trim() == MID)
+            .ok_or("「=======」がありません")?;
+        let end = (mid + 1..lines.len())
+            .find(|&j| lines[j].trim_start().starts_with(AFTER))
+            .ok_or("「>>>>>>> 後」がありません")?;
         let old = lines[i + 1..mid].join("\n");
         let new = lines[mid + 1..end].join("\n");
         if old.trim().is_empty() {
@@ -353,7 +403,12 @@ pub fn apply_edits(base: &str, edits: &str) -> Result<String, String> {
         match out.matches(old.as_str()).count() {
             0 => return Err(format!("{} 番目の「前」が今の中身に見つかりません", n + 1)),
             1 => out = out.replacen(old.as_str(), &new, 1),
-            _ => return Err(format!("{} 番目の「前」が今の中身に 2 か所以上あります", n + 1)),
+            _ => {
+                return Err(format!(
+                    "{} 番目の「前」が今の中身に 2 か所以上あります",
+                    n + 1
+                ));
+            }
         }
         n += 1;
         i = end + 1;
@@ -377,8 +432,9 @@ pub struct Libs {
 /// class の中に Tailwind の名前が 3 つ以上あれば Tailwind を使っているとみなす
 fn uses_tailwind(body: &str) -> bool {
     const HINTS: [&str; 24] = [
-        "flex", "grid", "hidden", "block", "items-", "justify-", "gap-", "p-", "px-", "py-", "pt-", "pb-", "m-", "mx-", "my-", "mt-", "mb-", "w-", "h-", "text-", "bg-",
-        "rounded", "shadow", "border",
+        "flex", "grid", "hidden", "block", "items-", "justify-", "gap-", "p-", "px-", "py-", "pt-",
+        "pb-", "m-", "mx-", "my-", "mt-", "mb-", "w-", "h-", "text-", "bg-", "rounded", "shadow",
+        "border",
     ];
     let mut hits = 0;
     for key in ["class=\"", "className=\"", "className={`", "class='"] {
@@ -388,7 +444,13 @@ fn uses_tailwind(body: &str) -> bool {
             let end = rest.find(['"', '\'', '`']).unwrap_or(rest.len());
             for tok in rest[..end].split_whitespace() {
                 let t = tok.rsplit(':').next().unwrap_or(tok);
-                if HINTS.iter().any(|h| if h.ends_with('-') { t.starts_with(h) } else { t == *h || t.starts_with(&format!("{h}-")) }) {
+                if HINTS.iter().any(|h| {
+                    if h.ends_with('-') {
+                        t.starts_with(h)
+                    } else {
+                        t == *h || t.starts_with(&format!("{h}-"))
+                    }
+                }) {
                     hits += 1;
                 }
             }
@@ -406,16 +468,39 @@ pub fn libs_for(kind: Kind, body: &str) -> Libs {
     let chart = body.contains("new Chart(") || body.contains("chart.js");
     match kind {
         Kind::Svg => Libs::default(),
-        Kind::React => Libs { react: true, tailwind: true, chart, ..Libs::default() },
-        Kind::Markdown => Libs { marked: true, mermaid: body.contains("```mermaid"), ..Libs::default() },
-        Kind::Mermaid => Libs { mermaid: true, ..Libs::default() },
-        Kind::Html => Libs { tailwind: uses_tailwind(body), chart, mermaid: body.contains("class=\"mermaid\""), ..Libs::default() },
+        Kind::React => Libs {
+            react: true,
+            tailwind: true,
+            chart,
+            ..Libs::default()
+        },
+        Kind::Markdown => Libs {
+            marked: true,
+            mermaid: body.contains("```mermaid"),
+            ..Libs::default()
+        },
+        Kind::Mermaid => Libs {
+            mermaid: true,
+            ..Libs::default()
+        },
+        Kind::Html => Libs {
+            tailwind: uses_tailwind(body),
+            chart,
+            mermaid: body.contains("class=\"mermaid\""),
+            ..Libs::default()
+        },
     }
 }
 
 fn lib_tags(l: Libs) -> String {
     let mut s = String::new();
-    for (on, name) in [(l.tailwind, "tailwind"), (l.chart, "chart"), (l.marked, "marked"), (l.mermaid, "mermaid"), (l.react, "react")] {
+    for (on, name) in [
+        (l.tailwind, "tailwind"),
+        (l.chart, "chart"),
+        (l.marked, "marked"),
+        (l.mermaid, "mermaid"),
+        (l.react, "react"),
+    ] {
         if on {
             s.push_str(&format!("<script src=\"{LIB_PATH}{name}.js\"></script>"));
         }
@@ -425,7 +510,9 @@ fn lib_tags(l: Libs) -> String {
 
 /// 中身を `<script>` の中の JavaScript の文字列にする（`</script>` で切れないように `</` を書き換える）
 fn js_string(body: &str) -> String {
-    serde_json::to_string(body).unwrap_or_else(|_| "\"\"".into()).replace("</", "<\\/")
+    serde_json::to_string(body)
+        .unwrap_or_else(|_| "\"\"".into())
+        .replace("</", "<\\/")
 }
 
 /// 見せる文書。HTML の断片と SVG は、文字コード・幅・明るさ（端末に合わせる）を付けた文書に包む。
@@ -439,14 +526,21 @@ pub fn view_document(kind: Kind, body: &str) -> String {
             "{HEAD}<style>html,body{{height:100%;margin:0}}body{{display:grid;place-items:center}}body>svg{{width:min(72vw,72vh);height:auto;max-height:90vh}}</style></head><body>{body}</body></html>"
         ),
         Kind::Html => {
-            let head = body.trim_start().get(..64).unwrap_or(body.trim_start()).to_ascii_lowercase();
+            let head = body
+                .trim_start()
+                .get(..64)
+                .unwrap_or(body.trim_start())
+                .to_ascii_lowercase();
             if head.starts_with("<!doctype") || head.starts_with("<html") {
                 if libs.is_empty() {
                     return body.to_string();
                 }
                 // ライブラリは <head> のすぐ後ろ（中のスクリプトより先）に入れる
                 let lower = body.to_ascii_lowercase();
-                match lower.find("<head").and_then(|i| lower[i..].find('>').map(|j| i + j + 1)) {
+                match lower
+                    .find("<head")
+                    .and_then(|i| lower[i..].find('>').map(|j| i + j + 1))
+                {
                     Some(at) => format!("{}{libs}{}", &body[..at], &body[at..]),
                     None => format!("{libs}{body}"),
                 }
@@ -495,13 +589,25 @@ mod tests {
         let p = split(t);
         assert_eq!(p.len(), 3);
         assert_eq!(p[0], Piece::Text("案です。\n".into()));
-        assert_eq!(p[1], Piece::Artifact(Block { title: "ログイン画面".into(), kind: Kind::Html, body: "<button>入る</button>".into(), complete: true, edit: false }));
+        assert_eq!(
+            p[1],
+            Piece::Artifact(Block {
+                title: "ログイン画面".into(),
+                kind: Kind::Html,
+                body: "<button>入る</button>".into(),
+                complete: true,
+                edit: false
+            })
+        );
         assert_eq!(p[2], Piece::Text("\n色は変えられます。".into()));
         // 種類がなくても中身が svg なら svg。題名がなければ決まりの名前
         let p = split("<artifact title='星'><svg viewBox=\"0 0 1 1\"/></artifact>");
         assert_eq!(arts(&p)[0].kind, Kind::Svg);
         assert_eq!(arts(&p)[0].title, "星");
-        assert_eq!(arts(&split("<artifact>\n<p>x</p></artifact>"))[0].title, "画面");
+        assert_eq!(
+            arts(&split("<artifact>\n<p>x</p></artifact>"))[0].title,
+            "画面"
+        );
     }
 
     #[test]
@@ -509,7 +615,10 @@ mod tests {
         let p = split("どうぞ。<artifact title=\"a\">\n<div>途中");
         assert_eq!(arts(&p)[0].body, "<div>途中");
         assert!(!arts(&p)[0].complete);
-        assert_eq!(split("どうぞ。<artifact title=\"a"), vec![Piece::Text("どうぞ。".into())]);
+        assert_eq!(
+            split("どうぞ。<artifact title=\"a"),
+            vec![Piece::Text("どうぞ。".into())]
+        );
     }
 
     #[test]
@@ -536,7 +645,12 @@ mod tests {
     fn 印を読み書きできる() {
         let t = format!("前{}後{}", marker("abc", 2), marker("d-e", 10));
         let m = markers(&t);
-        assert_eq!(m.iter().map(|(_, id, v)| (id.as_str(), *v)).collect::<Vec<_>>(), [("abc", 2), ("d-e", 10)]);
+        assert_eq!(
+            m.iter()
+                .map(|(_, id, v)| (id.as_str(), *v))
+                .collect::<Vec<_>>(),
+            [("abc", 2), ("d-e", 10)]
+        );
         assert_eq!(&t[m[0].0.clone()], "⟦artifact:abc:2⟧");
         assert!(markers("⟦artifact:abc⟧ ⟦artifact:x:y⟧ ⟦artifact:z:1").is_empty());
     }
@@ -545,31 +659,59 @@ mod tests {
     fn 残すと文は印になり_履歴ではいちばん後ろだけ中身に戻す() {
         let s = Store::open_in_memory().unwrap();
         let c = s.add_conversation("案", "pc").unwrap();
-        let (t1, saved1) = store_reply(&s, &c.id, "一つ目です。<artifact title=\"画面\">v1</artifact>").unwrap();
-        let (t2, saved2) = store_reply(&s, &c.id, "直しました。\n<artifact title=\"画面\">v2</artifact>").unwrap();
+        let (t1, saved1) = store_reply(
+            &s,
+            &c.id,
+            "一つ目です。<artifact title=\"画面\">v1</artifact>",
+        )
+        .unwrap();
+        let (t2, saved2) = store_reply(
+            &s,
+            &c.id,
+            "直しました。\n<artifact title=\"画面\">v2</artifact>",
+        )
+        .unwrap();
         assert_eq!(saved1[0].0, saved2[0].0, "同じ題名は同じもの");
         assert_eq!((saved1[0].1, saved2[0].1), (1, 2));
         assert_eq!(t1, format!("一つ目です。\n{}", marker(&saved1[0].0, 1)));
         // アーティファクトがなければそのまま
-        assert_eq!(store_reply(&s, &c.id, "ふつうの返事").unwrap(), ("ふつうの返事".to_string(), vec![]));
+        assert_eq!(
+            store_reply(&s, &c.id, "ふつうの返事").unwrap(),
+            ("ふつうの返事".to_string(), vec![])
+        );
         // 履歴は後ろから見る
         let mut seen = std::collections::HashSet::new();
         let e2 = expand_for_model(&s, &t2, &mut seen);
         let e1 = expand_for_model(&s, &t1, &mut seen);
-        assert_eq!(e2, "直しました。\n<artifact title=\"画面\" kind=\"html\">\nv2\n</artifact>");
-        assert_eq!(e1, "一つ目です。\n（アーティファクト「画面」の版 1。あとで書き直した）");
+        assert_eq!(
+            e2,
+            "直しました。\n<artifact title=\"画面\" kind=\"html\">\nv2\n</artifact>"
+        );
+        assert_eq!(
+            e1,
+            "一つ目です。\n（アーティファクト「画面」の版 1。あとで書き直した）"
+        );
     }
 
     #[test]
     fn 見せる文書は断片とsvgを包み_文書はそのまま() {
-        assert!(view_document(Kind::Html, "<p>x</p>").starts_with("<!doctype html><html lang=\"ja\"><head><meta charset=\"utf-8\">"));
+        assert!(
+            view_document(Kind::Html, "<p>x</p>")
+                .starts_with("<!doctype html><html lang=\"ja\"><head><meta charset=\"utf-8\">")
+        );
         assert!(view_document(Kind::Html, "<p>x</p>").contains("color-scheme"));
         let full = "  <!DOCTYPE html><html><body>x</body></html>";
         assert_eq!(view_document(Kind::Html, full), full);
         assert!(view_document(Kind::Svg, "<svg/>").contains("<body><svg/></body>"));
         let csp = view_csp("127.0.0.1:8790");
-        assert!(csp.contains("sandbox allow-scripts") && csp.contains("connect-src 'none'") && !csp.contains("allow-same-origin"));
-        assert!(csp.contains("http://127.0.0.1:8790/artifact-libs/ https://127.0.0.1:8790/artifact-libs/"));
+        assert!(
+            csp.contains("sandbox allow-scripts")
+                && csp.contains("connect-src 'none'")
+                && !csp.contains("allow-same-origin")
+        );
+        assert!(csp.contains(
+            "http://127.0.0.1:8790/artifact-libs/ https://127.0.0.1:8790/artifact-libs/"
+        ));
         // Host に変な文字があっても CSP を壊さない
         assert!(!view_csp("a; script-src *").contains("script-src *"));
     }
@@ -578,24 +720,71 @@ mod tests {
     fn 種類ごとに使うライブラリを決めて文書に入れる() {
         assert_eq!(Kind::parse("tsx"), Kind::React);
         assert_eq!(Kind::parse("md"), Kind::Markdown);
-        assert_eq!(libs_for(Kind::Html, "<div class=\"flex gap-2 p-4\">x</div>"), Libs { tailwind: true, ..Libs::default() });
-        assert_eq!(libs_for(Kind::Html, "<div class=\"card\">x</div>"), Libs::default());
-        assert!(libs_for(Kind::Html, "<canvas></canvas><script>new Chart(c,{})</script>").chart);
-        assert_eq!(libs_for(Kind::React, "export default function App(){}"), Libs { react: true, tailwind: true, ..Libs::default() });
-        assert_eq!(libs_for(Kind::Markdown, "# a
+        assert_eq!(
+            libs_for(Kind::Html, "<div class=\"flex gap-2 p-4\">x</div>"),
+            Libs {
+                tailwind: true,
+                ..Libs::default()
+            }
+        );
+        assert_eq!(
+            libs_for(Kind::Html, "<div class=\"card\">x</div>"),
+            Libs::default()
+        );
+        assert!(
+            libs_for(
+                Kind::Html,
+                "<canvas></canvas><script>new Chart(c,{})</script>"
+            )
+            .chart
+        );
+        assert_eq!(
+            libs_for(Kind::React, "export default function App(){}"),
+            Libs {
+                react: true,
+                tailwind: true,
+                ..Libs::default()
+            }
+        );
+        assert_eq!(
+            libs_for(
+                Kind::Markdown,
+                "# a
 ```mermaid
 graph TD
-```"), Libs { marked: true, mermaid: true, ..Libs::default() });
+```"
+            ),
+            Libs {
+                marked: true,
+                mermaid: true,
+                ..Libs::default()
+            }
+        );
         // React の中身は JavaScript の文字列にして渡す（</script> で切れない）
-        let doc = view_document(Kind::React, "const s = \"</script>\";
-export default function App(){ return <p>{s}</p> }");
-        assert!(doc.contains("<script src=\"/artifact-libs/react.js\"></script>") && doc.contains("AltairArtifact.run("));
+        let doc = view_document(
+            Kind::React,
+            "const s = \"</script>\";
+export default function App(){ return <p>{s}</p> }",
+        );
+        assert!(
+            doc.contains("<script src=\"/artifact-libs/react.js\"></script>")
+                && doc.contains("AltairArtifact.run(")
+        );
         assert!(!doc.contains("\"</script>\""));
         // 完結した HTML でも、ライブラリは <head> のすぐ後ろに入れる
-        let doc = view_document(Kind::Html, "<!doctype html><html><head><title>t</title></head><body><div class=\"flex p-2 text-sm\"></div></body></html>");
+        let doc = view_document(
+            Kind::Html,
+            "<!doctype html><html><head><title>t</title></head><body><div class=\"flex p-2 text-sm\"></div></body></html>",
+        );
         assert!(doc.contains("<head><script src=\"/artifact-libs/tailwind.js\"></script><title>"));
-        assert!(view_document(Kind::Mermaid, "graph TD
-A-->B").contains("mermaid.js"));
+        assert!(
+            view_document(
+                Kind::Mermaid,
+                "graph TD
+A-->B"
+            )
+            .contains("mermaid.js")
+        );
     }
 
     #[test]
@@ -614,20 +803,37 @@ A-->B").contains("mermaid.js"));
 =======
 <button>保存</button>
 >>>>>>> 後";
-        assert_eq!(apply_edits(base, e).unwrap(), "<h1>新しい題</h1>
+        assert_eq!(
+            apply_edits(base, e).unwrap(),
+            "<h1>新しい題</h1>
 <p>本文</p>
 <p>本文</p>
-<button>保存</button>");
-        assert!(apply_edits(base, "<<<<<<< 前
+<button>保存</button>"
+        );
+        assert!(
+            apply_edits(
+                base,
+                "<<<<<<< 前
 <p>本文</p>
 =======
 x
->>>>>>> 後").unwrap_err().contains("2 か所以上"));
-        assert!(apply_edits(base, "<<<<<<< 前
+>>>>>>> 後"
+            )
+            .unwrap_err()
+            .contains("2 か所以上")
+        );
+        assert!(
+            apply_edits(
+                base,
+                "<<<<<<< 前
 ない
 =======
 x
->>>>>>> 後").unwrap_err().contains("見つかりません"));
+>>>>>>> 後"
+            )
+            .unwrap_err()
+            .contains("見つかりません")
+        );
         assert!(apply_edits(base, "全部書き直し").is_err());
     }
 
@@ -635,30 +841,48 @@ x
     fn 一部だけ直すと新しい版になり_元がなければ文で知らせる() {
         let s = Store::open_in_memory().unwrap();
         let c = s.add_conversation("試し", "pc").unwrap();
-        store_reply(&s, &c.id, "<artifact title=\"画面\" kind=\"react\">
+        store_reply(
+            &s,
+            &c.id,
+            "<artifact title=\"画面\" kind=\"react\">
 export default function App(){ return <p>古い</p> }
-</artifact>").unwrap();
-        let (t, saved) = store_reply(&s, &c.id, "直しました。
+</artifact>",
+        )
+        .unwrap();
+        let (t, saved) = store_reply(
+            &s,
+            &c.id,
+            "直しました。
 <artifact title=\"画面\" mode=\"edit\">
 <<<<<<< 前
 <p>古い</p>
 =======
 <p>新しい</p>
 >>>>>>> 後
-</artifact>").unwrap();
+</artifact>",
+        )
+        .unwrap();
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].1, 2);
         assert!(t.contains(&marker(&saved[0].0, 2)));
         let a = s.artifact(&saved[0].0).unwrap().unwrap();
         assert_eq!(a.kind, "react", "種類は元のまま");
-        assert_eq!(s.artifact_body(&a.id, 2).unwrap().unwrap(), "export default function App(){ return <p>新しい</p> }");
-        let (t, saved) = store_reply(&s, &c.id, "<artifact title=\"ない\" mode=\"edit\">
+        assert_eq!(
+            s.artifact_body(&a.id, 2).unwrap().unwrap(),
+            "export default function App(){ return <p>新しい</p> }"
+        );
+        let (t, saved) = store_reply(
+            &s,
+            &c.id,
+            "<artifact title=\"ない\" mode=\"edit\">
 <<<<<<< 前
 x
 =======
 y
 >>>>>>> 後
-</artifact>").unwrap();
+</artifact>",
+        )
+        .unwrap();
         assert!(saved.is_empty());
         assert!(t.contains("一部だけ直せませんでした"));
     }

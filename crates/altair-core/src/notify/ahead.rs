@@ -32,15 +32,21 @@ pub struct CloneState {
 
 /// `%ct`（秒）の行を、ミリ秒の一覧に
 fn times(out: &str) -> Vec<i64> {
-    out.lines().filter_map(|l| l.trim().parse::<i64>().ok()).map(|s| s * 1000).collect()
+    out.lines()
+        .filter_map(|l| l.trim().parse::<i64>().ok())
+        .map(|s| s * 1000)
+        .collect()
 }
 
 /// clone を読む（読めないところは None のまま）
 pub fn inspect(path: &Path, default_branch: &str, needs_release: bool) -> CloneState {
-    let git = |args: &[&str]| crate::git::run(path, &[&["--no-optional-locks"], args].concat()).ok();
+    let git =
+        |args: &[&str]| crate::git::run(path, &[&["--no-optional-locks"], args].concat()).ok();
     let mut st = CloneState::default();
     if needs_release
-        && let Some(tag) = git(&["describe", "--tags", "--abbrev=0", default_branch]).map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+        && let Some(tag) = git(&["describe", "--tags", "--abbrev=0", default_branch])
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
         && let Some(out) = git(&["log", &format!("{tag}..{default_branch}"), "--format=%ct"])
     {
         let t = times(&out);
@@ -49,7 +55,11 @@ pub fn inspect(path: &Path, default_branch: &str, needs_release: bool) -> CloneS
         }
     }
     if let Some(out) = git(&["status", "--porcelain"]) {
-        let files: Vec<&str> = out.lines().filter(|l| l.len() > 3).map(|l| l[3..].rsplit(" -> ").next().unwrap_or("").trim_matches('"')).collect();
+        let files: Vec<&str> = out
+            .lines()
+            .filter(|l| l.len() > 3)
+            .map(|l| l[3..].rsplit(" -> ").next().unwrap_or("").trim_matches('"'))
+            .collect();
         if !files.is_empty() {
             // 消したファイルは時刻がないので、ほかのファイルと index の時刻で見る
             let newest = files
@@ -66,7 +76,14 @@ pub fn inspect(path: &Path, default_branch: &str, needs_release: bool) -> CloneS
     }
     // リモートがなければ、push していないとは言わない
     if git(&["remote"]).is_some_and(|r| !r.trim().is_empty())
-        && let Some(out) = git(&["log", "--exclude=altair/*", "--branches", "--not", "--remotes", "--format=%ct"])
+        && let Some(out) = git(&[
+            "log",
+            "--exclude=altair/*",
+            "--branches",
+            "--not",
+            "--remotes",
+            "--format=%ct",
+        ])
     {
         let t = times(&out);
         if let Some(newest) = t.iter().max() {
@@ -86,8 +103,19 @@ pub fn release_notice(repo: &Repo, st: &CloneState, now: i64) -> Option<Notice> 
     if now - oldest < STALE_MS {
         return None;
     }
-    let body = format!("{tag} のあとに commit が {n} 個あります（いちばん古いのは {} 日前）", days_ago(now, *oldest));
-    Some(Notice::new("release", format!("Release がまだです：{}", repo.name), body, format!("release:{}", repo.id)).link("#/work"))
+    let body = format!(
+        "{tag} のあとに commit が {n} 個あります（いちばん古いのは {} 日前）",
+        days_ago(now, *oldest)
+    );
+    Some(
+        Notice::new(
+            "release",
+            format!("Release がまだです：{}", repo.name),
+            body,
+            format!("release:{}", repo.id),
+        )
+        .link("#/work"),
+    )
 }
 
 /// 片づけ忘れ
@@ -105,7 +133,15 @@ pub fn tidy_notice(repo: &Repo, st: &CloneState, now: i64) -> Option<Notice> {
         return None;
     }
     let body = format!("{}が 3 日以上そのままです", parts.join("と"));
-    Some(Notice::new("tidy", format!("片づけ忘れ：{}", repo.name), body, format!("tidy:{}", repo.id)).link("#/work"))
+    Some(
+        Notice::new(
+            "tidy",
+            format!("片づけ忘れ：{}", repo.name),
+            body,
+            format!("tidy:{}", repo.id),
+        )
+        .link("#/work"),
+    )
 }
 
 /// まだ済んでいない自分のタスク
@@ -126,9 +162,22 @@ pub fn due_notices(tasks: &[Task], now: i64, morning_hour: u8) -> Vec<Notice> {
         .filter_map(|t| {
             let day = day_start_jst(t.due_ms?);
             if day == today {
-                Some(Notice::new("due", format!("今日が期限です：{}", t.title), "今日中に済ませるタスクです", format!("due:{}:{ymd}", t.id)).urgent())
+                Some(
+                    Notice::new(
+                        "due",
+                        format!("今日が期限です：{}", t.title),
+                        "今日中に済ませるタスクです",
+                        format!("due:{}:{ymd}", t.id),
+                    )
+                    .urgent(),
+                )
             } else if day == today + DAY_MS {
-                Some(Notice::new("due", format!("期限はあすです：{}", t.title), "あすが期限のタスクです", format!("due:{}:{ymd}", t.id)))
+                Some(Notice::new(
+                    "due",
+                    format!("期限はあすです：{}", t.title),
+                    "あすが期限のタスクです",
+                    format!("due:{}:{ymd}", t.id),
+                ))
             } else {
                 None
             }
@@ -165,7 +214,10 @@ impl Morning {
         if !self.due_today.is_empty() {
             p.push(format!("今日の期限 {}", self.due_today.len()));
         }
-        p.push(format!("昨日 {} 円（今月 {} 円）", self.yesterday_yen, self.month_yen));
+        p.push(format!(
+            "昨日 {} 円（今月 {} 円）",
+            self.yesterday_yen, self.month_yen
+        ));
         if !self.releases.is_empty() {
             p.push(format!("Release まだ {}", self.releases.len()));
         }
@@ -176,21 +228,33 @@ impl Morning {
     pub fn speech(&self) -> String {
         let mut s = String::from("おはようございます。");
         if self.finished > 0 {
-            s.push_str(&format!("夜のあいだに作業が {} 個終わりました。", self.finished));
+            s.push_str(&format!(
+                "夜のあいだに作業が {} 個終わりました。",
+                self.finished
+            ));
         }
         if self.waiting > 0 {
-            s.push_str(&format!("承認を待っている作業が {} 個あります。", self.waiting));
+            s.push_str(&format!(
+                "承認を待っている作業が {} 個あります。",
+                self.waiting
+            ));
         }
         match self.due_today.as_slice() {
             [] => {}
             [one] => s.push_str(&format!("今日が期限のタスクは「{one}」です。")),
             many => s.push_str(&format!("今日が期限のタスクが {} 個あります。", many.len())),
         }
-        s.push_str(&format!("昨日は {} 円、今月はここまで {} 円使いました。", self.yesterday_yen, self.month_yen));
+        s.push_str(&format!(
+            "昨日は {} 円、今月はここまで {} 円使いました。",
+            self.yesterday_yen, self.month_yen
+        ));
         match self.releases.as_slice() {
             [] => {}
             [one] => s.push_str(&format!("{one} の Release がまだです。")),
-            many => s.push_str(&format!("Release がまだのリポジトリが {} 個あります。", many.len())),
+            many => s.push_str(&format!(
+                "Release がまだのリポジトリが {} 個あります。",
+                many.len()
+            )),
         }
         if self.night > 0 {
             s.push_str("夜の知らせは画面で見てください。");
@@ -206,19 +270,31 @@ const FINISHED: &[&str] = &["merged", "merge.nothing", "done"];
 
 fn gather(app: &Shared, now: i64, releases: Vec<String>) -> Morning {
     let s = app.settings();
-    let rate = if s.yen_per_usd.is_finite() && s.yen_per_usd > 0.0 { s.yen_per_usd } else { 0.0 };
+    let rate = if s.yen_per_usd.is_finite() && s.yen_per_usd > 0.0 {
+        s.yen_per_usd
+    } else {
+        0.0
+    };
     let today = day_start_jst(now);
     // 夜のあいだ：きのうの夜の始まりから
     let since = today - DAY_MS + i64::from(s.notify.night_from) * HOUR_MS;
     let tasks = app.store.tasks(None, None).unwrap_or_default();
     let (y, m) = crate::clock::month_jst(now);
     let (from, _) = crate::clock::month_range_jst(y, m);
-    let yen = |a: i64, b: i64| (app.store.api_usd_between(a, b).unwrap_or(0.0) * rate).round() as i64;
+    let yen =
+        |a: i64, b: i64| (app.store.api_usd_between(a, b).unwrap_or(0.0) * rate).round() as i64;
     Morning {
         night: app.store.night_notices().unwrap_or(0),
         finished: app.store.task_events_since(since, FINISHED).unwrap_or(0),
-        waiting: tasks.iter().filter(|t| t.assignee == "altair" && WAITING.contains(&t.status.as_str())).count() as i64,
-        due_today: tasks.iter().filter(|t| open_todo(t) && t.due_ms.is_some_and(|d| day_start_jst(d) == today)).map(|t| t.title.clone()).collect(),
+        waiting: tasks
+            .iter()
+            .filter(|t| t.assignee == "altair" && WAITING.contains(&t.status.as_str()))
+            .count() as i64,
+        due_today: tasks
+            .iter()
+            .filter(|t| open_todo(t) && t.due_ms.is_some_and(|d| day_start_jst(d) == today))
+            .map(|t| t.title.clone())
+            .collect(),
         yesterday_yen: yen(today - DAY_MS, today),
         month_yen: yen(from, now),
         releases,
@@ -228,7 +304,11 @@ fn gather(app: &Shared, now: i64, releases: Vec<String>) -> Morning {
 /// 見張り（30 秒ごと）から呼ぶ
 pub async fn tick(app: &Shared, now: i64) {
     let due_git = {
-        let mut w = app.notifier().watch.lock().unwrap_or_else(|e| e.into_inner());
+        let mut w = app
+            .notifier()
+            .watch
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let due = now - w.last_git_ms >= GIT_EVERY_MS;
         if due {
             w.last_git_ms = now;
@@ -238,7 +318,11 @@ pub async fn tick(app: &Shared, now: i64) {
     if due_git {
         scan_clones(app, now).await;
     }
-    for n in due_notices(&app.store.tasks(Some("me"), None).unwrap_or_default(), now, app.settings().notify.morning_hour) {
+    for n in due_notices(
+        &app.store.tasks(Some("me"), None).unwrap_or_default(),
+        now,
+        app.settings().notify.morning_hour,
+    ) {
         send(app, n, now).await;
     }
     morning(app, now).await;
@@ -270,7 +354,11 @@ async fn scan_clones(app: &Shared, now: i64) {
             send(app, n, now).await;
         }
     }
-    app.notifier().watch.lock().unwrap_or_else(|e| e.into_inner()).releases = releases;
+    app.notifier()
+        .watch
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .releases = releases;
 }
 
 /// 朝のまとめ：朝の時刻を過ぎて夜でなければ、その日に 1 回
@@ -281,7 +369,11 @@ async fn morning(app: &Shared, now: i64) {
         return;
     }
     let releases = {
-        let mut w = app.notifier().watch.lock().unwrap_or_else(|e| e.into_inner());
+        let mut w = app
+            .notifier()
+            .watch
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if w.morning_day == Some(today) {
             return;
         }
@@ -293,14 +385,24 @@ async fn morning(app: &Shared, now: i64) {
     let key = format!("morning:{}", crate::clock::ymd(now, JST_MS));
     let n = Notice::new("summary", "朝のまとめ", m.line(), key).link("#/notices");
     if send(app, n, now).await.is_some() && app.settings().voice.enabled {
-        app.notifier().watch.lock().unwrap_or_else(|e| e.into_inner()).morning_speech = Some((today, m.speech()));
+        app.notifier()
+            .watch
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .morning_speech = Some((today, m.speech()));
     }
 }
 
 /// 朝のまとめを、その日 PC を最初にさわったときに読み上げる
 fn speak_morning(app: &Shared, now: i64) {
-    let mut w = app.notifier().watch.lock().unwrap_or_else(|e| e.into_inner());
-    let Some((day, _)) = &w.morning_speech else { return };
+    let mut w = app
+        .notifier()
+        .watch
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let Some((day, _)) = &w.morning_speech else {
+        return;
+    };
     if *day != day_start_jst(now) {
         w.morning_speech = None;
         return;
@@ -321,7 +423,19 @@ mod tests {
 
     fn git(dir: &Path, args: &[&str], date: Option<&str>) {
         let mut c = Command::new("git");
-        c.arg("-C").arg(dir).args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]).args(args);
+        c.arg("-C")
+            .arg(dir)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "tag.gpgsign=false",
+            ])
+            .args(args);
         if let Some(d) = date {
             c.env("GIT_COMMITTER_DATE", d).env("GIT_AUTHOR_DATE", d);
         }
@@ -329,7 +443,11 @@ mod tests {
     }
 
     fn repo(dir: &Path, needs_release: bool) -> Repo {
-        Repo { name: "[リポジトリ]".into(), needs_release, ..crate::db::sample_repo(&dir.to_string_lossy()) }
+        Repo {
+            name: "[リポジトリ]".into(),
+            needs_release,
+            ..crate::db::sample_repo(&dir.to_string_lossy())
+        }
     }
 
     #[test]
@@ -339,10 +457,18 @@ mod tests {
         git(p, &["init", "-q", "-b", "main"], None);
         std::fs::write(p.join("a.txt"), "1").unwrap();
         git(p, &["add", "."], None);
-        git(p, &["commit", "-qm", "1"], Some("2026-11-01T00:00:00+09:00"));
+        git(
+            p,
+            &["commit", "-qm", "1"],
+            Some("2026-11-01T00:00:00+09:00"),
+        );
         git(p, &["tag", "v1.0.0"], None);
         std::fs::write(p.join("a.txt"), "2").unwrap();
-        git(p, &["commit", "-qam", "2"], Some("2026-11-20T00:00:00+09:00"));
+        git(
+            p,
+            &["commit", "-qam", "2"],
+            Some("2026-11-20T00:00:00+09:00"),
+        );
         let now = crate::now_ms();
         let st = inspect(p, "main", true);
         let (tag, n, oldest) = st.release.clone().unwrap();
@@ -351,7 +477,12 @@ mod tests {
         assert!(st.dirty.is_none());
         assert!(st.unpushed.is_none(), "リモートがなければ見ない");
         let r = repo(p, true);
-        assert!(release_notice(&r, &st, now).unwrap().body.starts_with("v1.0.0 のあとに commit が 1 個"));
+        assert!(
+            release_notice(&r, &st, now)
+                .unwrap()
+                .body
+                .starts_with("v1.0.0 のあとに commit が 1 個")
+        );
         assert!(release_notice(&repo(p, false), &inspect(p, "main", false), now).is_none());
 
         // 変更したばかりなら、まだ片づけ忘れではない
@@ -360,21 +491,39 @@ mod tests {
         assert_eq!(st.dirty.map(|d| d.0), Some(1));
         assert!(tidy_notice(&r, &st, now).is_none());
         let later = crate::now_ms() + STALE_MS + 1_000;
-        assert_eq!(tidy_notice(&r, &st, later).unwrap().body, "commit していない変更 1 ファイルが 3 日以上そのままです");
+        assert_eq!(
+            tidy_notice(&r, &st, later).unwrap().body,
+            "commit していない変更 1 ファイルが 3 日以上そのままです"
+        );
 
         // リモートがあって push していない commit
         let remote = tempfile::tempdir().unwrap();
         git(remote.path(), &["init", "-q", "--bare"], None);
-        git(p, &["remote", "add", "origin", &remote.path().to_string_lossy()], None);
+        git(
+            p,
+            &["remote", "add", "origin", &remote.path().to_string_lossy()],
+            None,
+        );
         // Altair が作業に作るブランチ（altair/*）は数えない
         git(p, &["branch", "altair/0123abcd"], None);
         let st = inspect(p, "main", false);
         assert_eq!(st.unpushed.map(|u| u.0), Some(2));
-        assert!(tidy_notice(&r, &st, later).unwrap().body.contains("push していない commit 2 個"));
+        assert!(
+            tidy_notice(&r, &st, later)
+                .unwrap()
+                .body
+                .contains("push していない commit 2 個")
+        );
     }
 
     fn todo(title: &str, due_ms: Option<i64>, status: &str) -> Task {
-        Task { title: title.into(), assignee: "me".into(), status: status.into(), due_ms, ..Default::default() }
+        Task {
+            title: title.into(),
+            assignee: "me".into(),
+            status: status.into(),
+            due_ms,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -391,14 +540,33 @@ mod tests {
             todo("[期限なし]", None, "todo"),
         ];
         let n = due_notices(&tasks, now, 8);
-        assert_eq!(n.iter().map(|x| (x.title.as_str(), x.urgent)).collect::<Vec<_>>(), [("今日が期限です：[今日]", true), ("期限はあすです：[あす]", false)]);
+        assert_eq!(
+            n.iter()
+                .map(|x| (x.title.as_str(), x.urgent))
+                .collect::<Vec<_>>(),
+            [
+                ("今日が期限です：[今日]", true),
+                ("期限はあすです：[あす]", false)
+            ]
+        );
         assert!(due_notices(&tasks, now, 10).is_empty());
     }
 
     #[test]
     fn 朝のまとめの_1_行と読み上げ() {
-        let m = Morning { night: 2, finished: 1, waiting: 0, due_today: vec!["[タスク]".into()], yesterday_yen: 12, month_yen: 340, releases: vec!["[リポジトリ]".into()] };
-        assert_eq!(m.line(), "夜の知らせ 2 件・終わった作業 1・今日の期限 1・昨日 12 円（今月 340 円）・Release まだ 1");
+        let m = Morning {
+            night: 2,
+            finished: 1,
+            waiting: 0,
+            due_today: vec!["[タスク]".into()],
+            yesterday_yen: 12,
+            month_yen: 340,
+            releases: vec!["[リポジトリ]".into()],
+        };
+        assert_eq!(
+            m.line(),
+            "夜の知らせ 2 件・終わった作業 1・今日の期限 1・昨日 12 円（今月 340 円）・Release まだ 1"
+        );
         let s = m.speech();
         assert!(s.starts_with("おはようございます。夜のあいだに作業が 1 個終わりました。今日が期限のタスクは「[タスク]」です。"), "{s}");
         assert!(s.contains("[リポジトリ] の Release がまだです。"));

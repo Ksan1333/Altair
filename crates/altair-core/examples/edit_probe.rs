@@ -24,38 +24,68 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bin = PathBuf::from(args.next().ok_or("opencode.exe を渡してください")?);
     let work_root = PathBuf::from(args.next().ok_or("作業の場所を渡してください")?);
     if !upstream.starts_with("http://127.0.0.1:") {
-        return Err("上流は http://127.0.0.1: のものだけにしてください（本物の API へは送らない）".into());
+        return Err(
+            "上流は http://127.0.0.1: のものだけにしてください（本物の API へは送らない）".into(),
+        );
     }
     std::fs::create_dir_all(&dir)?;
     let owner = auth::new_secret();
-    let state = AppState::new(Store::open(&dir.join(DB_FILE))?, Settings::default(), None, Some(owner.clone()));
+    let state = AppState::new(
+        Store::open(&dir.join(DB_FILE))?,
+        Settings::default(),
+        None,
+        Some(owner.clone()),
+    );
     let srv = server::start(state.clone(), 0).await?;
-    let routes = ["deepseek", "moonshotai"].map(|p| Route { provider: p.into(), upstream: upstream.clone(), credential: format!("probe.{p}") }).to_vec();
+    let routes = ["deepseek", "moonshotai"]
+        .map(|p| Route {
+            provider: p.into(),
+            upstream: upstream.clone(),
+            credential: format!("probe.{p}"),
+        })
+        .to_vec();
     let keys: KeySource = Arc::new(|_: &str| Some("fake-upstream-key".to_string()));
     let relay = relay::start(state.clone(), RelayConfig { routes, keys }).await?;
     state.set_chat_link(Some(relay.chat_link()));
     let providers = ["deepseek", "moonshotai"]
-        .map(|p| config::ProviderLink { id: p.into(), base_url: relay.base_url(p), api_key: relay.token().into() })
+        .map(|p| config::ProviderLink {
+            id: p.into(),
+            base_url: relay.base_url(p),
+            api_key: relay.token().into(),
+        })
         .to_vec();
     let plan = LaunchPlan {
         bin,
         root: dir.join("opencode"),
-        shell: if cfg!(windows) { env::git_bash_path() } else { None },
+        shell: if cfg!(windows) {
+            env::git_bash_path()
+        } else {
+            None
+        },
         bin_dir: None,
         providers,
         allow_net: false,
-        webfetch: "ask".into(), run_as: None, source_bin_dir: None, rust_home: None,
+        webfetch: "ask".into(),
+        run_as: None,
+        source_bin_dir: None,
+        rust_home: None,
     };
     state.set_opencode(Some(OpenCode::new(&state, plan)));
     state.set_work_root(work_root);
     // 5 つ目に watch を渡すと、見張り（時間の上限・知らせ・予約。30 秒ごと）も動かす（tools/m0/probe-m2.mjs）
     if args.next().as_deref() == Some("watch") {
-        tokio::spawn(altair_core::work::watch(Arc::downgrade(&state), altair_core::power::KeepAwake::start()));
+        tokio::spawn(altair_core::work::watch(
+            Arc::downgrade(&state),
+            altair_core::power::KeepAwake::start(),
+        ));
     }
     // Vega として頼むときに付ける `Tailscale-User-Login`（架空の名前。本物の Tailscale は読まない）
     let login = "probe@example.invalid";
     state.set_tailscale_login(Some(login.into()));
-    println!("{}", serde_json::json!({ "port": srv.port(), "ownerKey": owner, "tailscaleLogin": login }));
+    println!(
+        "{}",
+        serde_json::json!({ "port": srv.port(), "ownerKey": owner, "tailscaleLogin": login })
+    );
     std::future::pending::<()>().await;
     Ok(())
 }

@@ -83,8 +83,17 @@ pub fn read_wav(bytes: &[u8]) -> Option<Pcm> {
             if bits != 16 || channels == 0 || rate == 0 {
                 return None;
             }
-            let samples = bytes[body..end].as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c)).collect();
-            return Some(Pcm { rate, channels, samples });
+            let samples = bytes[body..end]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| i16::from_le_bytes(*c))
+                .collect();
+            return Some(Pcm {
+                rate,
+                channels,
+                samples,
+            });
         }
         pos = body + len + (len & 1);
     }
@@ -94,7 +103,10 @@ pub fn read_wav(bytes: &[u8]) -> Option<Pcm> {
 /// チャンネルを混ぜてモノラルにする（f32 は -1〜1）
 pub fn downmix(interleaved: &[f32], channels: u16) -> Vec<f32> {
     let ch = usize::from(channels.max(1));
-    interleaved.chunks(ch).map(|f| f.iter().sum::<f32>() / f.len() as f32).collect()
+    interleaved
+        .chunks(ch)
+        .map(|f| f.iter().sum::<f32>() / f.len() as f32)
+        .collect()
 }
 
 /// 速さを変える（線形の補間。声の聞き取りには足りる）
@@ -117,7 +129,10 @@ pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
 }
 
 pub fn to_i16(samples: &[f32]) -> Vec<i16> {
-    samples.iter().map(|s| (s.clamp(-1.0, 1.0) * 32767.0) as i16).collect()
+    samples
+        .iter()
+        .map(|s| (s.clamp(-1.0, 1.0) * 32767.0) as i16)
+        .collect()
 }
 
 /// 話し終わりを見分けた結果
@@ -187,7 +202,11 @@ impl Default for Endpointer {
 impl Endpointer {
     /// 話し終わりの無音（ミリ秒。600〜2000 に収める）と、話し始めるのを待つ長さを決めて作る
     pub fn with(end_ms: u32, start_wait_ms: u32) -> Self {
-        Self { end_ms: end_ms.clamp(600, 2_000), start_wait_ms, ..Self::default() }
+        Self {
+            end_ms: end_ms.clamp(600, 2_000),
+            start_wait_ms,
+            ..Self::default()
+        }
     }
 
     /// 呼びかけ・割り込みの見張り用：話し始めと同じしきい値で区切る（小さな音を話し続けとみなさない）
@@ -245,7 +264,10 @@ impl BargeGate {
             }
             let rms = (self.frame.iter().map(|x| x * x).sum::<f32>() / FRAME as f32).sqrt();
             self.frame.clear();
-            let g = self.on_frame(rms > (floor * 3.0).max(MIN_SPEECH_RMS) && voice >= VOICE_PROB, playing);
+            let g = self.on_frame(
+                rms > (floor * 3.0).max(MIN_SPEECH_RMS) && voice >= VOICE_PROB,
+                playing,
+            );
             if g != Gate::Keep {
                 out = g;
             }
@@ -259,7 +281,11 @@ impl BargeGate {
         }
         match self.paused_ms {
             None => {
-                self.loud_ms = if loud && playing { self.loud_ms + 20 } else { 0 };
+                self.loud_ms = if loud && playing {
+                    self.loud_ms + 20
+                } else {
+                    0
+                };
                 if self.loud_ms >= BARGE_ONSET_MS {
                     self.paused_ms = Some(0);
                     self.loud_after_ms = 0;
@@ -324,7 +350,12 @@ impl Endpointer {
         self.elapsed_ms += 20;
         // 初めの 0.2 秒は周りの音を測るだけ（そのあいだの最も静かな 20ms を床にする。頭の声は前の 0.3 秒として残る）
         if self.elapsed_ms <= CALIBRATE_MS {
-            self.floor = if self.elapsed_ms == 20 { rms } else { self.floor.min(rms) }.max(0.002);
+            self.floor = if self.elapsed_ms == 20 {
+                rms
+            } else {
+                self.floor.min(rms)
+            }
+            .max(0.002);
             self.keep_pre(&frame);
             self.frame = frame;
             self.frame.clear();
@@ -336,7 +367,11 @@ impl Endpointer {
             self.speech_ms += 20;
             // 話し始めたあとは、小さめの声（語尾・言いよどみ）も話し続けているとみなす（始めるときより低いしきい値。
             // 2026-12-01 に「会話の途中で切れる」と言われた）。床は、はっきり静かなときだけ合わせる
-            let still_talking = if self.lenient { rms > (self.floor * 1.8).max(MIN_KEEP_RMS) } else { loud };
+            let still_talking = if self.lenient {
+                rms > (self.floor * 1.8).max(MIN_KEEP_RMS)
+            } else {
+                loud
+            };
             if still_talking {
                 self.silence_ms = 0;
             } else {
@@ -347,7 +382,8 @@ impl Endpointer {
             }
             if self.silence_ms >= self.end_ms {
                 // 終わりの無音は 0.3 秒だけ残す
-                let cut = ((self.silence_ms - 300) as usize * STT_RATE as usize / 1000).min(self.kept.len());
+                let cut = ((self.silence_ms - 300) as usize * STT_RATE as usize / 1000)
+                    .min(self.kept.len());
                 self.kept.truncate(self.kept.len() - cut);
                 return Endpoint::Done;
             }
@@ -393,7 +429,8 @@ impl Endpointer {
     /// 今ここで話し終わったとしたときの声（終わりの無音は 0.3 秒だけ残す）。このあと話さずに区切れば、
     /// `take_speech` と同じものになる（先に聞き取っておくため）
     pub fn speech_so_far(&self) -> Vec<f32> {
-        let cut = (self.silence_ms.saturating_sub(300) as usize * STT_RATE as usize / 1000).min(self.kept.len());
+        let cut = (self.silence_ms.saturating_sub(300) as usize * STT_RATE as usize / 1000)
+            .min(self.kept.len());
         self.kept[..self.kept.len() - cut].to_vec()
     }
 
@@ -406,20 +443,36 @@ impl Endpointer {
 /// 口の開き方：声の大きさを step_ms ごとに 0〜100 にしたもの（いちばん大きい区切りを 100 にする）。
 /// 画面の右下のキャラクターの口を、読み上げに合わせて動かす（2026-12-02 ユーザー希望「リップシンクぽいこと」）
 pub fn mouth_levels(wav: &[u8], step_ms: u32) -> Vec<u8> {
-    let Some(p) = read_wav(wav) else { return Vec::new() };
+    let Some(p) = read_wav(wav) else {
+        return Vec::new();
+    };
     let ch = usize::from(p.channels.max(1));
     let per = (p.rate as usize * step_ms as usize / 1000).max(1) * ch;
     let rms: Vec<f32> = p
         .samples
         .chunks(per)
-        .map(|c| (c.iter().map(|&s| (f32::from(s) / 32768.0).powi(2)).sum::<f32>() / c.len().max(1) as f32).sqrt())
+        .map(|c| {
+            (c.iter()
+                .map(|&s| (f32::from(s) / 32768.0).powi(2))
+                .sum::<f32>()
+                / c.len().max(1) as f32)
+                .sqrt()
+        })
         .collect();
     let top = rms.iter().copied().fold(0.0_f32, f32::max);
     if top <= 0.0 {
         return vec![0; rms.len()];
     }
     // 小さな息の音では口を開けない（いちばん大きい区切りの 15% より小さければ 0）
-    rms.iter().map(|&r| if r < top * 0.15 { 0 } else { ((r / top) * 100.0).round().clamp(0.0, 100.0) as u8 }).collect()
+    rms.iter()
+        .map(|&r| {
+            if r < top * 0.15 {
+                0
+            } else {
+                ((r / top) * 100.0).round().clamp(0.0, 100.0) as u8
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -427,7 +480,9 @@ mod tests {
     use super::*;
 
     fn tone(ms: u32, amp: f32) -> Vec<f32> {
-        (0..STT_RATE * ms / 1000).map(|i| amp * (i as f32 * 0.07).sin()).collect()
+        (0..STT_RATE * ms / 1000)
+            .map(|i| amp * (i as f32 * 0.07).sin())
+            .collect()
     }
 
     #[test]
@@ -480,22 +535,38 @@ mod tests {
         assert_eq!(e.push(&tone(500, 0.0)), Endpoint::Listening);
         assert_eq!(e.push(&tone(1500, 0.3)), Endpoint::Listening);
         assert!(e.speaking());
-        assert_eq!(e.push(&tone(700, 0.0)), Endpoint::Listening, "0.7 秒ではまだ");
+        assert_eq!(
+            e.push(&tone(700, 0.0)),
+            Endpoint::Listening,
+            "0.7 秒ではまだ"
+        );
         assert_eq!(e.push(&tone(200, 0.0)), Endpoint::Done);
         // 既定の 1.2 秒なら、1.1 秒の間では切らない（話している途中の間）
         let mut d = Endpointer::default();
         d.push(&tone(500, 0.0));
         d.push(&tone(1000, 0.3));
         assert_eq!(d.push(&tone(1100, 0.0)), Endpoint::Listening);
-        assert_eq!(d.push(&tone(1000, 0.3)), Endpoint::Listening, "続けて話せば続く");
+        assert_eq!(
+            d.push(&tone(1000, 0.3)),
+            Endpoint::Listening,
+            "続けて話せば続く"
+        );
         // 話し始めたあとは、始めるには小さすぎる声（語尾）でも続いているとみなす
-        assert_eq!(d.push(&tone(1500, 0.009)), Endpoint::Listening, "小さな語尾では切らない");
+        assert_eq!(
+            d.push(&tone(1500, 0.009)),
+            Endpoint::Listening,
+            "小さな語尾では切らない"
+        );
         assert_eq!(d.push(&tone(1200, 0.0)), Endpoint::Done);
         // 見張り用は、小さな音を話し続けとみなさない
         let mut s = Endpointer::default().strict();
         s.push(&tone(500, 0.0));
         s.push(&tone(1000, 0.3));
-        assert_eq!(s.push(&tone(1500, 0.009)), Endpoint::Done, "見張りは小さな音で区切る");
+        assert_eq!(
+            s.push(&tone(1500, 0.009)),
+            Endpoint::Done,
+            "見張りは小さな音で区切る"
+        );
         // 返事のあとに続けて聞くときは、6 秒で待つのをやめる
         let mut f = Endpointer::with(1000, FOLLOW_WAIT_MS);
         assert_eq!(f.push(&tone(FOLLOW_WAIT_MS, 0.0)), Endpoint::NoSpeech);
@@ -525,7 +596,9 @@ mod tests {
     #[test]
     fn 周りがうるさければ床が上がり_同じくらいの音では始めない() {
         let mut e = Endpointer::default();
-        let noise: Vec<f32> = (0..STT_RATE * 2).map(|i| if i % 2 == 0 { 0.02 } else { -0.02 }).collect();
+        let noise: Vec<f32> = (0..STT_RATE * 2)
+            .map(|i| if i % 2 == 0 { 0.02 } else { -0.02 })
+            .collect();
         assert_eq!(e.push(&noise), Endpoint::Listening);
         assert!(!e.speaking(), "床 {:.4}", e.level());
         assert_eq!(e.push(&tone(300, 0.4)), Endpoint::Listening);
@@ -538,7 +611,9 @@ mod barge_tests {
     use super::*;
 
     fn tone(ms: u32, amp: f32) -> Vec<f32> {
-        (0..(STT_RATE * ms / 1000)).map(|i| amp * ((i as f32) * 0.3).sin()).collect()
+        (0..(STT_RATE * ms / 1000))
+            .map(|i| amp * ((i as f32) * 0.3).sin())
+            .collect()
     }
 
     #[test]
@@ -585,7 +660,12 @@ pub struct Denoiser {
 
 impl Default for Denoiser {
     fn default() -> Self {
-        Self { state: nnnoiseless::DenoiseState::new(), pending: Vec::with_capacity(960), prev: 0.0, primed: false }
+        Self {
+            state: nnnoiseless::DenoiseState::new(),
+            pending: Vec::with_capacity(960),
+            prev: 0.0,
+            primed: false,
+        }
     }
 }
 
@@ -606,7 +686,9 @@ impl Denoiser {
         let mut frame = [0.0f32; N];
         let mut at = 0;
         while self.pending.len() - at >= N {
-            let p = self.state.process_frame(&mut frame, &self.pending[at..at + N]);
+            let p = self
+                .state
+                .process_frame(&mut frame, &self.pending[at..at + N]);
             at += N;
             if !self.primed {
                 self.primed = true;
@@ -614,7 +696,13 @@ impl Denoiser {
                 continue;
             }
             voice = Some(voice.map_or(p, |v: f32| v.max(p)));
-            out.extend(frame.as_chunks::<3>().0.iter().map(|c| ((c[0] + c[1] + c[2]) / 3.0 / 32768.0).clamp(-1.0, 1.0)));
+            out.extend(
+                frame
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|c| ((c[0] + c[1] + c[2]) / 3.0 / 32768.0).clamp(-1.0, 1.0)),
+            );
         }
         self.pending.drain(..at);
         (out, voice)
@@ -645,9 +733,18 @@ mod denoise_tests {
             out.extend(o);
             voice = voice.max(v.unwrap_or(0.0));
         }
-        assert!(out.len() + 160 >= input.len() && out.len() <= input.len(), "長さ {}", out.len());
+        assert!(
+            out.len() + 160 >= input.len() && out.len() <= input.len(),
+            "長さ {}",
+            out.len()
+        );
         let rms = |x: &[f32]| (x.iter().map(|s| s * s).sum::<f32>() / x.len() as f32).sqrt();
-        assert!(rms(&out) < rms(&input) * 0.7, "引いたあと {} ・前 {}", rms(&out), rms(&input));
+        assert!(
+            rms(&out) < rms(&input) * 0.7,
+            "引いたあと {} ・前 {}",
+            rms(&out),
+            rms(&input)
+        );
         assert!(voice < VOICE_PROB, "打鍵の音は声らしくない（{voice}）");
     }
 }
@@ -659,7 +756,9 @@ mod barge_voice_tests {
     #[test]
     fn 声らしくない大きな音では読み上げを止めない() {
         let mut g = BargeGate::default();
-        let loud: Vec<f32> = (0..STT_RATE).map(|i| 0.2 * ((i as f32) * 0.3).sin()).collect();
+        let loud: Vec<f32> = (0..STT_RATE)
+            .map(|i| 0.2 * ((i as f32) * 0.3).sin())
+            .collect();
         assert_eq!(g.push(&loud, 0.004, true, 0.1), Gate::Keep);
         assert!(!g.paused());
     }

@@ -50,29 +50,55 @@ pub struct TurnTiming {
 
 /// PC の窓に知らせる声の様子
 #[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "type")]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "type"
+)]
 pub enum VoiceEvent {
     /// listening（録音中）・hearing（聞き取り中）・thinking（返事を作っている）・speaking（読み上げ中）・idle
-    State { state: String, conversation_id: Option<String> },
+    State {
+        state: String,
+        conversation_id: Option<String>,
+    },
     /// やりとりが終わった（会話を読み直す）。text は聞き取った文
-    Done { conversation_id: Option<String>, text: String, error: Option<String> },
+    Done {
+        conversation_id: Option<String>,
+        text: String,
+        error: Option<String>,
+    },
     /// 「アルタイル」と呼びかけられた（早見盤を波打たせる）
     Wake,
     /// 聞き取った文を会話に残した（会話を読み直す。PC だけ）
     Heard { conversation_id: Option<String> },
     /// 返事のここまで（読み上げより先に、会話の画面に出す。PC だけ。2026-12-01 に「会話がリアルタイムで反映されない」と言われた）
-    Reply { conversation_id: Option<String>, text: String },
+    Reply {
+        conversation_id: Option<String>,
+        text: String,
+    },
     /// 読み上げる声の口の開き方（右下のキャラクターの口の差分。PC だけ）。at_ms（UNIX ミリ秒）から step_ms ごとに 0〜100
-    Mouth { speaker: u32, at_ms: i64, step_ms: u32, levels: Vec<u8> },
+    Mouth {
+        speaker: u32,
+        at_ms: i64,
+        step_ms: u32,
+        levels: Vec<u8>,
+    },
 }
 /// VOICEVOX のキャラクターの絵（character_info の、そのスタイルのアイコンを持つフォルダーの portrait.png）。
 /// 絵は入れた VOICEVOX のものを読むだけで、git にも Altair の配布物にも入れない
 pub fn portrait_path(voice_dir: &std::path::Path, speaker: u32) -> Option<std::path::PathBuf> {
-    let info = voice_dir.join("voicevox").join("resources").join("character_info");
-    std::fs::read_dir(info).ok()?.flatten().map(|e| e.path()).find(|d| d.join("icons").join(format!("{speaker}.png")).is_file()).map(|d| d.join("portrait.png")).filter(|p| p.is_file())
+    let info = voice_dir
+        .join("voicevox")
+        .join("resources")
+        .join("character_info");
+    std::fs::read_dir(info)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|d| d.join("icons").join(format!("{speaker}.png")).is_file())
+        .map(|d| d.join("portrait.png"))
+        .filter(|p| p.is_file())
 }
-
-
 
 /// PC で話しかける（録音を始める）関数。会話の ID があればその会話に続ける
 pub type ListenHook = Arc<dyn Fn(Option<String>) + Send + Sync>;
@@ -162,7 +188,11 @@ impl VoiceHub {
     pub fn wake_learn_push(&self, heard: &str) -> bool {
         let mut g = self.wake_learn.lock().unwrap_or_else(|e| e.into_inner());
         let Some(list) = g.as_mut() else { return false };
-        let h: String = heard.chars().filter(|c| !(c.is_whitespace() || "、。，．,.!?！？「」『』…".contains(*c))).take(12).collect();
+        let h: String = heard
+            .chars()
+            .filter(|c| !(c.is_whitespace() || "、。，．,.!?！？「」『』…".contains(*c)))
+            .take(12)
+            .collect();
         if h.chars().count() >= 3 && !list.contains(&h) && list.len() < 8 {
             list.push(h);
         }
@@ -170,7 +200,10 @@ impl VoiceHub {
     }
 
     pub fn wake_learned(&self) -> Option<Vec<String>> {
-        self.wake_learn.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.wake_learn
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn emit(&self, e: VoiceEvent) {
@@ -179,7 +212,10 @@ impl VoiceHub {
 
     pub fn state(&self, state: &str, conversation_id: Option<&str>) {
         *lock(&self.current) = state.to_string();
-        self.emit(VoiceEvent::State { state: state.into(), conversation_id: conversation_id.map(Into::into) });
+        self.emit(VoiceEvent::State {
+            state: state.into(),
+            conversation_id: conversation_id.map(Into::into),
+        });
     }
 
     /// 声のやりとりの途中か（聞いている・考えている・話している）
@@ -199,12 +235,15 @@ impl VoiceHub {
         if !s.is_empty() {
             *lock(&self.prev_said) = s;
         }
-        self.turn_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+        self.turn_gen
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1
     }
 
     /// 今のやりとりに割り込む（考えている・話している途中で話しかけられた）。前のやりとりは様子を出さず、残りを読み上げない
     pub fn interrupt(&self) {
-        self.turn_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.turn_gen
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         lock(&self.said).clear();
     }
 
@@ -243,7 +282,11 @@ impl VoiceHub {
 
     /// PC で話しかける（窓がなければ false）
     pub fn listen(&self, conversation_id: Option<String>) -> bool {
-        let hook = self.listen.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let hook = self
+            .listen
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         hook.map(|f| f(conversation_id)).is_some()
     }
 
@@ -258,7 +301,10 @@ impl VoiceHub {
     }
 
     pub fn on_settings(&self, f: impl Fn(&crate::settings::Voice) + Send + Sync + 'static) {
-        *self.settings_hook.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
+        *self
+            .settings_hook
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
     }
 
     pub fn set_hotkey_error(&self, e: Option<String>) {
@@ -270,7 +316,12 @@ impl VoiceHub {
     }
 
     pub fn settings_changed(&self, v: &crate::settings::Voice) {
-        if let Some(f) = self.settings_hook.read().unwrap_or_else(|e| e.into_inner()).clone() {
+        if let Some(f) = self
+            .settings_hook
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
             f(v);
         }
     }
@@ -315,7 +366,10 @@ impl VoiceHub {
             let name = sp["name"].as_str().unwrap_or("").to_string();
             for st in sp["styles"].as_array().into_iter().flatten() {
                 if let Some(id) = st["id"].as_u64() {
-                    m.insert(id as u32, (name.clone(), st["name"].as_str().unwrap_or("").to_string()));
+                    m.insert(
+                        id as u32,
+                        (name.clone(), st["name"].as_str().unwrap_or("").to_string()),
+                    );
                 }
             }
         }
@@ -328,7 +382,10 @@ impl VoiceHub {
 
     /// PC で続ける声の会話（10 分以内に話していれば、その会話）
     pub fn pc_conversation(&self) -> Option<String> {
-        lock(&self.pc_conversation).as_ref().filter(|(_, at)| crate::now_ms() - at < PC_CONTINUE_MS).map(|(id, _)| id.clone())
+        lock(&self.pc_conversation)
+            .as_ref()
+            .filter(|(_, at)| crate::now_ms() - at < PC_CONTINUE_MS)
+            .map(|(id, _)| id.clone())
     }
 
     pub fn set_pc_conversation(&self, id: &str) {
@@ -341,7 +398,14 @@ impl VoiceHub {
 
     /// 知らせを読み上げる（PC の窓がなければ何もしない）。問いかけなら答えを待つ
     pub fn announce(&self, text: String, ask: Option<ask::Ask>) {
-        let Some(f) = self.announce.read().unwrap_or_else(|e| e.into_inner()).clone() else { return };
+        let Some(f) = self
+            .announce
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        else {
+            return;
+        };
         if let Some(a) = &ask {
             *lock(&self.ask) = Some((a.clone(), crate::now_ms()));
         }
@@ -350,7 +414,10 @@ impl VoiceHub {
 
     /// 答えを待っている問いかけ（10 分を過ぎたものは除く）
     pub fn pending_ask(&self) -> Option<ask::Ask> {
-        lock(&self.ask).as_ref().filter(|(_, at)| crate::now_ms() - at < ask::ASK_TTL_MS).map(|(a, _)| a.clone())
+        lock(&self.ask)
+            .as_ref()
+            .filter(|(_, at)| crate::now_ms() - at < ask::ASK_TTL_MS)
+            .map(|(a, _)| a.clone())
     }
 
     pub fn clear_ask(&self) {
@@ -388,7 +455,10 @@ mod tests {
         assert_eq!(median(vec![4, 1, 3, 2]), Some(2));
         let h = VoiceHub::default();
         for i in 0..60 {
-            h.record(TurnTiming { stt_ms: i, ..Default::default() });
+            h.record(TurnTiming {
+                stt_ms: i,
+                ..Default::default()
+            });
         }
         let t = h.timings();
         assert_eq!((t.len(), t[0].stt_ms, t[49].stt_ms), (50, 59, 10));
@@ -399,7 +469,10 @@ mod tests {
         let h = VoiceHub::default();
         assert_eq!(h.character(3), None);
         h.remember_names(&serde_json::json!([{ "name": "ずんだもん", "styles": [{ "id": 3, "name": "ノーマル" }, { "id": 1, "name": "あまあま" }] }]));
-        assert_eq!(h.character(1), Some(("ずんだもん".into(), "あまあま".into())));
+        assert_eq!(
+            h.character(1),
+            Some(("ずんだもん".into(), "あまあま".into()))
+        );
     }
 
     #[test]
@@ -413,9 +486,23 @@ mod tests {
     #[test]
     fn 窓への知らせは画面が読む名前で書く() {
         // 画面（web/src/lib/voice.ts）は conversationId を読む。conversation_id だと会話を読み直さなかった（2026-12-01）
-        let j = serde_json::to_value(VoiceEvent::State { state: "thinking".into(), conversation_id: Some("c1".into()) }).unwrap();
-        assert_eq!(j, serde_json::json!({"type": "state", "state": "thinking", "conversationId": "c1"}));
-        let j = serde_json::to_value(VoiceEvent::Reply { conversation_id: None, text: "はい".into() }).unwrap();
-        assert_eq!(j, serde_json::json!({"type": "reply", "conversationId": null, "text": "はい"}));
+        let j = serde_json::to_value(VoiceEvent::State {
+            state: "thinking".into(),
+            conversation_id: Some("c1".into()),
+        })
+        .unwrap();
+        assert_eq!(
+            j,
+            serde_json::json!({"type": "state", "state": "thinking", "conversationId": "c1"})
+        );
+        let j = serde_json::to_value(VoiceEvent::Reply {
+            conversation_id: None,
+            text: "はい".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            j,
+            serde_json::json!({"type": "reply", "conversationId": null, "text": "はい"})
+        );
     }
 }

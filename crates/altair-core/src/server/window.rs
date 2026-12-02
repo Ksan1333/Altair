@@ -27,9 +27,15 @@ pub struct WindowInput {
     action: WindowAction,
 }
 
-pub async fn act(_owner: Owner, State(st): State<Shared>, Json(input): Json<WindowInput>) -> ApiResult<Json<Value>> {
+pub async fn act(
+    _owner: Owner,
+    State(st): State<Shared>,
+    Json(input): Json<WindowInput>,
+) -> ApiResult<Json<Value>> {
     let Some(hook) = st.window_hook() else {
-        return Err(ApiError::bad_request("この画面は Altair の窓ではありません"));
+        return Err(ApiError::bad_request(
+            "この画面は Altair の窓ではありません",
+        ));
     };
     let maximized = hook(input.action);
     Ok(Json(json!({ "maximized": maximized })))

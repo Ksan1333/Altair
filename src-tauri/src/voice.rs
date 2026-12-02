@@ -48,7 +48,8 @@ pub fn setup(app: &AppHandle, st: &Shared) -> tauri::Result<()> {
     let h = app.clone();
     st.voice().on_listen(move |conv| toggle(&h, conv));
     let h = app.clone();
-    st.voice().on_stop(move || h.state::<Arc<PcVoice>>().player.stop());
+    st.voice()
+        .on_stop(move || h.state::<Arc<PcVoice>>().player.stop());
     // 作業の知らせを読み上げる（voice/ask.rs）
     let h = app.clone();
     let weak = Arc::downgrade(st);
@@ -105,11 +106,20 @@ fn register_hotkey(app: &AppHandle, st: &Shared, v: &Voice) {
             st.voice().set_hotkey_error(None);
         }
         Err(e) => {
-            tracing::warn!("声: ホットキー {} を付けられません（ほかのアプリが使っているかもしれません）: {e}", v.hotkey);
+            tracing::warn!(
+                "声: ホットキー {} を付けられません（ほかのアプリが使っているかもしれません）: {e}",
+                v.hotkey
+            );
             let why = if e.to_string().contains("already registered") {
-                format!("{} はほかのアプリが使っているので付けられませんでした。別のキーにするか、空にして使わないようにしてください", v.hotkey)
+                format!(
+                    "{} はほかのアプリが使っているので付けられませんでした。別のキーにするか、空にして使わないようにしてください",
+                    v.hotkey
+                )
             } else {
-                format!("{} を付けられませんでした（{e}）。「Ctrl+Alt+A」のように書いてください", v.hotkey)
+                format!(
+                    "{} を付けられませんでした（{e}）。「Ctrl+Alt+A」のように書いてください",
+                    v.hotkey
+                )
             };
             st.voice().set_hotkey_error(Some(why));
         }
@@ -123,7 +133,9 @@ fn toggle(app: &AppHandle, conversation: Option<String>) {
 
 /// 録音を始める（録音中なら区切る）。follow は返事のあとに続けて聞くとき（6 秒話さなければ黙ってやめる）
 fn listen(app: &AppHandle, conversation: Option<String>, follow: bool) {
-    let Some(ctx) = app.try_state::<crate::Ctx>() else { return };
+    let Some(ctx) = app.try_state::<crate::Ctx>() else {
+        return;
+    };
     let st = ctx.state.clone();
     if !st.settings().voice.enabled {
         return;
@@ -149,7 +161,14 @@ fn listen(app: &AppHandle, conversation: Option<String>, follow: bool) {
     }
 }
 
-fn start(app: AppHandle, st: Shared, pc: Arc<PcVoice>, stop: Arc<AtomicBool>, conversation: Option<String>, follow: bool) {
+fn start(
+    app: AppHandle,
+    st: Shared,
+    pc: Arc<PcVoice>,
+    stop: Arc<AtomicBool>,
+    conversation: Option<String>,
+    follow: bool,
+) {
     let conversation = conversation.or_else(|| st.voice().pc_conversation());
     st.voice().state("listening", conversation.as_deref());
     // 録っている間に、聞き取りと読み上げの部品を起こしておく
@@ -160,14 +179,27 @@ fn start(app: AppHandle, st: Shared, pc: Arc<PcVoice>, stop: Arc<AtomicBool>, co
     });
     let end_ms = st.settings().voice.end_silence_ms;
     std::thread::spawn(move || {
-        let got = capture(&stop, end_ms, if follow { audio::FOLLOW_WAIT_MS } else { audio::START_WAIT_MS }, Some(&st));
+        let got = capture(
+            &stop,
+            end_ms,
+            if follow {
+                audio::FOLLOW_WAIT_MS
+            } else {
+                audio::START_WAIT_MS
+            },
+            Some(&st),
+        );
         *pc.listening.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let (speech, by_silence) = match got {
             Ok(x) => x,
             Err(e) => {
                 tracing::warn!("声: 録音できません: {e}");
                 st.voice().state("idle", conversation.as_deref());
-                st.voice().emit(altair_core::voice::VoiceEvent::Done { conversation_id: conversation, text: String::new(), error: Some(e) });
+                st.voice().emit(altair_core::voice::VoiceEvent::Done {
+                    conversation_id: conversation,
+                    text: String::new(),
+                    error: Some(e),
+                });
                 return;
             }
         };
@@ -202,10 +234,19 @@ enum Job {
 }
 
 /// 作業の知らせを読み上げる。やりとりの途中なら終わるまで待つ（2 分まで。待ちきれなければ読まない。知らせは画面に残る）
-async fn announce(app: AppHandle, st: Shared, text: String, ask: Option<altair_core::voice::ask::Ask>) {
+async fn announce(
+    app: AppHandle,
+    st: Shared,
+    text: String,
+    ask: Option<altair_core::voice::ask::Ask>,
+) {
     let pc = app.state::<Arc<PcVoice>>().inner().clone();
     for _ in 0..240 {
-        let listening = pc.listening.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        let listening = pc
+            .listening
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some();
         if !(st.voice().busy() || pc.player.busy(0) || listening) {
             // 待っている間に画面で答えていたら読まない（2026-12-01 に「もう許可したのに声で聞かれる」と言われた）
             if let Some(a) = &ask
@@ -251,15 +292,22 @@ async fn run_turn(app: AppHandle, st: Shared, pc: Arc<PcVoice>, job: Job) {
             return;
         }
         match o {
-            Out::Heard { text, conversation, .. } => {
+            Out::Heard {
+                text, conversation, ..
+            } => {
                 heard = !text.trim().is_empty();
                 conv = conversation.map(|c| c.id);
-                st.voice().emit(altair_core::voice::VoiceEvent::Heard { conversation_id: conv.clone() });
+                st.voice().emit(altair_core::voice::VoiceEvent::Heard {
+                    conversation_id: conv.clone(),
+                });
             }
             // 返事を会話の画面に先に出す
             Out::Delta(t) => {
                 reply.push_str(&t);
-                st.voice().emit(altair_core::voice::VoiceEvent::Reply { conversation_id: conv.clone(), text: reply.clone() });
+                st.voice().emit(altair_core::voice::VoiceEvent::Reply {
+                    conversation_id: conv.clone(),
+                    text: reply.clone(),
+                });
             }
             Out::Audio { wav, .. } => {
                 spoke = true;
@@ -271,7 +319,11 @@ async fn run_turn(app: AppHandle, st: Shared, pc: Arc<PcVoice>, job: Job) {
     // 答えが問いかけで終わったら、続けて少しの間聞く（名前を呼ばなくても答えられる。会話が終わる返事のあとは聞かない）。
     // 知らせで問いかけたときは、答えを聞く
     let v = st.settings().voice;
-    let asked = announcing && st.voice().pending_ask().is_some_and(|a| altair_core::voice::ask::still_open(&st, &a));
+    let asked = announcing
+        && st
+            .voice()
+            .pending_ask()
+            .is_some_and(|a| altair_core::voice::ask::still_open(&st, &a));
     let follow = heard && v.follow_up && altair_core::voice::intent::asks_back(&reply);
     if !(spoke && v.enabled && (asked || follow)) {
         return;
@@ -295,7 +347,9 @@ async fn run_turn(app: AppHandle, st: Shared, pc: Arc<PcVoice>, job: Job) {
 
 /// トレイの説明：聞いている・呼びかけを待っている・ふだん
 fn tray_tip(app: &AppHandle, listening: bool) {
-    let waiting = app.try_state::<Arc<PcVoice>>().is_some_and(|pc| pc.wake_mode.load(Ordering::SeqCst));
+    let waiting = app
+        .try_state::<Arc<PcVoice>>()
+        .is_some_and(|pc| pc.wake_mode.load(Ordering::SeqCst));
     if let Some(tray) = app.tray_by_id(crate::TRAY) {
         let tip = if listening {
             "Altair（聞いています）"
@@ -310,12 +364,16 @@ fn tray_tip(app: &AppHandle, listening: bool) {
 
 /// トレイから呼びかけを入れる・切る（声を入れていないときは入れない）
 pub fn toggle_wake_from_tray(app: &AppHandle) {
-    let Some(ctx) = app.try_state::<crate::Ctx>() else { return };
+    let Some(ctx) = app.try_state::<crate::Ctx>() else {
+        return;
+    };
     let st = ctx.state.clone();
     let cur = st.settings().voice;
     let next = !(cur.enabled && cur.wake_word);
     if next && !(cur.enabled && st.voice().engines.installed().ready()) {
-        tracing::warn!("声: 声を入れていないので、呼びかけは入れられません（設定の「声」で入れてください）");
+        tracing::warn!(
+            "声: 声を入れていないので、呼びかけは入れられません（設定の「声」で入れてください）"
+        );
         sync_wake(app, &st, &cur);
         return;
     }
@@ -415,7 +473,11 @@ fn wake_loop(app: AppHandle, st: Shared, pc: Arc<PcVoice>, run: Arc<AtomicBool>)
             };
             // 録音・聞き取りの間だけ休む。考えている・読み上げている間も聞き、話しかけられたら割り込む
             let paused = checking.load(Ordering::Relaxed)
-                || pc.listening.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+                || pc
+                    .listening
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_some()
                 || (!barged && matches!(st.voice().current().as_str(), "listening" | "hearing"));
             if paused {
                 ep = wake_ep(&st);
@@ -440,7 +502,8 @@ fn wake_loop(app: AppHandle, st: Shared, pc: Arc<PcVoice>, run: Arc<AtomicBool>)
                         barged = true;
                         ep.relax();
                         st.voice().emit(altair_core::voice::VoiceEvent::Wake);
-                        st.voice().state("listening", st.voice().pc_conversation().as_deref());
+                        st.voice()
+                            .state("listening", st.voice().pc_conversation().as_deref());
                     }
                     audio::Gate::Keep => {}
                 }
@@ -448,19 +511,36 @@ fn wake_loop(app: AppHandle, st: Shared, pc: Arc<PcVoice>, run: Arc<AtomicBool>)
             match ep.push(&mono) {
                 Endpoint::Listening => {
                     // やりとりの途中でなく、名前だけを言って黙ったら先に聞き取る
-                    let calm = !barged && !st.voice().busy() && !pc.player.busy(0) && pc.wake_mode.load(Ordering::SeqCst) && st.voice().wake_learned().is_none();
-                    if calm && early.is_none() && ep.speaking() && ep.silence_ms() >= EARLY_SILENCE_MS {
+                    let calm = !barged
+                        && !st.voice().busy()
+                        && !pc.player.busy(0)
+                        && pc.wake_mode.load(Ordering::SeqCst)
+                        && st.voice().wake_learned().is_none();
+                    if calm
+                        && early.is_none()
+                        && ep.speaking()
+                        && ep.silence_ms() >= EARLY_SILENCE_MS
+                    {
                         let speech = ep.speech_so_far();
                         let n = speech.len();
-                        if n >= audio::STT_RATE as usize * 3 / 10 && n <= audio::STT_RATE as usize * 3 {
+                        if n >= audio::STT_RATE as usize * 3 / 10
+                            && n <= audio::STT_RATE as usize * 3
+                        {
                             early_seq += 1;
                             early = Some(early_seq);
                             let (s, slot, seq) = (st.clone(), early_slot.clone(), early_seq);
                             tauri::async_runtime::spawn(async move {
                                 let v = s.settings().voice;
                                 altair_core::voice::wake::set_names(&v.wake_name, &v.wake_words);
-                                let wav = audio::wav_pcm16(&audio::to_i16(&speech), audio::STT_RATE);
-                                let text = s.voice().engines.transcribe_scored(wav, v.gpu).await.ok().map(|(t, _, _)| t);
+                                let wav =
+                                    audio::wav_pcm16(&audio::to_i16(&speech), audio::STT_RATE);
+                                let text = s
+                                    .voice()
+                                    .engines
+                                    .transcribe_scored(wav, v.gpu)
+                                    .await
+                                    .ok()
+                                    .map(|(t, _, _)| t);
                                 *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((seq, text));
                             });
                         }
@@ -470,15 +550,26 @@ fn wake_loop(app: AppHandle, st: Shared, pc: Arc<PcVoice>, run: Arc<AtomicBool>)
                             // 続けて話し始めた：区切りまで待つ
                             early = None;
                         } else {
-                            let got = early_slot.lock().unwrap_or_else(|e| e.into_inner()).take_if(|(s, _)| *s == seq).map(|(_, t)| t);
+                            let got = early_slot
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .take_if(|(s, _)| *s == seq)
+                                .map(|(_, t)| t);
                             if let Some(text) = got {
                                 early = None;
-                                if text.as_deref().and_then(altair_core::voice::wake::wake_split).is_some_and(|r| r.is_empty()) {
-                                    tracing::info!("声: 呼びかけを聞きました（名前だけ・先に聞き取り）");
+                                if text
+                                    .as_deref()
+                                    .and_then(altair_core::voice::wake::wake_split)
+                                    .is_some_and(|r| r.is_empty())
+                                {
+                                    tracing::info!(
+                                        "声: 呼びかけを聞きました（名前だけ・先に聞き取り）"
+                                    );
                                     ep = wake_ep(&st);
                                     st.voice().emit(altair_core::voice::VoiceEvent::Wake);
                                     checking.store(true, Ordering::Relaxed);
-                                    let (a, s, p, c) = (app.clone(), st.clone(), pc.clone(), checking.clone());
+                                    let (a, s, p, c) =
+                                        (app.clone(), st.clone(), pc.clone(), checking.clone());
                                     tauri::async_runtime::spawn(async move {
                                         answer_name(&a, &s, &p).await;
                                         c.store(false, Ordering::Relaxed);
@@ -536,10 +627,20 @@ async fn answer_name(app: &AppHandle, st: &Shared, pc: &Arc<PcVoice>) {
     static HAI: std::sync::Mutex<Hai> = std::sync::Mutex::new(None);
     let v = st.settings().voice;
     let key = (v.speaker, v.speed.to_bits(), v.volume);
-    let cached = HAI.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(k, _)| *k == key).map(|(_, w)| w.clone());
+    let cached = HAI
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .filter(|(k, _)| *k == key)
+        .map(|(_, w)| w.clone());
     let wav = match cached {
         Some(w) => Some(w),
-        None => match st.voice().engines.synthesize("はい", v.speaker, v.speed, v.volume).await {
+        None => match st
+            .voice()
+            .engines
+            .synthesize("はい", v.speaker, v.speed, v.volume)
+            .await
+        {
             Ok(w) => {
                 *HAI.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, w.clone()));
                 Some(w)
@@ -571,7 +672,9 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
     drop(speech);
     let t = Instant::now();
     altair_core::voice::wake::set_names(&v.wake_name, &v.wake_words);
-    let Ok((text, _, logprob)) = st.voice().engines.transcribe_scored(wav, v.gpu).await else { return };
+    let Ok((text, _, logprob)) = st.voice().engines.transcribe_scored(wav, v.gpu).await else {
+        return;
+    };
     let stt_ms = t.elapsed().as_millis() as i64;
     // 呼び方を録音して覚えている間は、聞こえた言葉を覚えるだけ
     if st.voice().wake_learn_push(&text) {
@@ -583,16 +686,30 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
     // 考えている・読み上げている途中なら割り込む。ただし自分の声を拾っただけなら無視する
     // 読み上げの途中で人の声と決めて止めたもの（2026-12-03）：言ったことをそのまま頼みにする（聞き取れなければ聞き直す）
     if barged {
-        let said = altair_core::voice::wake::wake_split(&text).unwrap_or_else(|| text.trim().to_string());
-        if said.is_empty() || altair_core::voice::wake::is_noise(&said, "", logprob, false, false) || altair_core::voice::wake::is_echo(&said, &st.voice().said()) {
+        let said =
+            altair_core::voice::wake::wake_split(&text).unwrap_or_else(|| text.trim().to_string());
+        if said.is_empty()
+            || altair_core::voice::wake::is_noise(&said, "", logprob, false, false)
+            || altair_core::voice::wake::is_echo(&said, &st.voice().said())
+        {
             // 物音か、自分の声を拾っただけ：続きを読む
-            tracing::info!("声: 途中の音は言葉ではなかったので、続きを読みます（{} 文字・確からしさ {:?}）", said.chars().count(), logprob);
+            tracing::info!(
+                "声: 途中の音は言葉ではなかったので、続きを読みます（{} 文字・確からしさ {:?}）",
+                said.chars().count(),
+                logprob
+            );
             let going = pc.player.busy(0) || st.voice().busy();
             pc.player.resume();
-            st.voice().state(if going { "speaking" } else { "idle" }, st.voice().pc_conversation().as_deref());
+            st.voice().state(
+                if going { "speaking" } else { "idle" },
+                st.voice().pc_conversation().as_deref(),
+            );
             return;
         }
-        tracing::info!("声: 読み上げの途中で話しかけられたので止めました（{} 文字）", said.chars().count());
+        tracing::info!(
+            "声: 読み上げの途中で話しかけられたので止めました（{} 文字）",
+            said.chars().count()
+        );
         st.voice().interrupt();
         pc.player.stop();
         let req = TurnRequest {
@@ -608,7 +725,9 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
         return;
     }
     let barge = st.voice().busy() || pc.player.busy(0);
-    if text.trim().is_empty() || barge && altair_core::voice::wake::is_echo(&text, &st.voice().said()) {
+    if text.trim().is_empty()
+        || barge && altair_core::voice::wake::is_echo(&text, &st.voice().said())
+    {
         return;
     }
     // 名前で始まれば呼びかけ。途中なら、名前がなくても割り込む（設定の bargeIn。2026-12-01 ユーザーの希望
@@ -618,19 +737,31 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
         Some(r) if v.wake_word => r,
         _ if barge && v.barge_in => {
             if !altair_core::voice::wake::barge_ok(&text, &st.voice().said(), logprob) {
-                tracing::info!("声: 途中の声を割り込みにしませんでした（{} 文字・確からしさ {:?}）", text.chars().count(), logprob);
+                tracing::info!(
+                    "声: 途中の声を割り込みにしませんでした（{} 文字・確からしさ {:?}）",
+                    text.chars().count(),
+                    logprob
+                );
                 return;
             }
             text.trim().to_string()
         }
         _ => {
-            if v.wake_word && let Some(head) = altair_core::voice::wake::near_wake(&text) {
-                tracing::info!("声: 呼びかけに近い言葉を聞きましたが、認めませんでした（頭：{head}・確からしさ {logprob:?}）");
+            if v.wake_word
+                && let Some(head) = altair_core::voice::wake::near_wake(&text)
+            {
+                tracing::info!(
+                    "声: 呼びかけに近い言葉を聞きましたが、認めませんでした（頭：{head}・確からしさ {logprob:?}）"
+                );
             }
             return;
         }
     };
-    tracing::info!("声: 呼びかけを聞きました（続き {} 文字{}）", rest.chars().count(), if barge { "・割り込み" } else { "" });
+    tracing::info!(
+        "声: 呼びかけを聞きました（続き {} 文字{}）",
+        rest.chars().count(),
+        if barge { "・割り込み" } else { "" }
+    );
     // 画面の早見盤を波打たせる
     st.voice().emit(altair_core::voice::VoiceEvent::Wake);
     if barge {
@@ -676,7 +807,12 @@ struct MicHub {
     lost: bool,
 }
 
-static MIC: Mutex<MicHub> = Mutex::new(MicHub { state: MicState::Closed, subs: Vec::new(), next: 0, lost: false });
+static MIC: Mutex<MicHub> = Mutex::new(MicHub {
+    state: MicState::Closed,
+    subs: Vec::new(),
+    next: 0,
+    lost: false,
+});
 
 fn mic() -> std::sync::MutexGuard<'static, MicHub> {
     MIC.lock().unwrap_or_else(|e| e.into_inner())
@@ -709,7 +845,9 @@ fn open_input() -> Result<Input, String> {
                 // 開くのはマイクの係のスレッド。開けたかを待つ間も鍵を持ち、ほかの受け取り手が二重に開かないようにする
                 let (ready_tx, ready_rx) = mpsc::channel();
                 std::thread::spawn(move || mic_thread(ready_tx));
-                let (r, c) = ready_rx.recv().map_err(|_| "マイクを開けません".to_string())??;
+                let (r, c) = ready_rx
+                    .recv()
+                    .map_err(|_| "マイクを開けません".to_string())??;
                 hub.state = MicState::Open(r, c);
                 hub.lost = false;
                 (r, c)
@@ -726,18 +864,32 @@ fn open_input() -> Result<Input, String> {
 fn mic_thread(ready: mpsc::Sender<Result<(u32, u16), String>>) {
     let opened = (|| -> Result<(cpal::Stream, u32, u16), String> {
         let host = cpal::default_host();
-        let dev = host.default_input_device().ok_or("マイクが見つかりません")?;
-        let cfg = dev.default_input_config().map_err(|e| format!("マイクの設定を読めません: {e}"))?;
+        let dev = host
+            .default_input_device()
+            .ok_or("マイクが見つかりません")?;
+        let cfg = dev
+            .default_input_config()
+            .map_err(|e| format!("マイクの設定を読めません: {e}"))?;
         let (rate, channels) = (cfg.sample_rate(), cfg.channels());
         let stream = match cfg.sample_format() {
-            cpal::SampleFormat::F32 => dev.build_input_stream::<f32, _, _>(cfg.config(), |d: &[f32], _| deliver(d.to_vec()), mic_error, None),
-            cpal::SampleFormat::I16 => {
-                dev.build_input_stream::<i16, _, _>(cfg.config(), |d: &[i16], _| deliver(d.iter().map(|&s| f32::from(s) / 32768.0).collect()), mic_error, None)
-            }
+            cpal::SampleFormat::F32 => dev.build_input_stream::<f32, _, _>(
+                cfg.config(),
+                |d: &[f32], _| deliver(d.to_vec()),
+                mic_error,
+                None,
+            ),
+            cpal::SampleFormat::I16 => dev.build_input_stream::<i16, _, _>(
+                cfg.config(),
+                |d: &[i16], _| deliver(d.iter().map(|&s| f32::from(s) / 32768.0).collect()),
+                mic_error,
+                None,
+            ),
             f => return Err(format!("このマイクの形（{f}）には対応していません")),
         }
         .map_err(|e| format!("マイクを開けません: {e}"))?;
-        stream.play().map_err(|e| format!("録音を始められません: {e}"))?;
+        stream
+            .play()
+            .map_err(|e| format!("録音を始められません: {e}"))?;
         Ok((stream, rate, channels))
     })();
     let stream = match opened {
@@ -777,14 +929,23 @@ fn deliver(chunk: Vec<f32>) {
     hub.subs.retain(|(_, tx)| {
         i += 1;
         // 最後の手には写さずに渡す
-        let c = if i == n { chunk.take().unwrap_or_default() } else { chunk.clone().unwrap_or_default() };
+        let c = if i == n {
+            chunk.take().unwrap_or_default()
+        } else {
+            chunk.clone().unwrap_or_default()
+        };
         tx.send(c).is_ok()
     });
 }
 
 /// マイクの流れのエラー。外れたら開き直してもらう。途切れは続けて出るので、1 分に 1 回、数をまとめて書く
 fn mic_error(e: cpal::Error) {
-    if matches!(e.kind(), cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::StreamInvalidated) {
+    if matches!(
+        e.kind(),
+        cpal::ErrorKind::DeviceNotAvailable
+            | cpal::ErrorKind::DeviceChanged
+            | cpal::ErrorKind::StreamInvalidated
+    ) {
         tracing::warn!("声: マイクが外れたか変わりました: {e}");
         mic().lost = true;
         return;
@@ -804,14 +965,20 @@ fn mic_error(e: cpal::Error) {
 /// 無音がこれだけ続いたら、話し終わりを待つ間に先に聞き取りを始める
 const AHEAD_MS: u32 = 600;
 
-fn capture(stop: &AtomicBool, end_ms: u32, start_wait_ms: u32, ahead: Option<&Shared>) -> Result<(Vec<f32>, bool), String> {
+fn capture(
+    stop: &AtomicBool,
+    end_ms: u32,
+    start_wait_ms: u32,
+    ahead: Option<&Shared>,
+) -> Result<(Vec<f32>, bool), String> {
     let (stream, rate, channels, rx) = open_input()?;
     let mut ep = Endpointer::with(end_ms, start_wait_ms);
     // 間ごとに 1 回だけ先に聞き取る（話し続けたら次の間でまた）
     let mut ahead_done = false;
     let noise_suppress = ahead.is_none_or(|s| s.settings().voice.noise_suppress);
     let mut denoise = audio::Denoiser::default();
-    let deadline = Instant::now() + Duration::from_millis(u64::from(audio::MAX_SPEECH_MS + start_wait_ms + 2_000));
+    let deadline = Instant::now()
+        + Duration::from_millis(u64::from(audio::MAX_SPEECH_MS + start_wait_ms + 2_000));
     let by_silence = loop {
         if stop.load(Ordering::Relaxed) || Instant::now() > deadline {
             break false;
@@ -820,10 +987,16 @@ fn capture(stop: &AtomicBool, end_ms: u32, start_wait_ms: u32, ahead: Option<&Sh
             Ok(c) => c,
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             // マイクが外れた（mic_thread が受け取り手を切った）
-            Err(mpsc::RecvTimeoutError::Disconnected) => return Err("録音の途中でマイクが外れました".into()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err("録音の途中でマイクが外れました".into());
+            }
         };
         let mono = audio::resample(&audio::downmix(&chunk, channels), rate, audio::STT_RATE);
-        let mono = if noise_suppress { denoise.push(&mono).0 } else { mono };
+        let mono = if noise_suppress {
+            denoise.push(&mono).0
+        } else {
+            mono
+        };
         match ep.push(&mono) {
             Endpoint::Listening => {}
             Endpoint::Done => break true,
@@ -833,13 +1006,18 @@ fn capture(stop: &AtomicBool, end_ms: u32, start_wait_ms: u32, ahead: Option<&Sh
         let silence = ep.silence_ms();
         if silence < AHEAD_MS {
             ahead_done = false;
-        } else if !ahead_done && end_ms > AHEAD_MS + 200 && let Some(st) = ahead {
+        } else if !ahead_done
+            && end_ms > AHEAD_MS + 200
+            && let Some(st) = ahead
+        {
             // ここで区切れば同じ声になるので、先に聞き取っておく（engines.rs の transcribe_ahead）
             ahead_done = true;
             let wav = audio::wav_pcm16(&audio::to_i16(&ep.speech_so_far()), audio::STT_RATE);
             if let Ok(wav) = altair_core::voice::flow::normalize(&wav) {
                 let (st, gpu) = (st.clone(), st.settings().voice.gpu);
-                tauri::async_runtime::spawn(async move { st.voice().engines.transcribe_ahead(wav, gpu).await });
+                tauri::async_runtime::spawn(async move {
+                    st.voice().engines.transcribe_ahead(wav, gpu).await
+                });
             }
         }
     };
@@ -852,7 +1030,12 @@ fn speak(st: &Shared, pc: &PcVoice, wav: Vec<u8>) {
     const STEP_MS: u32 = 40;
     let levels = audio::mouth_levels(&wav, STEP_MS);
     let at_ms = pc.player.play(wav);
-    st.voice().emit(altair_core::voice::VoiceEvent::Mouth { speaker: st.settings().voice.speaker, at_ms, step_ms: STEP_MS, levels });
+    st.voice().emit(altair_core::voice::VoiceEvent::Mouth {
+        speaker: st.settings().voice.speaker,
+        at_ms,
+        step_ms: STEP_MS,
+        levels,
+    });
 }
 
 enum Cmd {
@@ -882,7 +1065,13 @@ impl Default for Player {
         let paused: Paused = Arc::default();
         let p = paused.clone();
         std::thread::spawn(move || play_loop(rx, p));
-        Self { tx, busy_until, epoch: AtomicI64::new(0), paused, paused_at: AtomicI64::new(0) }
+        Self {
+            tx,
+            busy_until,
+            epoch: AtomicI64::new(0),
+            paused,
+            paused_at: AtomicI64::new(0),
+        }
     }
 }
 
@@ -893,7 +1082,8 @@ impl Player {
         let now = altair_core::now_ms();
         let from = self.busy_until.load(Ordering::Relaxed).max(now);
         if let Some(p) = audio::read_wav(&wav) {
-            self.busy_until.store(from + p.duration_ms() as i64, Ordering::Relaxed);
+            self.busy_until
+                .store(from + p.duration_ms() as i64, Ordering::Relaxed);
         }
         let _ = self.tx.send(Cmd::Play(wav));
         from
@@ -913,7 +1103,8 @@ impl Player {
     /// 一時停止する（残りは取っておく）
     fn pause(&self) {
         if !self.paused.swap(true, Ordering::SeqCst) {
-            self.paused_at.store(altair_core::now_ms(), Ordering::Relaxed);
+            self.paused_at
+                .store(altair_core::now_ms(), Ordering::Relaxed);
         }
     }
 
@@ -927,12 +1118,14 @@ impl Player {
 
     /// 流している最中か（margin_ms は流し終わってからも休む長さ）。一時停止している間も流している最中とみなす
     fn busy(&self, margin_ms: i64) -> bool {
-        self.paused.load(Ordering::SeqCst) || altair_core::now_ms() < self.busy_until.load(Ordering::Relaxed) + margin_ms
+        self.paused.load(Ordering::SeqCst)
+            || altair_core::now_ms() < self.busy_until.load(Ordering::Relaxed) + margin_ms
     }
 
     /// スピーカーから声が出ている最中か（一時停止している間は出ていない）
     fn sounding(&self) -> bool {
-        !self.paused.load(Ordering::SeqCst) && altair_core::now_ms() < self.busy_until.load(Ordering::Relaxed)
+        !self.paused.load(Ordering::SeqCst)
+            && altair_core::now_ms() < self.busy_until.load(Ordering::Relaxed)
     }
 }
 
@@ -945,7 +1138,9 @@ fn play_loop(rx: mpsc::Receiver<Cmd>, paused: Paused) {
     loop {
         match rx.recv_timeout(Duration::from_millis(250)) {
             Ok(Cmd::Play(wav)) => {
-                let Some(pcm) = audio::read_wav(&wav) else { continue };
+                let Some(pcm) = audio::read_wav(&wav) else {
+                    continue;
+                };
                 if out.is_none() {
                     match open_output(queue.clone(), paused.clone()) {
                         Ok(o) => out = Some(o),
@@ -956,9 +1151,16 @@ fn play_loop(rx: mpsc::Receiver<Cmd>, paused: Paused) {
                     }
                 }
                 let rate = out.as_ref().map(|o| o.1).unwrap_or(pcm.rate);
-                let f: Vec<f32> = pcm.samples.iter().map(|&s| f32::from(s) / 32768.0).collect();
+                let f: Vec<f32> = pcm
+                    .samples
+                    .iter()
+                    .map(|&s| f32::from(s) / 32768.0)
+                    .collect();
                 let mono = audio::downmix(&f, pcm.channels);
-                queue.lock().unwrap_or_else(|e| e.into_inner()).extend(audio::resample(&mono, pcm.rate, rate));
+                queue
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .extend(audio::resample(&mono, pcm.rate, rate));
                 empty_since = None;
             }
             Ok(Cmd::Stop) => queue.lock().unwrap_or_else(|e| e.into_inner()).clear(),
@@ -978,7 +1180,9 @@ fn play_loop(rx: mpsc::Receiver<Cmd>, paused: Paused) {
 /// 既定のスピーカーを開く。戻り値は出力と、その速さ（モノラルの声を全チャンネルに同じに流す）
 fn open_output(queue: Queue, paused: Paused) -> Result<(cpal::Stream, u32), String> {
     let host = cpal::default_host();
-    let dev = host.default_output_device().ok_or("スピーカーが見つかりません")?;
+    let dev = host
+        .default_output_device()
+        .ok_or("スピーカーが見つかりません")?;
     let cfg = dev.default_output_config().map_err(|e| e.to_string())?;
     let (rate, ch) = (cfg.sample_rate(), usize::from(cfg.channels().max(1)));
     let err = |e: cpal::Error| tracing::warn!("声: 再生の途中で: {e}");
@@ -1025,5 +1229,12 @@ fn open_output(queue: Queue, paused: Paused) -> Result<(cpal::Stream, u32), Stri
 
 /// 呼びかけを待つときの区切り方（「アルタイル、」のあとの間で切らないよう、話し終わりの待ちより長め）
 fn wake_ep(st: &Shared) -> Endpointer {
-    Endpointer::with(st.settings().voice.end_silence_ms.max(audio::WAKE_SILENCE_MS), audio::START_WAIT_MS).strict()
+    Endpointer::with(
+        st.settings()
+            .voice
+            .end_silence_ms
+            .max(audio::WAKE_SILENCE_MS),
+        audio::START_WAIT_MS,
+    )
+    .strict()
 }

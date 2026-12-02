@@ -51,7 +51,10 @@ pub struct CatalogApp {
 
 /// catalog.json の場所（`%USERPROFILE%\Documents\Claude\KsanHub\catalog.json`）
 pub fn catalog_path(home: &Path) -> PathBuf {
-    home.join("Documents").join("Claude").join("KsanHub").join("catalog.json")
+    home.join("Documents")
+        .join("Claude")
+        .join("KsanHub")
+        .join("catalog.json")
 }
 
 /// `%名前%` を、引数で渡した「名前→値」で展開する（純粋。環境変数は読まない）。
@@ -71,7 +74,11 @@ pub fn expand(s: &str, vars: &BTreeMap<String, String>) -> String {
             Some(b) => {
                 let name = &after[..b];
                 // Windows の環境変数の名前は大文字・小文字を区別しない（%LocalAppData% と %LOCALAPPDATA% は同じ）
-                match vars.get(name).or_else(|| vars.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v)) {
+                match vars.get(name).or_else(|| {
+                    vars.iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                        .map(|(_, v)| v)
+                }) {
                     Some(v) => out.push_str(v),
                     None => {
                         out.push('%');
@@ -96,7 +103,11 @@ pub enum LaunchTarget {
 
 /// id のアプリを catalog から引き、開く対象を返す（見つからない・開けないときは None）。
 /// 画面から送られたパスや URL は使わず、catalog の値だけを使う。
-pub fn launch_target(home: &Path, vars: &BTreeMap<String, String>, id: &str) -> Option<LaunchTarget> {
+pub fn launch_target(
+    home: &Path,
+    vars: &BTreeMap<String, String>,
+    id: &str,
+) -> Option<LaunchTarget> {
     let path = catalog_path(home);
     let text = std::fs::read_to_string(&path).ok()?;
     let raw = serde_json::from_str::<RawCatalog>(&text).ok()?;
@@ -110,7 +121,10 @@ pub fn launch_target(home: &Path, vars: &BTreeMap<String, String>, id: &str) -> 
 
 /// `cmd /c start` に渡してよい URL か。https で始まり、cmd の特別な文字を含まないものだけ。
 pub fn url_is_safe(url: &str) -> bool {
-    url.starts_with("https://") && !url.chars().any(|c| matches!(c, '"' | '&' | '|' | '^' | '<' | '>' | '%'))
+    url.starts_with("https://")
+        && !url
+            .chars()
+            .any(|c| matches!(c, '"' | '&' | '|' | '^' | '<' | '>' | '%'))
 }
 
 /// catalog.json を読んで一覧にする。見つからない・読めない・形が違うときは空と理由を返す。ファイルは書き換えない。
@@ -119,21 +133,44 @@ pub fn list(home: &Path, vars: &BTreeMap<String, String>) -> (Vec<CatalogApp>, O
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return (Vec::new(), Some("KsanHub の catalog.json が見つかりません".into()));
+            return (
+                Vec::new(),
+                Some("KsanHub の catalog.json が見つかりません".into()),
+            );
         }
-        Err(e) => return (Vec::new(), Some(format!("KsanHub の catalog.json を読めません: {e}"))),
+        Err(e) => {
+            return (
+                Vec::new(),
+                Some(format!("KsanHub の catalog.json を読めません: {e}")),
+            );
+        }
     };
     let raw = match serde_json::from_str::<RawCatalog>(&text) {
         Ok(r) => r,
-        Err(e) => return (Vec::new(), Some(format!("catalog.json の形が読めません: {e}"))),
+        Err(e) => {
+            return (
+                Vec::new(),
+                Some(format!("catalog.json の形が読めません: {e}")),
+            );
+        }
     };
     let apps = raw
         .apps
         .into_iter()
         .map(|a| {
-            let installed = a.launch.as_deref().map(|launch| Path::new(&expand(launch, vars)).is_file());
+            let installed = a
+                .launch
+                .as_deref()
+                .map(|launch| Path::new(&expand(launch, vars)).is_file());
             let url = if a.kind == "pages" { a.url } else { None };
-            CatalogApp { id: a.id, name: a.name, description: a.tagline, kind: a.kind, installed, url }
+            CatalogApp {
+                id: a.id,
+                name: a.name,
+                description: a.tagline,
+                kind: a.kind,
+                installed,
+                url,
+            }
         })
         .collect();
     (apps, None)
@@ -144,17 +181,26 @@ mod tests {
     use super::*;
 
     fn vars(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     #[test]
     fn 環境変数の名前を展開し_知らない名前はそのまま() {
         let v = vars(&[("LOCALAPPDATA", r"C:\Users\sample\AppData\Local")]);
-        assert_eq!(expand(r"%LOCALAPPDATA%\Programs\App\App.exe", &v), r"C:\Users\sample\AppData\Local\Programs\App\App.exe");
+        assert_eq!(
+            expand(r"%LOCALAPPDATA%\Programs\App\App.exe", &v),
+            r"C:\Users\sample\AppData\Local\Programs\App\App.exe"
+        );
         assert_eq!(expand("%NOPE%\\x", &v), "%NOPE%\\x");
         assert_eq!(expand("no-percent", &v), "no-percent");
         // 名前の大文字・小文字は区別しない（Windows と同じ）
-        assert_eq!(expand(r"%LocalAppData%\x", &v), r"C:\Users\sample\AppData\Local\x");
+        assert_eq!(
+            expand(r"%LocalAppData%\x", &v),
+            r"C:\Users\sample\AppData\Local\x"
+        );
         assert_eq!(expand("%LOCALAPPDATA", &v), "%LOCALAPPDATA");
     }
 
@@ -179,13 +225,24 @@ mod tests {
                 { "id": "weird", "name": "Weird", "kind": "unknown-kind" }
             ]
         });
-        std::fs::write(ksanhub.join("catalog.json"), serde_json::to_vec(&catalog).unwrap()).unwrap();
+        std::fs::write(
+            ksanhub.join("catalog.json"),
+            serde_json::to_vec(&catalog).unwrap(),
+        )
+        .unwrap();
 
         let appdir = apps_dir.to_string_lossy().into_owned();
         let (apps, reason) = list(home.path(), &vars(&[("APPDIR", appdir.as_str())]));
         assert!(reason.is_none(), "{reason:?}");
         assert_eq!(apps.len(), 4);
-        assert_eq!((apps[0].id.as_str(), apps[0].name.as_str(), apps[0].description.as_str()), ("instavault", "InstaVault", "金庫"));
+        assert_eq!(
+            (
+                apps[0].id.as_str(),
+                apps[0].name.as_str(),
+                apps[0].description.as_str()
+            ),
+            ("instavault", "InstaVault", "金庫")
+        );
         assert_eq!(apps[0].installed, Some(true));
         assert_eq!(apps[0].url, None);
         assert_eq!(apps[1].installed, Some(false));
@@ -214,18 +271,31 @@ mod tests {
                 { "id": "altair", "name": "Altair", "kind": "velopack", "launch": "%APPDIR%\\Apps\\InstaVault.exe" }
             ]
         });
-        std::fs::write(ksanhub.join("catalog.json"), serde_json::to_vec(&catalog).unwrap()).unwrap();
+        std::fs::write(
+            ksanhub.join("catalog.json"),
+            serde_json::to_vec(&catalog).unwrap(),
+        )
+        .unwrap();
         let appdir = home.path().to_string_lossy().into_owned();
         let v = vars(&[("APPDIR", appdir.as_str())]);
 
-        assert_eq!(launch_target(home.path(), &v, "instavault"), Some(LaunchTarget::Path(exe)));
-        assert_eq!(launch_target(home.path(), &v, "basho"), Some(LaunchTarget::Url("https://example.com/".into())));
+        assert_eq!(
+            launch_target(home.path(), &v, "instavault"),
+            Some(LaunchTarget::Path(exe))
+        );
+        assert_eq!(
+            launch_target(home.path(), &v, "basho"),
+            Some(LaunchTarget::Url("https://example.com/".into()))
+        );
         // 展開した先がない・url のない種類・知らない id は開けない
         assert_eq!(launch_target(home.path(), &v, "gone"), None);
         assert_eq!(launch_target(home.path(), &v, "web"), None);
         assert_eq!(launch_target(home.path(), &v, "nope"), None);
         // altair も catalog の値としては引ける（断るかどうかはサーバーが決める）
-        assert!(matches!(launch_target(home.path(), &v, "altair"), Some(LaunchTarget::Path(_))));
+        assert!(matches!(
+            launch_target(home.path(), &v, "altair"),
+            Some(LaunchTarget::Path(_))
+        ));
     }
 
     #[test]
@@ -234,7 +304,15 @@ mod tests {
         assert!(url_is_safe("https://example.com/a?b=c"));
         assert!(!url_is_safe("http://example.com/"));
         assert!(!url_is_safe("javascript:alert(1)"));
-        for bad in ["https://x/\"", "https://x/&", "https://x/|", "https://x/^", "https://x/<", "https://x/>", "https://x/%"] {
+        for bad in [
+            "https://x/\"",
+            "https://x/&",
+            "https://x/|",
+            "https://x/^",
+            "https://x/<",
+            "https://x/>",
+            "https://x/%",
+        ] {
             assert!(!url_is_safe(bad), "{bad}");
         }
     }
@@ -244,6 +322,9 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let (apps, reason) = list(home.path(), &vars(&[]));
         assert!(apps.is_empty());
-        assert_eq!(reason.as_deref(), Some("KsanHub の catalog.json が見つかりません"));
+        assert_eq!(
+            reason.as_deref(),
+            Some("KsanHub の catalog.json が見つかりません")
+        );
     }
 }
