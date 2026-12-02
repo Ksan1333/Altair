@@ -42,6 +42,7 @@ pub mod pc_window;
 pub mod pricing;
 pub mod relay;
 pub mod repofs;
+pub mod router;
 pub mod search;
 pub mod selfupdate;
 #[cfg(test)]

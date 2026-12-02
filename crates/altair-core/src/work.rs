@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 pub mod claude;
 pub mod deps;
 mod batch;
+pub(crate) mod context;
 mod flow;
 pub use batch::{Part, split, start_batch};
 pub use flow::{INTERPRET_HEAD, UPPER_MODEL, interpretation_of};
@@ -392,8 +393,17 @@ async fn prepare_and_prompt(app: &Shared, oc: &std::sync::Arc<crate::opencode::O
             let _ = app.store.add_task_event(&task.id, "memories.used", &json!({ "texts": used.iter().map(|m| m.text.clone()).collect::<Vec<_>>() }));
         }
     }
+    // 先回りの下調べ（2026-12-02 の改良）：計画の前に、リポジトリの様子・パス・前の詰まりを集めて渡す
+    let context = context::gather(app, repo, &task.goal);
+    if !context.trim().is_empty() {
+        let _ = app.store.add_task_event(&task.id, "context", &json!({ "chars": context.chars().count() }));
+    }
     // 計画中なら、読むだけのエージェントに計画だけを書かせる
-    let (agent, text) = if task.status == "planning" { (PLAN_AGENT, plan_request(&task.goal, &repo.check_command)) } else { (AGENT, task.goal.clone()) };
+    let (agent, text) = if task.status == "planning" {
+        (PLAN_AGENT, flow::plan_request_with(&task.goal, &repo.check_command, &context))
+    } else {
+        (AGENT, context::with_context(task.goal.clone(), &context))
+    };
     client.prompt_async(&session, &dir, &text, agent, model, Some(&system)).await.map_err(|e| e.to_string())?;
     tracing::info!("作業 {} を頼みました（{}、{branch}）", task.id, repo.name);
     Ok(())

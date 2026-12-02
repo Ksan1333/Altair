@@ -35,6 +35,10 @@ pub fn default_prices() -> BTreeMap<String, Price> {
         ("deepseek/deepseek-v4-pro".into(), Price { hit: 0.022, miss: 0.66, output: 1.98, cache_write: 0.0, peak_multiplier: 2.0 }),
         // Kimi は公式の表が読めなかったので、models.dev（OpenCode）と BenchLM の値。キャッシュの書き込みは 5 分の値
         ("moonshotai/kimi-k3.1-pro".into(), Price { hit: 0.2, miss: 2.0, output: 10.0, cache_write: 2.0, peak_multiplier: 1.0 }),
+        // OpenRouter の無料のモデル（2026-12-02 の改良）。0 円なので、切替の先に使える
+        ("openrouter/deepseek/deepseek-r1:free".into(), Price { hit: 0.0, miss: 0.0, output: 0.0, cache_write: 0.0, peak_multiplier: 1.0 }),
+        ("openrouter/qwen/qwen3-coder:free".into(), Price { hit: 0.0, miss: 0.0, output: 0.0, cache_write: 0.0, peak_multiplier: 1.0 }),
+        ("openrouter/meta-llama/llama-3.3-70b-instruct:free".into(), Price { hit: 0.0, miss: 0.0, output: 0.0, cache_write: 0.0, peak_multiplier: 1.0 }),
     ])
 }
 

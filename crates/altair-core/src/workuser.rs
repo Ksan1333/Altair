@@ -22,7 +22,9 @@ pub fn valid_name(u: &str) -> bool {
 
 /// 作業の場所として使えるか（絶対パスで、台本を壊す文字がない）
 pub fn valid_root(p: &str) -> bool {
-    Path::new(p).is_absolute() && !p.chars().any(|c| matches!(c, '\'' | '"' | '`' | '$' | '\n' | '\r' | ';'))
+    // 作業用ユーザーの場所は Windows の絶対パス。Linux で動かす試験でも C:\... を絶対パスとして扱う
+    let windows_absolute = p.as_bytes().get(1) == Some(&b':') && p.as_bytes().get(2).is_some_and(|c| *c == b'/' || *c == b'\\');
+    (Path::new(p).is_absolute() || windows_absolute) && !p.chars().any(|c| matches!(c, '\'' | '"' | '`' | '$' | '\n' | '\r' | ';'))
 }
 
 /// 合言葉：32 文字。大文字・小文字・数字・記号を 1 つ以上（Windows の複雑さの決まりに合うように）。紛らわしい字は使わない

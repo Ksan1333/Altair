@@ -185,6 +185,57 @@ impl Voice {
     }
 }
 
+/// 0 円フォールバック（4・7 章。2026-12-02 の改良）。モデルが 429 などで断ったら、止まらずに次の無料のモデルへ切り替える。
+/// 有料のモデルは `allowPaid` を入れたときだけ使う（勝手にお金を使わない）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Fallback {
+    /// 入っているか（既定は入。ただし無料のモデルの鍵がなければ、そのモデルは飛ばす）
+    pub enabled: bool,
+    /// 有料のモデルへの切り替えを許すか（既定は切。仕様書 4 章の「有料 API は許可スイッチ ON のときだけ」）
+    pub allow_paid: bool,
+    /// 切り替える先（「プロバイダー/モデル」の並び）。空なら既定の無料モデル
+    pub models: Vec<String>,
+    /// 1 つの返事で切り替える回数の上限（0〜5）
+    pub max_tries: u8,
+}
+
+impl Default for Fallback {
+    fn default() -> Self {
+        Self { enabled: true, allow_paid: false, models: Vec::new(), max_tries: 3 }
+    }
+}
+
+impl Fallback {
+    /// 受け取った値を使える範囲にそろえる
+    pub fn clamped(mut self) -> Self {
+        self.max_tries = self.max_tries.min(5);
+        self.models = self.models.into_iter().map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).take(8).collect();
+        self
+    }
+}
+
+/// 詰まらず最後までやり切るための、自分で直す回数（7 章。2026-12-02 の改良）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Repair {
+    /// 確認に落ちたときに、自分で直して再検証する回数（1〜5。既定 5）
+    pub max_attempts: u8,
+}
+
+impl Default for Repair {
+    fn default() -> Self {
+        Self { max_attempts: 5 }
+    }
+}
+
+impl Repair {
+    pub fn clamped(mut self) -> Self {
+        self.max_attempts = self.max_attempts.clamp(1, 5);
+        self
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -212,6 +263,10 @@ pub struct Settings {
     pub plan_first: bool,
     /// 計画（設計）は上のモデルに書かせ、確認に続けて落ちたら上のモデルに格上げしてやり直すか（既定は入。2026-12-03）
     pub auto_upgrade: bool,
+    /// モデルが断ったときの無料のモデルへの切り替え（2026-12-02）
+    pub fallback: Fallback,
+    /// 確認に落ちたときに自分で直す回数（2026-12-02）
+    pub repair: Repair,
     /// 「見てから」のリポジトリでも、変えたのがテストと文書だけなら、確認が通ったら聞かずに取り込むか（2026-12-01 から既定で取り込む）
     pub auto_merge_safe: bool,
     /// 同時に動かす作業の数（1〜4。仕様書 7 章。超えた分は順番待ちにし、空いたら始める）
@@ -235,6 +290,8 @@ impl Default for Settings {
             work_root: r"C:\AltairWork".into(),
             plan_first: true,
             auto_upgrade: true,
+            fallback: Fallback::default(),
+            repair: Repair::default(),
             auto_merge_safe: !cfg!(test),
             max_running: 2,
             notify: Notify::default(),
@@ -251,6 +308,8 @@ impl Settings {
                 let mut s: Self = serde_json::from_slice(&bytes)?;
                 // 選べなくなった声（前の既定のずんだもんなど）は、読んだときに既定の声にする
                 s.voice = s.voice.clamped();
+                s.fallback = s.fallback.clamped();
+                s.repair = s.repair.clamped();
                 Ok(s)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
@@ -312,6 +371,23 @@ mod tests {
         let p = s.prices["deepseek/deepseek-flash"];
         assert_eq!((p.hit, p.miss, p.output, p.cache_write, p.peak_multiplier), (0.004, 0.2, 0.8, 0.0, 2.0));
         assert_eq!(s.cn_holidays, vec!["2027-02-09".to_string()]);
+    }
+
+    #[test]
+    fn フォールバックと自己修復の既定と範囲() {
+        let s = Settings::default();
+        assert!(s.fallback.enabled && !s.fallback.allow_paid && s.fallback.models.is_empty());
+        assert_eq!(s.fallback.max_tries, 3);
+        assert_eq!(s.repair.max_attempts, 5);
+        let f = Fallback { max_tries: 99, models: vec![" a ".into(), "".into()], ..Default::default() }.clamped();
+        assert_eq!(f.max_tries, 5);
+        assert_eq!(f.models, vec!["a".to_string()]);
+        assert_eq!(Repair { max_attempts: 0 }.clamped().max_attempts, 1);
+        assert_eq!(Repair { max_attempts: 9 }.clamped().max_attempts, 5);
+        // 前の版の設定（項目なし）も既定で読める
+        let old: Settings = serde_json::from_str(r#"{"port":8790}"#).unwrap();
+        assert_eq!(old.fallback, Fallback::default());
+        assert_eq!(old.repair, Repair::default());
     }
 
     #[test]
