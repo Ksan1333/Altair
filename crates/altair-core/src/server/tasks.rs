@@ -171,6 +171,12 @@ pub async fn detail(_caller: Caller, State(st): State<Shared>, Path(id): Path<St
         _ => None,
     };
     let mut v = view(&st, &t);
+    // 分けた作業の元の文章（分ける前の頼み）
+    if let Ok(Some(c)) = st.store.task_chain(&id)
+        && let Ok(Some(o)) = st.store.batch_original(&c.batch_id)
+    {
+        v["original"] = json!(o);
+    }
     v["usage"] = json!(usage);
     v["hitRate"] = json!(crate::pricing::hit_rate(usage.hit, usage.miss, usage.cache_write));
     v["events"] = json!(events);
@@ -353,6 +359,9 @@ pub async fn split(caller: Caller, State(st): State<Shared>, Json(b): Json<Split
 pub struct BatchBody {
     repo_id: String,
     parts: Vec<work::Part>,
+    /// 分ける前の頼み（作業の詳しい画面で見せる。なければ残さない）
+    #[serde(default)]
+    original: Option<String>,
     model: Option<String>,
     /// 作業ごとの上限（なければ設定の既定）
     limit_yen: Option<i64>,
@@ -362,6 +371,6 @@ pub struct BatchBody {
 /// 分けた作業を順に頼む
 pub async fn batch(caller: Caller, State(st): State<Shared>, Json(b): Json<BatchBody>) -> ApiResult<(StatusCode, Json<Value>)> {
     tracing::info!("{} から分けた作業（{} 個）を頼まれました", caller.name(), b.parts.len());
-    let tasks = work::start_batch(&st, &b.repo_id, &b.parts, b.model.as_deref(), (b.limit_yen, b.limit_min)).await.map_err(work_error)?;
+    let tasks = work::start_batch(&st, &b.repo_id, &b.parts, b.original.as_deref(), b.model.as_deref(), (b.limit_yen, b.limit_min)).await.map_err(work_error)?;
     Ok((StatusCode::CREATED, Json(json!({ "tasks": tasks.iter().map(|t| view(&st, t)).collect::<Vec<_>>() }))))
 }

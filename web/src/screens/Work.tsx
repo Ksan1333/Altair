@@ -436,7 +436,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
     if (!repo || !parts) return;
     setBusy(true);
     try {
-      const r = await api<{ tasks: Task[] }>("/api/tasks/batch", { method: "POST", body: { repoId: repo.id, parts: parts.map((p) => ({ title: p.title.trim(), goal: p.goal.trim() })), model, ...limitBody() } });
+      const r = await api<{ tasks: Task[] }>("/api/tasks/batch", { method: "POST", body: { repoId: repo.id, original: s.goal, parts: parts.map((p) => ({ title: p.title.trim(), goal: p.goal.trim() })), model, ...limitBody() } });
       toast({ text: `${r.tasks.length} 個の作業に分けて頼みました（上から順に進めます）` });
       live.reload();
       clearSplit();

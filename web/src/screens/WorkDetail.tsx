@@ -1,4 +1,4 @@
-// 作業の詳しい画面（design-system.md「作業の詳しい画面」）。段階・承認待ち・ログの要約・変えたファイルと差分・お金と時間。
+// 作業の詳しい画面（design-system.md「作業の詳しい画面」）。段階・承認待ち・頼んだこと（元の文章と最終的な命令文）・やりとり・変えたファイルと差分・お金と時間。
 import { useEffect, useState } from "react";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
@@ -11,11 +11,11 @@ import { api } from "../lib/api";
 import { clock, duration, isWaiting, percent, statusLabel, yen } from "../lib/format";
 import { RUNNING, STOPPABLE, useLive } from "../lib/live";
 import { routeHash } from "../lib/route";
-import type { ChangedFile, TaskDetail, TaskEvent } from "../lib/types";
+import type { ChangedFile, TaskDetail } from "../lib/types";
 import { useData } from "../lib/useData";
 import { taskMenu } from "./Work";
 
-type Tab = "talk" | "log" | "files";
+type Tab = "talk" | "files";
 
 export function WorkDetail({ id, embedded = false }: { id: string; embedded?: boolean }) {
   const live = useLive();
@@ -121,24 +121,31 @@ export function WorkDetail({ id, embedded = false }: { id: string; embedded?: bo
 
       <div className="detail-grid">
         <div>
+          <section className="section request" aria-label="頼んだこと">
+            {t.original && (
+              <>
+                <h2>元の文章（分ける前）</h2>
+                <p className="goal">{t.original}</p>
+              </>
+            )}
+            <h2>{t.original ? "最終的な命令文（この作業に頼んだ文）" : "頼んだこと"}</h2>
+            <p className="goal">{t.goal}</p>
+            {t.plan && t.status !== "plan" && (
+              <details className="plan-more">
+                <summary>計画</summary>
+                <Markdown text={t.plan} />
+              </details>
+            )}
+          </section>
           <div className="tabs-inline" role="tablist">
             <button type="button" role="tab" aria-selected={tab === "talk"} className={tab === "talk" ? "on" : ""} onClick={() => setTab("talk")}>
               やりとり
-            </button>
-            <button type="button" role="tab" aria-selected={tab === "log"} className={tab === "log" ? "on" : ""} onClick={() => setTab("log")}>
-              出来事
             </button>
             <button type="button" role="tab" aria-selected={tab === "files"} className={tab === "files" ? "on" : ""} onClick={() => setTab("files")}>
               変えたファイル{t.files ? `（${t.files.length}）` : ""}
             </button>
           </div>
-          {tab === "talk" ? (
-            <TaskTalk task={t} live={running || t.status === "failed"} onSaid={reload} />
-          ) : tab === "log" ? (
-            <Log events={t.events} goal={t.goal} plan={t.status === "plan" ? "" : t.plan} />
-          ) : (
-            <Files task={t} />
-          )}
+          {tab === "talk" ? <TaskTalk task={t} live={running || t.status === "failed"} onSaid={reload} /> : <Files task={t} />}
         </div>
         <aside className="side">
           <section className="section">
@@ -210,94 +217,6 @@ function Meter({ label, value, ratio }: { label: string; value: string; ratio: n
           <i style={{ width: `${Math.min(100, ratio * 100)}%` }} />
           <b className="mark80" aria-hidden="true" />
         </div>
-      )}
-    </div>
-  );
-}
-
-const EVENT_TEXT: Record<string, string> = {
-  started: "頼みました",
-  failed: "始められませんでした",
-  "approval.asked": "承認を求めました",
-  "session.idle": "モデルが終わりました",
-  "session.error": "エラーで止まりました",
-  stopped: "止めました",
-  discarded: "捨てました（worktree を消しました）",
-  "claude.opened": "Claude に回しました（PC に Remote Control を開きました）",
-  "memories.used": "覚えていることを添えて頼みました",
-  "plan.ready": "計画ができました",
-  "check.env": "作業の場所のせいで確認が落ちたので、直させずに止めました",
-  deps: "依存を入れました",
-  "deps.failed": "依存を入れられませんでした",
-  interrupted: "中断しました",
-  resumed: "再開しました",
-  stuck: "止めて聞きました",
-  "plan.approved": "計画を承認しました",
-  "plan.revise": "計画を直してもらいました",
-  fix: "確認の出力を渡して、直してもらいました",
-  scheduled: "予約しました",
-  "scheduled.start": "予約の時刻になったので始めました",
-  "merge.start": "取り込みを始めました",
-  "merge.review": "取り込みの承認を待っています",
-  "merge.approved": "取り込みを選びました",
-  "merge.blocked": "取り込めませんでした",
-  "merge.nothing": "取り込むものはありませんでした",
-  merged: "push しました",
-  retry: "やり直しました（新しいセッションで、ここまでの様子を引き継いで）",
-  "model.switch": "計画のあとは普段のモデルで進めます",
-  escalate: "確認に続けて落ちたので、上のモデルでやり直します",
-  stat: "変えた量を数えました",
-  "merge.auto": "テストと文書だけの変更なので、聞かずに取り込みます",
-  compacted: "やりとりが長くなったので、前の分を要約しました",
-  said: "持ち主が話しかけました",
-  "compaction.failed": "前のやりとりを要約できませんでした",
-};
-
-export function eventText(e: TaskEvent): string {
-  if (e.kind === "preflight") {
-    const c = e.body as { passed?: boolean; secs?: number; cached?: boolean } | null;
-    if (c?.cached) return "作業の前の確かめは、同じ元のコードで前に通っているので省きました";
-    return `作業の前の確かめ（git と確認のコマンド）が${c?.passed ? "通りました" : "通りませんでした"}${c?.secs != null ? `（${c.secs} 秒）` : ""}`;
-  }
-  if (e.kind === "check" && (e.body as { skipped?: boolean } | null)?.skipped) return "文書だけの変更なので、確認のコマンドを省きました";
-  if (e.kind === "check") {
-    const c = e.body as { passed?: boolean; code?: number | null; timedOut?: boolean; secs?: number } | null;
-    const how = c?.passed ? "通りました" : c?.timedOut ? "時間切れで止めました" : `落ちました（終了コード ${c?.code ?? "不明"}）`;
-    const after = (e.body as { afterRebase?: boolean } | null)?.afterRebase ? "（最新に rebase したあと）" : "";
-    return `確認のコマンドが${how}${c?.secs != null ? `（${c.secs} 秒）` : ""}${after}`;
-  }
-  const b = e.body as { message?: string; error?: { message?: string }; model?: string; commit?: string; text?: string } | null;
-  const extra = b?.message ?? b?.error?.message ?? (e.kind === "retry" ? b?.model : e.kind === "merged" ? b?.commit?.slice(0, 7) : e.kind === "said" ? b?.text?.slice(0, 120) : undefined);
-  return `${EVENT_TEXT[e.kind] ?? e.kind}${extra ? `：${extra}` : ""}`;
-}
-
-function Log({ events, goal, plan }: { events: TaskEvent[]; goal: string; plan: string }) {
-  const list = [...events].reverse();
-  return (
-    <div className="log">
-      <ol className="rows">
-        {list.map((e, i) => (
-          <li key={`${e.atMs}-${i}`} className="log-row">
-            <span className="sub time">{clock(e.atMs)}</span>
-            <span>
-              {eventText(e)}
-              {e.kind === "check" && !(e.body as { passed?: boolean } | null)?.passed && (e.body as { tail?: string } | null)?.tail && (
-                <details className="check-tail">
-                  <summary>出力</summary>
-                  <pre>{(e.body as { tail: string }).tail}</pre>
-                </details>
-              )}
-            </span>
-          </li>
-        ))}
-      </ol>
-      <h3>頼んだこと</h3>
-      <p className="goal">{goal}</p>
-      {plan && (
-        <>
-          <h3>計画</h3>
-          <Markdown text={plan} />
-        </>
       )}
     </div>
   );

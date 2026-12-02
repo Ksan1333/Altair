@@ -91,12 +91,24 @@ pub async fn split(app: &AppState, repo: &Repo, goal: &str) -> Result<(Vec<Part>
     parse_parts(v["choices"][0]["message"]["content"].as_str().unwrap_or_default()).map_err(WorkError::Failed)
 }
 
-/// 分けた作業を順に頼む：1 つ目は今すぐ（空きがなければ順番待ち）、残りは前の作業が終わったら始める
-pub async fn start_batch(app: &Shared, repo_id: &str, parts: &[Part], model: Option<&str>, limits: (Option<i64>, Option<i64>)) -> Result<Vec<Task>, WorkError> {
+/// 分けた作業を順に頼む：1 つ目は今すぐ（空きがなければ順番待ち）、残りは前の作業が終わったら始める。
+/// `original` は分ける前の頼み（作業の詳しい画面で見せる。空なら残さない）
+pub async fn start_batch(
+    app: &Shared,
+    repo_id: &str,
+    parts: &[Part],
+    original: Option<&str>,
+    model: Option<&str>,
+    limits: (Option<i64>, Option<i64>),
+) -> Result<Vec<Task>, WorkError> {
     if parts.is_empty() || parts.len() > PARTS_MAX {
         return Err(WorkError::Refused(format!("作業は 1〜{PARTS_MAX} 個にしてください")));
     }
     let batch_id = crate::new_id();
+    if let Some(o) = original.map(str::trim).filter(|o| !o.is_empty()) {
+        let o: String = o.chars().take(20_000).collect();
+        app.store.set_batch_original(&batch_id, &o).map_err(fail)?;
+    }
     let total = parts.len() as i64;
     let mut out: Vec<Task> = Vec::new();
     for (i, p) in parts.iter().enumerate() {

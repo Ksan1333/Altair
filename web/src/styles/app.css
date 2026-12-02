@@ -1051,6 +1051,20 @@ a.sb-item:hover {
 .goal {
   white-space: pre-wrap;
 }
+/* 作業の詳しい画面：頼んだこと（元の文章・最終的な命令文）と、たたんだ計画 */
+.request .goal {
+  margin: 0 0 var(--space-3);
+}
+.plan-more > summary {
+  cursor: pointer;
+  color: var(--sub);
+  min-height: 32px;
+  line-height: 32px;
+}
+[data-surface="vega"] .plan-more > summary {
+  min-height: 48px;
+  line-height: 48px;
+}
 .facts {
   display: grid;
   grid-template-columns: auto 1fr;

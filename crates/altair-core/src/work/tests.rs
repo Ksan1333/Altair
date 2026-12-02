@@ -534,7 +534,7 @@ async fn 分けた作業は_前の作業が終わってから始める() {
     st.update_settings(|s| s.max_running = 1).unwrap();
     st.store.insert_task(&Task { title: "[動いている作業]".into(), assignee: "altair".into(), status: "running".into(), ..Default::default() }).unwrap();
     let parts = vec![Part { title: "[1 つ目]".into(), goal: "README を直す".into() }, Part { title: "[2 つ目]".into(), goal: "CHANGELOG を直す".into() }];
-    let tasks = start_batch(&st, &repo.id, &parts, None, (Some(500), Some(60))).await.unwrap();
+    let tasks = start_batch(&st, &repo.id, &parts, Some("元の頼み"), None, (Some(500), Some(60))).await.unwrap();
     assert_eq!(tasks.len(), 2);
     assert!(tasks.iter().all(|t| t.limit_yen == Some(500) && t.limit_min == Some(60)), "上限は分けた作業すべてに付く");
     assert!(tasks.iter().all(|t| t.status == "queued"));
@@ -542,6 +542,7 @@ async fn 分けた作業は_前の作業が終わってから始める() {
     let c2 = st.store.task_chain(&tasks[1].id).unwrap().unwrap();
     assert_eq!((c1.seq, c1.total, c1.after_id.clone()), (1, 2, None));
     assert_eq!((c2.seq, c2.batch_id == c1.batch_id, c2.after_id.as_deref()), (2, true, Some(tasks[0].id.as_str())));
+    assert_eq!(st.store.batch_original(&c1.batch_id).unwrap().as_deref(), Some("元の頼み"), "分ける前の頼みを残す");
     assert!(tasks[1].result.contains("前の作業が終わって"), "{}", tasks[1].result);
     // 前の作業が終わるまで、2 つ目は始めてよいことにならない
     assert!(super::batch::ready(&st, &tasks[0].id));
@@ -551,7 +552,7 @@ async fn 分けた作業は_前の作業が終わってから始める() {
     st.store.set_task_status(&tasks[0].id, "done", &[], None).unwrap();
     assert!(super::batch::ready(&st, &tasks[1].id));
     // 数が多すぎる・空は断る
-    assert!(start_batch(&st, &repo.id, &[], None, (None, None)).await.is_err());
+    assert!(start_batch(&st, &repo.id, &[], None, None, (None, None)).await.is_err());
 }
 
 #[tokio::test]

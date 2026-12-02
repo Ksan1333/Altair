@@ -230,6 +230,16 @@ mod tests {
         assert_eq!(s.task_by_session("ses_1").unwrap().unwrap().id, t.id);
         assert_eq!(s.task_usage(&t.id).unwrap(), TaskUsage::default());
     }
+
+    #[test]
+    fn 分けた作業の元の文章を残す() {
+        let s = Store::open_in_memory().unwrap();
+        assert_eq!(s.batch_original("b1").unwrap(), None);
+        s.set_batch_original("b1", "元の頼み").unwrap();
+        assert_eq!(s.batch_original("b1").unwrap().as_deref(), Some("元の頼み"));
+        s.set_batch_original("b1", "直した元の頼み").unwrap();
+        assert_eq!(s.batch_original("b1").unwrap().as_deref(), Some("直した元の頼み"));
+    }
 }
 
 /// 分けた作業の順番（`task_chain`）
@@ -278,6 +288,23 @@ impl Store {
             .query_row("SELECT after_id, batch_id, seq, total FROM task_chain WHERE task_id = ?1", [task_id], |r| {
                 Ok(Chain { after_id: r.get(0)?, batch_id: r.get(1)?, seq: r.get(2)?, total: r.get(3)? })
             })
+            .optional()?)
+    }
+
+    /// 分けた作業の元の文章（分ける前の頼み）を残す
+    pub fn set_batch_original(&self, batch_id: &str, original: &str) -> Result<()> {
+        self.conn().execute(
+            "INSERT OR REPLACE INTO task_batches (batch_id, original, created_ms) VALUES (?1, ?2, ?3)",
+            params![batch_id, original, crate::now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// 分けた作業の元の文章（分ける前の頼み）
+    pub fn batch_original(&self, batch_id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row("SELECT original FROM task_batches WHERE batch_id = ?1", [batch_id], |r| r.get(0))
             .optional()?)
     }
 }

@@ -35,6 +35,8 @@ export interface Task {
   repoName: string | null;
   /** 分けた作業の順番（何番目か・全部でいくつか・前の作業） */
   chain?: { afterId: string | null; batchId: string; seq: number; total: number };
+  /** 分ける前の元の文章（分けた作業だけ。詳しい画面で返る） */
+  original?: string;
   /** 計画の 1 行目の「解釈：」（依頼をどう受け取ったか） */
   interpretation?: string;
   /** 使ったトークンの合計（作業の一覧だけ） */
