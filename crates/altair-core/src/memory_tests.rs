@@ -108,3 +108,17 @@ async fn 送り先がローカルだけのリポジトリの会話では_記憶�
     assert_eq!(f.lock().unwrap().len(), 1, "候補作りは頼まない");
     assert_eq!(st.store.memories().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn 作業には固定したもの_リポジトリの名前が出るもの_決めたことと好みだけを添える() {
+    let st = AppState::new(Store::open_in_memory().unwrap(), Settings::default(), None, Some("owner".into()));
+    let pinned = st.store.add_memory(NewMemory { kind: "fact", text: "平日は昼に返事が遅い", source: "manual", ..Default::default() }).unwrap();
+    st.store.update_memory(pinned.id, None, None, Some(true)).unwrap();
+    let named = st.store.add_memory(NewMemory { kind: "project", text: "Sample のデータは東京に置く", source: "manual", ..Default::default() }).unwrap();
+    let liked = st.store.add_memory(NewMemory { kind: "preference", text: "アプリの一覧は名前の順がいい", source: "manual", ..Default::default() }).unwrap();
+    // ありふれた言葉（アプリ）で当たるだけの別の話は送らない
+    st.store.add_memory(NewMemory { kind: "project", text: "[架空の]健康アプリの画面を作っている", source: "manual", ..Default::default() }).unwrap();
+    st.store.add_memory(NewMemory { kind: "fact", text: "アプリの一覧を眺めるのが好きな友達がいる", source: "manual", ..Default::default() }).unwrap();
+    let ids: Vec<i64> = crate::memory::related_to_work(&st, "Sample", "アプリの一覧の画面を足す").into_iter().map(|m| m.id).collect();
+    assert_eq!(ids, vec![pinned.id, named.id, liked.id]);
+}

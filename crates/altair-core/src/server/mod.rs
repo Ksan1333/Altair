@@ -354,6 +354,8 @@ pub fn router(state: Shared) -> Router {
         .route("/api/tasks/{id}/merge", post(tasks::merge))
         .route("/api/tasks/{id}/start", post(tasks::start_now))
         .route("/api/tasks/{id}/claude", post(tasks::to_claude))
+        .route("/api/tasks/{id}/talk", get(tasks::talk))
+        .route("/api/tasks/{id}/say", post(tasks::say))
         .route("/api/memories", get(memories::list).post(memories::add))
         .route("/api/memories/{id}", put(memories::update).delete(memories::remove))
         .route("/api/notices", get(notices::list))

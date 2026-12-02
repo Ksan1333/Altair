@@ -12,6 +12,9 @@ pub const SAFE_ALLOW: &[&str] = &[
     "pwd", "ls", "dir", "cat", "head", "tail", "wc", "which", "where", "echo",
     // 中を見るだけのもの（2026-12-01 の試しで、1 行の作業に od・file・grep などの承認を 6 回聞いた）
     "grep", "rg", "od", "file", "stat", "sort", "uniq", "cut", "tr", "diff", "xxd", "basename", "dirname",
+    // 行を選んで見せるだけのもの（2026-12-02 の試しで、`rg … | sed -n '1,40p'` の後ろに承認を聞いて 3 分止まった）。
+    // `sed -n` は書き換えもできるが、worktree の中のファイルはもともと書いてよい（edit が allow）ので、緩くはならない
+    "sed -n", "nl", "jq", "tree", "realpath",
     // パッケージを絞ってテスト・確認を回す（2026-12-01 の試しで pnpm --filter @basho/api test に承認を聞いた）。
     // 作業用ユーザーで worktree の中だけ・ネットに出られないので、間に何が入っても外には届かない
     "pnpm --filter * test", "pnpm --filter * run test", "pnpm --filter * check", "pnpm --filter * run check",

@@ -19,6 +19,9 @@ pub use flow::{INTERPRET_HEAD, UPPER_MODEL, interpretation_of};
 mod limits;
 mod merge;
 mod sched;
+mod talk;
+pub mod assist;
+pub use talk::{OWNER_MARK, say, transcript};
 pub use sched::{Start, next_offpeak, start_now, start_time, tick as sched_tick};
 pub use merge::{Blocked, Prepared, approve as approve_merge, is_workflow, prepare as prepare_merge, push as push_merge};
 pub use flow::{Next, answer_plan, last_assistant_text, next_after_check, plan_request, retry};
@@ -388,7 +391,7 @@ async fn prepare_and_prompt(app: &Shared, oc: &std::sync::Arc<crate::opencode::O
     let mut system = system_text(repo, &wt, &branch, rules.as_deref());
     // 関係しそうな記憶を添える（MEM-03。送り先が「ローカルだけ」なら添えない）
     if repo.destination != "local" {
-        let used = crate::memory::related(app, &format!("{} {}", task.title, task.goal));
+        let used = crate::memory::related_to_work(app, &repo.name, &format!("{} {}", task.title, task.goal));
         if let Some(block) = crate::memory::system_block(&used) {
             system.push_str("\n# 持ち主について覚えていること\n\n");
             system.push_str(&block);
@@ -650,6 +653,7 @@ pub async fn discard(app: &Shared, task_id: &str) -> Result<Task, WorkError> {
     if t.assignee != "altair" {
         return Err(WorkError::Refused("捨てられるのは Altair の作業だけです".into()));
     }
+    talk::snapshot(app, &t).await;
     if LIVE_OR_PAUSED.contains(&t.status.as_str()) {
         stop(app, task_id).await?;
     }

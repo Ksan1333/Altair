@@ -142,6 +142,30 @@ pub fn related(app: &AppState, ask: &str) -> Vec<Memory> {
     out
 }
 
+/// 作業（コーディングのエージェント）に添える記憶（2026-12-02）。会話と同じ選び方だと、「アプリ」のような
+/// ありふれた言葉で、別のアプリの話（健康アプリの試作など）まで外のモデルに送っていた。作業には、
+/// 固定したもの・リポジトリの名前が出てくるもの・持ち主の決めたことと好み（全文検索で当たったもの）だけを添える
+pub fn related_to_work(app: &AppState, repo_name: &str, ask: &str) -> Vec<Memory> {
+    let mut out = app.store.pinned_memories().unwrap_or_default();
+    let pinned = out.len();
+    let mut found = Vec::new();
+    if repo_name.chars().count() >= 2 {
+        found.extend(app.store.find_memories_like(repo_name, RELATED_MAX).unwrap_or_default());
+    }
+    if let Some(q) = fts_query(ask) {
+        found.extend(app.store.search_memories(&q, RELATED_MAX).unwrap_or_default().into_iter().filter(|m| matches!(m.kind.as_str(), "decision" | "preference")));
+    }
+    for m in found {
+        if out.len() - pinned >= RELATED_MAX as usize {
+            break;
+        }
+        if !out.iter().any(|o| o.id == m.id) {
+            out.push(m);
+        }
+    }
+    out
+}
+
 /// ひらがなと記号で区切った、ちょうど 2 文字の言葉（漢字・カタカナ・英数字。10 個まで）
 pub fn short_words(text: &str) -> Vec<String> {
     let mut words = Vec::new();

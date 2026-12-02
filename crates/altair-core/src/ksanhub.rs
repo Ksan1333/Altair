@@ -70,7 +70,8 @@ pub fn expand(s: &str, vars: &BTreeMap<String, String>) -> String {
             }
             Some(b) => {
                 let name = &after[..b];
-                match vars.get(name) {
+                // Windows の環境変数の名前は大文字・小文字を区別しない（%LocalAppData% と %LOCALAPPDATA% は同じ）
+                match vars.get(name).or_else(|| vars.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v)) {
                     Some(v) => out.push_str(v),
                     None => {
                         out.push('%');
@@ -152,6 +153,8 @@ mod tests {
         assert_eq!(expand(r"%LOCALAPPDATA%\Programs\App\App.exe", &v), r"C:\Users\sample\AppData\Local\Programs\App\App.exe");
         assert_eq!(expand("%NOPE%\\x", &v), "%NOPE%\\x");
         assert_eq!(expand("no-percent", &v), "no-percent");
+        // 名前の大文字・小文字は区別しない（Windows と同じ）
+        assert_eq!(expand(r"%LocalAppData%\x", &v), r"C:\Users\sample\AppData\Local\x");
         assert_eq!(expand("%LOCALAPPDATA", &v), "%LOCALAPPDATA");
     }
 

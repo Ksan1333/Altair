@@ -201,6 +201,25 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     // 変えた量（作業の一覧の「変えた行」。2026-12-03）
     s.add_task_event(&rv.id, "stat", &json!({ "files": 4, "added": 128, "removed": 37 }))?;
     s.conn().execute("UPDATE tasks SET result = '確認が通りました。差分を見て、取り込むか決めてください' WHERE id = ?1", rusqlite::params![rv.id])?;
+    // 作業のやりとり（2026-12-02）。モデルの文・考えたこと・道具の使い方・持ち主の一言
+    let at = now - 40 * 60_000;
+    let talk = json!([
+        { "at": at, "who": "altair", "kind": "text", "text": "次の作業をしてください。\nボタンの文言を「保存する」「やめる」にそろえる。終わったら npm run check を流して git commit まで。" },
+        { "at": at + 20_000, "who": "model", "kind": "think", "text": "まずボタンの文言がどこにあるか探す。settings と form の 2 か所にありそう。" },
+        { "at": at + 30_000, "who": "model", "kind": "tool", "tool": "grep", "status": "completed", "text": "探しました：保存" },
+        { "at": at + 40_000, "who": "model", "kind": "tool", "tool": "read", "status": "completed", "text": "読みました：web/src/screens/Settings.tsx" },
+        { "at": at + 50_000, "who": "model", "kind": "tool", "tool": "read", "status": "completed", "text": "読みました：web/src/components/Form.tsx" },
+        { "at": at + 60_000, "who": "model", "kind": "tool", "tool": "edit", "status": "completed", "text": "書き換えました：web/src/screens/Settings.tsx" },
+        { "at": at + 70_000, "who": "model", "kind": "tool", "tool": "edit", "status": "completed", "text": "書き換えました：web/src/components/Form.tsx" },
+        { "at": at + 80_000, "who": "model", "kind": "text", "text": "ボタンの文言を 2 か所そろえました。\n\n- 設定：「保存」→「保存する」\n- 入力欄：「キャンセル」→「やめる」" },
+        { "at": at + 600_000, "who": "owner", "kind": "text", "text": "確認の画面のボタンもそろえて" },
+        { "at": at + 620_000, "who": "model", "kind": "tool", "tool": "read", "status": "completed", "text": "読みました：web/src/components/Confirm.tsx" },
+        { "at": at + 630_000, "who": "model", "kind": "tool", "tool": "bash", "status": "error", "text": "コマンドを動かしました：npm run check", "detail": "src/components/Confirm.tsx(12,7): error TS2322: Type 'number' is not assignable to type 'string'." },
+        { "at": at + 650_000, "who": "model", "kind": "tool", "tool": "edit", "status": "completed", "text": "書き換えました：web/src/components/Confirm.tsx" },
+        { "at": at + 700_000, "who": "model", "kind": "tool", "tool": "bash", "status": "completed", "text": "コマンドを動かしました：npm run check" },
+        { "at": at + 720_000, "who": "model", "kind": "text", "text": "確認の画面も「やめる」にそろえ、型の間違いを直しました。`npm run check` は通っています。" }
+    ]);
+    s.save_transcript(&rv.id, "ses_sample", &talk.to_string())?;
     // 取り込み待ちが 2 件以上あると、一覧に「まとめて取り込む」が出る
     let rv2 = task("設定の説明を足す", &web, "review", 20, 300)?;
     s.add_task_event(&rv2.id, "merge.review", &json!({ "summary": "設定の説明を足す" }))?;

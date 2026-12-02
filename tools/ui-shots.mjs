@@ -142,6 +142,9 @@ shots.push({ name: "pc-work-queued", vega: false, size: PC, look: { home: "simpl
 shots.push({ name: "pc-work-money", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work-money" });
 shots.push({ name: "vega-work-money", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work-money" });
 shots.push({ name: "pc-work-review", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/work-review" });
+shots.push({ name: "pc-work-transcript-light", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work-talk" });
+shots.push({ name: "vega-work-transcript", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work-talk" });
+shots.push({ name: "pc960-work-transcript", vega: false, size: { w: 960, h: 800 }, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work-talk" });
 shots.push({ name: "vega-work-workflow", vega: true, size: PHONE, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/work-workflow" });
 shots.push({ name: "pc-notices", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/notices" });
 shots.push({ name: "vega-notices", vega: true, size: PHONE, look: { home: "simple", icon: "C", theme: "light" }, hash: "#/notices" });
@@ -191,6 +194,7 @@ const planned = tasks.tasks.find((t) => t.status === "plan");
 const stuck = tasks.tasks.find((t) => t.status === "stuck" && t.stuckWhy === "check");
 const money = tasks.tasks.find((t) => t.stuckWhy === "money");
 const review = tasks.tasks.find((t) => t.status === "review");
+const talked_task = tasks.tasks.find((t) => t.title === "ボタンの文言をそろえる") ?? review;
 const queued = tasks.tasks.find((t) => t.status === "queued");
 const workflow = tasks.tasks.find((t) => t.stuckWhy === "workflow");
 const convs = await (await fetch(`${base}/api/conversations`, { headers: { cookie: `altair_owner=${info.ownerKey}` } })).json();
@@ -305,7 +309,7 @@ try {
     }
     await send("Emulation.setDeviceMetricsOverride", { width: s.size.w, height: s.size.h, deviceScaleFactor: 1, mobile: s.vega });
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: s.look.theme === "light" ? "light" : "dark" }] });
-    const hash = { "#/work-detail": `#/work/${waiting.id}`, "#/work-plan": `#/work/${planned.id}`, "#/work-stuck": `#/work/${stuck.id}`, "#/work-money": `#/work/${money.id}`, "#/work-review": `#/work/${review.id}`, "#/work-queued": `#/work/${queued.id}`, "#/work-workflow": `#/work/${workflow.id}`, "#/chat-detail": `#/chat/${talked.id}`, "#/chat-artifact": `#/chat/${drawn.id}`, "#/chat-file": `#/chat/${filed.id}`, "#/chat-image": `#/chat/${imageConv.id}`, "#/chat-found": `#/chat/${foundConv.id}`, "#/artifact-view": `api/artifacts/${artPage.id}/2/view`, "#/artifact-react": kindView("react"), "#/artifact-markdown": kindView("markdown"), "#/artifact-mermaid": kindView("mermaid"), "#/chat-kinds": `#/chat/${kindsConv.id}` }[s.hash] ?? s.hash;
+    const hash = { "#/work-detail": `#/work/${waiting.id}`, "#/work-plan": `#/work/${planned.id}`, "#/work-stuck": `#/work/${stuck.id}`, "#/work-money": `#/work/${money.id}`, "#/work-review": `#/work/${review.id}`, "#/work-talk": `#/work/${talked_task.id}`, "#/work-queued": `#/work/${queued.id}`, "#/work-workflow": `#/work/${workflow.id}`, "#/chat-detail": `#/chat/${talked.id}`, "#/chat-artifact": `#/chat/${drawn.id}`, "#/chat-file": `#/chat/${filed.id}`, "#/chat-image": `#/chat/${imageConv.id}`, "#/chat-found": `#/chat/${foundConv.id}`, "#/artifact-view": `api/artifacts/${artPage.id}/2/view`, "#/artifact-react": kindView("react"), "#/artifact-markdown": kindView("markdown"), "#/artifact-mermaid": kindView("mermaid"), "#/chat-kinds": `#/chat/${kindsConv.id}` }[s.hash] ?? s.hash;
     // # の後ろだけが違うと読み直さないので、いったん空のページへ
     await send("Page.navigate", { url: "about:blank" });
     await sleep(100);

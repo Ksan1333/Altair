@@ -5,7 +5,7 @@
 use crate::db::Message;
 use crate::opencode::config::DEFAULT_MODEL;
 use crate::relay::CONVERSATION_HEADER;
-use crate::server::AppState;
+use crate::server::{AppState, Shared};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -125,21 +125,21 @@ pub const CUT_NOTE: &str = "（返事が長くなりすぎて、ここで止ま�
 
 /// 会話にひとこと足して返事を作り、両方を記録する。返事の途中は `tx` に流す（画面が切れても最後まで作って残す）。
 /// 戻り値は記録した返事（失敗したときは status が error で、text が理由）。
-pub async fn reply(app: &AppState, conversation_id: &str, model: Option<&str>, tx: mpsc::Sender<Event>) -> crate::Result<Message> {
+pub async fn reply(app: &Shared, conversation_id: &str, model: Option<&str>, tx: mpsc::Sender<Event>) -> crate::Result<Message> {
     reply_with(app, conversation_id, model, None, tx).await
 }
 
 /// [`reply`] に、決まりの指示のあとに足す指示（声の会話の決まりなど）を付けて頼む
-pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&str>, extra_system: Option<&str>, tx: mpsc::Sender<Event>) -> crate::Result<Message> {
+pub async fn reply_with(app: &Shared, conversation_id: &str, model: Option<&str>, extra_system: Option<&str>, tx: mpsc::Sender<Event>) -> crate::Result<Message> {
     reply_full(app, conversation_id, model, extra_system, false, tx).await
 }
 
 /// リサーチ：何度も調べて、出典の番号を付けた報告書（文書のアーティファクト）にする
-pub async fn reply_research(app: &AppState, conversation_id: &str, model: Option<&str>, tx: mpsc::Sender<Event>) -> crate::Result<Message> {
+pub async fn reply_research(app: &Shared, conversation_id: &str, model: Option<&str>, tx: mpsc::Sender<Event>) -> crate::Result<Message> {
     reply_full(app, conversation_id, model, Some(RESEARCH_SYSTEM), true, tx).await
 }
 
-async fn reply_full(app: &AppState, conversation_id: &str, model: Option<&str>, extra_system: Option<&str>, research: bool, tx: mpsc::Sender<Event>) -> crate::Result<Message> {
+async fn reply_full(app: &Shared, conversation_id: &str, model: Option<&str>, extra_system: Option<&str>, research: bool, tx: mpsc::Sender<Event>) -> crate::Result<Message> {
     let mut model = model.map(str::trim).filter(|m| !m.is_empty()).unwrap_or(DEFAULT_MODEL).to_string();
     let history = app.store.messages(conversation_id)?;
     // 渡す範囲に画像があれば、画像を読めるモデルに頼む（DeepSeek は読めない。2026-12-03）
@@ -175,6 +175,10 @@ async fn reply_full(app: &AppState, conversation_id: &str, model: Option<&str>, 
         Some(x) => format!("{SYSTEM}\n{}\n{}\n{x}", crate::artifact::SYSTEM, now_line(crate::now_ms())),
         None => format!("{SYSTEM}\n{}\n{}", crate::artifact::SYSTEM, now_line(crate::now_ms())),
     };
+    if !research {
+        system.push('\n');
+        system.push_str(crate::work::assist::SYSTEM_LINE);
+    }
     if let Some(block) = crate::memory::system_block(&used) {
         system.push('\n');
         system.push_str(&block);
@@ -206,6 +210,15 @@ async fn reply_full(app: &AppState, conversation_id: &str, model: Option<&str>, 
         return fail("リサーチには Web 検索（Tavily）の鍵が要ります。設定の鍵の置き場で入れてください");
     }
     let rounds = if research { RESEARCH_ROUNDS } else { SEARCH_ROUNDS };
+    // 道具：Web 検索（鍵があるとき）と、作業を扱う道具（リサーチのときは渡さない。2026-12-02）
+    let local_chat = crate::memory::local_only(app, conversation_id);
+    let mut tools: Vec<Value> = Vec::new();
+    if search_key.is_some() {
+        tools.push(crate::search::tool_spec());
+    }
+    if !research {
+        tools.extend(crate::work::assist::tool_specs());
+    }
     let mut searches = 0usize;
     let started = crate::now_ms();
     let client = reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(5)).read_timeout(Duration::from_secs(300)).build();
@@ -223,8 +236,8 @@ async fn reply_full(app: &AppState, conversation_id: &str, model: Option<&str>, 
     app.chat_stop_requested(conversation_id, false);
     for round in 0..=rounds {
         let mut body = json!({ "model": model_id, "stream": true, "stream_options": { "include_usage": true }, "messages": messages });
-        if search_key.is_some() {
-            body["tools"] = json!([crate::search::tool_spec()]);
+        if !tools.is_empty() {
+            body["tools"] = Value::Array(tools.clone());
             // 最後の回は検索させず、ここまでの結果で答えさせる
             if round == rounds || searches >= RESEARCH_SEARCHES {
                 body["tool_choice"] = json!("none");
@@ -285,7 +298,7 @@ async fn reply_full(app: &AppState, conversation_id: &str, model: Option<&str>, 
             }
         }
         text.push_str(&said);
-        if broken || stopped || calls.is_empty() || search_key.is_none() {
+        if broken || stopped || calls.is_empty() || tools.is_empty() {
             break;
         }
         // 道具の呼び出し：検索して、結果を渡してもう一度頼む
@@ -325,7 +338,10 @@ async fn reply_full(app: &AppState, conversation_id: &str, model: Option<&str>, 
                         Err(e) => json!({ "error": e }).to_string(),
                     }
                 }
-                _ => json!({ "error": "その道具はありません" }).to_string(),
+                (name, _) => match crate::work::assist::run(app, name, &c.arguments, local_chat).await {
+                    Some(r) => r,
+                    None => json!({ "error": "その道具はありません" }).to_string(),
+                },
             };
             messages.push(json!({ "role": "tool", "tool_call_id": c.id, "content": result }));
         }

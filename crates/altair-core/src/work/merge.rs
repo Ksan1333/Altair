@@ -267,6 +267,8 @@ async fn finish(app: &Shared, t: &Task, repo: &Repo, wt: &Path, head: &str, summ
     if repo.needs_release {
         text.push_str("Release はまだです。");
     }
+    // worktree を消す前に、やりとりを写しておく
+    super::talk::snapshot(app, t).await;
     let (source, wt2, branch) = (super::source_repo(app, repo), wt.to_path_buf(), t.branch.clone().unwrap_or_default());
     let removed = tokio::task::spawn_blocking(move || git::remove_worktree(&source, &wt2, &branch)).await.ok().and_then(Result::ok).is_some();
     if removed {

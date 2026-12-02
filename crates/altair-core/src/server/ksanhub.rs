@@ -37,11 +37,15 @@ pub async fn open(_owner: Owner, State(st): State<Shared>, Path(id): Path<String
             let comspec = std::env::var("ComSpec")
                 .or_else(|_| std::env::var("SystemRoot").map(|r| format!(r"{r}\System32\cmd.exe")))
                 .unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
-            std::process::Command::new(comspec)
-                .args(["/c", "start", "", url.as_str()])
-                .stdin(std::process::Stdio::null())
-                .spawn()
-                .map_err(|e| ApiError::internal(format!("ブラウザーを開けません: {e}")))?;
+            let mut c = std::process::Command::new(comspec);
+            c.args(["/c", "start", "", url.as_str()]).stdin(std::process::Stdio::null());
+            // cmd の黒い窓を一瞬でも出さない（ブラウザーの窓は start が別に開く）
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                c.creation_flags(0x0800_0000);
+            }
+            c.spawn().map_err(|e| ApiError::internal(format!("ブラウザーを開けません: {e}")))?;
             Ok(Json(json!({ "ok": true })))
         }
         Some(crate::ksanhub::LaunchTarget::Path(exe)) => {

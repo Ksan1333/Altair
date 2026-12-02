@@ -10,7 +10,7 @@ import { dayGroups } from "../lib/chat";
 import { duration, tokens, yen } from "../lib/format";
 import { RUNNING, STOPPABLE, useLive } from "../lib/live";
 import { go, routeHash } from "../lib/route";
-import type { Repo, Task } from "../lib/types";
+import type { Repo, Spend, Task } from "../lib/types";
 import { useData } from "../lib/useData";
 import { RepoManager } from "./Settings";
 
@@ -317,6 +317,11 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
     return g;
   });
   const [model, setModel] = useState(MODELS[0].id);
+  // 1 つの作業の上限（2026-12-02）。空なら設定の既定。計画を上のモデルで書くと、計画だけで 30 円ほどかかる
+  const spend = useData<Spend>("/api/spend");
+  const [limitYen, setLimitYen] = useState("");
+  const [limitMin, setLimitMin] = useState("");
+  const limitBody = () => ({ limitYen: limitYen.trim() ? Number(limitYen) : undefined, limitMin: limitMin.trim() ? Number(limitMin) : undefined });
   const [start, setStart] = useState<"now" | "offpeak" | "at">("now");
   const [startAt, setStartAt] = useState("");
   const [busy, setBusy] = useState(false);
@@ -345,7 +350,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
     if (!repo || !parts) return;
     setBusy(true);
     try {
-      const r = await api<{ tasks: Task[] }>("/api/tasks/batch", { method: "POST", body: { repoId: repo.id, parts: parts.map((p) => ({ title: p.title.trim(), goal: p.goal.trim() })), model } });
+      const r = await api<{ tasks: Task[] }>("/api/tasks/batch", { method: "POST", body: { repoId: repo.id, parts: parts.map((p) => ({ title: p.title.trim(), goal: p.goal.trim() })), model, ...limitBody() } });
       toast({ text: `${r.tasks.length} 個の作業に分けて頼みました（上から順に進めます）` });
       live.reload();
       setParts(null);
@@ -363,7 +368,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
     setBusy(true);
     setError("");
     try {
-      const t = await api<Task>("/api/tasks", { method: "POST", body: { kind: "edit", repoId: repo.id, title: title.trim(), goal: goal.trim(), model, start, startAtMs: start === "at" ? new Date(startAt).getTime() : undefined } });
+      const t = await api<Task>("/api/tasks", { method: "POST", body: { kind: "edit", repoId: repo.id, title: title.trim(), goal: goal.trim(), model, ...limitBody(), start, startAtMs: start === "at" ? new Date(startAt).getTime() : undefined } });
       toast({ text: t.status === "queued" ? `「${t.title}」を予約しました` : `「${t.title}」を頼みました` });
       live.reload();
       onClose();
@@ -425,6 +430,20 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
               ))}
             </select>
           </label>
+          <fieldset className="field">
+            <legend>1 つの作業の上限</legend>
+            <div className="limit-fields">
+              <label>
+                <input type="number" inputMode="numeric" min={1} max={100000} value={limitYen} onChange={(e) => setLimitYen(e.target.value)} placeholder={String(spend.data?.budget.taskYen ?? 30)} aria-label="金額の上限（円）" />
+                円
+              </label>
+              <label>
+                <input type="number" inputMode="numeric" min={1} max={1440} value={limitMin} onChange={(e) => setLimitMin(e.target.value)} placeholder={String(spend.data?.budget.taskMin ?? 30)} aria-label="時間の上限（分）" />
+                分
+              </label>
+            </div>
+            <span className="sub">空なら設定の既定（{yen(spend.data?.budget.taskYen ?? 30)}・{spend.data?.budget.taskMin ?? 30} 分）。計画を上のモデルで書くと、計画だけで 30 円ほどかかります。分けて頼むときは、分けた作業それぞれの上限です。</span>
+          </fieldset>
           <fieldset className="field">
             <legend>始める時刻</legend>
             <div className="radios">

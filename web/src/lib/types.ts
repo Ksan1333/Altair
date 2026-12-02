@@ -41,6 +41,20 @@ export interface Task {
   lines?: { files: number; added: number; removed: number } | null;
 }
 
+/** 作業のやりとりの 1 つ（GET /api/tasks/{id}/talk） */
+export interface TalkEntry {
+  at: number;
+  who: "owner" | "model" | "altair";
+  /** text・think（考えたこと）・tool（道具）・note（印） */
+  kind: "text" | "think" | "tool" | "note";
+  text: string;
+  tool?: string;
+  /** 道具の状態：pending・running・completed・error */
+  status?: string;
+  /** 道具がうまくいかなかったときの出力の終わり */
+  detail?: string;
+}
+
 export interface TaskEvent {
   atMs: number;
   /** started・failed・session.idle・session.error など */
@@ -82,7 +96,7 @@ export interface AgentStatus {
 
 export interface Spend {
   month: string;
-  budget: { monthlyYen: number; taskYen: number };
+  budget: { monthlyYen: number; taskYen: number; taskMin: number };
   apiYen: number;
   subscriptionsYen: number;
   totalYen: number;

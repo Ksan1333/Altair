@@ -26,8 +26,15 @@ interface Bubble {
 
 /** 会話の記録といま作っている返事から、出す吹き出しを決める（新しいものが下） */
 export function bubblesOf(messages: ChatMessage[], partial: string, listening: boolean): Bubble[] {
-  const out: Bubble[] = messages
-    .filter((m) => m.status !== "notice" && m.status !== "error")
+  // 作業の報告（notice）は、最後に声で話した会話に足される。報告のときは報告とそれへの答えだけ、ふだんのやりとりのときは
+  // 報告のあとのやりとりだけを出す（2026-12-02「報告するときに、前の関係ない会話の吹き出しが出る」。前は報告を除いていたので、
+  // 報告の間にその会話の前のやりとりが出ていた）
+  const kept = messages.filter((m) => m.status !== "error");
+  const notice = kept.length > 0 && kept[kept.length - 1].status === "notice";
+  let start = kept.length;
+  while (start > 0 && (kept[start - 1].status === "notice") === notice) start--;
+  const out: Bubble[] = kept
+    .slice(start)
     .map((m) => ({ who: m.role === "user" ? ("me" as const) : ("altair" as const), text: captionText(m.text), key: String(m.id) }));
   const live = captionText(partial);
   if (live) {

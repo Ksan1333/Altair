@@ -34,7 +34,8 @@ fn sse(parts: &[Value]) -> String {
 /// 道具の結果がまだなければ検索を頼み（引数は 2 つに切れて届く）、あれば答える
 async fn completions(State(f): State<F>, axum::Json(body): axum::Json<Value>) -> impl IntoResponse {
     let has_tool_result = body["messages"].as_array().unwrap().iter().any(|m| m["role"] == "tool");
-    let wants_tools = body.get("tools").is_some();
+    // 会話には作業の道具（work_*）も渡るので、検索の道具があるときだけ検索を頼む
+    let wants_tools = body["tools"].as_array().is_some_and(|t| t.iter().any(|x| x["function"]["name"] == "web_search"));
     f.bodies.lock().unwrap().push(body);
     let out = if wants_tools && !has_tool_result {
         sse(&[
@@ -112,7 +113,10 @@ async fn 鍵がなければ道具を見せず_検索もしない() {
     let (m, _) = ask(&st, "明日の東京の天気は？").await;
     assert_eq!(m.text, "明日の東京は晴れです。");
     assert!(f.searches.lock().unwrap().is_empty());
-    assert!(f.bodies.lock().unwrap()[0].get("tools").is_none());
+    let tools = f.bodies.lock().unwrap()[0]["tools"].clone();
+    let names: Vec<&str> = tools.as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
+    assert!(!names.contains(&"web_search"), "{names:?}");
+    assert!(names.contains(&"work_list"), "{names:?}");
 }
 
 #[test]

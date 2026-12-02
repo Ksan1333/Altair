@@ -542,3 +542,65 @@ async fn 分けた作業は_前の作業が終わってから始める() {
     // 数が多すぎる・空は断る
     assert!(start_batch(&st, &repo.id, &[], None, (None, None)).await.is_err());
 }
+
+#[tokio::test]
+async fn 話しかけられない状態と長さは断り_写したやりとりは読める() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    let add = |status: &str| {
+        st.store.insert_task(&Task { title: "[作業]".into(), assignee: "altair".into(), status: status.into(), repo_id: Some(repo.id.clone()), ..Default::default() }).unwrap()
+    };
+    let done = add("done");
+    let msg = |r: Result<Task, WorkError>| match r {
+        Err(WorkError::Refused(m)) => m,
+        other => panic!("断るはず: {other:?}"),
+    };
+    assert!(msg(super::say(&st, &done.id, "直して").await).contains("終わった作業"));
+    assert!(msg(super::say(&st, &done.id, "  ").await).contains("1〜"));
+    assert!(msg(super::say(&st, &add("checking").id, "直して").await).contains("確認・取り込みの途中"));
+    assert!(msg(super::say(&st, &add("queued").id, "直して").await).contains("今すぐ始める"));
+    // 失敗した作業でも、worktree がなければ続けられない
+    assert!(msg(super::say(&st, &add("failed").id, "続けて").await).contains("worktree"));
+    // 自分のタスクには話しかけない
+    let mine = st.store.insert_task(&Task { title: "[自分]".into(), assignee: "me".into(), status: "todo".into(), ..Default::default() }).unwrap();
+    assert!(msg(super::say(&st, &mine.id, "やる").await).contains("Altair の作業だけ"));
+    // 写したやりとりは、セッションの古い順に、替わったところの印を挟んで読める
+    st.store.save_transcript(&done.id, "s1", r#"[{"at":1,"who":"model","kind":"text","text":"前"}]"#).unwrap();
+    st.store.save_transcript(&done.id, "s2", r#"[{"at":5,"who":"model","kind":"text","text":"後"}]"#).unwrap();
+    st.store.save_transcript(&done.id, "s1", r#"[{"at":1,"who":"model","kind":"text","text":"前（更新）"}]"#).unwrap();
+    let (list, live) = super::transcript(&st, &done.id).await.unwrap();
+    assert!(!live);
+    let texts: Vec<&str> = list.iter().map(|e| e["text"].as_str().unwrap()).collect();
+    assert_eq!(texts.len(), 3);
+    assert_eq!((texts[0], texts[2]), ("前（更新）", "後"));
+    assert_eq!(list[1]["kind"], "note");
+}
+
+#[tokio::test]
+async fn 会話の道具は作業を一覧し_ローカルだけのリポジトリの作業は外のモデルの会話に見せない() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    let other = tempfile::tempdir().unwrap();
+    let local_dir = crate::git::tests::sample_repo(other.path());
+    let local = st.store.add_repo(&Repo { name: "[仕事]".into(), destination: "local".into(), ..sample_repo(&local_dir.to_string_lossy()) }).unwrap();
+    let open = st.store.insert_task(&Task { title: "[一覧の画面]".into(), assignee: "altair".into(), status: "plan".into(), repo_id: Some(repo.id.clone()), ..Default::default() }).unwrap();
+    let work = st.store.insert_task(&Task { title: "[現場の直し]".into(), assignee: "altair".into(), status: "running".into(), repo_id: Some(local.id.clone()), ..Default::default() }).unwrap();
+    let run = |name: &'static str, args: serde_json::Value, local_chat: bool| {
+        let st = st.clone();
+        async move { serde_json::from_str::<serde_json::Value>(&super::assist::run(&st, name, &args.to_string(), local_chat).await.unwrap()).unwrap() }
+    };
+    let list = run(super::assist::LIST, json!({}), false).await;
+    let ids: Vec<&str> = list["tasks"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, vec![open.id.as_str()]);
+    assert_eq!(list["tasks"][0]["status"], "計画の承認待ち");
+    let list = run(super::assist::LIST, json!({}), true).await;
+    assert_eq!(list["tasks"].as_array().unwrap().len(), 2);
+    // 見えない作業には話しかけられない
+    let r = run(super::assist::SAY, json!({ "task_id": work.id, "text": "直して" }), false).await;
+    assert!(r["error"].as_str().unwrap().contains("見つかりません"), "{r}");
+    // 終わった作業への一言は、作業の側で断る（理由をモデルに返す）
+    st.store.set_task_status(&open.id, "done", &[], None).unwrap();
+    let r = run(super::assist::SAY, json!({ "task_id": &open.id[..8], "text": "直して" }), false).await;
+    assert!(r["error"].as_str().unwrap().contains("終わった作業"), "{r}");
+    assert!(super::assist::run(&st, "web_search", "{}", false).await.is_none());
+}

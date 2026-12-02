@@ -6,6 +6,7 @@ import { Markdown } from "../components/Markdown";
 import { Menu, useMenu } from "../components/Menu";
 import { MergeCard, PlanCard, QueuedCard, StuckCard } from "../components/PlanCard";
 import { Stage, StageNames } from "../components/Stage";
+import { TaskTalk } from "../components/TaskTalk";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
 import { clock, duration, isWaiting, percent, statusLabel, yen } from "../lib/format";
@@ -15,13 +16,13 @@ import type { ChangedFile, TaskDetail, TaskEvent } from "../lib/types";
 import { useData } from "../lib/useData";
 import { taskMenu } from "./Work";
 
-type Tab = "log" | "files";
+type Tab = "talk" | "log" | "files";
 
 export function WorkDetail({ id }: { id: string }) {
   const live = useLive();
   const toast = useToast();
   const d = useData<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}`, 4000);
-  const [tab, setTab] = useState<Tab>("log");
+  const [tab, setTab] = useState<Tab>("talk");
   const { menu, setMenu } = useMenu();
   const t = d.data;
   const homeName = live.look.home === "sky" ? "今日の空" : "ホーム";
@@ -124,14 +125,23 @@ export function WorkDetail({ id }: { id: string }) {
       <div className="detail-grid">
         <div>
           <div className="tabs-inline" role="tablist">
+            <button type="button" role="tab" aria-selected={tab === "talk"} className={tab === "talk" ? "on" : ""} onClick={() => setTab("talk")}>
+              やりとり
+            </button>
             <button type="button" role="tab" aria-selected={tab === "log"} className={tab === "log" ? "on" : ""} onClick={() => setTab("log")}>
-              ログの要約
+              出来事
             </button>
             <button type="button" role="tab" aria-selected={tab === "files"} className={tab === "files" ? "on" : ""} onClick={() => setTab("files")}>
               変えたファイル{t.files ? `（${t.files.length}）` : ""}
             </button>
           </div>
-          {tab === "log" ? <Log events={t.events} goal={t.goal} plan={t.status === "plan" ? "" : t.plan} /> : <Files task={t} />}
+          {tab === "talk" ? (
+            <TaskTalk task={t} live={running || t.status === "failed"} onSaid={reload} />
+          ) : tab === "log" ? (
+            <Log events={t.events} goal={t.goal} plan={t.status === "plan" ? "" : t.plan} />
+          ) : (
+            <Files task={t} />
+          )}
         </div>
         <aside className="side">
           <section className="section">
@@ -242,6 +252,7 @@ const EVENT_TEXT: Record<string, string> = {
   stat: "変えた量を数えました",
   "merge.auto": "テストと文書だけの変更なので、聞かずに取り込みます",
   compacted: "やりとりが長くなったので、前の分を要約しました",
+  said: "持ち主が話しかけました",
   "compaction.failed": "前のやりとりを要約できませんでした",
 };
 
@@ -258,8 +269,8 @@ export function eventText(e: TaskEvent): string {
     const after = (e.body as { afterRebase?: boolean } | null)?.afterRebase ? "（最新に rebase したあと）" : "";
     return `確認のコマンドが${how}${c?.secs != null ? `（${c.secs} 秒）` : ""}${after}`;
   }
-  const b = e.body as { message?: string; error?: { message?: string }; model?: string; commit?: string } | null;
-  const extra = b?.message ?? b?.error?.message ?? (e.kind === "retry" ? b?.model : e.kind === "merged" ? b?.commit?.slice(0, 7) : undefined);
+  const b = e.body as { message?: string; error?: { message?: string }; model?: string; commit?: string; text?: string } | null;
+  const extra = b?.message ?? b?.error?.message ?? (e.kind === "retry" ? b?.model : e.kind === "merged" ? b?.commit?.slice(0, 7) : e.kind === "said" ? b?.text?.slice(0, 120) : undefined);
   return `${EVENT_TEXT[e.kind] ?? e.kind}${extra ? `：${extra}` : ""}`;
 }
 

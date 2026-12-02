@@ -205,6 +205,8 @@ const PARTS: Part[] = [
       { name: "動かし方", body: "作業ごとに git worktree（%USERPROFILE%\\.altair-work）を作り、OpenCode のサーバーを 127.0.0.1 で起動して頼みます。自分が開いている clone には触りません。" },
       { name: "決まり", body: "OpenCode に git push・git tag・gh release・gh workflow をさせません。確認のコマンド（npm run check など）が通ったあと、Altair が push します。" },
       { name: "承認", body: "コマンドの許可・計画・取り込みは承認待ちにして、PC と Vega から答えられます。作業ごとに金額の上限があります。" },
+      { name: "やりとりと話しかけ", body: "OpenCode のセッションの発言を読み、モデルの文・考えたこと・道具の使い方を会話の形で流します（作業ごとに DB に写すので、worktree を消したあとも読めます）。下の欄から作業に一言送れ、止まった・失敗した作業もその一言で続けられます。ふだんの会話からも、作業の様子を聞いたり一言伝えたりできます（ローカルだけのリポジトリの作業は、ローカルだけの会話からしか見えません）。" },
+      { name: "添える記憶", body: "作業には、固定した記憶・リポジトリの名前が出る記憶・決めたことと好みだけを添えます。ありふれた言葉で別の話まで外のモデルに送らないためです。" },
       { name: "Claude に回す", body: "止めた作業は、その worktree で claude remote-control を新しいコンソールに開きます。Claude の契約のログインには Altair は触れません。" },
     ],
   },

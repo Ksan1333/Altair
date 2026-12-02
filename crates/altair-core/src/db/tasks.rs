@@ -253,6 +253,25 @@ impl Store {
         Ok(())
     }
 
+    /// 作業のやりとり（画面に出す形にまとめた JSON の配列）を、セッションごとに写す
+    pub fn save_transcript(&self, task_id: &str, session_id: &str, body: &str) -> Result<()> {
+        let now = crate::now_ms();
+        self.conn().execute(
+            "INSERT INTO task_transcripts (task_id, session_id, body, created_ms, updated_ms) VALUES (?1, ?2, ?3, ?4, ?4)
+             ON CONFLICT (task_id, session_id) DO UPDATE SET body = excluded.body, updated_ms = excluded.updated_ms",
+            params![task_id, session_id, body, now],
+        )?;
+        Ok(())
+    }
+
+    /// 作業のやりとりの写し（セッションの古い順。(セッション, 中身)）
+    pub fn transcripts(&self, task_id: &str) -> Result<Vec<(String, String)>> {
+        let c = self.conn();
+        let mut st = c.prepare("SELECT session_id, body FROM task_transcripts WHERE task_id = ?1 ORDER BY created_ms, rowid")?;
+        let rows = st.query_map([task_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     pub fn task_chain(&self, task_id: &str) -> Result<Option<Chain>> {
         Ok(self
             .conn()

@@ -167,6 +167,8 @@ pub(super) async fn prompt_fresh(app: &AppState, task: &Task, agent: &str, text:
     };
     let (provider, model_id) = task.model.split_once('/').ok_or("モデルの形が正しくありません")?;
     let progress = super::worktree_of(app, &repo, Path::new(dir)).map(|wt| progress_text(&wt, base)).unwrap_or_default();
+    // 新しいセッションに替える前に、今のやりとりを写しておく
+    super::talk::snapshot(app, task).await;
     let oc = app.opencode().ok_or("OpenCode を使えません")?;
     let client = oc.ensure().await?;
     oc.watch(dir).await?;

@@ -310,6 +310,24 @@ pub async fn to_claude(caller: Caller, State(st): State<Shared>, Path(id): Path<
     Ok(Json(view(&st, &t)))
 }
 
+/// 作業のやりとり（モデルの文・考えたこと・道具の使い方・持ち主の一言）。動いている作業は OpenCode から読み直す
+pub async fn talk(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let (entries, live) = work::transcript(&st, &id).await.map_err(work_error)?;
+    Ok(Json(json!({ "entries": entries, "live": live })))
+}
+
+#[derive(Deserialize)]
+pub struct SayBody {
+    text: String,
+}
+
+/// 作業に話しかける（計画の承認待ちなら直してもらう・動いていれば一言を送る・止まっていれば続きを頼む）
+pub async fn say(caller: Caller, State(st): State<Shared>, Path(id): Path<String>, Json(b): Json<SayBody>) -> ApiResult<Json<Value>> {
+    tracing::info!("{} が作業に話しかけました", caller.name());
+    let t = work::say(&st, &id, &b.text).await.map_err(work_error)?;
+    Ok(Json(view(&st, &t)))
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SplitBody {
