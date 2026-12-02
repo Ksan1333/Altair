@@ -1,0 +1,46 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { clearSplit, editParts, runSplit, splitSnapshot } from "./split";
+
+const input = {
+  repoId: "repo-1",
+  goal: "いくつもの頼みを一度に書いた",
+  title: "分けて頼む",
+  model: "deepseek/deepseek-flash",
+  limitYen: "",
+  limitMin: "",
+};
+
+function reply(status: number, body: string) {
+  return async () => new Response(body, { status });
+}
+
+describe("分ける途中の状態を画面の外で持つ（画面を移っても消えない）", () => {
+  beforeEach(() => clearSplit());
+
+  it("分けた結果は残り、直した中身も残り、閉じると消える", async () => {
+    await runSplit(input, reply(200, JSON.stringify({ parts: [{ title: "A", goal: "a" }, { title: "B", goal: "b" }], notes: "C は作業にしない" })));
+    // 部品（画面）が消えても、状態はここに残っている
+    expect(splitSnapshot()).toMatchObject({ active: true, splitting: false, notes: "C は作業にしない" });
+    expect(splitSnapshot().parts).toHaveLength(2);
+
+    editParts([{ title: "A2", goal: "a2" }]);
+    expect(splitSnapshot().parts).toEqual([{ title: "A2", goal: "a2" }]);
+
+    clearSplit();
+    expect(splitSnapshot()).toMatchObject({ active: false, splitting: false, parts: null });
+  });
+
+  it("分けている途中で閉じると、遅れて来た結果は捨てる", async () => {
+    let resolve!: (r: Response) => void;
+    const pending = new Promise<Response>((r) => {
+      resolve = r;
+    });
+    const running = runSplit(input, () => pending);
+    expect(splitSnapshot()).toMatchObject({ active: true, splitting: true });
+
+    clearSplit();
+    resolve(new Response(JSON.stringify({ parts: [{ title: "A", goal: "a" }], notes: "" }), { status: 200 }));
+    await running;
+    expect(splitSnapshot()).toMatchObject({ active: false, splitting: false, parts: null });
+  });
+});

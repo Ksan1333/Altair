@@ -10,6 +10,7 @@ import { dayGroups } from "../lib/chat";
 import { duration, tokens, yen } from "../lib/format";
 import { RUNNING, STOPPABLE, useLive } from "../lib/live";
 import { go, routeHash } from "../lib/route";
+import { clearSplit, editParts, runSplit, useSplit } from "../lib/split";
 import type { Repo, Spend, Task } from "../lib/types";
 import { useData } from "../lib/useData";
 import { RepoManager } from "./Settings";
@@ -216,11 +217,17 @@ function MergeAll({ tasks }: { tasks: Task[] }) {
 
 export function Work() {
   const live = useLive();
-  const [creating, setCreating] = useState(pendingNew);
+  // 分ける途中なら、画面を移って戻ってきても新しい作業の欄を開き直す（2026-12-03）
+  const split = useSplit();
+  const [creating, setCreating] = useState(() => pendingNew || split.active);
   // 下のリポジトリから頼むと、新しい作業の欄をそのリポジトリで開き直す
   const [newKey, setNewKey] = useState(0);
   const [managing, setManaging] = useState(false);
   const closeManage = useCallback(() => setManaging(false), []);
+  const closeNew = useCallback(() => {
+    clearSplit();
+    setCreating(false);
+  }, []);
   const repos = useData<{ repos: Repo[] }>("/api/repos", 60000);
   const now = Date.now();
   useEffect(() => {
@@ -237,6 +244,7 @@ export function Work() {
   const active = mine.filter((t) => RUNNING.includes(t.status));
   // 終わった作業は、最後に動いた日の新しい順（日にちで分けるため）
   const past = mine.filter((t) => !RUNNING.includes(t.status)).sort((a, b) => b.updatedMs - a.updatedMs);
+  const showNew = creating || split.active;
   return (
     <div className="page">
       <header className="page-head">
@@ -252,7 +260,7 @@ export function Work() {
           </button>
         </div>
       </header>
-      {creating && <NewWork key={newKey} onClose={() => setCreating(false)} onManage={() => setManaging(true)} />}
+      {showNew && <NewWork key={newKey} onClose={closeNew} onManage={() => setManaging(true)} />}
       <section className="section">
         <h2>動いている作業</h2>
         {active.length ? <WorkRows tasks={active} now={now} /> : <p className="sub">いま動いている作業はありません。</p>}
@@ -302,49 +310,42 @@ export function Work() {
 function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => void }) {
   const live = useLive();
   const toast = useToast();
+  // 分ける途中の状態（画面の外で持つ。画面を移って戻っても入れ直す）
+  const s = useSplit();
   const repos = useData<{ repos: Repo[] }>("/api/repos");
   const list = repos.data?.repos ?? [];
   // 前に頼んだリポジトリを覚えておく（並びの先頭のまま違うリポジトリに頼んでしまったため。2026-12-01）
-  const [repoId, setRepoIdState] = useState(() => localStorage.getItem(LAST_REPO) ?? "");
+  const [repoId, setRepoIdState] = useState(() => (s.active && s.repoId ? s.repoId : localStorage.getItem(LAST_REPO) ?? ""));
   const setRepoId = (id: string) => {
     setRepoIdState(id);
     localStorage.setItem(LAST_REPO, id);
   };
-  const [title, setTitle] = useState(() => prefill?.title ?? "");
+  const [title, setTitle] = useState(() => (s.active ? s.title : prefill?.title ?? ""));
   const [goal, setGoal] = useState(() => {
-    const g = prefill?.goal ?? "";
+    const g = s.active ? s.goal : prefill?.goal ?? "";
     prefill = null;
     return g;
   });
-  const [model, setModel] = useState(MODELS[0].id);
+  const [model, setModel] = useState(() => (s.active && s.model ? s.model : MODELS[0].id));
   // 1 つの作業の上限（2026-12-02）。空なら設定の既定。計画を上のモデルで書くと、計画だけで 30 円ほどかかる
   const spend = useData<Spend>("/api/spend");
-  const [limitYen, setLimitYen] = useState("");
-  const [limitMin, setLimitMin] = useState("");
+  const [limitYen, setLimitYen] = useState(() => (s.active ? s.limitYen : ""));
+  const [limitMin, setLimitMin] = useState(() => (s.active ? s.limitMin : ""));
   const limitBody = () => ({ limitYen: limitYen.trim() ? Number(limitYen) : undefined, limitMin: limitMin.trim() ? Number(limitMin) : undefined });
   const [start, setStart] = useState<"now" | "offpeak" | "at">("now");
   const [startAt, setStartAt] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const repo = list.find((r) => r.id === repoId) ?? list[0];
-  // 大きな頼みを分けて順に進める（2026-12-03）。上のモデルが分けた案を見て、直してから頼む
-  const [parts, setParts] = useState<{ title: string; goal: string }[] | null>(null);
-  const [notes, setNotes] = useState("");
-  const [splitting, setSplitting] = useState(false);
-  const closeParts = useCallback(() => setParts(null), []);
-  const split = async () => {
-    if (!repo) return;
-    setSplitting(true);
-    setError("");
-    try {
-      const r = await api<{ parts: { title: string; goal: string }[]; notes: string }>("/api/tasks/split", { method: "POST", body: { repoId: repo.id, goal: goal.trim() } });
-      setParts(r.parts);
-      setNotes(r.notes);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSplitting(false);
-    }
+  // 大きな頼みを分けて順に進める（2026-12-03）。上のモデルが分けた案を見て、直してから頼む。
+  // 分ける途中は lib/split で持つので、画面を移っても分けた結果は消えない（2026-12-03）
+  const parts = s.parts;
+  const notes = s.notes;
+  const splitting = s.splitting;
+  const closeParts = useCallback(() => clearSplit(), []);
+  const split = () => {
+    if (!repo || s.splitting) return;
+    void runSplit({ repoId: repo.id, goal: goal.trim(), title: title.trim(), model, limitYen, limitMin });
   };
   const sendParts = async () => {
     if (!repo || !parts) return;
@@ -353,7 +354,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
       const r = await api<{ tasks: Task[] }>("/api/tasks/batch", { method: "POST", body: { repoId: repo.id, parts: parts.map((p) => ({ title: p.title.trim(), goal: p.goal.trim() })), model, ...limitBody() } });
       toast({ text: `${r.tasks.length} 個の作業に分けて頼みました（上から順に進めます）` });
       live.reload();
-      setParts(null);
+      clearSplit();
       onClose();
     } catch (err) {
       toast({ text: err instanceof Error ? err.message : String(err) });
@@ -463,9 +464,9 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
             {start === "offpeak" && <span className="sub">DeepSeek の混む時間帯（平日の 10〜13 時・15〜19 時）を避けて始めます。いま空いていれば、すぐ始めます。</span>}
             {start === "at" && <input type="datetime-local" aria-label="始める日時" value={startAt} onChange={(e) => setStartAt(e.target.value)} />}
           </fieldset>
-          {error && (
+          {(error || s.error) && (
             <p className="error" role="alert">
-              {error}
+              {error || s.error}
             </p>
           )}
         </>
@@ -496,13 +497,13 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
               <li key={i}>
                 <label className="field">
                   <span>{i + 1}. 題名</span>
-                  <input value={p.title} maxLength={100} onChange={(e) => setParts(parts.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))} />
+                  <input value={p.title} maxLength={100} onChange={(e) => editParts(parts.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))} />
                 </label>
                 <label className="field">
                   <span>頼むこと</span>
-                  <textarea value={p.goal} rows={3} maxLength={20000} onChange={(e) => setParts(parts.map((x, j) => (j === i ? { ...x, goal: e.target.value } : x)))} />
+                  <textarea value={p.goal} rows={3} maxLength={20000} onChange={(e) => editParts(parts.map((x, j) => (j === i ? { ...x, goal: e.target.value } : x)))} />
                 </label>
-                <button type="button" className="link" disabled={parts.length <= 1} onClick={() => setParts(parts.filter((_, j) => j !== i))}>
+                <button type="button" className="link" disabled={parts.length <= 1} onClick={() => editParts(parts.filter((_, j) => j !== i))}>
                   この作業を外す
                 </button>
               </li>
