@@ -3122,3 +3122,137 @@ details.more li + li {
   padding: 0;
   list-style: none;
 }
+
+/* ---------- 技術の画面の図（箱と矢印。2026-12-03） ---------- */
+.flow-fig {
+  margin: var(--space-3) 0;
+}
+.flow-fig figcaption {
+  margin-bottom: var(--space-2);
+  font-size: var(--text-caption);
+  color: var(--sub);
+}
+.flow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.flow > li {
+  display: flex;
+  align-items: stretch;
+}
+.flow > li + li::before {
+  content: "→";
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-2);
+  color: var(--sub);
+}
+.flow-step {
+  display: block;
+  box-sizing: border-box;
+  max-width: 220px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+}
+.flow-step.out {
+  border-color: var(--accent);
+}
+.arch .flow-step {
+  max-width: none;
+}
+.flow-sub {
+  display: block;
+}
+.flow > li {
+  position: relative;
+}
+.flow-box,
+.flow > li,
+.arch .flow-step,
+.flow-legend .flow-step {
+  font-size: var(--text-body);
+}
+.arch .flow-step,
+.flow-legend .flow-step {
+  display: block;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+}
+.arch .flow-step.out,
+.flow-legend .flow-step.out {
+  border-color: var(--accent);
+}
+.flow-sub {
+  display: block;
+  font-size: var(--text-caption);
+  color: var(--sub);
+}
+.flow-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+}
+.flow-legend .flow-step {
+  font-size: var(--text-caption);
+  padding: var(--space-1) var(--space-2);
+}
+.arch {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr 1fr;
+  gap: var(--space-3);
+  align-items: start;
+}
+.arch-col h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-caption);
+  font-weight: 400;
+  color: var(--sub);
+}
+.arch-col ul {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.arch-pc {
+  padding: var(--space-3);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-surface);
+}
+.arch-pc ul {
+  grid-template-columns: 1fr 1fr;
+}
+.arch-link {
+  margin: var(--space-2) 0 0;
+}
+[data-surface="vega"] .arch {
+  grid-template-columns: 1fr;
+}
+[data-surface="vega"] .arch-pc ul {
+  grid-template-columns: 1fr;
+}
+[data-surface="vega"] .flow {
+  flex-direction: column;
+  gap: 0;
+}
+[data-surface="vega"] .flow > li {
+  flex-direction: column;
+}
+[data-surface="vega"] .flow-step {
+  max-width: none;
+}
+[data-surface="vega"] .flow > li + li::before {
+  content: "↓";
+  justify-content: center;
+  padding: var(--space-1) 0;
+}

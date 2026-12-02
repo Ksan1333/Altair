@@ -9,12 +9,127 @@ interface Row {
   name: string;
   body: string;
 }
+/** 流れの図の 1 こま。out は PC の外へ出るところ（色を変える） */
+interface Step {
+  t: string;
+  s?: string;
+  out?: boolean;
+}
 interface Part {
   id: string;
   title: string;
   lead: string;
   rows: Row[];
 }
+
+// 図（2026-12-03 ユーザーの希望「分かりにくいので図示して」）。項目ごとに、左から右へ流れる箱と矢印で描く
+const FLOWS: Record<string, { name: string; steps: Step[] }[]> = {
+  chat: [
+    {
+      name: "ひとことを送ってから返事が出るまで",
+      steps: [
+        { t: "ひとこと", s: "文字・ファイル・画像・PDF" },
+        { t: "内蔵サーバー", s: "履歴 20 件と記憶を添える" },
+        { t: "中継", s: "ここで API の鍵を付ける" },
+        { t: "DeepSeek / Kimi", s: "画像のある間は Kimi", out: true },
+        { t: "Tavily", s: "調べるときだけ。検索の言葉だけ", out: true },
+        { t: "画面", s: "1 文字ずつ流す" },
+        { t: "DB", s: "会話と使った金額を残す" },
+      ],
+    },
+    {
+      name: "リサーチ",
+      steps: [
+        { t: "頼み" },
+        { t: "観点に分ける", s: "3〜6 個" },
+        { t: "5〜10 回調べる", s: "Tavily の深い検索", out: true },
+        { t: "報告書", s: "出典の番号つきの文書" },
+      ],
+    },
+  ],
+  artifact: [
+    {
+      name: "作ってから動くまで",
+      steps: [
+        { t: "モデルの返事", s: "<artifact> の印で囲んで書く", out: true },
+        { t: "切り出す", s: "流れの途中で Altair が拾う" },
+        { t: "版にして残す", s: "DB。直すと版が増える" },
+        { t: "切り離した枠", s: "iframe の sandbox。Cookie・API・外の通信に触れない" },
+        { t: "あなたの画面", s: "表示とコードを切り替え" },
+      ],
+    },
+  ],
+  listen: [
+    {
+      name: "声が頼みになるまで（全部この PC の中）",
+      steps: [
+        { t: "マイク", s: "cpal。16kHz にする" },
+        { t: "物音を引く", s: "RNNoise。キーボードの音など" },
+        { t: "区切る", s: "黙ったら話し終わり" },
+        { t: "文字にする", s: "whisper.cpp（GPU）" },
+        { t: "呼び方か見る", s: "違えば文字ごと捨てる" },
+        { t: "頼みにする", s: "会話と同じ道でモデルへ" },
+      ],
+    },
+  ],
+  speak: [
+    {
+      name: "返事が声になるまで",
+      steps: [
+        { t: "返事の文", s: "モデルから流れてくる", out: true },
+        { t: "文で区切る", s: "最初の文からすぐ読む" },
+        { t: "読みに直す", s: "英語をカタカナに・ファイル名は言わない" },
+        { t: "声にする", s: "VOICEVOX（PC の中）" },
+        { t: "スピーカー", s: "口の動きと吹き出しも出す" },
+      ],
+    },
+    {
+      name: "読み上げの途中で声がしたら",
+      steps: [
+        { t: "声らしい音", s: "0.24 秒続いたら" },
+        { t: "読み上げを止める", s: "捨てずに待つ" },
+        { t: "聞き取る", s: "whisper.cpp" },
+        { t: "言葉なら話をやめる", s: "物音・自分の声なら続きを読む" },
+      ],
+    },
+  ],
+  work: [
+    {
+      name: "頼んでから取り込むまで",
+      steps: [
+        { t: "作業を頼む", s: "PC・Vega・声" },
+        { t: "worktree", s: "元の clone には触れない" },
+        { t: "OpenCode が直す", s: "DeepSeek。危ない操作は承認を聞く", out: true },
+        { t: "確認のコマンド", s: "落ちたら直させる" },
+        { t: "取り込み", s: "rebase して Altair が push", out: true },
+        { t: "お知らせ", s: "終わった・止めて聞いている" },
+      ],
+    },
+  ],
+  memory: [
+    {
+      name: "覚えるまでと、使うまで",
+      steps: [
+        { t: "会話" },
+        { t: "候補を作る", s: "DeepSeek。「覚えて」はその場で", out: true },
+        { t: "あなたが決める", s: "覚える・捨てる" },
+        { t: "DB", s: "SQLite の全文検索" },
+        { t: "次の会話に添える", s: "関係しそうなものだけ" },
+      ],
+    },
+  ],
+  notice: [
+    {
+      name: "知らせが届くまで",
+      steps: [
+        { t: "見張る", s: "作業・支出・リポジトリ" },
+        { t: "間引く", s: "同じ知らせは 24 時間に 1 回・夜は控える" },
+        { t: "PC の通知", s: "Windows のトースト・声" },
+        { t: "Vega", s: "Web Push", out: true },
+      ],
+    },
+  ],
+};
 
 const PARTS: Part[] = [
   {
@@ -121,6 +236,56 @@ const PARTS: Part[] = [
   },
 ];
 
+/** 全体の配置：スマホ・PC の中・外のサービス */
+function Arch() {
+  const box = (t: string, s: string) => (
+    <li className="flow-step">
+      <span className="strong">{t}</span>
+      <span className="flow-sub">{s}</span>
+    </li>
+  );
+  const out = (t: string, s: string) => (
+    <li className="flow-step out">
+      <span className="strong">{t}</span>
+      <span className="flow-sub">{s}</span>
+    </li>
+  );
+  return (
+    <figure className="flow-fig">
+      <figcaption>どこで何が動いているか</figcaption>
+      <div className="arch">
+        <section className="arch-col" aria-label="スマホ">
+          <h3>スマホ</h3>
+          <ul>{out("Vega", "Chrome の PWA。PC の画面を開くだけ")}</ul>
+          <p className="arch-link sub">Tailscale（HTTPS の 8443）だけでつながる</p>
+        </section>
+        <section className="arch-col arch-pc" aria-label="この PC">
+          <h3>この PC（Altair）</h3>
+          <ul>
+            {box("窓", "Tauri 2・WebView2・React")}
+            {box("内蔵サーバー", "axum。127.0.0.1 でだけ待つ")}
+            {box("本体", "altair-core（Rust）")}
+            {box("声の部品", "whisper.cpp・VOICEVOX・RNNoise")}
+            {box("OpenCode", "作業でコードを直す")}
+            {box("データ", "SQLite 1 つ・設定")}
+            {box("鍵の置き場", "Windows の資格情報マネージャー")}
+          </ul>
+        </section>
+        <section className="arch-col" aria-label="外のサービス">
+          <h3>外のサービス</h3>
+          <ul>
+            {out("DeepSeek・Kimi", "考えるモデル。会話の文字が出る")}
+            {out("Tavily", "Web 検索。検索の言葉だけ出る")}
+            {out("GitHub", "作業の push")}
+            {out("Claude", "「Claude に回す」ときだけ起こす")}
+          </ul>
+          <p className="arch-link sub">声と、ローカルだけのリポジトリの中身は外へ出ない</p>
+        </section>
+      </div>
+    </figure>
+  );
+}
+
 export function TechScreen() {
   const voice = useVoiceStatus();
   const v = voice.data;
@@ -132,6 +297,10 @@ export function TechScreen() {
           <p className="sub">Altair がどんな仕組みで動いているかです。くわしい決まりは仕様書（docs/APP_SPECIFICATION.md）にあります。</p>
         </div>
       </header>
+      <p className="flow-legend sub">
+        <span className="flow-step">この PC の中</span>
+        <span className="flow-step out">PC の外へ出る（モデル・検索・GitHub・スマホ）</span>
+      </p>
       <nav className="tech-index" aria-label="技術の項目">
         {PARTS.map((p) => (
           <a key={p.id} href={`#tech-${p.id}`} className="chip" onClick={(e) => (e.preventDefault(), document.getElementById(`tech-${p.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }))}>
@@ -158,14 +327,34 @@ export function TechScreen() {
         <section key={p.id} id={`tech-${p.id}`} className="section">
           <h2>{p.title}</h2>
           {p.lead && <p className="sub">{p.lead}</p>}
-          <dl className="tech-rows">
-            {p.rows.map((r) => (
-              <div key={r.name}>
-                <dt>{r.name}</dt>
-                <dd>{r.body}</dd>
-              </div>
-            ))}
-          </dl>
+          {p.id === "base" && <Arch />}
+          {(FLOWS[p.id] ?? []).map((f) => (
+            <figure key={f.name} className="flow-fig">
+              <figcaption>{f.name}</figcaption>
+              <ol className="flow">
+                {f.steps.map((s) => (
+                  <li key={s.t}>
+                    <div className={s.out ? "flow-step out" : "flow-step"}>
+                      <span className="strong">{s.t}</span>
+                      {s.s && <span className="flow-sub">{s.s}</span>}
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </figure>
+          ))}
+          {/* 細かい説明はふだん畳んでおく */}
+          <details className="more">
+            <summary>くわしく（{p.rows.length} 項目）</summary>
+            <dl className="tech-rows">
+              {p.rows.map((r) => (
+                <div key={r.name}>
+                  <dt>{r.name}</dt>
+                  <dd>{r.body}</dd>
+                </div>
+              ))}
+            </dl>
+          </details>
         </section>
       ))}
     </div>
