@@ -41,6 +41,7 @@ pub mod opencode;
 pub mod pc_window;
 pub mod pricing;
 pub mod relay;
+pub mod repofs;
 pub mod search;
 pub mod selfupdate;
 #[cfg(test)]

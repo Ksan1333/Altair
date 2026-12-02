@@ -176,7 +176,7 @@ export function Chat({ id }: { id?: string }) {
         <header className="page-head">
           <div>
             <h1>会話</h1>
-            <p className="sub">Altair と文字で話します。コードを直す頼みは「作業にする」で作業にできます。</p>
+            <p className="sub">Altair と文字で話します。リポジトリのファイルを読んで答え、「作業にして」と頼めばそのまま作業を始めます。</p>
           </div>
         </header>
         <Thread key="new" onStarted={(c) => go({ name: "chat", id: c.id })} onChanged={list.reload} />

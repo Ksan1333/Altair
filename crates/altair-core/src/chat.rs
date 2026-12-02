@@ -1,6 +1,7 @@
 //! 文字の会話（仕様書 5・10 章）。OpenCode を通さず、モデルへの中継に直接頼む（速さのため）。
 //! 中継を通すので、鍵の付け替え・月の上限・支出の記録（会話の ID 付き）は作業と同じに効く。
-//! 送るのは会話の文字だけ。リポジトリの中身は送らない（仕事のコードを外部の AI に送らない決まりのため）。
+//! リポジトリの中身は、モデルが道具（work::assist の repo_read など）で読んだときだけ送る。読めるのは送り先が「制限なし」の
+//! リポジトリと KsanHub の clone だけ（仕事のコードを外部の AI に送らない決まりのため。2026-12-02）。
 
 use crate::db::Message;
 use crate::opencode::config::DEFAULT_MODEL;
@@ -15,10 +16,13 @@ use tokio::sync::mpsc;
 const HISTORY: usize = 20;
 /// 1 回に送れる文字の長さ
 pub const TEXT_MAX: usize = 8_000;
-/// 1 つの返事のために検索させる回数（そのあと 1 回、検索なしで答えさせる）
-const SEARCH_ROUNDS: usize = 2;
+/// 1 つの返事のために道具（検索・ファイルを読む・作業）を使わせる回数（そのあと 1 回、道具なしで答えさせる）。
+/// ファイルを探して読むのに数回かかるので 2 から増やした（2026-12-02）
+const SEARCH_ROUNDS: usize = 6;
 /// リサーチ（2026-12-03 ユーザーの希望）：検索させる回の数と、検索の合計の上限（Tavily の回数を使いすぎないように）
 const RESEARCH_ROUNDS: usize = 6;
+/// ふだんの会話で 1 つの返事に検索させる上限（道具の回を増やしても、Tavily の回数は前と同じくらいに抑える）
+const CHAT_SEARCHES: usize = 3;
 const RESEARCH_SEARCHES: usize = 10;
 
 /// リサーチのときに足す指示
@@ -36,7 +40,6 @@ const SYSTEM: &str = "あなたは Altair です。持ち主の自宅の PC で�
 - 日本語で、短く答えます（ふつうは 2〜4 文。手順やコードを求められたときだけ長くします）。\n\
 - 分からないことは分からないと言い、確かめていないことを確かめたように言いません。\n\
 - 天気・ニュース・値段など新しい情報や、知らないことを聞かれたら、道具 web_search があれば使って調べてから答えます。\n\
-- リポジトリのファイルは見えません。コードを直す頼みだと思ったら、作業として頼むよう勧めます（画面の「作業にする」）。\n\
 - 前の返事に「[web_search で調べた結果をもとにした返事]」とあれば、それは実際に調べて答えたものです。調べていないと言ったり、取り消したりしません。\n\
 - 物（製品・場所・料理など）を挙げて見比べる頼みや「写真を見せて」と言われたら、web_search で調べます。見つかった画像は画面に写真として出ます（画像は貼れないと言いません）。";
 
@@ -314,8 +317,10 @@ async fn reply_full(app: &Shared, conversation_id: &str, model: Option<&str>, ex
                     let _ = tx.send(Event::Searching(q.clone())).await;
                     tracing::info!("会話: Web を検索する（{} 文字）", q.chars().count());
                     searches += 1;
-                    if research && searches > RESEARCH_SEARCHES {
-                        messages.push(json!({ "role": "tool", "tool_call_id": c.id, "content": json!({ "error": "検索の回数の上限です。ここまでの結果で報告書を書いてください" }).to_string() }));
+                    let cap = if research { RESEARCH_SEARCHES } else { CHAT_SEARCHES };
+                    if searches > cap {
+                        let why = if research { "検索の回数の上限です。ここまでの結果で報告書を書いてください" } else { "検索の回数の上限です。ここまでの結果で答えてください" };
+                        messages.push(json!({ "role": "tool", "tool_call_id": c.id, "content": json!({ "error": why }).to_string() }));
                         continue;
                     }
                     match crate::search::search(&search_base, search_key.as_deref().unwrap_or_default(), &q, research).await {
