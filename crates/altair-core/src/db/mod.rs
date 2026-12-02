@@ -91,6 +91,16 @@ impl Store {
     pub fn version(&self) -> Result<i64> {
         Ok(self.conn().query_row("PRAGMA user_version", [], |r| r.get(0))?)
     }
+
+    /// 画面を新しくする目安。作業か承認が変わると増える（同じ値なら変わっていない）
+    pub fn live_version(&self) -> Result<i64> {
+        Ok(self.conn().query_row(
+            "SELECT (SELECT COALESCE(MAX(updated_ms), 0) + COUNT(*) FROM tasks)
+                  + (SELECT COALESCE(MAX(created_ms), 0) + COALESCE(MAX(decided_ms), 0) + COUNT(*) FROM approvals)",
+            [],
+            |r| r.get(0),
+        )?)
+    }
 }
 
 /// 壊れていないかを確かめる（仕様書 14 章。だめなら開かず、呼ぶ側が知らせる）
@@ -131,6 +141,28 @@ mod tests {
     fn 作ると最後の版まで上がる() {
         let s = Store::open_in_memory().unwrap();
         assert_eq!(s.version().unwrap(), MIGRATIONS.len() as i64);
+    }
+
+    #[test]
+    fn 画面を新しくする目安は作業と承認が変わると増える() {
+        let s = Store::open_in_memory().unwrap();
+        let v0 = s.live_version().unwrap();
+
+        add_task(&s, "t1", "作業", None, None);
+        let v1 = s.live_version().unwrap();
+        assert!(v1 > v0, "作業が増えた: {v0} -> {v1}");
+
+        assert!(s.set_task_status("t1", "running", &[], None).unwrap());
+        let v2 = s.live_version().unwrap();
+        assert!(v2 > v1, "作業の状態が変わった: {v1} -> {v2}");
+
+        let id = s.add_approval(Some("t1"), None, "req", "permission", &serde_json::json!({})).unwrap().unwrap();
+        let v3 = s.live_version().unwrap();
+        assert!(v3 > v2, "承認が増えた: {v2} -> {v3}");
+
+        assert!(s.decide_approval(id, "once", "この PC").unwrap());
+        let v4 = s.live_version().unwrap();
+        assert!(v4 > v3, "承認に答えた: {v3} -> {v4}");
     }
 
     #[test]

@@ -1,6 +1,7 @@
-// 画面じゅうで使う、いま動いているもの（承認待ち・作業・OpenCode の様子）。5 秒ごとに読み直す。
+// 画面じゅうで使う、いま動いているもの（承認待ち・作業・OpenCode の様子）。
+// 5 秒ごとの読み直しに加えて、本体の `GET /api/live`（SSE）で変わったらすぐ読み直す。
 // 承認を押してから答えを返すまでの 6 秒は、その承認を画面から隠しておく（hidden）。
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Look, Me } from "./api";
 import type { AgentStatus, Approval, Task } from "./types";
 import { useData } from "./useData";
@@ -45,6 +46,14 @@ export function LiveProvider({ me, vega, look, setLook, children }: { me: Me; ve
     reloadA();
     reloadT();
   }, [reloadA, reloadT]);
+
+  // 本体が「作業か承認が変わった」と言ったら、5 秒を待たずに読み直す（PC も Vega も）
+  useEffect(() => {
+    if (typeof EventSource === "undefined") return;
+    const es = new EventSource("/api/live");
+    es.onmessage = () => window.dispatchEvent(new Event("altair:reload"));
+    return () => es.close();
+  }, []);
 
   const value = useMemo<Live>(
     () => ({

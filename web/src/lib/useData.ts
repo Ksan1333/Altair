@@ -1,5 +1,5 @@
-// API を読んで持つ。every を渡すと、その間隔で読み直す（M1 は読み直しで新しくする。出来事を流すのは後で）。
-// 画面が隠れているあいだは読み直さない。
+// API を読んで持つ。every を渡すと、その間隔で読み直す。
+// 本体からの `altair:reload` の知らせ（SSE）でも読み直す。画面が隠れているあいだは、間隔での読み直しはしない。
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api";
 
@@ -48,6 +48,13 @@ export function useData<T>(path: string | null, every = 0): Data<T> {
     }, every);
     return () => window.clearInterval(id);
   }, [path, every]);
+
+  // 本体が「作業か承認が変わった」と言ったら、間隔を待たずに読み直す（F5 も同じ知らせを使う）
+  useEffect(() => {
+    const on = () => setTick((t) => t + 1);
+    window.addEventListener("altair:reload", on);
+    return () => window.removeEventListener("altair:reload", on);
+  }, []);
 
   return { data, error, reload };
 }

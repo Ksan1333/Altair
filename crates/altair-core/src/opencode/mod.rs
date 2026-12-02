@@ -398,6 +398,10 @@ impl OpenCode {
         match client.reply_permission(&approval.request_id, directory, word, message).await {
             Ok(()) => {
                 tracing::info!("承認 {} に {by} が答えました（{status}）", approval.id);
+                // 答えを渡せた時点で「承認待ち」から戻す（permission.replied を取りこぼしても画面が古いままにならない）
+                if let Some(t) = &approval.task_id {
+                    let _ = app.store.set_task_status(t, "running", &["approval"], None);
+                }
                 Ok(())
             }
             Err(ClientError::Status { status: 404, .. }) => {

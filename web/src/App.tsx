@@ -118,13 +118,12 @@ function Shell() {
         requestNewWork();
       } else if (e.key === "F5") {
         e.preventDefault();
-        live.reload();
         window.dispatchEvent(new CustomEvent("altair:reload"));
       }
     };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
-  }, [live]);
+  }, [live.vega]);
 
   const screen = (() => {
     switch (route.name) {

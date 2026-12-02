@@ -9,6 +9,7 @@ pub(crate) mod chat;
 mod error;
 mod keys;
 mod ksanhub;
+mod live;
 mod update;
 mod memories;
 mod notices;
@@ -344,6 +345,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/agent", get(approvals::agent_status))
         .route("/api/approvals", get(approvals::list))
         .route("/api/approvals/{id}", post(approvals::answer))
+        .route("/api/live", get(live::stream))
         .route("/api/window", post(window::act))
         .route("/api/keys", get(keys::list))
         .route("/api/keys/{name}", put(keys::put).delete(keys::remove))
