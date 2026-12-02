@@ -17,6 +17,8 @@ export interface Task {
   limitMin: number;
   /** 予約した開始の時刻（順番待ち。M2-5） */
   startAtMs?: number | null;
+  /** 動かし始めた時刻（早見盤で開始から今までを弧で示す） */
+  startedMs?: number;
   /** 止めて聞いているわけ（check・money・month・time） */
   stuckWhy?: string;
   worktree: string | null;

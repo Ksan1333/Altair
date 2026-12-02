@@ -148,6 +148,15 @@ function arc(cx: number, cy: number, r: number, from: number, to: number): strin
   return `M${x1.toFixed(1)} ${y1.toFixed(1)}A${r} ${r} 0 ${large} 1 ${x2.toFixed(1)} ${y2.toFixed(1)}`;
 }
 
+/** from → to を時間の進む向き（時計回り）に結ぶ弧。日をまたいでも正しく引く */
+function arcFrom(cx: number, cy: number, r: number, from: number, to: number): string {
+  const span = (to - from + 24) % 24;
+  const [x1, y1] = polar(cx, cy, r, from);
+  const [x2, y2] = polar(cx, cy, r, to);
+  const large = span > 12 ? 1 : 0;
+  return `M${x1.toFixed(1)} ${y1.toFixed(1)}A${r} ${r} 0 ${large} 1 ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+}
+
 /** 背景の小さな星（意味を持たせない。毎回同じ場所） */
 function bgStars(n: number, cx: number, cy: number, r: number): [number, number][] {
   let s = 7;
@@ -164,6 +173,8 @@ function bgStars(n: number, cx: number, cy: number, r: number): [number, number]
 interface Star {
   key: string;
   hour: number;
+  /** 動いている作業の始まりの時刻（弧を引く。予約・期限には無い） */
+  from?: number;
   kind: "running" | "wait" | "queued" | "due";
   name: string;
   note: string;
@@ -375,9 +386,11 @@ function SkyDial({ stars, now, size, vega, motion }: { stars: Star[]; now: numbe
         );
       })()}
       {live.slice(0, 3).map((s, i) => {
-        const [x, y] = polar(c, c, nowR[i], h);
+        const r = nowR[i];
+        const [x, y] = polar(c, c, r, h);
         return (
           <a key={s.key} href={s.href} aria-label={`${s.name}（${s.note}）`}>
+            {s.from !== undefined && <path d={arcFrom(c, c, r, s.from, h)} className="dial-run" strokeWidth={vega ? 2 : 3} fill="none" />}
             {s.kind === "wait" && <circle cx={x} cy={y} r={9} className="dial-wait" />}
             <circle cx={x} cy={y} r={4.5} className="dial-star" />
           </a>
@@ -475,9 +488,11 @@ function SkyHome() {
     ...work.map<Star>((t) => {
       // 予約は始める時刻に置く（24 時間より先と時刻のない順番待ちは -1 ＝針の少し後ろ）
       const at = t.status === "queued" && t.startAtMs && t.startAtMs > now && t.startAtMs - now < 86_400_000 ? t.startAtMs : null;
+      const running = t.status !== "queued";
       return {
       key: t.id,
-      hour: t.status === "queued" ? (at ? hourOf(at) : -1) : hourOf(now),
+      hour: running ? hourOf(now) : at ? hourOf(at) : -1,
+      from: running ? hourOf(t.startedMs ?? t.createdMs) : undefined,
       kind: waitIds.has(t.id) ? "wait" : t.status === "queued" ? "queued" : "running",
       name: t.title,
       note: waitIds.has(t.id) ? "承認待ち" : at ? `予約 ${clock(at)}` : statusLabel(t.status),

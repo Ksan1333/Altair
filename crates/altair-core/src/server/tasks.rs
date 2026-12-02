@@ -33,6 +33,11 @@ fn view(st: &AppState, t: &Task) -> Value {
     }
     let b = st.settings().budget;
     v["limitMin"] = json!(t.limit_min.unwrap_or(i64::from(b.task_min)));
+    // 未完了の作業が始まった時刻（早見盤で開始から今までを弧で示す）
+    if t.assignee == "altair" {
+        let events = st.store.task_events(&t.id).unwrap_or_default();
+        v["startedMs"] = json!(work::run_started(&events, t.created_ms));
+    }
     v
 }
 
