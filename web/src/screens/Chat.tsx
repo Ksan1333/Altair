@@ -4,6 +4,7 @@
 // ピン止め（2026-12-02）：一覧の右クリック（Vega は長押し）と見出しのボタンで。ピン止めした会話は一覧の上にまとめる。
 // アーティファクト（2026-12-02）：返事の中の印をカードにし、押すと PC は会話の右、Vega は画面いっぱいに中身を開く。返事で作ったら自動で開く。
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { Modal } from "../components/Modal";
 import { ArtifactCard, ArtifactDraft, ArtifactPanel } from "../components/ArtifactPanel";
 import { Icon } from "../components/Icon";
 import { Menu, useMenu } from "../components/Menu";
@@ -11,7 +12,7 @@ import { TalkButton, useVoiceStatus } from "../components/TalkButton";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
 import { kindLabel, lastMark, segments, stripRuby, type Artifact } from "../lib/artifact";
-import { dayGroups, FILE_MAX, fileParts, FILES_MAX, isTextFile, say, splitSources, toMarkdown, type Attached, type ChatMessage, type Conversation, type SearchResult } from "../lib/chat";
+import { binaryKind, dayGroups, FILE_MAX, fileParts, FILES_MAX, IMAGE_MAX, imageParts, isTextFile, PDF_MAX, say, toBase64, splitSources, toMarkdown, type Attached, type ChatMessage, type Conversation, type SearchResult } from "../lib/chat";
 import { ago, clock, yen } from "../lib/format";
 import { useLive } from "../lib/live";
 import { go } from "../lib/route";
@@ -267,6 +268,8 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
   // 付けるファイル（文字のファイルだけ。2026-12-02 ユーザーの希望「ファイルを送る機能」）
   const [files, setFiles] = useState<Attached[]>([]);
   const [dragging, setDragging] = useState(false);
+  // リサーチ（何度も調べて、出典の番号を付けた報告書にする。2026-12-03）。1 回送ると切れる
+  const [research, setResearch] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const attach = async (list: FileList | File[]) => {
     const picked = Array.from(list);
@@ -276,6 +279,18 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
         setError(`ファイルは 1 回に ${FILES_MAX} つまでです`);
         break;
       }
+      // 画像と PDF は中身ごと送る（画像は Kimi が読み、PDF は Altair が文字を取り出す。2026-12-03）
+      const binary = binaryKind(f);
+      if (binary) {
+        const max = binary === "image" ? IMAGE_MAX : PDF_MAX;
+        if (f.size > max) {
+          setError(`「${f.name}」が大きすぎます（${binary === "image" ? "画像は 1 枚 5MB" : "PDF は 20MB"} まで）`);
+          continue;
+        }
+        const name = f.name || (binary === "image" ? "貼り付けた画像.png" : "文書.pdf");
+        next.push({ name, text: "", data: await toBase64(f), preview: binary === "image" ? URL.createObjectURL(f) : undefined });
+        continue;
+      }
       // 4 倍より大きいものは読まずに断る（文字は 1 字 1〜4 バイト）
       if (f.size > FILE_MAX * 4) {
         setError(`「${f.name}」が大きすぎます（1 つ ${FILE_MAX.toLocaleString()} 文字まで）`);
@@ -283,7 +298,7 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
       }
       const body = await f.text();
       if (!isTextFile(body)) {
-        setError(`「${f.name}」は文字のファイルではないので送れません（画像などは DeepSeek が読めません）`);
+        setError(`「${f.name}」は送れません（送れるのは文字のファイル・画像（PNG・JPEG・WebP・GIF）・PDF です）`);
         continue;
       }
       if (body.length > FILE_MAX) {
@@ -357,7 +372,7 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
       setMessages((ms) => ms.filter((m) => m.id < editId));
     }
     try {
-      const body = how.kind === "say" ? { conversationId: id, text: how.text, model, files: how.files, editMessageId: how.editId } : { model };
+      const body = how.kind === "say" ? { conversationId: id, text: how.text, model, files: how.files.map((f) => ({ name: f.name, text: f.text, data: f.data })), editMessageId: how.editId, research: research || undefined } : { model };
       const url = how.kind === "say" ? "/api/chat" : `/api/conversations/${id}/regenerate`;
       await say(body, (ev) => {
         if (ev.type === "start") {
@@ -365,6 +380,7 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
           if (how.kind === "say") {
             setText("");
             setFiles([]);
+            setResearch(false);
             setEditing(null);
             setMessages((m) => [...m, ev.message]);
           }
@@ -575,15 +591,20 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
           <ul className="attached" aria-label="付けたファイル">
             {files.map((f, i) => (
               <li key={i} className="attached-item">
-                <Icon name="file" size={14} />
+                {f.preview ? <img className="attached-thumb" src={f.preview} alt="" /> : <Icon name="file" size={14} />}
                 <span>{f.name}</span>
-                <span className="sub">{f.text.split("\n").length} 行</span>
+                <span className="sub">{f.data ? (f.preview ? "画像" : "PDF") : `${f.text.split("\n").length} 行`}</span>
                 <button type="button" className="link" aria-label={`${f.name} を外す`} onClick={() => setFiles(files.filter((_, j) => j !== i))}>
                   外す
                 </button>
               </li>
             ))}
           </ul>
+        )}
+        {files.some((f) => f.preview) && !model.startsWith("moonshotai/") && (
+          <p className="sub" role="status">
+            画像は Kimi が読みます（DeepSeek は画像を読めないので、画像のある間は Kimi に頼みます。Kimi の料金がかかります）。
+          </p>
         )}
         {editing && (
           <p className="composer-editing sub" role="status">
@@ -601,6 +622,14 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
           placeholder="話しかける（Enter で送る・Shift+Enter で改行）"
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKey}
+          // 画面の写し（スクリーンショット）などを貼り付けて付ける
+          onPaste={(e) => {
+            const pasted = Array.from(e.clipboardData.files);
+            if (pasted.length) {
+              e.preventDefault();
+              void attach(pasted);
+            }
+          }}
           disabled={busy}
         />
         <div className="composer-row">
@@ -616,6 +645,7 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
             type="file"
             multiple
             hidden
+            accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,text/*,.md,.json,.ts,.tsx,.js,.jsx,.rs,.py,.toml,.yaml,.yml,.css,.html,.csv,.log,.sql,.sh,.ps1,.cs,.kt,.java,.go,.c,.cpp,.h,.xml,.ini,.env"
             onChange={(e) => {
               if (e.target.files) void attach(e.target.files);
               e.target.value = "";
@@ -627,11 +657,23 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
             onClick={() => fileInput.current?.click()}
             disabled={busy}
             aria-label="ファイルを付ける"
-            title={live.vega ? "文字のファイルを付ける" : "文字のファイルを付ける（ここへ落としても付けられます）"}
+            title={live.vega ? "画像・PDF・文字のファイルを付ける" : "画像・PDF・文字のファイルを付ける（ここへ落とす・貼り付けるでも付けられます）"}
           >
             <Icon name="file" />
             {/* Vega は幅が足りないので記号だけ */}
             {!live.vega && "ファイル"}
+          </button>
+          <button
+            type="button"
+            className={research ? "btn research on" : "btn research"}
+            aria-pressed={research}
+            onClick={() => setResearch(!research)}
+            disabled={busy}
+            aria-label="リサーチ（何度も調べて報告書にする）"
+            title="リサーチ：5〜10 回調べて、出典の番号を付けた報告書にします（数分かかり、検索の回数を多く使います）"
+          >
+            <Icon name="search" />
+            {!live.vega && "リサーチ"}
           </button>
           {voiceOn && !live.vega && (
             <TalkButton className="btn talk-inline" conversationId={id} follow={!id}>
@@ -664,24 +706,78 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
 }
 
 /** 返事の文：文の切れはし・アーティファクトのカード・書いている途中のカード */
+/** 返事の下の写真。押すと大きく見られる（2026-12-03 ユーザーの希望「タップして拡大表示」）。左右のキーとボタンで前後の写真へ */
+function FoundImages({ images }: { images: { src: string; href?: string; name?: string }[] }) {
+  const [zoom, setZoom] = useState<number | null>(null);
+  const [gone, setGone] = useState<string[]>([]);
+  const shown = images.filter((u) => !gone.includes(u.src));
+  const close = useCallback(() => setZoom(null), []);
+  const step = (d: number) => setZoom((z) => (z == null ? z : (z + d + shown.length) % shown.length));
+  if (shown.length === 0) return null;
+  const at = zoom != null && zoom < shown.length ? zoom : null;
+  return (
+    <>
+      <ul className="msg-images" aria-label="見つかった写真">
+        {shown.map((u, i) => (
+          <li key={u.src}>
+            <button type="button" className="msg-image" aria-label={`${u.name ?? `写真 ${i + 1}`} を大きく見る`} title="大きく見る" onClick={() => setZoom(i)}>
+              <img src={u.src} alt="" loading="lazy" onError={() => setGone((g) => [...g, u.src])} />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {at != null && (
+        <Modal title={`写真（${at + 1} / ${shown.length}）`} onClose={close} wide>
+          <div
+            className="zoom"
+            onKeyDown={(e) => {
+              if (e.key === "ArrowLeft") step(-1);
+              if (e.key === "ArrowRight") step(1);
+            }}
+          >
+            <img src={shown[at].src} alt={shown[at].name ?? ""} />
+            <div className="zoom-actions">
+              {shown.length > 1 && (
+                <>
+                  <button type="button" className="btn" onClick={() => step(-1)}>
+                    前へ
+                  </button>
+                  <button type="button" className="btn" onClick={() => step(1)}>
+                    次へ
+                  </button>
+                </>
+              )}
+              {shown[at].href && (
+                <a className="btn" href={shown[at].href} target="_blank" rel="noreferrer">
+                  元の画像を開く
+                </a>
+              )}
+            </div>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}
+
 function MessageBody(props: { text: string; artifacts: Artifact[]; opened: { id: string; version: number } | null; onOpen: (o: { id: string; version: number }) => void }) {
+  // 付けた画像（印）は、文の下に写真として並べる（2026-12-03）
+  const sent = imageParts(props.text);
+  if (sent.images.length > 0) {
+    return (
+      <>
+        {sent.text.trim() && <MessageBody {...props} text={sent.text} />}
+        <FoundImages images={sent.images.map((i) => ({ src: `/api/uploads/${i.id}`, name: i.name }))} />
+      </>
+    );
+  }
   // 調べたところ（出典と写真）は返事の下に分ける（2026-12-03）
   const { body, sources, images } = splitSources(props.text);
   if (sources.length > 0 || images.length > 0) {
     return (
       <>
         <MessageBody {...props} text={body} />
-        {images.length > 0 && (
-          <ul className="msg-images" aria-label="見つかった写真">
-            {images.map((u) => (
-              <li key={u}>
-                <a href={u} target="_blank" rel="noreferrer" title="元の画像を開く">
-                  <img src={`/api/search-image?url=${encodeURIComponent(u)}`} alt="" loading="lazy" onError={(e) => ((e.currentTarget.closest("li") as HTMLElement).hidden = true)} />
-                </a>
-              </li>
-            ))}
-          </ul>
-        )}
+        {images.length > 0 && <FoundImages images={images.map((u) => ({ src: `/api/search-image?url=${encodeURIComponent(u)}`, href: u }))} />}
         {sources.length > 0 && (
           // ふだんは閉じておく（2026-12-03 ユーザーの希望「調べたところはデフォルトで閉じて」）
           <details className="msg-sources">

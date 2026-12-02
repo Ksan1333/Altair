@@ -130,7 +130,8 @@ export function fileName(title: string, kind: string, version: number): string {
  * （声の会話で、書いている HTML がそのまま流れていた）
  */
 export function captionText(text: string): string {
-  return segments(stripRuby(text))
+  // 付けた画像の印は「［画像］」にする
+  return segments(stripRuby(text.replace(/<image id="[^"]*" name="[^"]*"[/]>/g, "［画像］")))
     .map((s) => {
       if (s.type === "text") return s.text;
       if (s.type === "draft") return `［${s.title || "アーティファクト"}を${s.edit ? "直して" : "書いて"}います${s.closed ? "" : "…"}］`;

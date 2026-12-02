@@ -63,14 +63,15 @@ pub fn query_of(arguments: &str) -> Option<String> {
 }
 
 /// Tavily で検索する
-pub async fn search(base: &str, key: &str, query: &str) -> Result<Found, String> {
+/// `deep`：リサーチのとき。深く調べ（Tavily の advanced。1 回で 2 回分を使う）、結果を多めに取る
+pub async fn search(base: &str, key: &str, query: &str, deep: bool) -> Result<Found, String> {
     let client = reqwest::Client::builder()
         .no_proxy()
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())?;
-    let body = json!({ "query": query, "search_depth": "basic", "max_results": MAX_RESULTS, "include_answer": true, "include_images": true });
+    let body = json!({ "query": query, "search_depth": if deep { "advanced" } else { "basic" }, "max_results": if deep { RESEARCH_RESULTS } else { MAX_RESULTS }, "include_answer": true, "include_images": true });
     let resp = client
         .post(format!("{}/search", base.trim_end_matches('/')))
         .bearer_auth(key)
@@ -133,17 +134,40 @@ pub fn tool_result(found: &Found) -> String {
     .to_string()
 }
 
+/// リサーチの検索の結果（モデルに渡す文）。出典に通し番号（`number` が URL から決める）を付け、本文で [番号] と書けるようにする
+pub fn tool_result_numbered(found: &Found, number: impl Fn(&str) -> usize) -> String {
+    json!({
+        "answer": found.answer,
+        "results": found.hits.iter().map(|h| json!({ "no": number(&h.url), "title": h.title, "url": h.url, "content": h.content })).collect::<Vec<_>>(),
+        "note": "検索の結果です。ここに書かれていることだけを根拠にし、報告書では根拠にした結果の no を [1] のように文の後ろに付けてください。URL は書かなくてよい（画面に番号付きの出典を出します）。"
+    })
+    .to_string()
+}
+
+/// リサーチで 1 回の検索から取る結果の数・出典に並べる数
+const RESEARCH_RESULTS: u32 = 6;
+pub const RESEARCH_SOURCES: usize = 40;
+
 /// 返事の下に付ける出典（同じ URL は 1 つにまとめ、6 件まで）と、見つかった画像（4 つまで。行の頭は IMAGE_MARK）
 pub fn sources_footer(hits: &[Hit], images: &[String]) -> String {
+    sources_footer_with(hits, images, 6, false)
+}
+
+/// [`sources_footer`] の、並べる数と番号（リサーチ。題名の前に [1] を付ける）を選べる形
+pub fn sources_footer_with(hits: &[Hit], images: &[String], max: usize, numbered: bool) -> String {
     let mut seen = Vec::<&str>::new();
     let mut lines = String::new();
     for h in hits {
-        if seen.contains(&h.url.as_str()) || seen.len() >= 6 {
+        if seen.contains(&h.url.as_str()) || seen.len() >= max {
             continue;
         }
         seen.push(&h.url);
         let title: String = h.title.chars().take(60).collect();
-        lines.push_str(&format!("\n- {title} {}", h.url));
+        if numbered {
+            lines.push_str(&format!("\n- [{}] {title} {}", seen.len(), h.url));
+        } else {
+            lines.push_str(&format!("\n- {title} {}", h.url));
+        }
     }
     let mut shown = Vec::<&str>::new();
     for u in images {

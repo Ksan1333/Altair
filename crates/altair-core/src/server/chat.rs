@@ -110,6 +110,9 @@ pub struct Say {
     files: Vec<chat::Attached>,
     /// 直して送り直すひとこと（その後ろの会話は消える）
     edit_message_id: Option<i64>,
+    /// リサーチ（何度も調べて報告書にする）
+    #[serde(default)]
+    research: bool,
 }
 
 fn sse(v: &Value) -> Bytes {
@@ -125,12 +128,59 @@ pub async fn say(caller: Caller, State(st): State<Shared>, Json(s): Json<Say>) -
     if typed.chars().count() > TEXT_MAX {
         return Err(ApiError::bad_request(format!("1 回に送れるのは {TEXT_MAX} 文字までです")));
     }
-    let text = chat::with_files(&typed, &s.files).map_err(ApiError::bad_request)?;
+    if s.files.len() > chat::FILES_MAX {
+        return Err(ApiError::bad_request(format!("ファイルは 1 回に {} つまでです", chat::FILES_MAX)));
+    }
+    // 画像は DB に置いて印だけを文に残し、PDF は文字を取り出して文字のファイルにする（2026-12-03）
+    let mut texts: Vec<chat::Attached> = Vec::new();
+    let mut images: Vec<(String, &'static str, Vec<u8>)> = Vec::new();
+    for f in s.files {
+        let Some(b64) = f.data.as_deref() else {
+            texts.push(f);
+            continue;
+        };
+        use base64::Engine as _;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|_| ApiError::bad_request(format!("「{}」を読めませんでした", f.name)))?;
+        match crate::upload::sniff(&bytes) {
+            Some(crate::upload::Kind::Image(mime)) => {
+                if bytes.len() > crate::upload::IMAGE_MAX {
+                    return Err(ApiError::bad_request(format!("「{}」が大きすぎます（画像は 1 枚 5MB まで）", f.name)));
+                }
+                images.push((f.name, mime, bytes));
+            }
+            Some(crate::upload::Kind::Pdf) => {
+                if bytes.len() > crate::upload::PDF_MAX {
+                    return Err(ApiError::bad_request(format!("「{}」が大きすぎます（PDF は 20MB まで）", f.name)));
+                }
+                let name = f.name.clone();
+                let got = tokio::task::spawn_blocking(move || crate::upload::pdf_text(&bytes)).await.map_err(ApiError::internal)?;
+                let mut text = got.map_err(|e| ApiError::bad_request(format!("「{name}」：{e}")))?;
+                // 長い PDF は頭だけ（1 つのファイルの上限に合わせる）
+                if text.chars().count() > chat::FILE_MAX {
+                    let note = "\n（長いので、ここから先は省きました）";
+                    text = text.chars().take(chat::FILE_MAX - note.chars().count()).collect::<String>() + note;
+                }
+                texts.push(chat::Attached { name: f.name, text, data: None });
+            }
+            None => return Err(ApiError::bad_request(format!("「{}」は送れません（送れるのは文字のファイル・画像（PNG・JPEG・WebP・GIF）・PDF です）", f.name))),
+        }
+    }
+    let mut text = chat::with_files(&typed, &texts).map_err(ApiError::bad_request)?;
     // 題名は書いた文の頭（ファイルだけなら最初のファイルの名前。title_of が読み分ける）
     let conv = match s.conversation_id.as_deref() {
         Some(id) => st.store.conversation(id)?.ok_or_else(|| ApiError::not_found("その会話はありません"))?,
-        None => st.store.add_conversation(&chat::title_of(&text), if caller.is_owner() { "pc" } else { "vega" })?,
+        None => {
+            let title = if text.is_empty() { images.first().map(|i| crate::upload::clean_name(&i.0)).unwrap_or_default() } else { chat::title_of(&text) };
+            st.store.add_conversation(&title, if caller.is_owner() { "pc" } else { "vega" })?
+        }
     };
+    for (name, mime, bytes) in &images {
+        let id = st.store.add_upload(&conv.id, name, mime, bytes)?;
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str(&crate::upload::marker(&id, name));
+    }
     let mine = match s.edit_message_id {
         // 前のひとことを直して送り直す：そのひとことを書き換え、後ろの会話を消す（2026-12-02）
         Some(mid) => {
@@ -142,7 +192,22 @@ pub async fn say(caller: Caller, State(st): State<Shared>, Json(s): Json<Say>) -
         None => st.store.add_message(&conv.id, "user", &text, None, None, "ok")?,
     };
     tracing::info!("{} から会話（{}）", caller.name(), conv.id);
-    Ok(stream_reply(st, conv, mine, s.model))
+    Ok(stream_reply(st, conv, mine, s.model, s.research))
+}
+
+/// 会話に付けた画像を返す（鍵のある人だけ。画像の種類は置くときに中身で確かめてある）
+pub async fn upload(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Response> {
+    let u = st.store.upload(&id)?.ok_or_else(|| ApiError::not_found("その画像はありません"))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, u.mime),
+            (header::CACHE_CONTROL, "private, max-age=31536000, immutable".to_string()),
+            (header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox".to_string()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        ],
+        u.data,
+    )
+        .into_response())
 }
 
 /// 返事を作り直す（最後の自分のひとことの後ろを消して、もう一度作る。2026-12-02）
@@ -151,7 +216,7 @@ pub async fn regenerate(caller: Caller, State(st): State<Shared>, Path(id): Path
     let mine = st.store.messages(&id)?.into_iter().rev().find(|m| m.role == "user").ok_or_else(|| ApiError::bad_request("作り直す返事がありません"))?;
     st.store.remove_messages_after(&id, mine.id)?;
     tracing::info!("{} が会話の返事を作り直す（{id}）", caller.name());
-    Ok(stream_reply(st, conv, mine, r.model))
+    Ok(stream_reply(st, conv, mine, r.model, false))
 }
 
 #[derive(Deserialize)]
@@ -253,14 +318,20 @@ pub fn snippet(text: &str, query: &str) -> String {
 }
 
 /// 自分のひとこと（記録したもの）に続けて返事を作り、流す
-fn stream_reply(st: Shared, conv: crate::db::Conversation, mine: Message, model: Option<String>) -> Response {
+fn stream_reply(st: Shared, conv: crate::db::Conversation, mine: Message, model: Option<String>, research: bool) -> Response {
     let (out_tx, out_rx) = mpsc::channel::<Bytes>(64);
     let _ = out_tx.try_send(sse(&json!({ "type": "start", "conversation": conv, "message": message_view(&st, &mine) })));
     let (ev_tx, mut ev_rx) = mpsc::channel::<Event>(64);
     let id = conv.id.clone();
     let st2 = st.clone();
     // 返事を作る仕事は画面と切り離す（画面が切れても最後まで作って残す）
-    let making = tokio::spawn(async move { chat::reply(&st2, &id, model.as_deref(), ev_tx).await });
+    let making = tokio::spawn(async move {
+        if research {
+            chat::reply_research(&st2, &id, model.as_deref(), ev_tx).await
+        } else {
+            chat::reply(&st2, &id, model.as_deref(), ev_tx).await
+        }
+    });
     tokio::spawn(async move {
         let mut open = true;
         // 返事を作り終えると ev_tx が落ちて、ここが終わる。続きを全部送ってから done を送る

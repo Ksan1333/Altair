@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayGroups, fileParts, isTextFile, parseSse, splitSources, toMarkdown } from "./chat";
+import { binaryKind, dayGroups, imageParts, fileParts, isTextFile, parseSse, splitSources, toMarkdown } from "./chat";
 
 describe("流れてくる返事を読む", () => {
   it("終わった塊だけを読み、途中の行は残す", () => {
@@ -75,5 +75,17 @@ describe("調べたところ", () => {
     const t = "テンキー付きはこの 2 つです。\n\n調べたところ：\n- 比べた記事 https://a.example/x\n- 画像: https://i.example/1.jpg\n- 画像: http://i.example/2.jpg";
     expect(splitSources(t)).toEqual({ body: "テンキー付きはこの 2 つです。", sources: [{ title: "比べた記事", url: "https://a.example/x" }], images: ["https://i.example/1.jpg"] });
     expect(splitSources("ふつう")).toEqual({ body: "ふつう", sources: [], images: [] });
+  });
+});
+
+describe("付けた画像", () => {
+  it("印を抜き出し、種類を見分ける", () => {
+    const t = 'これは何？\n\n<image id="01a2-3b" name="画面.png"/>';
+    expect(imageParts(t)).toEqual({ text: "これは何？", images: [{ id: "01a2-3b", name: "画面.png" }] });
+    expect(imageParts("ふつう").images).toEqual([]);
+    expect(binaryKind({ type: "image/png", name: "a.png" })).toBe("image");
+    expect(binaryKind({ type: "", name: "資料.PDF" })).toBe("pdf");
+    expect(binaryKind({ type: "image/svg+xml", name: "a.svg" })).toBeNull();
+    expect(binaryKind({ type: "text/plain", name: "a.txt" })).toBeNull();
   });
 });

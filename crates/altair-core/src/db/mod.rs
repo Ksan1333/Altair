@@ -10,6 +10,7 @@ mod notices;
 mod repos;
 mod subscriptions;
 mod tasks;
+mod uploads;
 mod usage;
 
 pub use approvals::Approval;
@@ -20,6 +21,7 @@ pub use memories::{Memory, NewMemory};
 pub use notices::{Notice, PushTarget};
 pub use repos::Repo;
 pub use tasks::{Task, TaskUsage};
+pub use uploads::Upload;
 pub use subscriptions::Subscription;
 pub use usage::{ModelSpend, SpendRows, TaskBudget, TaskSpend, UsageRecord};
 
@@ -45,6 +47,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0007_notifications.sql"),
     include_str!("../../migrations/0008_memory.sql"),
     include_str!("../../migrations/0009_artifacts_pin.sql"),
+    include_str!("../../migrations/0010_uploads.sql"),
 ];
 
 /// DB。1 つの接続を Mutex で守って使う（Altair の書き込みは少ないので、これで足りる）

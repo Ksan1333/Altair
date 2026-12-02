@@ -19,6 +19,8 @@ struct Fake {
     bodies: Mutex<Vec<Value>>,
     /// Tavily に送られた検索の言葉と鍵
     searches: Mutex<Vec<(String, String)>>,
+    /// Tavily に送られた調べ方（basic・advanced）
+    depths: Mutex<Vec<String>>,
 }
 
 type F = Arc<Fake>;
@@ -49,6 +51,7 @@ async fn completions(State(f): State<F>, axum::Json(body): axum::Json<Value>) ->
 async fn tavily(State(f): State<F>, headers: HeaderMap, axum::Json(body): axum::Json<Value>) -> axum::Json<Value> {
     let auth = headers.get("authorization").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     f.searches.lock().unwrap().push((body["query"].as_str().unwrap_or("").into(), auth));
+    f.depths.lock().unwrap().push(body["search_depth"].as_str().unwrap_or("").into());
     axum::Json(json!({ "answer": "晴れ", "results": [{ "title": "東京の天気", "url": "https://weather.example/tokyo", "content": "明日 晴れ 最高 14 度" }] }))
 }
 
@@ -122,4 +125,32 @@ fn 切れて届く道具の呼び出しを番号ごとにつなぐ() {
     assert_eq!(list.len(), 2);
     assert_eq!((list[0].id.as_str(), list[0].name.as_str(), list[0].arguments.as_str()), ("x", "web_search", r#"{"query":"a"}"#));
     assert_eq!(list[1].id, "call_1");
+}
+
+#[tokio::test]
+async fn リサーチは深く調べ_出典に番号を付け_鍵がなければ断る() {
+    let (st, f) = env(true).await;
+    let conv = st.store.add_conversation("試し", "pc").unwrap();
+    st.store.add_message(&conv.id, "user", "東京の天気の傾向を調べて", None, None, "ok").unwrap();
+    let (tx, _rx) = mpsc::channel(64);
+    let m = chat::reply_research(&st, &conv.id, None, tx).await.unwrap();
+    assert_eq!(m.status, "ok");
+    assert!(m.text.ends_with("調べたところ：\n- [1] 東京の天気 https://weather.example/tokyo"), "{}", m.text);
+    assert_eq!(f.depths.lock().unwrap().clone(), vec!["advanced".to_string()]);
+    let bodies = f.bodies.lock().unwrap().clone();
+    assert!(bodies[0]["messages"][0]["content"].as_str().unwrap().contains("これはリサーチの頼みです"));
+    let result = bodies[1]["messages"].as_array().unwrap().iter().find(|m| m["role"] == "tool").unwrap().clone();
+    let v: Value = serde_json::from_str(result["content"].as_str().unwrap()).unwrap();
+    assert_eq!(v["results"][0]["no"], json!(1));
+    // ふつうの会話は浅く調べる
+    ask(&st, "明日の東京の天気は？").await;
+    assert_eq!(f.depths.lock().unwrap().last().map(String::as_str), Some("basic"));
+
+    let (st, _f) = env(false).await;
+    let conv = st.store.add_conversation("試し", "pc").unwrap();
+    st.store.add_message(&conv.id, "user", "調べて", None, None, "ok").unwrap();
+    let (tx, _rx) = mpsc::channel(64);
+    let m = chat::reply_research(&st, &conv.id, None, tx).await.unwrap();
+    assert_eq!(m.status, "error");
+    assert!(m.text.contains("Tavily"), "{}", m.text);
 }

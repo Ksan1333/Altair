@@ -22,6 +22,8 @@ export interface VoiceSettings {
   bargeIn: boolean;
   /** 「アルタイル」のほかの呼びかけの言葉 */
   wakeWords: string[];
+  /** マイクの物音（キーボードの音など）を引く */
+  noiseSuppress: boolean;
 }
 
 export interface VoiceProposal {

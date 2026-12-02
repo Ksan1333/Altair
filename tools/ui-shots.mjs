@@ -90,6 +90,9 @@ shots.push({ name: "pc-home-sky-listening", vega: false, size: PC, look: { home:
 // ファイル：送ったものを開いたところと、送る欄に付けたところ
 const FILE_OPEN = "document.querySelector('.msg-file > summary').click(); const dt = new DataTransfer(); dt.items.add(new File(['const a = 1;' + String.fromCharCode(10) + 'export default a;'], 'sample.ts')); const inp = document.querySelector('.composer input[type=file]'); inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true }));";
 shots.push({ name: "pc-chat-file", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-file", eval: FILE_OPEN, wait: 800 });
+shots.push({ name: "pc-chat-image", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-image", end: true });
+shots.push({ name: "pc-chat-image-zoom", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-image", eval: "document.querySelector(\".msg-image\")?.click()", wait: 600 });
+shots.push({ name: "vega-chat-image", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/chat-image", end: true });
 shots.push({ name: "pc-work-end", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work", end: true });
 shots.push({ name: "pc-chat-found", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-found", end: true });
 shots.push({ name: "vega-chat-found", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/chat-found", end: true });
@@ -175,6 +178,7 @@ const talked = convs.conversations.find((c) => c.title === "ログの日付の�
 const drawn = convs.conversations.find((c) => c.title === "設定画面の案");
 // ファイルを付けた会話（2026-12-02）
 const filed = convs.conversations.find((c) => c.title === "Release ノートの見出し");
+const imageConv = convs.conversations.find((c) => c.title === "エラーの画面の写し");
 const foundConv = convs.conversations.find((c) => c.title === "テンキー付きのキーボード");
 const drawnDetail = await (await fetch(`${base}/api/conversations/${drawn.id}`, { headers: { cookie: `altair_owner=${info.ownerKey}` } })).json();
 const artPage = drawnDetail.artifacts.find((a) => a.kind === "html");
@@ -280,7 +284,7 @@ try {
     }
     await send("Emulation.setDeviceMetricsOverride", { width: s.size.w, height: s.size.h, deviceScaleFactor: 1, mobile: s.vega });
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: s.look.theme === "light" ? "light" : "dark" }] });
-    const hash = { "#/work-detail": `#/work/${waiting.id}`, "#/work-plan": `#/work/${planned.id}`, "#/work-stuck": `#/work/${stuck.id}`, "#/work-money": `#/work/${money.id}`, "#/work-review": `#/work/${review.id}`, "#/work-queued": `#/work/${queued.id}`, "#/work-workflow": `#/work/${workflow.id}`, "#/chat-detail": `#/chat/${talked.id}`, "#/chat-artifact": `#/chat/${drawn.id}`, "#/chat-file": `#/chat/${filed.id}`, "#/chat-found": `#/chat/${foundConv.id}`, "#/artifact-view": `api/artifacts/${artPage.id}/2/view`, "#/artifact-react": kindView("react"), "#/artifact-markdown": kindView("markdown"), "#/artifact-mermaid": kindView("mermaid"), "#/chat-kinds": `#/chat/${kindsConv.id}` }[s.hash] ?? s.hash;
+    const hash = { "#/work-detail": `#/work/${waiting.id}`, "#/work-plan": `#/work/${planned.id}`, "#/work-stuck": `#/work/${stuck.id}`, "#/work-money": `#/work/${money.id}`, "#/work-review": `#/work/${review.id}`, "#/work-queued": `#/work/${queued.id}`, "#/work-workflow": `#/work/${workflow.id}`, "#/chat-detail": `#/chat/${talked.id}`, "#/chat-artifact": `#/chat/${drawn.id}`, "#/chat-file": `#/chat/${filed.id}`, "#/chat-image": `#/chat/${imageConv.id}`, "#/chat-found": `#/chat/${foundConv.id}`, "#/artifact-view": `api/artifacts/${artPage.id}/2/view`, "#/artifact-react": kindView("react"), "#/artifact-markdown": kindView("markdown"), "#/artifact-mermaid": kindView("mermaid"), "#/chat-kinds": `#/chat/${kindsConv.id}` }[s.hash] ?? s.hash;
     // # の後ろだけが違うと読み直さないので、いったん空のページへ
     await send("Page.navigate", { url: "about:blank" });
     await sleep(100);

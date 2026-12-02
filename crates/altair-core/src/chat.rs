@@ -17,6 +17,20 @@ const HISTORY: usize = 20;
 pub const TEXT_MAX: usize = 8_000;
 /// 1 つの返事のために検索させる回数（そのあと 1 回、検索なしで答えさせる）
 const SEARCH_ROUNDS: usize = 2;
+/// リサーチ（2026-12-03 ユーザーの希望）：検索させる回の数と、検索の合計の上限（Tavily の回数を使いすぎないように）
+const RESEARCH_ROUNDS: usize = 6;
+const RESEARCH_SEARCHES: usize = 10;
+
+/// リサーチのときに足す指示
+const RESEARCH_SYSTEM: &str = "これはリサーチの頼みです。1 回調べて答えるのではなく、次の手順で調べて報告書にします。\n\
+1. まず、頼みを 3〜6 個の観点（調べる問い）に分けます。\n\
+2. 観点ごとに web_search を呼びます。1 回の返事で、言葉を変えた検索をいくつか同時に呼んで構いません（合計 5〜10 回。同じ言葉で繰り返さない。\
+日本語で足りなければ英語でも調べます）。\n\
+3. 結果が食い違う・古い・足りないときは、そこをもう一度調べます。\n\
+4. 調べ終えたら、報告書を Markdown の文書のアーティファクト（kind=\"markdown\"）で書きます。中身は：最初に結論（3〜5 行）、観点ごとの見出しと説明、\
+見比べるものがあれば表、分からなかったこと・確かでないこと。根拠にした検索の結果の番号（no）を、文の後ろに [1] [3] のように付けます（番号は検索の結果の no をそのまま使う）。\n\
+5. アーティファクトのあとに、結論を 2〜3 文で言います。\n\
+検索の結果にないことは書きません。調べている途中の長い説明は要りません（「〜を調べます」と短く言うだけ）。";
 
 const SYSTEM: &str = "あなたは Altair です。持ち主の自宅の PC で動く、開発を手伝うアシスタントです。\n\
 - 日本語で、短く答えます（ふつうは 2〜4 文。手順やコードを求められたときだけ長くします）。\n\
@@ -34,6 +48,46 @@ fn history_text(role: &str, text: &str) -> String {
     } else {
         text.to_string()
     }
+}
+
+/// 画像を付けたひとことを、モデルに渡す形（文と image_url の並び）にする。`left` 枚を超えた分と、なくなった画像は名前だけ
+fn image_content(store: &crate::db::Store, text: &str, left: &mut usize) -> Value {
+    use base64::Engine as _;
+    let mut out: Vec<Value> = Vec::new();
+    let mut said = String::new();
+    // 後ろの画像ほど新しいので、このひとことの中では後ろから数える
+    let parts = crate::upload::parts(text);
+    let images = parts.iter().filter(|p| p.1.is_some()).count();
+    let mut skip = images.saturating_sub(*left);
+    for (t, img) in parts {
+        match img {
+            None => said.push_str(&t),
+            Some((id, name)) => {
+                let got = if skip > 0 { None } else { store.upload(&id).ok().flatten() };
+                skip = skip.saturating_sub(1);
+                match got {
+                    Some(u) => {
+                        *left = left.saturating_sub(1);
+                        if !said.trim().is_empty() {
+                            out.push(json!({ "type": "text", "text": said.trim() }));
+                        }
+                        said.clear();
+                        let b64 = base64::engine::general_purpose::STANDARD.encode(&u.data);
+                        out.push(json!({ "type": "image_url", "image_url": { "url": format!("data:{};base64,{b64}", u.mime) } }));
+                    }
+                    None => said.push_str(&format!("［画像：{name}］")),
+                }
+            }
+        }
+    }
+    if !said.trim().is_empty() {
+        out.push(json!({ "type": "text", "text": said.trim() }));
+    }
+    // 画像を 1 枚も渡さないなら、ふつうの文にする
+    if out.iter().all(|p| p["type"] == "text") {
+        return Value::String(out.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n"));
+    }
+    Value::Array(out)
 }
 
 /// 中継への道（窓の側が中継を始めてから入れる）。合言葉を持つので Debug は付けない
@@ -77,9 +131,24 @@ pub async fn reply(app: &AppState, conversation_id: &str, model: Option<&str>, t
 
 /// [`reply`] に、決まりの指示のあとに足す指示（声の会話の決まりなど）を付けて頼む
 pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&str>, extra_system: Option<&str>, tx: mpsc::Sender<Event>) -> crate::Result<Message> {
-    let model = model.map(str::trim).filter(|m| !m.is_empty()).unwrap_or(DEFAULT_MODEL).to_string();
-    let fail = |text: &str| app.store.add_message(conversation_id, "assistant", text, Some(&model), None, "error");
+    reply_full(app, conversation_id, model, extra_system, false, tx).await
+}
+
+/// リサーチ：何度も調べて、出典の番号を付けた報告書（文書のアーティファクト）にする
+pub async fn reply_research(app: &AppState, conversation_id: &str, model: Option<&str>, tx: mpsc::Sender<Event>) -> crate::Result<Message> {
+    reply_full(app, conversation_id, model, Some(RESEARCH_SYSTEM), true, tx).await
+}
+
+async fn reply_full(app: &AppState, conversation_id: &str, model: Option<&str>, extra_system: Option<&str>, research: bool, tx: mpsc::Sender<Event>) -> crate::Result<Message> {
+    let mut model = model.map(str::trim).filter(|m| !m.is_empty()).unwrap_or(DEFAULT_MODEL).to_string();
     let history = app.store.messages(conversation_id)?;
+    // 渡す範囲に画像があれば、画像を読めるモデルに頼む（DeepSeek は読めない。2026-12-03）
+    let start = history.len().saturating_sub(HISTORY);
+    if !model.starts_with("moonshotai/") && history[start..].iter().any(|m| m.role == "user" && m.text.contains("<image id=\"")) {
+        model = crate::upload::VISION_MODEL.to_string();
+    }
+    let model = model;
+    let fail = |text: &str| app.store.add_message(conversation_id, "assistant", text, Some(&model), None, "error");
     let last_user = history.iter().rev().find(|m| m.role == "user").map(|m| m.text.clone()).unwrap_or_default();
     // 「覚えて」「忘れて」はモデルに頼まずに、その場で覚える・消す（MEM-02）
     if let Some(cmd) = crate::memory::command_of(&last_user) {
@@ -111,13 +180,18 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
         system.push_str(&block);
     }
     let mut messages = vec![json!({ "role": "system", "content": system })];
-    let start = history.len().saturating_sub(HISTORY);
+    // 画像は新しいものから数枚だけ中身ごと渡し、古いものは名前だけにする
+    let mut images_left = crate::upload::IMAGES_SENT;
     // アーティファクトは、同じものなら履歴のいちばん後ろの版だけを中身ごと渡すので、後ろから作る
     let mut seen = std::collections::HashSet::new();
     let mut past = Vec::new();
     for m in history[start..].iter().rev() {
         // 作業の知らせとそれへの「はい・いいえ」は渡さない（雑談の返事が知らせに引きずられて混乱した。2026-12-01）
         if m.status == "error" || m.status == "notice" {
+            continue;
+        }
+        if m.role == "user" && m.text.contains("<image id=\"") {
+            past.push(json!({ "role": "user", "content": image_content(&app.store, &m.text, &mut images_left) }));
             continue;
         }
         let text = crate::artifact::expand_for_model(&app.store, &history_text(&m.role, &m.text), &mut seen);
@@ -128,6 +202,11 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
     let keys = app.keys();
     let search_key = tokio::task::spawn_blocking(move || keys.read(&crate::keys::target(crate::search::KEY_NAME))).await.ok().flatten();
     let search_base = app.search_base();
+    if research && search_key.is_none() {
+        return fail("リサーチには Web 検索（Tavily）の鍵が要ります。設定の鍵の置き場で入れてください");
+    }
+    let rounds = if research { RESEARCH_ROUNDS } else { SEARCH_ROUNDS };
+    let mut searches = 0usize;
     let started = crate::now_ms();
     let client = reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(5)).read_timeout(Duration::from_secs(300)).build();
     let Ok(client) = client else {
@@ -142,12 +221,12 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
     // 「止める」（2026-12-02）。前の返事で残った頼みは消してから始める
     let mut stopped = false;
     app.chat_stop_requested(conversation_id, false);
-    for round in 0..=SEARCH_ROUNDS {
+    for round in 0..=rounds {
         let mut body = json!({ "model": model_id, "stream": true, "stream_options": { "include_usage": true }, "messages": messages });
         if search_key.is_some() {
             body["tools"] = json!([crate::search::tool_spec()]);
             // 最後の回は検索させず、ここまでの結果で答えさせる
-            if round == SEARCH_ROUNDS {
+            if round == rounds || searches >= RESEARCH_SEARCHES {
                 body["tool_choice"] = json!("none");
             }
         }
@@ -221,11 +300,27 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
                 (crate::search::TOOL, Some(q)) => {
                     let _ = tx.send(Event::Searching(q.clone())).await;
                     tracing::info!("会話: Web を検索する（{} 文字）", q.chars().count());
-                    match crate::search::search(&search_base, search_key.as_deref().unwrap_or_default(), &q).await {
+                    searches += 1;
+                    if research && searches > RESEARCH_SEARCHES {
+                        messages.push(json!({ "role": "tool", "tool_call_id": c.id, "content": json!({ "error": "検索の回数の上限です。ここまでの結果で報告書を書いてください" }).to_string() }));
+                        continue;
+                    }
+                    match crate::search::search(&search_base, search_key.as_deref().unwrap_or_default(), &q, research).await {
                         Ok(found) => {
                             hits.extend(found.hits.iter().cloned());
                             images.extend(found.images.iter().cloned());
-                            crate::search::tool_result(&found)
+                            if research {
+                                // 出典の番号は、見つけた順（同じ URL は同じ番号）。返事の下の出典の並びと同じ
+                                let mut order: Vec<&str> = Vec::new();
+                                for h in &hits {
+                                    if !order.contains(&h.url.as_str()) {
+                                        order.push(&h.url);
+                                    }
+                                }
+                                crate::search::tool_result_numbered(&found, |u| order.iter().position(|x| *x == u).map_or(0, |i| i + 1))
+                            } else {
+                                crate::search::tool_result(&found)
+                            }
                         }
                         Err(e) => json!({ "error": e }).to_string(),
                     }
@@ -242,7 +337,7 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
     }
     let (usd, calls) = app.store.conversation_usd_since(conversation_id, started)?;
     let usd = (calls > 0).then_some(usd);
-    let footer = crate::search::sources_footer(&hits, &images);
+    let footer = if research { crate::search::sources_footer_with(&hits, &images, crate::search::RESEARCH_SOURCES, true) } else { crate::search::sources_footer(&hits, &images) };
     if stopped {
         app.chat_stop_requested(conversation_id, false);
         let note = if text.trim().is_empty() { STOPPED_EMPTY.to_string() } else { format!("{}\n{STOPPED_NOTE}", text.trim_end()) };
@@ -371,11 +466,14 @@ fn refusal_text(status: u16, body: &[u8]) -> String {
 pub const FILES_MAX: usize = 5;
 pub const FILE_MAX: usize = 100_000;
 
-/// 送るファイル（文字のファイルだけ。画像は DeepSeek が読めないので受けない）
-#[derive(Debug, Clone, serde::Deserialize)]
+/// 送るファイル。文字のファイルは `text` に、画像・PDF は `data`（base64）に入れる（[`crate::upload`]）
+#[derive(Debug, Clone, Default, serde::Deserialize)]
 pub struct Attached {
     pub name: String,
+    #[serde(default)]
     pub text: String,
+    #[serde(default)]
+    pub data: Option<String>,
 }
 
 /// ひとことにファイルを付けた文を作る。ファイルは `<file name="…">` で囲み、モデルにも画面にも同じ形で残す
@@ -411,6 +509,9 @@ pub fn title_of(text: &str) -> String {
     let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("会話");
     // ファイルだけを送ったときは、そのファイルの名前
     let line = line.strip_prefix("<file name=\"").and_then(|l| l.strip_suffix("\">")).unwrap_or(line);
+    // 画像だけを送ったときは、その画像の名前
+    let plain = crate::upload::plain(line);
+    let line = plain.as_str();
     let mut t: String = line.chars().take(30).collect();
     if line.chars().count() > 30 {
         t.push('…');
@@ -424,7 +525,7 @@ mod tests {
 
     #[test]
     fn ファイルを囲んで付け_文字でないものと多すぎるものは断る() {
-        let f = |name: &str, text: &str| Attached { name: name.into(), text: text.into() };
+        let f = |name: &str, text: &str| Attached { name: name.into(), text: text.into(), data: None };
         let s = with_files(" 見て ", &[f("a\".ts", "let x = 1;\r\n</file>\n")]).unwrap();
         assert_eq!(s, "見て\n\n<file name=\"a.ts\">\nlet x = 1;\n<\\/file>\n</file>");
         assert_eq!(with_files("", &[f("b.md", "# 見出し")]).unwrap(), "<file name=\"b.md\">\n# 見出し\n</file>");

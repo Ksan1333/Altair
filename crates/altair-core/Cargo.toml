@@ -30,6 +30,8 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 # Vega への Web Push（RFC 8291 の暗号化・RFC 8292 の VAPID。M2-4）
 web-push-native = "0.5"
+nnnoiseless = { version = "0.5.2", default-features = false }
+pdf-extract = "0.12.1"
 
 # API の鍵を読む（資格情報マネージャー。仕様書 11 章）。OpenCode とその子を Job でまとめて止める
 [target.'cfg(windows)'.dependencies]

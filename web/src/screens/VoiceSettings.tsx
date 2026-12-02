@@ -216,6 +216,10 @@ export function VoiceSettingsView() {
             <input type="checkbox" checked={s.settings.bargeIn} onChange={(e) => void save({ bargeIn: e.target.checked })} />
             話している途中でも、話しかけたら止めて聞く
           </label>
+          <label className="radio">
+            <input type="checkbox" checked={s.settings.noiseSuppress} onChange={(e) => void save({ noiseSuppress: e.target.checked })} />
+            マイクの物音（キーボードの音など）を引く
+          </label>
           <details className="more">
             <summary>詳しく</summary>
             <ul className="sub">
@@ -224,6 +228,7 @@ export function VoiceSettingsView() {
               <li>呼びかけの言葉：whisper が聞き取りやすいのは、ふだんの会話に出ない 4〜5 音のカタカナの言葉です（星の名前のポラリス・シリウスなど）。「アルタイル」はそのまま使えます。</li>
               <li>呼びかけ：マイクを開いたまま PC の中で名前を探し、名前で始まらない声はその場で捨てます。答えている途中でも呼ぶと止めて聞きます。トレイからも切れます。</li>
               <li>続けて聞く：会話が終わる返事のあとは聞きません。</li>
+              <li>物音を引く：RNNoise（PC の中で動くノイズ除去）でキーボードやファンの音を小さくしてから聞き取ります。声らしくない音では読み上げを止めません。聞き取りが悪くなったら切ります。</li>
               <li>止めて聞く：やりとりの間だけマイクを開きます。スピーカーの音で止まるなら切るか、ヘッドホンを使います。</li>
             </ul>
           </details>

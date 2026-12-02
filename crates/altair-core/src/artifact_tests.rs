@@ -270,3 +270,49 @@ async fn 画像の写しは返事の出典にある_https_だけ() {
     let (s, _, _) = call(&st, "GET", "/api/search-image?url=https%3A%2F%2Fi.example%2Fa.png", "", false, None).await;
     assert_ne!(s, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn 画像は置いて印を残し_画像を読めるモデルに中身ごと渡す_pdf_は種類で断る() {
+    use base64::Engine as _;
+    let f: F = Arc::default();
+    let app = Router::new().route("/moonshotai/chat/completions", post(completions)).route("/deepseek/chat/completions", post(completions)).with_state(f.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let st = AppState::new(Store::open_in_memory().unwrap(), Settings::default(), None, Some("owner".into()));
+    st.set_chat_link(Some(ChatLink { base: url, token: "t".into() }));
+    let owner = format!("{OWNER_COOKIE}=owner");
+    // 1×1 の PNG の頭（中身の頭で画像と決める）
+    let png = [0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
+    let b64 = base64::engine::general_purpose::STANDARD.encode(png);
+    let body = json!({ "text": "これは何の画面？", "files": [{ "name": "画面.png", "data": b64 }] });
+    let (s, _, _) = call(&st, "POST", "/api/chat", &owner, false, Some(body)).await;
+    assert_eq!(s, StatusCode::OK);
+    let conv = st.store.conversations(10).unwrap().remove(0);
+    let msgs = st.store.messages(&conv.id).unwrap();
+    let parts = crate::upload::parts(&msgs[0].text);
+    let (id, name) = parts.iter().find_map(|p| p.1.clone()).expect("印が残る");
+    assert_eq!(name, "画面.png");
+    assert_eq!(st.store.upload(&id).unwrap().unwrap().data, png);
+    // DeepSeek を選んでいても、画像のある回は Kimi に頼み、返事にもそのモデルを残す
+    assert_eq!(msgs[1].model.as_deref(), Some(crate::upload::VISION_MODEL));
+    {
+        let sent = f.lock().unwrap();
+        let user = sent[0]["messages"].as_array().unwrap().iter().find(|m| m["role"] == "user").unwrap().clone();
+        assert_eq!(user["content"][0], json!({ "type": "text", "text": "これは何の画面？" }));
+        assert_eq!(user["content"][1]["image_url"]["url"], json!(format!("data:image/png;base64,{b64}")));
+        assert_eq!(sent[0]["model"], json!("kimi-k3.1-pro"));
+    }
+    // 置いた画像は鍵のある人だけが見られる
+    let (s, h, _) = call(&st, "GET", &format!("/api/uploads/{id}"), &owner, false, None).await;
+    assert_eq!((s, h[header::CONTENT_TYPE].to_str().unwrap()), (StatusCode::OK, "image/png"));
+    let (s, _, _) = call(&st, "GET", &format!("/api/uploads/{id}"), "", false, None).await;
+    assert_ne!(s, StatusCode::OK);
+    // 画像でも PDF でもないもの・壊れた PDF は断る
+    let exe = base64::engine::general_purpose::STANDARD.encode(b"MZ\x90\x00");
+    let (s, _, b) = call(&st, "POST", "/api/chat", &owner, false, Some(json!({ "text": "", "files": [{ "name": "a.exe", "data": exe }] }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{b}");
+    let pdf = base64::engine::general_purpose::STANDARD.encode(b"%PDF-1.7\nbroken");
+    let (s, _, _) = call(&st, "POST", "/api/chat", &owner, false, Some(json!({ "text": "", "files": [{ "name": "a.pdf", "data": pdf }] }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}

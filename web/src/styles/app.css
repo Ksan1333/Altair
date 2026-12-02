@@ -3062,3 +3062,46 @@ details.more li + li {
   align-items: center;
   min-height: 48px;
 }
+
+/* ---------- 写真を大きく見る（2026-12-03） ---------- */
+.msg-image {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+  border-radius: var(--radius-surface);
+}
+.zoom {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+}
+.zoom > img {
+  min-height: min(240px, 40vh);
+  max-width: 100%;
+  max-height: calc(100vh - 240px);
+  object-fit: contain;
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+}
+.zoom-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+}
+.attached-thumb {
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+}
+
+/* ---------- リサーチのボタン（入れている間は目印の色） ---------- */
+.btn.research.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}

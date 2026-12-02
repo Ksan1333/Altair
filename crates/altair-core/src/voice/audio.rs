@@ -235,7 +235,8 @@ const BARGE_KEEP_MS: u32 = 120;
 
 impl BargeGate {
     /// 16kHz・モノラルの音を足す。`floor` は周りの音の大きさ（[`Endpointer::level`]）、`playing` は読み上げている最中か
-    pub fn push(&mut self, samples: &[f32], floor: f32, playing: bool) -> Gate {
+    /// `voice` は物音を引く部品が出した「人の声らしさ」（使わないときは 1.0）。低ければ、大きな音でも話し始めに数えない
+    pub fn push(&mut self, samples: &[f32], floor: f32, playing: bool, voice: f32) -> Gate {
         let mut out = Gate::Keep;
         for &s in samples {
             self.frame.push(s);
@@ -244,7 +245,7 @@ impl BargeGate {
             }
             let rms = (self.frame.iter().map(|x| x * x).sum::<f32>() / FRAME as f32).sqrt();
             self.frame.clear();
-            let g = self.on_frame(rms > (floor * 3.0).max(MIN_SPEECH_RMS), playing);
+            let g = self.on_frame(rms > (floor * 3.0).max(MIN_SPEECH_RMS) && voice >= VOICE_PROB, playing);
             if g != Gate::Keep {
                 out = g;
             }
@@ -544,28 +545,122 @@ mod barge_tests {
     fn 読み上げ中に話し始めたら止め_声が続けば人の声とみなす() {
         let mut g = BargeGate::default();
         // 短い物音では止めない
-        assert_eq!(g.push(&tone(100, 0.2), 0.004, true), Gate::Keep);
-        assert_eq!(g.push(&tone(100, 0.0), 0.004, true), Gate::Keep);
+        assert_eq!(g.push(&tone(100, 0.2), 0.004, true, 1.0), Gate::Keep);
+        assert_eq!(g.push(&tone(100, 0.0), 0.004, true, 1.0), Gate::Keep);
         // 0.24 秒続いたら止める
-        assert_eq!(g.push(&tone(260, 0.2), 0.004, true), Gate::Pause);
+        assert_eq!(g.push(&tone(260, 0.2), 0.004, true, 1.0), Gate::Pause);
         assert!(g.paused());
         // 止めても声が続く → 人の声
-        assert_eq!(g.push(&tone(500, 0.2), 0.004, false), Gate::Confirmed);
+        assert_eq!(g.push(&tone(500, 0.2), 0.004, false, 1.0), Gate::Confirmed);
         assert!(!g.paused());
         // 決めたあとは何も言わない
-        assert_eq!(g.push(&tone(500, 0.2), 0.004, true), Gate::Keep);
+        assert_eq!(g.push(&tone(500, 0.2), 0.004, true, 1.0), Gate::Keep);
     }
 
     #[test]
     fn 止めたとたんに消える音はスピーカーの声とみなして戻す() {
         let mut g = BargeGate::default();
-        assert_eq!(g.push(&tone(260, 0.2), 0.004, true), Gate::Pause);
+        assert_eq!(g.push(&tone(260, 0.2), 0.004, true, 1.0), Gate::Pause);
         // 止めた直後の 0.1 秒だけ残り、あとは静か
         let mut after = tone(100, 0.2);
         after.extend(tone(450, 0.0));
-        assert_eq!(g.push(&after, 0.004, false), Gate::Resume);
+        assert_eq!(g.push(&after, 0.004, false, 1.0), Gate::Resume);
         assert!(!g.paused());
         // 読み上げていないときは止めない
-        assert_eq!(g.push(&tone(400, 0.2), 0.004, false), Gate::Keep);
+        assert_eq!(g.push(&tone(400, 0.2), 0.004, false, 1.0), Gate::Keep);
+    }
+}
+
+/// マイクの音から物音（キーボードを打つ音・ファンなど）を引く（2026-12-03 ユーザーの希望「キーボードのカタカタ音を拾う。
+/// Discord のようなノイズ除去を」）。RNNoise（nnnoiseless。PC の中で動き、外へは送らない）を使う。
+/// RNNoise は 48kHz・10 ミリ秒ごとなので、16kHz の音を 3 倍に伸ばして通し、3 つずつまとめて戻す（遅れは 10 ミリ秒まで）
+pub struct Denoiser {
+    state: Box<nnnoiseless::DenoiseState<'static>>,
+    /// 48kHz に伸ばした、まだ通していない音（16 ビットの大きさ）
+    pending: Vec<f32>,
+    prev: f32,
+    /// 最初の 1 枚は立ち上がりの雑音が乗るので捨てる
+    primed: bool,
+}
+
+impl Default for Denoiser {
+    fn default() -> Self {
+        Self { state: nnnoiseless::DenoiseState::new(), pending: Vec::with_capacity(960), prev: 0.0, primed: false }
+    }
+}
+
+impl Denoiser {
+    /// 16kHz・モノラルの音を通す。物音を引いた音（通し終えた分だけ）と、その中の「人の声らしさ」（0〜1 の最大。
+    /// 1 枚も通し終えていなければ None）を返す
+    pub fn push(&mut self, samples: &[f32]) -> (Vec<f32>, Option<f32>) {
+        const N: usize = nnnoiseless::DenoiseState::FRAME_SIZE;
+        for &s in samples {
+            let (a, b) = (self.prev, s);
+            self.pending.push((a + (b - a) / 3.0) * 32768.0);
+            self.pending.push((a + (b - a) * 2.0 / 3.0) * 32768.0);
+            self.pending.push(b * 32768.0);
+            self.prev = s;
+        }
+        let mut out = Vec::with_capacity(samples.len());
+        let mut voice: Option<f32> = None;
+        let mut frame = [0.0f32; N];
+        let mut at = 0;
+        while self.pending.len() - at >= N {
+            let p = self.state.process_frame(&mut frame, &self.pending[at..at + N]);
+            at += N;
+            if !self.primed {
+                self.primed = true;
+                out.extend(std::iter::repeat_n(0.0, N / 3));
+                continue;
+            }
+            voice = Some(voice.map_or(p, |v: f32| v.max(p)));
+            out.extend(frame.as_chunks::<3>().0.iter().map(|c| ((c[0] + c[1] + c[2]) / 3.0 / 32768.0).clamp(-1.0, 1.0)));
+        }
+        self.pending.drain(..at);
+        (out, voice)
+    }
+}
+
+/// これより「人の声らしさ」が低い音は、大きくても割り込みの話し始めに数えない（キーボードの音は 0.1 前後、声は 0.9 前後）
+pub const VOICE_PROB: f32 = 0.5;
+
+#[cfg(test)]
+mod denoise_tests {
+    use super::*;
+
+    #[test]
+    fn 物音を引いても長さはほぼ同じで_カチッという音は小さくなる() {
+        let mut d = Denoiser::default();
+        // 1 秒の静けさの中に、20 ミリ秒おきの短い打鍵のような音（1 ミリ秒の鋭い山）
+        let mut input = vec![0.0f32; STT_RATE as usize];
+        for k in (0..input.len()).step_by(3200) {
+            for i in 0..16 {
+                input[k + i] = if i % 2 == 0 { 0.5 } else { -0.5 };
+            }
+        }
+        let mut out = Vec::new();
+        let mut voice: f32 = 0.0;
+        for chunk in input.chunks(441) {
+            let (o, v) = d.push(chunk);
+            out.extend(o);
+            voice = voice.max(v.unwrap_or(0.0));
+        }
+        assert!(out.len() + 160 >= input.len() && out.len() <= input.len(), "長さ {}", out.len());
+        let rms = |x: &[f32]| (x.iter().map(|s| s * s).sum::<f32>() / x.len() as f32).sqrt();
+        assert!(rms(&out) < rms(&input) * 0.7, "引いたあと {} ・前 {}", rms(&out), rms(&input));
+        assert!(voice < VOICE_PROB, "打鍵の音は声らしくない（{voice}）");
+    }
+}
+
+#[cfg(test)]
+mod barge_voice_tests {
+    use super::*;
+
+    #[test]
+    fn 声らしくない大きな音では読み上げを止めない() {
+        let mut g = BargeGate::default();
+        let loud: Vec<f32> = (0..STT_RATE).map(|i| 0.2 * ((i as f32) * 0.3).sin()).collect();
+        assert_eq!(g.push(&loud, 0.004, true, 0.1), Gate::Keep);
+        assert!(!g.paused());
     }
 }

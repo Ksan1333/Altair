@@ -138,11 +138,13 @@ pub struct Voice {
     pub volume: u32,
     /// 「アルタイル」のほかに呼びかけに使う言葉（3 文字以上・5 つまで。2026-12-03 ユーザーの希望「反応しやすい言葉で呼びかけたい」）
     pub wake_words: Vec<String>,
+    /// マイクの物音（キーボードの音など）を引くか（PC だけ。既定は入。RNNoise を PC の中で動かす。2026-12-03）
+    pub noise_suppress: bool,
 }
 
 impl Default for Voice {
     fn default() -> Self {
-        Self { enabled: false, speaker: DEFAULT_SPEAKER, speed: 1.0, hotkey: "Ctrl+Alt+Space".into(), gpu: true, warm_on_open: true, keep_warm: false, wake_word: false, end_silence_ms: crate::voice::audio::END_SILENCE_MS, follow_up: true, barge_in: true, volume: 100, wake_words: Vec::new() }
+        Self { enabled: false, speaker: DEFAULT_SPEAKER, speed: 1.0, hotkey: "Ctrl+Alt+Space".into(), gpu: true, warm_on_open: true, keep_warm: false, wake_word: false, end_silence_ms: crate::voice::audio::END_SILENCE_MS, follow_up: true, barge_in: true, volume: 100, wake_words: Vec::new(), noise_suppress: true }
     }
 }
 

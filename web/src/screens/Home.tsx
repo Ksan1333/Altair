@@ -45,7 +45,7 @@ function HeadActions({ vega }: { vega: boolean }) {
   if (vega) return null;
   return (
     <div className="head-actions">
-      <TalkButton className="btn" follow>
+      <TalkButton className="btn">
         <Icon name="mic" />
         話しかける
       </TalkButton>
@@ -507,7 +507,7 @@ function SkyHome() {
           <div className="dial-wrap" ref={dialRef} data-voice={voice.state} style={{ width: size, height: size }}>
             <SkyDial stars={stars} now={now} size={size} vega={live.vega} motion={live.look.motion} />
             <WakeRipple />
-            <TalkButton className="talk" follow>
+            <TalkButton className="talk">
               <Sun />
             </TalkButton>
           </div>

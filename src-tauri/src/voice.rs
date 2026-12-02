@@ -382,6 +382,8 @@ fn wake_loop(app: AppHandle, st: Shared, pc: Arc<PcVoice>, run: Arc<AtomicBool>)
         // 読み上げの途中で話し始めたらすぐ止める（2026-12-03）。barged は「人の声と決めて、続きを録っている」
         let mut gate = audio::BargeGate::default();
         let mut barged = false;
+        // 物音（キーボードの音など）を引く（2026-12-03）。休んでいる間も通して、周りの音を覚えさせておく
+        let mut denoise = audio::Denoiser::default();
         let early_slot: EarlySlot = Arc::default();
         let mut early: Option<u64> = None;
         let mut early_seq: u64 = 0;
@@ -404,6 +406,13 @@ fn wake_loop(app: AppHandle, st: Shared, pc: Arc<PcVoice>, run: Arc<AtomicBool>)
                     break;
                 }
             }
+            let mono = audio::resample(&audio::downmix(&chunk, channels), rate, audio::STT_RATE);
+            let (mono, voice) = if st.settings().voice.noise_suppress {
+                let (m, v) = denoise.push(&mono);
+                (m, v.unwrap_or(0.0))
+            } else {
+                (mono, 1.0)
+            };
             // 録音・聞き取りの間だけ休む。考えている・読み上げている間も聞き、話しかけられたら割り込む
             let paused = checking.load(Ordering::Relaxed)
                 || pc.listening.lock().unwrap_or_else(|e| e.into_inner()).is_some()
@@ -414,9 +423,8 @@ fn wake_loop(app: AppHandle, st: Shared, pc: Arc<PcVoice>, run: Arc<AtomicBool>)
                 barged = false;
                 continue;
             }
-            let mono = audio::resample(&audio::downmix(&chunk, channels), rate, audio::STT_RATE);
             if st.settings().voice.barge_in && !barged {
-                match gate.push(&mono, ep.level(), pc.player.sounding()) {
+                match gate.push(&mono, ep.level(), pc.player.sounding(), voice) {
                     audio::Gate::Pause => pc.player.pause(),
                     audio::Gate::Resume => {
                         // スピーカーの声を拾っただけ。戻して、拾った分は捨てる
@@ -425,11 +433,11 @@ fn wake_loop(app: AppHandle, st: Shared, pc: Arc<PcVoice>, run: Arc<AtomicBool>)
                         continue;
                     }
                     audio::Gate::Confirmed => {
-                        // 人の声：やりとりを止め、続きを録音と同じ区切り方で録る（頭の声は残っている）
-                        tracing::info!("声: 読み上げの途中で話しかけられたので止めました");
+                        // 人の声らしい：読み上げは止めたまま（捨てずに）、続きを録音と同じ区切り方で録る（頭の声は残っている）。
+                        // 聞き取って言葉になっていれば、そこでやりとりを止める。物音・自分の声なら続きを読む（check_wake。
+                        // 2026-12-03：物音で止まったまま戻らなかった）
+                        tracing::info!("声: 読み上げの途中で声がしたので、止めて聞きます");
                         barged = true;
-                        st.voice().interrupt();
-                        pc.player.stop();
                         ep.relax();
                         st.voice().emit(altair_core::voice::VoiceEvent::Wake);
                         st.voice().state("listening", st.voice().pc_conversation().as_deref());
@@ -569,11 +577,17 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
     // 読み上げの途中で人の声と決めて止めたもの（2026-12-03）：言ったことをそのまま頼みにする（聞き取れなければ聞き直す）
     if barged {
         let said = altair_core::voice::wake::wake_split(&text).unwrap_or_else(|| text.trim().to_string());
-        if said.is_empty() || altair_core::voice::wake::is_noise(&said, "", logprob, false, false) {
-            st.voice().state("idle", None);
-            toggle(&app, None);
+        if said.is_empty() || altair_core::voice::wake::is_noise(&said, "", logprob, false, false) || altair_core::voice::wake::is_echo(&said, &st.voice().said()) {
+            // 物音か、自分の声を拾っただけ：続きを読む
+            tracing::info!("声: 途中の音は言葉ではなかったので、続きを読みます（{} 文字・確からしさ {:?}）", said.chars().count(), logprob);
+            let going = pc.player.busy(0) || st.voice().busy();
+            pc.player.resume();
+            st.voice().state(if going { "speaking" } else { "idle" }, st.voice().pc_conversation().as_deref());
             return;
         }
+        tracing::info!("声: 読み上げの途中で話しかけられたので止めました（{} 文字）", said.chars().count());
+        st.voice().interrupt();
+        pc.player.stop();
         let req = TurnRequest {
             conversation_id: st.voice().pc_conversation(),
             origin: "pc".into(),
@@ -788,6 +802,8 @@ fn capture(stop: &AtomicBool, end_ms: u32, start_wait_ms: u32, ahead: Option<&Sh
     let mut ep = Endpointer::with(end_ms, start_wait_ms);
     // 間ごとに 1 回だけ先に聞き取る（話し続けたら次の間でまた）
     let mut ahead_done = false;
+    let noise_suppress = ahead.is_none_or(|s| s.settings().voice.noise_suppress);
+    let mut denoise = audio::Denoiser::default();
     let deadline = Instant::now() + Duration::from_millis(u64::from(audio::MAX_SPEECH_MS + start_wait_ms + 2_000));
     let by_silence = loop {
         if stop.load(Ordering::Relaxed) || Instant::now() > deadline {
@@ -799,8 +815,9 @@ fn capture(stop: &AtomicBool, end_ms: u32, start_wait_ms: u32, ahead: Option<&Sh
             // マイクが外れた（mic_thread が受け取り手を切った）
             Err(mpsc::RecvTimeoutError::Disconnected) => return Err("録音の途中でマイクが外れました".into()),
         };
-        let mono = audio::downmix(&chunk, channels);
-        match ep.push(&audio::resample(&mono, rate, audio::STT_RATE)) {
+        let mono = audio::resample(&audio::downmix(&chunk, channels), rate, audio::STT_RATE);
+        let mono = if noise_suppress { denoise.push(&mono).0 } else { mono };
+        match ep.push(&mono) {
             Endpoint::Listening => {}
             Endpoint::Done => break true,
             Endpoint::TooLong => break false,

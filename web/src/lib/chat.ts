@@ -58,7 +58,7 @@ export function parseSse<T = ChatEvent>(buffer: string): { events: T[]; rest: st
  * `editMessageId` を付けると、そのひとことを直して送り直す（後ろの会話は消える）
  */
 export async function say(
-  body: { conversationId?: string; text?: string; model?: string; files?: Attached[]; editMessageId?: number },
+  body: { conversationId?: string; text?: string; model?: string; files?: Attached[]; editMessageId?: number; research?: boolean },
   onEvent: (e: ChatEvent) => void,
   signal?: AbortSignal,
   url = "/api/chat",
@@ -130,6 +130,38 @@ export function dayGroups<T extends { updatedMs: number }>(items: T[], now = Dat
 export interface Attached {
   name: string;
   text: string;
+  /** 画像・PDF の中身（base64）。文字のファイルにはない */
+  data?: string;
+  /** 送る前に見せる小さい絵（画像だけ。送らない） */
+  preview?: string;
+}
+/** 画像 1 枚・PDF の大きさ（バイト）。本体の upload::IMAGE_MAX・PDF_MAX と同じ */
+export const IMAGE_MAX = 5 * 1024 * 1024;
+export const PDF_MAX = 20 * 1024 * 1024;
+
+/** 画像か PDF か（種類と名前で見分ける。本体は中身の頭で確かめ直す） */
+export function binaryKind(f: { type: string; name: string }): "image" | "pdf" | null {
+  if (["image/png", "image/jpeg", "image/webp", "image/gif"].includes(f.type)) return "image";
+  if (f.type === "application/pdf" || /\.pdf$/i.test(f.name)) return "pdf";
+  return null;
+}
+
+/** ファイルの中身を base64 にする */
+export async function toBase64(f: Blob): Promise<string> {
+  const bytes = new Uint8Array(await f.arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/** ひとことの文から、付けた画像の印（`<image id="…" name="…"/>`）を抜き出す */
+export function imageParts(text: string): { text: string; images: { id: string; name: string }[] } {
+  const images: { id: string; name: string }[] = [];
+  const rest = text.replace(/\n*<image id="([0-9a-f-]{1,40})" name="([^"\n]*)"\/>/g, (_m, id: string, name: string) => {
+    images.push({ id, name });
+    return "";
+  });
+  return { text: rest, images };
 }
 /** 1 回に付けられる数と、1 つの長さ（文字）。本体の chat::FILES_MAX・FILE_MAX と同じ */
 export const FILES_MAX = 5;

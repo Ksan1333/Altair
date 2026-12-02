@@ -33,6 +33,7 @@ pub mod notify;
 pub mod look;
 pub mod memory;
 pub mod title;
+pub mod upload;
 #[cfg(test)]
 mod memory_tests;
 pub mod opencode;

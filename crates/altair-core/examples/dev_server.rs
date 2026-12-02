@@ -295,11 +295,20 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     // ファイルを付けたひとこと（架空。2026-12-02）
     let with_file = altair_core::chat::with_files(
         "この見出しを短くして",
-        &[altair_core::chat::Attached { name: "RELEASE_NOTES.md".into(), text: "# sample-app 1.2.0\n\n## 変わったこと\n- 設定の画面に書き出しボタンを足した\n- 一覧を並べ替えられるようにした\n".into() }],
+        &[altair_core::chat::Attached { data: None, name: "RELEASE_NOTES.md".into(), text: "# sample-app 1.2.0\n\n## 変わったこと\n- 設定の画面に書き出しボタンを足した\n- 一覧を並べ替えられるようにした\n".into() }],
     )
     .map_err(std::io::Error::other)?;
     s.add_message(&rel.id, "user", &with_file, None, None, "ok")?;
     s.add_message(&rel.id, "assistant", "「1.2.0：書き出しと並べ替え」はどうでしょう。", Some("deepseek/deepseek-flash"), Some(0.0001), "ok")?;
+    // 画像を付けたひとこと（架空。1×1 の PNG を引き伸ばして出す。2026-12-03）
+    {
+        use base64::Engine as _;
+        let png = base64::engine::general_purpose::STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfz0AEAAQIAQEAfgUQAAAAAElFTkSuQmCC").map_err(std::io::Error::other)?;
+        let seen = s.add_conversation("エラーの画面の写し", "pc")?;
+        let up = s.add_upload(&seen.id, "エラーの画面.png", "image/png", &png)?;
+        s.add_message(&seen.id, "user", &format!("このエラーは何？\n\n{}", altair_core::upload::marker(&up, "エラーの画面.png")), None, None, "ok")?;
+        s.add_message(&seen.id, "assistant", "[架空の返事] 設定ファイルが見つからないというエラーです。", Some("moonshotai/kimi-k3.1-pro"), Some(0.002), "ok")?;
+    }
     // 調べた返事（架空。出典はふだん閉じておく。2026-12-03）
     let found = s.add_conversation("テンキー付きのキーボード", "pc")?;
     s.add_message(&found.id, "user", "テンキー付きで静かなキーボードを見比べて", None, None, "ok")?;
