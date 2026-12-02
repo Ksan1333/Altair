@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 pub mod claude;
 pub mod deps;
 mod flow;
+pub use flow::{INTERPRET_HEAD, UPPER_MODEL, interpretation_of};
 mod limits;
 mod merge;
 mod sched;
@@ -109,7 +110,8 @@ pub fn source_repo(app: &AppState, repo: &Repo) -> PathBuf {
 pub fn system_text(repo: &Repo, worktree: &Path, branch: &str, common_rules: Option<&str>) -> String {
     let mut s = format!(
         "あなたは Altair から頼まれた作業をしています。\n\
-         - 作業の場所は git の worktree「{}」（ブランチ {branch}）の中だけです。その外のファイルは読み書きしないでください。\n\
+         - 作業の場所は git の worktree「{}」（ブランチ {branch}）の中だけです。その外のファイルは書き換えないでください。\
+         外を読むのは、下の「原因の調べ方」に書いた、原因を調べるための記録と DB だけです。\n\
          - 変更が終わったら git add と git commit をしてください。push・tag・Release はしません（Altair が確かめてから取り込みます）。\n\
          - .git の中（フック・設定）は書き換えないでください。\n\
          - ファイルを読む・探す・直すときは read・grep・glob・edit・write の道具を使い、シェルのコマンド（printf や echo の書き込み・\
@@ -121,6 +123,17 @@ pub fn system_text(repo: &Repo, worktree: &Path, branch: &str, common_rules: Opt
          自分で直そうとしないでください（権限を変える・設定ファイルを作る・道具を入れる・別の場所を探す、をしない）。\
          何が起きたかを短く書いて止まります。直すのは Altair と持ち主です。\n",
         worktree.display()
+    );
+    // 原因の調べ方（2026-12-03 ユーザーの希望「ログ・DB・画面を見る道具」）
+    s.push_str(
+        "- 原因の調べ方（不具合を直すとき）：いきなり直さず、①原因の候補を 2〜3 個挙げる ②それぞれをコード・テスト・記録で確かめる \
+         ③確かめた結果で 1 つに絞る ④直す ⑤同じ不具合を見つけられるテストを足す、の順で進めます。\n\
+           ・記録（ログ）と DB：置き場所を AGENTS.md・README から探します（持ち主のアプリは多くが %USERPROFILE%\\.ksanhub\\<アプリ名> の下）。\
+         worktree の外にあるので、読むだけにし、read の道具で開きます（持ち主に承認を求めることになります）。DB は読み取り専用で開き、書き換えません。\
+         記録や DB にある人の名前・鍵・合言葉は、報告やコミットに写しません。\n\
+           ・画面：リポジトリに画面を撮って検査する道具（AGENTS.md・README に書いてあるもの。例 tools/ui-shots.mjs）があれば動かし、\
+         検査の結果の文字（OK・NG と理由）を読みます。あなたは画像そのものは見られないので、見た目は「画像では未確認」と報告に書きます。\n\
+           ・確かめられなかったことは、直ったことにせず「未確認」と書きます。\n",
     );
     if !repo.check_command.trim().is_empty() {
         s.push_str(&format!("- 確認のコマンドは `{}` です。終わる前に流して、通ることを確かめてください。\n", repo.check_command.trim()));
@@ -175,6 +188,13 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
     }
     let settings = app.settings();
     let model = check_model(app, &repo, req.model.as_deref().map(str::trim).filter(|m| !m.is_empty()).unwrap_or(config::DEFAULT_MODEL))?;
+    // 設計だけ上のモデル（2026-12-03）：ふだんのモデルで計画を書く頼みなら、計画は上のモデルに書かせる
+    // （承認のあとは、ふだんのモデルに戻して実装する。flow::answer_plan）
+    let model = if settings.auto_upgrade && model == config::DEFAULT_MODEL && needs_plan(settings.plan_first, goal, &model) {
+        check_model(app, &repo, flow::UPPER_MODEL).unwrap_or(model)
+    } else {
+        model
+    };
     let (provider, model_id) = model.split_once('/').unwrap_or_default();
     if let Some(y) = req.limit_yen
         && !(1..=100_000).contains(&y)

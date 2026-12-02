@@ -238,6 +238,8 @@ const EVENT_TEXT: Record<string, string> = {
   merged: "push しました",
   retry: "やり直しました（新しいセッションで、ここまでの様子を引き継いで）",
   "model.switch": "計画のあとは普段のモデルで進めます",
+  escalate: "確認に続けて落ちたので、上のモデルでやり直します",
+  stat: "変えた量を数えました",
   "merge.auto": "テストと文書だけの変更なので、聞かずに取り込みます",
   compacted: "やりとりが長くなったので、前の分を要約しました",
   "compaction.failed": "前のやりとりを要約できませんでした",

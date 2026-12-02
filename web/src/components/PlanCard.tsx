@@ -34,6 +34,13 @@ export function PlanCard({ task, onDone }: { task: TaskDetail; onDone: () => voi
         <span className="approval-tag">計画の承認待ち</span>
       </div>
       <p className="approval-q">この計画で進めてよいですか？</p>
+      {/* 依頼をどう受け取ったか（計画の 1 行目。2026-12-03）。ずれていたら「直してもらう」で伝える */}
+      {task.interpretation && (
+        <p className="plan-interpret">
+          <span className="sub">こう受け取りました</span>
+          <span className="strong">{task.interpretation}</span>
+        </p>
+      )}
       <div className="plan-text" tabIndex={0} role="region" aria-label="計画">
         <Markdown text={task.plan} />
       </div>

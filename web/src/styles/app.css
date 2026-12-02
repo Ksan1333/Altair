@@ -3256,3 +3256,14 @@ details.more li + li {
   justify-content: center;
   padding: var(--space-1) 0;
 }
+
+/* ---------- 計画の「こう受け取りました」（2026-12-03） ---------- */
+.plan-interpret {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--accent);
+  background: var(--surface);
+  border-radius: var(--radius-control);
+}

@@ -18,15 +18,36 @@ const PLAN_MAX: usize = 20_000;
 /// 直させるときにモデルへ渡す出力の上限（文字）
 const FIX_TAIL: usize = 4000;
 
+/// 計画の 1 行目に書かせる、依頼の受け取り方の頭（2026-12-03 ユーザーの希望「解釈を 1 行で見せる」）
+pub const INTERPRET_HEAD: &str = "解釈：";
+
+/// 計画から、依頼の受け取り方の 1 行を取り出す（見出しの記号や太字が付いていてもよい。頭の 5 行までを見る）
+pub fn interpretation_of(plan: &str) -> Option<String> {
+    plan.lines().take(5).find_map(|l| {
+        let l = l.trim().trim_start_matches(['#', '*', '-', ' ', '0', '.', '　']).trim_start_matches("**").trim();
+        let rest = l.strip_prefix(INTERPRET_HEAD).or_else(|| l.strip_prefix("解釈:"))?;
+        let rest = rest.trim().trim_matches('*').trim();
+        (!rest.is_empty()).then(|| rest.chars().take(300).collect())
+    })
+}
+
+/// 設計と、詰まったときに使う上のモデル（2026-12-03 ユーザーの希望「設計だけ上のモデル・詰まったら格上げ」）
+pub const UPPER_MODEL: &str = "deepseek/deepseek-v4-pro";
+
 /// 計画を頼む文
 pub fn plan_request(goal: &str, check_command: &str) -> String {
     let check = if check_command.trim().is_empty() { "確かめ方".to_string() } else { format!("確かめ方（確認のコマンド `{}` が通ること）", check_command.trim()) };
     format!(
         "次の依頼の計画だけを書いてください。まだファイルは変えません（今のあなたは読むことしかできません）。\n\
          持ち主が計画を読んで承認してから、変更に進みます。\n\
+         書く前に、このリポジトリの AGENTS.md・README と、AGENTS.md が指す文書（仕様書 docs/APP_SPECIFICATION.md など）があれば読み、\
+         関係するコードを実際に開いて確かめてください（推測で書かない）。\n\
          計画は、system に写した共通のルールとこのリポジトリの AGENTS.md の決まりに沿って書いてください。\n\
-         承認のあと手を動かすのは別のモデルです。調べ直さずに進められるよう、変える場所（ファイル・関数名・どこに何を書くか）を具体的に書いてください。\n\n\
-         書くこと：\n1. 変えるファイル\n2. 手順\n3. {check}\n4. 気になること（あれば）\n\n# 依頼\n\n{}",
+         承認のあと手を動かすのは別の（安い）モデルです。調べ直さずに進められるよう、変える場所（ファイル・関数名・どこに何を書くか）を具体的に書いてください。\n\
+         不具合を直す依頼なら、原因の候補を挙げ、コード・記録で確かめて絞ってから書きます（確かめられなかった候補は「未確認」と書く）。\n\n\
+         計画の 1 行目は、必ず「{INTERPRET_HEAD}」で始め、依頼をどう受け取ったか（何を・どこを・どうなれば完了か）を 1 文で書きます。\
+         依頼があいまいで決められないことは、勝手に決めずに「気になること」に質問として書きます。\n\n\
+         書くこと：\n0. {INTERPRET_HEAD}（1 行目）\n1. 変えるファイル\n2. 手順\n3. {check}\n4. 気になること・持ち主への質問（あれば）\n\n# 依頼\n\n{}",
         goal.trim()
     )
 }
@@ -307,6 +328,10 @@ pub(super) async fn check_and_next(app: Shared, id: String) {
             super::merge::start(&app, &id).await;
         }
         Next::Stuck => {
+            // 続けて落ちた：まだ上のモデルを試していなければ、聞かずに上のモデルでやり直す（1 回だけ。それでも落ちたら止めて聞く）
+            if escalate(&app, &t, &out).await {
+                return;
+            }
             super::limits::to_stuck(&app, &id, super::limits::Why::Check, &["checking"]);
         }
         Next::Fix if let Some(kind) = environment_problem(&out.tail) => {
@@ -323,6 +348,33 @@ pub(super) async fn check_and_next(app: Shared, id: String) {
             }
         }
     }
+}
+
+/// 確認に続けて落ちた作業を、上のモデルに格上げしてやり直す。格上げしたら true。
+/// ふだんのモデルで動いていて、この作業でまだ格上げ・やり直しをしておらず、設定（autoUpgrade）が入っていて、
+/// 作業の場所のせいで落ちたのでないときだけ
+async fn escalate(app: &Shared, t: &Task, out: &CheckOutcome) -> bool {
+    if !app.settings().auto_upgrade || t.model != crate::opencode::config::DEFAULT_MODEL || environment_problem(&out.tail).is_some() {
+        return false;
+    }
+    let tried = app.store.task_events(&t.id).unwrap_or_default().iter().any(|(_, k, _)| k == "escalate" || k == "retry");
+    let Some(repo) = t.repo_id.as_deref().and_then(|r| app.store.repo(r).ok().flatten()) else { return false };
+    if tried || check_model(app, &repo, UPPER_MODEL).is_err() {
+        return false;
+    }
+    if !app.store.set_task_status(&t.id, "running", &["checking"], None).unwrap_or(false) {
+        return false;
+    }
+    let _ = app.store.set_task_model(&t.id, UPPER_MODEL);
+    let _ = app.store.set_check_fails(&t.id, 0);
+    let _ = app.store.add_task_event(&t.id, "escalate", &json!({ "from": t.model, "to": UPPER_MODEL }));
+    tracing::info!("作業 {} は確認に続けて落ちたので、上のモデル（{UPPER_MODEL}）でやり直します", t.id);
+    let Ok(Some(t2)) = app.store.task(&t.id) else { return true };
+    let tail = crate::opencode::check::tail(&out.tail, FIX_TAIL);
+    if let Err(e) = prompt_fresh(app, &t2, AGENT, &retry_request(&repo.check_command), Some(&tail)).await {
+        failed(app, &t.id, &e);
+    }
+    true
 }
 
 /// 文書だけ（.md・.txt など）の変更なら確認のコマンドを省けるか：作業の前の確かめが通っていて（元のコードは通る）、

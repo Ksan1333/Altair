@@ -210,6 +210,8 @@ pub struct Settings {
     pub work_root: String,
     /// 作業を頼んだら、先に計画を書かせて承認を待つか（7 章。慣れたら false で省ける）
     pub plan_first: bool,
+    /// 計画（設計）は上のモデルに書かせ、確認に続けて落ちたら上のモデルに格上げしてやり直すか（既定は入。2026-12-03）
+    pub auto_upgrade: bool,
     /// DeepSeek の混む時間帯（料金が 2 倍）に「今すぐ」と頼まれたら、空き時間帯まで待って始めるか（2026-12-01 から既定で待つ。
     /// 待っている作業は「今すぐ始める」で始められる）
     pub avoid_peak: bool,
@@ -235,6 +237,7 @@ impl Default for Settings {
             work_user: String::new(),
             work_root: r"C:\AltairWork".into(),
             plan_first: true,
+            auto_upgrade: true,
             // テストは時刻で結果が変わらないよう待たない
             avoid_peak: !cfg!(test),
             auto_merge_safe: !cfg!(test),

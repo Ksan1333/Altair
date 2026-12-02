@@ -483,3 +483,33 @@ async fn 同時に動かせる数を超えたら順番待ちにし_空いたら�
     assert_eq!(sched_tick(&st, crate::now_ms()).await, 1);
     assert_eq!(st.store.task(&t.id).unwrap().unwrap().status, "failed");
 }
+
+#[test]
+fn 計画の_1_行目から解釈を取り出す() {
+    use super::{INTERPRET_HEAD, interpretation_of};
+    assert_eq!(interpretation_of("解釈：設定の画面に書き出しのボタンを足す。\n1. 変えるファイル").as_deref(), Some("設定の画面に書き出しのボタンを足す。"));
+    assert_eq!(interpretation_of("## 0. **解釈：** ログの日付を直す\n").as_deref(), Some("ログの日付を直す"));
+    assert_eq!(interpretation_of("# 計画\n\n解釈: 一覧を並べ替える\n").as_deref(), Some("一覧を並べ替える"));
+    assert_eq!(interpretation_of("1. 変えるファイル\n2. 手順"), None);
+    // 計画を頼む文に、解釈の頭・読むもの・質問の書き場所がある
+    let p = super::plan_request("ボタンを足す", "npm run check");
+    assert!(p.contains(INTERPRET_HEAD) && p.contains("AGENTS.md") && p.contains("質問"));
+}
+
+#[tokio::test]
+async fn 計画を書く頼みは_計画を上のモデルに書かせる() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    let later = crate::now_ms() + 3_600_000;
+    let long = "設定の画面に書き出しのボタンを足して、押したら設定を JSON で保存できるようにする。\n保存先は選べるようにし、失敗したら理由を出す。\nテストも足す。";
+    // 長い頼み：ふだんのモデルを選んでも、計画は上のモデル
+    let t = start_edit(&st, EditRequest { start: Start::At(later), goal: long.into(), ..req(&repo) }).await.unwrap();
+    assert_eq!(t.model, super::UPPER_MODEL);
+    // 短い頼みは計画を省くので、ふだんのモデルのまま
+    let t = start_edit(&st, EditRequest { start: Start::At(later), ..req(&repo) }).await.unwrap();
+    assert_eq!(t.model, crate::opencode::config::DEFAULT_MODEL);
+    // 設定で切れる
+    st.update_settings(|s| s.auto_upgrade = false).unwrap();
+    let t = start_edit(&st, EditRequest { start: Start::At(later), goal: long.into(), ..req(&repo) }).await.unwrap();
+    assert_eq!(t.model, crate::opencode::config::DEFAULT_MODEL);
+}

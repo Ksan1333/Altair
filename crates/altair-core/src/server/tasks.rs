@@ -23,6 +23,10 @@ fn view(st: &AppState, t: &Task) -> Value {
     if t.status == "stuck" {
         v["stuckWhy"] = json!(work::last_why(st, &t.id).unwrap_or_else(|| "check".into()));
     }
+    // 計画の 1 行目の「解釈：」（依頼をどう受け取ったか）
+    if let Some(i) = work::interpretation_of(&t.plan) {
+        v["interpretation"] = json!(i);
+    }
     let b = st.settings().budget;
     v["limitMin"] = json!(t.limit_min.unwrap_or(i64::from(b.task_min)));
     v
