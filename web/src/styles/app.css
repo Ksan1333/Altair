@@ -1463,6 +1463,32 @@ button.link {
 }
 
 /* ---------- 支出 ---------- */
+/* 支出の画面は窓の高さに収め、モデル別・作業別・日別・月額の契約は、それぞれの中で動かす
+   （2026-12-04 ユーザーの希望「作業別が縦に長すぎるので各セクションでスクロール。画面をスクロールしなくてよいように」） */
+.app.pc .spend-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  height: calc(100vh - 32px - 28px - 2 * var(--film-gap) - 2px);
+  min-height: 0;
+  overflow: hidden;
+}
+.app.pc .spend-page > .page-head,
+.app.pc .spend-page > .section {
+  flex: none;
+  margin-bottom: 0;
+}
+/* 2 列の 2 段（モデル別・作業別／日別・月額の契約）で、残りの高さを分ける */
+.app.pc .spend-page > .two-col {
+  flex: 1 1 0;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+.app.pc .spend-page .two-col > .section {
+  min-height: 0;
+  margin-bottom: 0;
+  overflow-y: auto;
+}
 .spend-summary p:first-child {
   font-size: var(--text-section);
 }

@@ -59,7 +59,7 @@ export function Spend() {
 
   const days = [...s.byDay].reverse().slice(0, 14);
   return (
-    <div className="page">
+    <div className="page spend-page">
       <header className="page-head">
         <div>
           <h1>支出</h1>
