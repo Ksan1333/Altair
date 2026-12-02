@@ -109,6 +109,8 @@ pub struct VoiceHub {
     ask: Mutex<Option<(ask::Ask, i64)>>,
     /// 知らせを読み上げる関数（PC の窓の側が入れる）
     announce: RwLock<Option<AnnounceHook>>,
+    /// 呼び方を録音して覚えている間の、聞こえ方の一覧（覚えていなければ None。文字だけで、音は残さない）
+    wake_learn: Mutex<Option<Vec<String>>>,
 }
 
 /// 知らせを読み上げる関数
@@ -137,6 +139,7 @@ impl Default for VoiceHub {
             prev_said: Mutex::default(),
             ask: Mutex::default(),
             announce: RwLock::default(),
+            wake_learn: Mutex::default(),
         }
     }
 }
@@ -148,6 +151,26 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 impl VoiceHub {
     pub fn subscribe(&self) -> broadcast::Receiver<VoiceEvent> {
         self.events.subscribe()
+    }
+
+    /// 呼び方の聞こえ方を覚え始める・やめる（2026-12-03 ユーザーの希望「録音してどういう発音か記録」）
+    pub fn wake_learn(&self, on: bool) {
+        *self.wake_learn.lock().unwrap_or_else(|e| e.into_inner()) = on.then(Vec::new);
+    }
+
+    /// 覚えている間なら、聞こえた言葉を足して true（その声は呼びかけにも頼みにもしない）。8 つまで
+    pub fn wake_learn_push(&self, heard: &str) -> bool {
+        let mut g = self.wake_learn.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(list) = g.as_mut() else { return false };
+        let h: String = heard.chars().filter(|c| !(c.is_whitespace() || "、。，．,.!?！？「」『』…".contains(*c))).take(12).collect();
+        if h.chars().count() >= 3 && !list.contains(&h) && list.len() < 8 {
+            list.push(h);
+        }
+        true
+    }
+
+    pub fn wake_learned(&self) -> Option<Vec<String>> {
+        self.wake_learn.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn emit(&self, e: VoiceEvent) {

@@ -300,7 +300,7 @@ fn tray_tip(app: &AppHandle, listening: bool) {
         let tip = if listening {
             "Altair（聞いています）"
         } else if waiting {
-            "Altair（「アルタイル」の呼びかけを待っています）"
+            "Altair（呼びかけを待っています）"
         } else {
             "Altair"
         };
@@ -331,7 +331,7 @@ fn sync_wake(app: &AppHandle, st: &Shared, v: &Voice) {
     let want = v.enabled && v.wake_word;
     if want {
         if !pc.wake_mode.swap(true, Ordering::SeqCst) {
-            tracing::info!("声: 「アルタイル」の呼びかけを待ちます");
+            tracing::info!("声: 呼びかけを待ちます");
         }
         start_ear(app, st, &pc, v.gpu);
     } else if pc.wake_mode.swap(false, Ordering::SeqCst) {
@@ -448,7 +448,7 @@ fn wake_loop(app: AppHandle, st: Shared, pc: Arc<PcVoice>, run: Arc<AtomicBool>)
             match ep.push(&mono) {
                 Endpoint::Listening => {
                     // やりとりの途中でなく、名前だけを言って黙ったら先に聞き取る
-                    let calm = !barged && !st.voice().busy() && !pc.player.busy(0) && pc.wake_mode.load(Ordering::SeqCst);
+                    let calm = !barged && !st.voice().busy() && !pc.player.busy(0) && pc.wake_mode.load(Ordering::SeqCst) && st.voice().wake_learned().is_none();
                     if calm && early.is_none() && ep.speaking() && ep.silence_ms() >= EARLY_SILENCE_MS {
                         let speech = ep.speech_so_far();
                         let n = speech.len();
@@ -458,7 +458,7 @@ fn wake_loop(app: AppHandle, st: Shared, pc: Arc<PcVoice>, run: Arc<AtomicBool>)
                             let (s, slot, seq) = (st.clone(), early_slot.clone(), early_seq);
                             tauri::async_runtime::spawn(async move {
                                 let v = s.settings().voice;
-                                altair_core::voice::wake::set_extra_names(&v.wake_words);
+                                altair_core::voice::wake::set_names(&v.wake_name, &v.wake_words);
                                 let wav = audio::wav_pcm16(&audio::to_i16(&speech), audio::STT_RATE);
                                 let text = s.voice().engines.transcribe_scored(wav, v.gpu).await.ok().map(|(t, _, _)| t);
                                 *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((seq, text));
@@ -570,9 +570,16 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
     let wav = audio::wav_pcm16(&audio::to_i16(&speech), audio::STT_RATE);
     drop(speech);
     let t = Instant::now();
-    altair_core::voice::wake::set_extra_names(&v.wake_words);
+    altair_core::voice::wake::set_names(&v.wake_name, &v.wake_words);
     let Ok((text, _, logprob)) = st.voice().engines.transcribe_scored(wav, v.gpu).await else { return };
     let stt_ms = t.elapsed().as_millis() as i64;
+    // 呼び方を録音して覚えている間は、聞こえた言葉を覚えるだけ
+    if st.voice().wake_learn_push(&text) {
+        if barged {
+            pc.player.resume();
+        }
+        return;
+    }
     // 考えている・読み上げている途中なら割り込む。ただし自分の声を拾っただけなら無視する
     // 読み上げの途中で人の声と決めて止めたもの（2026-12-03）：言ったことをそのまま頼みにする（聞き取れなければ聞き直す）
     if barged {

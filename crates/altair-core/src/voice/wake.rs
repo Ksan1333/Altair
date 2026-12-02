@@ -10,12 +10,48 @@ const CALLS: [&str; 7] = ["ネエ", "ネー", "ネェ", "オイ", "ヘイ", "HEY
 
 /// 持ち主が足した呼びかけの言葉（設定の「呼びかけの言葉」。2026-12-03 ユーザーの希望「反応しやすい言葉で呼びかけたい」）。
 /// 比べる用の形（カタカナ・大文字）で持つ
-static EXTRA: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+/// （もとの名前の仲間を使うか, 足した言葉）。試験では、ほかの試験と混ざらないようスレッドごとに持つ
+#[cfg(not(test))]
+static CONF: std::sync::RwLock<(bool, Vec<String>)> = std::sync::RwLock::new((true, Vec::new()));
+#[cfg(test)]
+thread_local! {
+    static CONF: std::cell::RefCell<(bool, Vec<String>)> = const { std::cell::RefCell::new((true, Vec::new())) };
+}
+
+#[cfg(not(test))]
+fn conf() -> (bool, Vec<String>) {
+    CONF.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+#[cfg(not(test))]
+fn set_conf(c: (bool, Vec<String>)) {
+    *CONF.write().unwrap_or_else(|e| e.into_inner()) = c;
+}
+#[cfg(test)]
+fn conf() -> (bool, Vec<String>) {
+    CONF.with(|c| c.borrow().clone())
+}
+#[cfg(test)]
+fn set_conf(c: (bool, Vec<String>)) {
+    CONF.with(|x| *x.borrow_mut() = c);
+}
 
 /// 足した呼びかけの言葉を入れ替える（2 文字より短いものは、ふだんの言葉で呼んだことになりやすいので使わない）
 pub fn set_extra_names(words: &[String]) {
     let list: Vec<String> = words.iter().map(|w| norm(w)).filter(|w| w.chars().count() >= 3).collect();
-    *EXTRA.write().unwrap_or_else(|e| e.into_inner()) = list;
+    set_conf((conf().0, list));
+}
+
+/// 呼び方（設定の「呼び方」。2026-12-03 ユーザーの希望「アルテアという呼び方に。設定から変えられるように」）と、
+/// 録音して覚えた聞こえ方を入れる。呼び方が「アルタイル」「アルテア」など、もとの名前の仲間なら、仲間の聞き違いも認める。
+/// ほかの呼び方にしたら、もとの名前では応えない
+pub fn set_names(name: &str, words: &[String]) {
+    let n = norm(name);
+    let family = n.chars().count() < 3 || NAMES.contains(&n.as_str());
+    let mut list: Vec<String> = words.iter().map(|w| norm(w)).filter(|w| w.chars().count() >= 3).collect();
+    if !family {
+        list.insert(0, n);
+    }
+    set_conf((family, list));
 }
 
 /// 呼びかけなら、名前のあとに続けて言ったこと（なければ空）を返す。呼びかけでなければ None
@@ -45,11 +81,12 @@ pub fn wake_split(heard: &str) -> Option<String> {
             break;
         }
     }
-    let extra = EXTRA.read().unwrap_or_else(|e| e.into_inner()).clone();
-    let exact = NAMES.iter().copied().chain(extra.iter().map(String::as_str)).filter(|n| rest.starts_with(*n)).map(|n| n.chars().count()).max();
+    let (family, extra) = conf();
+    let builtin: &[&str] = if family { &NAMES } else { &[] };
+    let exact = builtin.iter().copied().chain(extra.iter().map(String::as_str)).filter(|n| rest.starts_with(*n)).map(|n| n.chars().count()).max();
     // 1 音だけ違う聞き違い（「アルタイム」「アルカイル」など）も名前とみなす。ア で始まるものだけ（2026-12-01：呼んでも認識しないと言われた）
     let head: Vec<char> = rest.chars().take(6).collect();
-    let fuzzy = sounds_like_name(rest);
+    let fuzzy = if family { sounds_like_name(rest) } else { None };
     // 一覧の名前に当たればそちら（「アルタイ起きてる？」の「起」を名前に含めない）。ただし 1 音違いの 5 文字がカタカナで終わる
     // ときは、そちらが長い名前（「アルタイム」を「アルタイ」＋「ム」にしない）
     let name_len = match (exact, fuzzy) {
@@ -330,5 +367,16 @@ mod more_tests {
         assert_eq!(wake_split("ね、それで"), None);
         set_extra_names(&[]);
         assert_eq!(wake_split("ポラリス、天気を教えて"), None);
+        // 呼び方：アルテアは、もとの名前の仲間（アルタイルでも応える）
+        set_names("アルテア", &[]);
+        assert_eq!(wake_split("アルテア、いま何時？").as_deref(), Some("いま何時？"));
+        assert_eq!(wake_split("アルタイル").as_deref(), Some(""));
+        // ほかの呼び方にしたら、もとの名前では応えず、録音して覚えた聞こえ方でも応える
+        set_names("シリウス", &["知り薄".into()]);
+        assert_eq!(wake_split("シリウス、いま何時？").as_deref(), Some("いま何時？"));
+        assert_eq!(wake_split("知り薄、いま何時？").as_deref(), Some("いま何時？"));
+        assert_eq!(wake_split("アルタイル、いま何時？"), None);
+        set_names("", &[]);
+        assert_eq!(wake_split("アルタイル").as_deref(), Some(""));
     }
 }

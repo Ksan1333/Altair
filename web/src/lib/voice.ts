@@ -24,6 +24,8 @@ export interface VoiceSettings {
   wakeWords: string[];
   /** マイクの物音（キーボードの音など）を引く */
   noiseSuppress: boolean;
+  /** 呼び方（既定は「アルテア」） */
+  wakeName: string;
 }
 
 export interface VoiceProposal {
@@ -54,6 +56,8 @@ export interface VoiceStatus {
   owner: boolean;
   /** ホットキーを付けられなかった理由（付いている・使わないなら null） */
   hotkeyError: string | null;
+  /** 呼び方を声で覚えている間の聞こえ方（覚えていなければ null） */
+  wakeLearn?: string[] | null;
   timings: VoiceTiming[];
   median: { count: number; firstAudioMs: number | null; pc: number | null; vega: number | null };
 }

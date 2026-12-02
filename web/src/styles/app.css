@@ -3105,3 +3105,20 @@ details.more li + li {
   border-color: var(--accent);
   color: var(--accent);
 }
+
+/* ---------- 呼び方を声で覚える枠（2026-12-03） ---------- */
+.wake-learn {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-surface);
+}
+.wake-learn .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

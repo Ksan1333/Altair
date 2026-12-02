@@ -45,6 +45,7 @@ pub async fn status(caller: Caller, State(st): State<Shared>) -> ApiResult<Json<
         "character": credit(&st, v.speaker),
         "owner": caller.is_owner(),
         "hotkeyError": st.voice().hotkey_error(),
+        "wakeLearn": st.voice().wake_learned(),
         "timings": timings.iter().take(20).collect::<Vec<_>>(),
         "median": { "count": first.len(), "firstAudioMs": median(first), "pc": by("pc"), "vega": by("vega") },
     })))
@@ -67,11 +68,12 @@ pub struct VoicePatch {
     barge_in: Option<bool>,
     wake_words: Option<Vec<String>>,
     noise_suppress: Option<bool>,
+    wake_name: Option<String>,
 }
 
 pub async fn put_settings(caller: Caller, State(st): State<Shared>, Json(p): Json<VoicePatch>) -> ApiResult<Json<Value>> {
     let owner = caller.is_owner();
-    if !owner && (p.enabled.is_some() || p.hotkey.is_some() || p.gpu.is_some() || p.warm_on_open.is_some() || p.keep_warm.is_some() || p.wake_word.is_some() || p.end_silence_ms.is_some() || p.follow_up.is_some() || p.barge_in.is_some() || p.wake_words.is_some() || p.noise_suppress.is_some()) {
+    if !owner && (p.enabled.is_some() || p.hotkey.is_some() || p.gpu.is_some() || p.warm_on_open.is_some() || p.keep_warm.is_some() || p.wake_word.is_some() || p.end_silence_ms.is_some() || p.follow_up.is_some() || p.barge_in.is_some() || p.wake_words.is_some() || p.noise_suppress.is_some() || p.wake_name.is_some()) {
         return Err(ApiError::forbidden("声を入れる・ホットキー・GPU・部品の起こし方・呼びかけ・PC のマイクの聞き方は PC の Altair の窓からだけ変えられます"));
     }
     // 空のホットキーは「使わない」
@@ -126,6 +128,9 @@ pub async fn put_settings(caller: Caller, State(st): State<Shared>, Json(p): Jso
         }
         if let Some(x) = p.noise_suppress {
             v.noise_suppress = x;
+        }
+        if let Some(x) = p.wake_name {
+            v.wake_name = x;
         }
         s.voice = v.clamped();
     })?;
@@ -318,4 +323,23 @@ pub async fn answer_proposal(caller: Caller, State(st): State<Shared>, Path(id):
     let task = flow::accept(&st, &id, a.repo_id).await.map_err(ApiError::bad_request)?;
     st.store.add_message(&id, "assistant", &format!("作業「{}」を頼みました。", task.title), None, None, "ok")?;
     Ok(Json(json!({ "task": task })))
+}
+
+#[derive(Deserialize)]
+pub struct WakeLearn {
+    on: bool,
+}
+
+/// 呼び方を録音して覚える：始めると、PC のマイクで聞こえた言葉（文字）をためる。画面が一覧を見て、覚えるものを設定に入れる。
+/// 音は残さない。PC の窓からだけ
+pub async fn wake_learn(caller: Caller, State(st): State<Shared>, Json(p): Json<WakeLearn>) -> ApiResult<Json<Value>> {
+    if !caller.is_owner() {
+        return Err(ApiError::forbidden("呼び方の録音は PC の Altair の窓からだけできます"));
+    }
+    let v = st.settings().voice;
+    if p.on && !(v.enabled && v.wake_word) {
+        return Err(ApiError::bad_request("先に「呼びかけて話しかける」を入れてください（マイクを開いて聞きます）"));
+    }
+    st.voice().wake_learn(p.on);
+    Ok(Json(json!({ "wakeLearn": st.voice().wake_learned() })))
 }

@@ -1,6 +1,7 @@
 // 設定の「声」（VOICE-05）：入れる・キャラクターと速さ・試しに聞く・ホットキー・GPU・クレジット・測った時間。
 // 入れる・ホットキー・GPU は PC の窓だけ。Vega ではキャラクターと速さだけを変えられる。
 import { useEffect, useState } from "react";
+import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toast";
 import { useVoiceStatus } from "../components/TalkButton";
 import { api } from "../lib/api";
@@ -28,6 +29,19 @@ export function VoiceSettingsView() {
   // null は「まだ読んでいない」（空の文字は「ホットキーを使わない」）
   const [hotkey, setHotkey] = useState<string | null>(null);
   const [words, setWords] = useState<string | null>(null);
+  const [wakeName, setWakeName] = useState<string | null>(null);
+  // 呼び方を声で覚えている間は、聞こえ方を 1 秒ごとに見に行く
+  const learning = status.data?.wakeLearn != null;
+  const reloadStatus = status.reload;
+  useEffect(() => {
+    if (!learning) return;
+    const t = window.setInterval(reloadStatus, 1000);
+    return () => window.clearInterval(t);
+  }, [learning, reloadStatus]);
+  const learn = (on: boolean) =>
+    api("/api/voice/wake-learn", { method: "POST", body: { on } })
+      .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
+      .finally(reloadStatus);
   const [speed, setSpeed] = useState<number | null>(null);
   const [volume, setVolume] = useState<number | null>(null);
   const [endMs, setEndMs] = useState<number | null>(null);
@@ -189,8 +203,63 @@ export function VoiceSettingsView() {
           </label>
           <label className="radio">
             <input type="checkbox" checked={s.settings.wakeWord} disabled={!s.settings.enabled} onChange={(e) => void save({ wakeWord: e.target.checked })} />
-            「アルタイル」と呼びかけて話しかける
+            「{s.settings.wakeName}」と呼びかけて話しかける
           </label>
+          {/* 呼び方（2026-12-03 ユーザーの希望「アルテアという呼び方に。設定から変えられるように」） */}
+          <form
+            className="inline-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const n = (wakeName ?? "").trim();
+              void save({ wakeName: n }, `呼び方を「${n}」にしました`).then(() => setWakeName(null));
+            }}
+          >
+            <label className="field">
+              <span>呼び方（3〜12 文字）</span>
+              <input value={wakeName ?? s.settings.wakeName} maxLength={12} onChange={(e) => setWakeName(e.target.value)} disabled={!s.settings.enabled} />
+            </label>
+            <button type="submit" className="btn" disabled={wakeName === null || wakeName.trim().length < 3 || wakeName.trim() === s.settings.wakeName}>
+              変える
+            </button>
+            <button type="button" className="btn" disabled={!s.settings.enabled || !s.settings.wakeWord || learning} onClick={() => void learn(true)} title="呼び方を声に出して、どう聞こえたかを覚えます">
+              <Icon name="mic" />
+              声で覚える
+            </button>
+          </form>
+          {learning && (
+            <div className="wake-learn" role="status">
+              <p>
+                マイクに向かって「{s.settings.wakeName}」と、1 回ずつ間をあけて 3 回ほど言ってください。聞こえ方（文字）だけを覚え、声は残しません。
+              </p>
+              {s.wakeLearn && s.wakeLearn.length > 0 ? (
+                <ul className="chips" aria-label="聞こえ方">
+                  {s.wakeLearn.map((w) => (
+                    <li key={w} className="chip">
+                      {w}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="sub">まだ聞こえていません…</p>
+              )}
+              <div className="head-actions">
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={!s.wakeLearn?.length}
+                  onClick={() => {
+                    const all = [...new Set([...s.settings.wakeWords, ...(s.wakeLearn ?? [])])].slice(0, 8);
+                    void save({ wakeWords: all }, "聞こえ方を覚えました").then(() => learn(false));
+                  }}
+                >
+                  この聞こえ方を覚える
+                </button>
+                <button type="button" className="btn" onClick={() => void learn(false)}>
+                  やめる
+                </button>
+              </div>
+            </div>
+          )}
           {/* ほかの呼びかけの言葉（2026-12-03 ユーザーの希望「反応しやすい言葉で呼びかけたい」） */}
           <form
             className="inline-form"
@@ -201,7 +270,7 @@ export function VoiceSettingsView() {
             }}
           >
             <label className="field">
-              <span>ほかの呼びかけの言葉（読点で区切る。3〜12 文字・5 つまで）</span>
+              <span>覚えた聞こえ方・ほかの呼びかけの言葉（読点で区切る。3〜12 文字・8 つまで）</span>
               <input value={words ?? s.settings.wakeWords.join("、")} maxLength={80} onChange={(e) => setWords(e.target.value)} placeholder="例：ポラリス、シリウス" disabled={!s.settings.enabled} />
             </label>
             <button type="submit" className="btn" disabled={words === null || !s.settings.enabled}>

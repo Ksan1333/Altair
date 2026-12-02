@@ -107,6 +107,9 @@ impl Default for Notify {
     }
 }
 
+/// 既定の呼び方
+pub const DEFAULT_WAKE_NAME: &str = "アルテア";
+
 /// 声（5 章。M3）。部品は `.ksanhub\Altair\voice`（`tools/m3/setup-voice.mjs` で置く）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -140,11 +143,13 @@ pub struct Voice {
     pub wake_words: Vec<String>,
     /// マイクの物音（キーボードの音など）を引くか（PC だけ。既定は入。RNNoise を PC の中で動かす。2026-12-03）
     pub noise_suppress: bool,
+    /// 呼び方（既定は「アルテア」。もとの名前の仲間（アルタイル・アルテア）なら、仲間の聞き違いも認める。2026-12-03 ユーザー決定）
+    pub wake_name: String,
 }
 
 impl Default for Voice {
     fn default() -> Self {
-        Self { enabled: false, speaker: DEFAULT_SPEAKER, speed: 1.0, hotkey: "Ctrl+Alt+Space".into(), gpu: true, warm_on_open: true, keep_warm: false, wake_word: false, end_silence_ms: crate::voice::audio::END_SILENCE_MS, follow_up: true, barge_in: true, volume: 100, wake_words: Vec::new(), noise_suppress: true }
+        Self { enabled: false, speaker: DEFAULT_SPEAKER, speed: 1.0, hotkey: "Ctrl+Alt+Space".into(), gpu: true, warm_on_open: true, keep_warm: false, wake_word: false, end_silence_ms: crate::voice::audio::END_SILENCE_MS, follow_up: true, barge_in: true, volume: 100, wake_words: Vec::new(), noise_suppress: true, wake_name: DEFAULT_WAKE_NAME.into() }
     }
 }
 
@@ -164,15 +169,18 @@ impl Voice {
         }
         // 空なら「ホットキーを使わない」
         self.hotkey = self.hotkey.trim().to_string();
-        // 呼びかけの言葉：空白を除き、3〜12 文字のものを 5 つまで（同じものは 1 つに）
+        // 呼びかけの言葉：空白を除き、3〜12 文字のものを 8 つまで（録音して覚えた聞こえ方も入る）（同じものは 1 つに）
         let mut words: Vec<String> = Vec::new();
         for w in &self.wake_words {
             let w: String = w.chars().filter(|c| !c.is_whitespace()).collect();
-            if (3..=12).contains(&w.chars().count()) && !words.contains(&w) && words.len() < 5 {
+            if (3..=12).contains(&w.chars().count()) && !words.contains(&w) && words.len() < 8 {
                 words.push(w);
             }
         }
         self.wake_words = words;
+        // 呼び方：空白を除き、3〜12 文字。外れたら既定に戻す
+        let name: String = self.wake_name.chars().filter(|c| !c.is_whitespace()).collect();
+        self.wake_name = if (3..=12).contains(&name.chars().count()) { name } else { DEFAULT_WAKE_NAME.into() };
         self
     }
 }

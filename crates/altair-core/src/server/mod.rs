@@ -348,6 +348,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/push/subscription", post(notices::subscribe).delete(notices::unsubscribe))
         .route("/api/voice", get(voice::status))
         .route("/api/voice/settings", put(voice::put_settings))
+        .route("/api/voice/wake-learn", post(voice::wake_learn))
         .route("/api/voice/speakers", get(voice::speakers))
         .route("/api/voice/preview", post(voice::preview))
         .route("/api/voice/portrait/{speaker}", get(voice::portrait))

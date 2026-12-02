@@ -223,7 +223,7 @@ fn window_action(app: &AppHandle, action: WindowAction) -> bool {
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Altair を開く", true, None::<&str>)?;
     // 呼びかけを待っている間はマイクを開いているので、トレイから 1 回で切れるようにする（仕様書 5 章のプライバシー）
-    let wake = CheckMenuItem::with_id(app, "wake", "「アルタイル」の呼びかけを待つ", true, false, None::<&str>)?;
+    let wake = CheckMenuItem::with_id(app, "wake", "呼びかけを待つ", true, false, None::<&str>)?;
     app.manage(voice::WakeItem(wake.clone()));
     let quit = MenuItem::with_id(app, "quit", "終了", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
