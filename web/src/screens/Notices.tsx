@@ -50,7 +50,7 @@ export function RecentNotices({ max }: { max: number }) {
   return (
     <section className="section" aria-labelledby="h-notices">
       <div className="section-head">
-        <h2 id="h-notices">知らせ</h2>
+        <h2 id="h-notices">お知らせ</h2>
         <a href="#/notices">すべて見る（{data.unread} 件）</a>
       </div>
       <NoticeRows items={unread} list={data} onChanged={reload} />
@@ -121,7 +121,7 @@ function PushSetting({ subscribed, onDone }: { subscribed: boolean; onDone: () =
       if (old) await old.unsubscribe();
       const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) as BufferSource });
       await api("/api/push/subscription", { method: "POST", body: sub.toJSON() });
-      toast({ text: "この端末に知らせが届くようにしました" });
+      toast({ text: "この端末にお知らせが届くようにしました" });
     } catch (e) {
       toast({ text: message(e) });
     } finally {
@@ -135,7 +135,7 @@ function PushSetting({ subscribed, onDone }: { subscribed: boolean; onDone: () =
       const reg = await navigator.serviceWorker.ready;
       await (await reg.pushManager.getSubscription())?.unsubscribe();
       await api("/api/push/subscription", { method: "DELETE" });
-      toast({ text: "この端末への知らせを止めました" });
+      toast({ text: "この端末へのお知らせを止めました" });
     } catch (e) {
       toast({ text: message(e) });
     } finally {
@@ -176,8 +176,8 @@ export function NoticesScreen() {
     <div className="page">
       <header className="page-head">
         <div>
-          <h1>知らせ</h1>
-          <p className="sub">これまでの知らせと、知らせる種類・時間帯です。</p>
+          <h1>お知らせ</h1>
+          <p className="sub">これまでのお知らせと、知らせる種類・時間帯です。</p>
         </div>
       </header>
       <NoticeSettings />
@@ -217,12 +217,12 @@ export function NoticeSettings() {
     <>
       <section className="section" aria-labelledby="h-history">
         <div className="section-head">
-          <h3 id="h-history">これまでの知らせ</h3>
+          <h3 id="h-history">これまでのお知らせ</h3>
           <button type="button" className="btn" onClick={test}>
             試しに送る
           </button>
         </div>
-        {data.items.length === 0 ? <p className="sub">まだ知らせはありません。</p> : <NoticeRows items={data.items} list={data} onChanged={reload} />}
+        {data.items.length === 0 ? <p className="sub">まだお知らせはありません。</p> : <NoticeRows items={data.items} list={data} onChanged={reload} />}
       </section>
       {live.vega && <PushSetting subscribed={data.subscribed} onDone={reload} />}
       <section className="section" aria-labelledby="h-kinds">
@@ -267,7 +267,7 @@ export function NoticeSettings() {
             onChange={(e) => save({ ...s, balanceFloorUsd: Math.max(0, Number(e.target.value) || 0) })}
           />
         </label>
-        <p className="sub">同じ知らせは 24 時間に 1 回まで、予算の知らせはその月に 1 回だけです。</p>
+        <p className="sub">同じお知らせは 24 時間に 1 回まで、予算のお知らせはその月に 1 回だけです。</p>
       </section>
     </>
   );

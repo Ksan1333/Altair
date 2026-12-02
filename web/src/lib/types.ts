@@ -31,6 +31,10 @@ export interface Task {
   updatedMs: number;
   yen: number;
   repoName: string | null;
+  /** 使ったトークンの合計（作業の一覧だけ） */
+  tokens?: number;
+  /** 変えたファイルの数と足した・消した行（作業の一覧だけ。まだ変えていなければ null） */
+  lines?: { files: number; added: number; removed: number } | null;
 }
 
 export interface TaskEvent {

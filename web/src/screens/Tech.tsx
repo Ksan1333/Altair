@@ -1,0 +1,170 @@
+// 技術（2026-12-03 ユーザーの希望「会話・アーティファクト・音声認識・音声書き出しなど全ての技術の詳細を確認できる画面」）。
+// ナビのお知らせの上（Vega は「その他」から）。中身は仕様書 docs/APP_SPECIFICATION.md の要約で、仕組みを変えたらここも直す。
+// 声の部品の様子と選んでいる声だけは、本体から読んで今の値を出す。
+import { useVoiceStatus } from "../components/TalkButton";
+import { creditOf } from "../lib/voice";
+import { MODELS } from "./Work";
+
+interface Row {
+  name: string;
+  body: string;
+}
+interface Part {
+  id: string;
+  title: string;
+  lead: string;
+  rows: Row[];
+}
+
+const PARTS: Part[] = [
+  {
+    id: "base",
+    title: "全体の作り",
+    lead: "PC の Altair が全部の中心です。スマホの Vega は、PC の Altair を Tailscale 越しに開いた画面です。",
+    rows: [
+      { name: "PC の窓", body: "Tauri 2（Rust）。画面は WebView2 に React・Vite・TypeScript で描きます。窓・トレイ・ホットキー・録音・PC の通知は src-tauri、それ以外の本体は Tauri に依存しない altair-core（Rust）にあります。" },
+      { name: "内蔵サーバー", body: "axum（Rust）。127.0.0.1 でだけ待ち、画面（web/dist を exe に埋め込んだもの）と API を配ります。返事は Server-Sent Events で 1 文字ずつ流します。" },
+      { name: "Vega", body: "スマホの Chrome の PWA。外からの入り口は tailscale serve（HTTPS の 8443）の 1 か所だけで、LAN の IP では待ちません。端末はペアリングの番号で紐づけ、鍵は Cookie に入れます。" },
+      { name: "データ", body: "SQLite（rusqlite）1 つ：%USERPROFILE%\\.ksanhub\\Altair\\altair.db。会話・アーティファクト・記憶・作業・支出・お知らせが入ります。設定は settings.json。" },
+      { name: "API の鍵", body: "Windows の資格情報マネージャー（altair.<名前>）だけに置き、DB・設定・git には入れません。" },
+    ],
+  },
+  {
+    id: "chat",
+    title: "会話",
+    lead: "文字の会話も声の会話も、同じ仕組みで返事を作ります。",
+    rows: [
+      { name: "モデル", body: `${MODELS.map((m) => m.label).join("・")}。Altair の中の中継（OpenAI 互換の形）が鍵を付けて送り、使った量と金額を記録します。` },
+      { name: "渡すもの", body: "決まりの指示・今の日時・固定した記憶と関係しそうな記憶・直近 20 のひとこと。アーティファクトは同じものなら最新の版だけを中身ごと渡します。送り先が「ローカルだけ」のリポジトリの会話には記憶を添えません。" },
+      { name: "Web 検索", body: "Tavily の鍵を入れたときだけ、モデルに検索の道具を見せます（1 回の返事で 2 回まで）。" },
+      { name: "題名", body: "最初の返事のあと、DeepSeek Flash に 20 文字ほどの題名を作らせます（裏で動かし、返事は待たせません）。" },
+      { name: "遅いとき", body: "最初の言葉が 6 秒来なければ「ごめんね、時間がかかってるよ。」と伝えます。モデルが考えている間は「考えています…」。出力の上限は付けず、上限で止まったら理由を残します。" },
+      { name: "操作", body: "止める（本体が流れの切れ目で止めて、そこまでを残す）・作り直す・直して送り直す（後ろの会話は消える）・探す（題名と中身の文字）・Markdown で書き出す・ピン止め・日にちで分ける。" },
+      { name: "ファイル", body: "文字のファイルを 1 回に 5 つ・1 つ 10 万文字まで。ひとことの中に <file name=\"…\"> で囲んで足し、モデルにも同じ形で渡します。画像・PDF は送れません（DeepSeek が読めないため）。" },
+    ],
+  },
+  {
+    id: "artifact",
+    title: "アーティファクト",
+    lead: "会話の返事の中で、画面の試作・アイコン・文書・図を作って、会話の横で動かします。",
+    rows: [
+      { name: "書き方", body: "モデルが返事の中に <artifact title=\"…\" kind=\"html | react | svg | markdown | mermaid\"> を書きます。Altair が返事を残す前に取り出し、版ごとに DB に入れて、返事の文には印（⟦artifact:ID:版⟧）を残します。" },
+      { name: "書いている間", body: "中身の文字は出さず、「書いています…（N 行）」のカードにします。声の会話・字幕も同じです。" },
+      { name: "一部だけ直す", body: "mode=\"edit\" の中に「前」と「後」の組を書かせ、最新の版のちょうど 1 か所に当てて新しい版にします。当てられなければ理由を返事に残します。" },
+      { name: "切り離し", body: "<iframe sandbox=\"allow-scripts\"> と CSP で動かします。中のスクリプトは持ち主の分からない場所（opaque origin）で動き、Altair の Cookie・API・画面に触れられず、外へも通信できません。" },
+      { name: "ライブラリ", body: "Tailwind・Chart.js・marked（Markdown）・Mermaid（図）と、React の動かし口（preact/compat と sucrase で JSX・TypeScript をその場で変換）を exe に埋め込み、/artifact-libs/ で配ります。中身に要るものだけを読ませ、外の CDN は使いません。" },
+    ],
+  },
+  {
+    id: "listen",
+    title: "声：聞き取り",
+    lead: "聞き取りは全部 PC の中で行い、外の AI に送るのは文字だけです。",
+    rows: [
+      { name: "録音", body: "cpal でマイクを 1 つだけ開き、16kHz にして使います。ホットキー（既定 Ctrl+Alt+Space）・会話の「話す」・「アルタイル」の呼びかけで始まります。" },
+      { name: "話し終わり", body: "音の大きさで見分けます。最初の 0.2 秒でまわりの音を測り、1.0 秒（設定で 0.6〜2.0 秒）黙ったら区切ります。" },
+      { name: "文字にする", body: "whisper.cpp の whisper-server と日本語向けの kotoba-whisper-v2.0（q5_0）。既定は GPU（CUDA）で 1 回約 0.2 秒（CPU だと約 17 秒）。声のない所は Silero VAD で聞き取らずに捨てます。" },
+      { name: "聞き違いを捨てる", body: "whisper の決まり文句・自分（Altair）の声の聞き返し・確からしさの低い短い言葉は会話に入れません。" },
+      { name: "呼びかけと割り込み", body: "「アルタイル」と呼ぶと聞き始めます（似た音も認める）。話している途中に話しかけると止めて聞きます。答え終わったら 6 秒だけ続けて聞きます。" },
+    ],
+  },
+  {
+    id: "speak",
+    title: "声：読み上げ",
+    lead: "返事は 1 文できたらすぐ読み始めます。",
+    rows: [
+      { name: "合成", body: "VOICEVOX エンジン（CPU の版）。1 文目は読点でも区切って早く読み始め、続きはその間に作ります。出力は 24kHz の WAV で、声の大きさ 10〜150% と速さを変えられます。" },
+      { name: "読まないもの", body: "コードとアーティファクトの中身は読まず、「画面に出しました。」と 1 回だけ言います。" },
+      { name: "キャラクター", body: "右下に選んだ VOICEVOX のキャラクターを出し、声の大きさで口の差分を 40ms ごとに切り替えます。クレジット（VOICEVOX:名前）を画面に出します。" },
+      { name: "起こし方", body: "画面を開いたら部品を先に起こして温めます（最初の声まで 4.8 秒 → 1.4 秒）。5 分使わなければ止めます。" },
+    ],
+  },
+  {
+    id: "work",
+    title: "作業（エージェント）",
+    lead: "コードの編集は OpenCode に任せ、Altair は場所・予算・確認・取り込みを受け持ちます。",
+    rows: [
+      { name: "動かし方", body: "作業ごとに git worktree（%USERPROFILE%\\.altair-work）を作り、OpenCode のサーバーを 127.0.0.1 で起動して頼みます。自分が開いている clone には触りません。" },
+      { name: "決まり", body: "OpenCode に git push・git tag・gh release・gh workflow をさせません。確認のコマンド（npm run check など）が通ったあと、Altair が push します。" },
+      { name: "承認", body: "コマンドの許可・計画・取り込みは承認待ちにして、PC と Vega から答えられます。作業ごとに金額の上限があります。" },
+      { name: "Claude に回す", body: "止めた作業は、その worktree で claude remote-control を新しいコンソールに開きます。Claude の契約のログインには Altair は触れません。" },
+    ],
+  },
+  {
+    id: "memory",
+    title: "記憶",
+    lead: "覚えたことを、関係しそうな頼みのときだけ添えます。",
+    rows: [
+      { name: "探し方", body: "SQLite の全文検索（FTS5 の trigram）。日本語でも形態素解析なしで探せます。2 文字の言葉は文字の一部で探します。固定した記憶は毎回添えます。" },
+      { name: "覚え方", body: "「〜を覚えて」「〜を忘れて」はその場で。会話からは DeepSeek に候補を作らせて覚えます。鍵・パスワードらしいものと、ローカルだけのリポジトリの会話は覚えません。" },
+    ],
+  },
+  {
+    id: "notice",
+    title: "お知らせ",
+    lead: "PC の通知と、スマホの Web Push で届けます。",
+    rows: [
+      { name: "届け方", body: "PC は Windows の通知（tauri-plugin-notification）。Vega は Web Push（VAPID。web-push-native）で、閉じていても届きます。" },
+      { name: "うるさくしない", body: "同じお知らせは 24 時間に 1 回、夜は急ぎだけ、1 日の数の上限、朝のまとめ。種類ごとに止められます。" },
+    ],
+  },
+  {
+    id: "look",
+    title: "見た目",
+    lead: "",
+    rows: [
+      { name: "背景", body: "canvas に描く宇宙（星のまたたき・星図の線・声を聞く間のきらめき）。ホームは星座早見盤（設定でシンプルな一覧にも）。" },
+      { name: "書体と色", body: "BIZ UDPゴシック（コードは Cascadia Mono）。色は tokens.css の CSS 変数だけで使い、文字の後ろには薄い膜を張ります。" },
+    ],
+  },
+];
+
+export function TechScreen() {
+  const voice = useVoiceStatus();
+  const v = voice.data;
+  return (
+    <div className="page tech-page">
+      <header className="page-head">
+        <div>
+          <h1>技術</h1>
+          <p className="sub">Altair がどんな仕組みで動いているかです。くわしい決まりは仕様書（docs/APP_SPECIFICATION.md）にあります。</p>
+        </div>
+      </header>
+      <nav className="tech-index" aria-label="技術の項目">
+        {PARTS.map((p) => (
+          <a key={p.id} href={`#tech-${p.id}`} className="chip" onClick={(e) => (e.preventDefault(), document.getElementById(`tech-${p.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }))}>
+            {p.title}
+          </a>
+        ))}
+      </nav>
+      {v && (
+        <section className="section tech-now" aria-label="いまの声">
+          <h2>いまの声</h2>
+          <dl className="tech-rows">
+            <div>
+              <dt>声を使う</dt>
+              <dd>{v.settings.enabled ? "入れています" : "切っています"}{v.settings.enabled ? `（聞き取りは ${v.settings.gpu ? "GPU" : "CPU"} で）` : ""}</dd>
+            </div>
+            <div>
+              <dt>声</dt>
+              <dd>{creditOf(v)}</dd>
+            </div>
+          </dl>
+        </section>
+      )}
+      {PARTS.map((p) => (
+        <section key={p.id} id={`tech-${p.id}`} className="section">
+          <h2>{p.title}</h2>
+          {p.lead && <p className="sub">{p.lead}</p>}
+          <dl className="tech-rows">
+            {p.rows.map((r) => (
+              <div key={r.name}>
+                <dt>{r.name}</dt>
+                <dd>{r.body}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      ))}
+    </div>
+  );
+}

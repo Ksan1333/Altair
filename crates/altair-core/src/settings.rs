@@ -136,11 +136,13 @@ pub struct Voice {
     pub barge_in: bool,
     /// 声の大きさ（%。10〜150、既定 100。VOICEVOX の音量で変える。2026-12-01 ユーザーの希望）
     pub volume: u32,
+    /// 「アルタイル」のほかに呼びかけに使う言葉（3 文字以上・5 つまで。2026-12-03 ユーザーの希望「反応しやすい言葉で呼びかけたい」）
+    pub wake_words: Vec<String>,
 }
 
 impl Default for Voice {
     fn default() -> Self {
-        Self { enabled: false, speaker: DEFAULT_SPEAKER, speed: 1.0, hotkey: "Ctrl+Alt+Space".into(), gpu: true, warm_on_open: true, keep_warm: false, wake_word: false, end_silence_ms: crate::voice::audio::END_SILENCE_MS, follow_up: true, barge_in: true, volume: 100 }
+        Self { enabled: false, speaker: DEFAULT_SPEAKER, speed: 1.0, hotkey: "Ctrl+Alt+Space".into(), gpu: true, warm_on_open: true, keep_warm: false, wake_word: false, end_silence_ms: crate::voice::audio::END_SILENCE_MS, follow_up: true, barge_in: true, volume: 100, wake_words: Vec::new() }
     }
 }
 
@@ -160,6 +162,15 @@ impl Voice {
         }
         // 空なら「ホットキーを使わない」
         self.hotkey = self.hotkey.trim().to_string();
+        // 呼びかけの言葉：空白を除き、3〜12 文字のものを 5 つまで（同じものは 1 つに）
+        let mut words: Vec<String> = Vec::new();
+        for w in &self.wake_words {
+            let w: String = w.chars().filter(|c| !c.is_whitespace()).collect();
+            if (3..=12).contains(&w.chars().count()) && !words.contains(&w) && words.len() < 5 {
+                words.push(w);
+            }
+        }
+        self.wake_words = words;
         self
     }
 }

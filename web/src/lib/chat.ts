@@ -188,3 +188,27 @@ export interface SearchResult {
   conversation: Conversation;
   message: { id: number; role: string; snippet: string; createdMs: number } | null;
 }
+
+/** 返事の下の「調べたところ：」の見出し（本体の search::SOURCES_HEAD・IMAGE_MARK と同じ） */
+export const SOURCES_HEAD = "\n\n調べたところ：";
+const IMAGE_MARK = "画像: ";
+
+/** 返事を、本文・出典（題名と URL）・見つかった写真の URL に分ける */
+export function splitSources(text: string): { body: string; sources: { title: string; url: string }[]; images: string[] } {
+  const at = text.indexOf(SOURCES_HEAD);
+  if (at < 0) return { body: text, sources: [], images: [] };
+  const sources: { title: string; url: string }[] = [];
+  const images: string[] = [];
+  for (const raw of text.slice(at + SOURCES_HEAD.length).split("\n")) {
+    const line = raw.replace(/^- /, "").trim();
+    if (!line) continue;
+    if (line.startsWith(IMAGE_MARK)) {
+      const u = line.slice(IMAGE_MARK.length).trim();
+      if (u.startsWith("https://")) images.push(u);
+      continue;
+    }
+    const m = line.match(/^(.*?)\s+(https?:\/\/\S+)$/);
+    if (m) sources.push({ title: m[1] || m[2], url: m[2] });
+  }
+  return { body: text.slice(0, at), sources, images };
+}

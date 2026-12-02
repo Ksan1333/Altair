@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ago, deepseekBand, deepseekPeak, duration, whenLabel, yen } from "./format";
+import { ago, deepseekBand, deepseekPeak, duration, tokens, whenLabel, yen } from "./format";
 
 // 日本時間の日時（2026-11-30 は月曜）
 const jst = (s: string) => Date.parse(`${s}+09:00`);
@@ -36,5 +36,14 @@ describe("DeepSeek の時間帯", () => {
     // 金曜の夜は月曜の朝まで空く
     const fri = jst("2026-12-04T20:00:00");
     expect(whenLabel(deepseekBand(fri).untilMs, fri)).toBe("月曜 10:00");
+  });
+});
+
+describe("トークンの数", () => {
+  it("1 万からは万で出す", () => {
+    expect(tokens(860)).toBe("860");
+    expect(tokens(12_345)).toBe("1.2 万");
+    expect(tokens(30_000)).toBe("3 万");
+    expect(tokens(3_456_789)).toBe("346 万");
   });
 });

@@ -5,7 +5,8 @@ import { routeHash, type Route } from "../lib/route";
 const ITEMS: { label: string; note: string; icon: IconName; route: Route }[] = [
   { label: "承認", note: "コマンドの許可・計画・取り込みなど、答えを待っているもの", icon: "work", route: { name: "approvals" } },
   { label: "記憶", note: "Altair が覚えていること", icon: "memory", route: { name: "memory" } },
-  { label: "知らせ", note: "これまでの知らせ・この端末に届ける・種類", icon: "bell", route: { name: "notices" } },
+  { label: "技術", note: "会話・アーティファクト・声・作業などの仕組みの詳しいこと", icon: "chip", route: { name: "tech" } },
+  { label: "お知らせ", note: "これまでのお知らせ・この端末に届ける・種類", icon: "bell", route: { name: "notices" } },
   { label: "端末", note: "つないでいる端末と解除", icon: "phone", route: { name: "settings", section: "devices" } },
   { label: "見た目", note: "ホームの見た目・アイコン・明るさ", icon: "settings", route: { name: "settings", section: "look" } },
 ];

@@ -36,7 +36,42 @@ pub struct ListQuery {
 
 pub async fn list(_caller: Caller, State(st): State<Shared>, Query(q): Query<ListQuery>) -> ApiResult<Json<Value>> {
     let tasks = st.store.tasks(q.assignee.as_deref(), q.status.as_deref())?;
-    Ok(Json(json!({ "tasks": tasks.iter().map(|t| view(&st, t)).collect::<Vec<_>>() })))
+    // 規模（変えた行・使ったトークン）は git を読むので、別のスレッドで作る
+    let st2 = st.clone();
+    let views = tokio::task::spawn_blocking(move || {
+        tasks
+            .iter()
+            .map(|t| {
+                let mut v = view(&st2, t);
+                scale(&st2, t, &mut v);
+                v
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(ApiError::internal)?;
+    Ok(Json(json!({ "tasks": views })))
+}
+
+/// 作業の規模（2026-12-03 ユーザーの希望「規模感を把握したいので、変更したコードの量とトークン量も見たい」）：
+/// tokens＝使ったトークンの合計（入力＋書いたキャッシュ＋出力）、lines＝変えたファイルの数と足した・消した行。
+/// worktree があればそこから数え、取り込んで消したあとは取り込むときに残した記録（stat）を使う
+fn scale(st: &AppState, t: &Task, v: &mut Value) {
+    if t.assignee != "altair" {
+        return;
+    }
+    if let Ok(u) = st.store.task_usage(&t.id) {
+        v["tokens"] = json!(u.hit + u.miss + u.cache_write + u.output);
+    }
+    let live = match (&t.worktree, &t.base_commit) {
+        (Some(wt), Some(base)) if PathBuf::from(wt).is_dir() => worktree_of(st, t, wt).and_then(|w| git::changed_files(&w, base).ok()),
+        _ => None,
+    };
+    let lines = match live {
+        Some(f) => Some(json!({ "files": f.len(), "added": f.iter().filter_map(|c| c.added).sum::<u64>(), "removed": f.iter().filter_map(|c| c.removed).sum::<u64>() })),
+        None => st.store.task_events(&t.id).ok().and_then(|ev| ev.into_iter().rev().find(|(_, k, _)| k == "stat").map(|(_, _, b)| b)),
+    };
+    v["lines"] = json!(lines);
 }
 
 #[derive(Deserialize)]

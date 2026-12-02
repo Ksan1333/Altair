@@ -252,3 +252,21 @@ fn 当たった所の前後を短く切る() {
     assert!(s.starts_with('…') && s.ends_with('…') && s.contains("登録画面"));
     assert_eq!(crate::server::chat::snippet("短い\n文", "文"), "短い 文");
 }
+
+#[tokio::test]
+async fn 画像の写しは返事の出典にある_https_だけ() {
+    let (st, _f) = env().await;
+    let owner = format!("{OWNER_COOKIE}=owner");
+    let (s, _, _) = call(&st, "GET", "/api/search-image?url=http%3A%2F%2Fi.example%2Fa.png", &owner, false, None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // 返事に書いていない URL は取りに行かない
+    let (s, _, _) = call(&st, "GET", "/api/search-image?url=https%3A%2F%2Fi.example%2Fa.png", &owner, false, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let c = st.store.add_conversation("写真", "pc").unwrap();
+    st.store.add_message(&c.id, "assistant", &format!("どうぞ{}\n- {}https://i.example/a.png", crate::search::SOURCES_HEAD, crate::search::IMAGE_MARK), None, None, "ok").unwrap();
+    assert!(st.store.assistant_mentions(&format!("{}https://i.example/a.png", crate::search::IMAGE_MARK)).unwrap());
+    assert!(!st.store.assistant_mentions(&format!("{}https://i.example/b.png", crate::search::IMAGE_MARK)).unwrap());
+    // 鍵のない人は使えない
+    let (s, _, _) = call(&st, "GET", "/api/search-image?url=https%3A%2F%2Fi.example%2Fa.png", "", false, None).await;
+    assert_ne!(s, StatusCode::OK);
+}

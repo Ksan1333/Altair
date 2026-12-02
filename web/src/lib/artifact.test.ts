@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fileName, kindLabel, lastMark, segments } from "./artifact";
+import { captionText, fileName, kindLabel, lastMark, segments, stripRuby } from "./artifact";
 
 describe("アーティファクトの印", () => {
   it("残した返事の印をカードに分ける", () => {
@@ -46,5 +46,19 @@ describe("新しい種類と一部だけ直す", () => {
     expect(kindLabel("markdown")).toBe("文書");
     expect(fileName("手順", "markdown", 2)).toBe("手順-v2.md");
     expect(fileName("部品", "react", 1)).toBe("部品-v1.jsx");
+  });
+});
+
+describe("字幕の文", () => {
+  it("アーティファクトの中身を出さない", () => {
+    expect(captionText('作ります。\n<artifact title="画面">\n<div>長い中身</div>')).toBe("作ります。\n［画面を書いています…］");
+    expect(captionText("できました。\n⟦artifact:a:1⟧")).toBe("できました。\n［アーティファクトを画面に出しました］");
+  });
+});
+
+describe("英語の名前の読み", () => {
+  it("画面では《読み》を隠す", () => {
+    expect(stripRuby("Keychron《キークロン》 K2 と HHKB《エイチエイチケービー》")).toBe("Keychron K2 と HHKB");
+    expect(stripRuby("日本語《にほんご》")).toBe("日本語《にほんご》");
   });
 });

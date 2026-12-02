@@ -499,10 +499,17 @@ a.sb-item:hover {
   max-width: clamp(1280px, 72vw, 1800px);
   margin-inline: auto;
 }
-/* 星座早見盤のホーム以外は、文字の後ろに本当に薄い膜を張る（2026-12-02 ユーザーの希望「たまに見づらい」） */
+/* 星座早見盤のホーム以外は、文字の後ろに本当に薄い膜を張る（2026-12-02 ユーザーの希望「たまに見づらい」）。
+   膜が窓の端（ナビ・上の帯）にくっつかないよう、まわりを空ける（2026-12-03 ユーザーの希望「余白がなくてきもい」） */
 .page:not(.sky) {
+  --film-gap: var(--space-4);
+  width: calc(100% - 2 * var(--film-gap));
+  margin: var(--film-gap) auto;
   background: var(--film);
   border-radius: var(--radius-surface);
+}
+[data-surface="vega"] .page:not(.sky) {
+  --film-gap: var(--space-2);
 }
 [data-surface="vega"] .page {
   padding: var(--space-4) var(--space-4) var(--space-8);
@@ -1400,11 +1407,11 @@ button.link {
 }
 /* 会話の画面は窓の高さに合わせ、送る欄の上の会話だけを動かす */
 .app.pc .chat-page {
-  height: 100%;
+  height: calc(100% - 2 * var(--film-gap));
   padding-bottom: var(--space-4);
 }
 .app.vega .chat-page {
-  height: calc(100dvh - 80px - env(safe-area-inset-bottom));
+  height: calc(100dvh - 80px - env(safe-area-inset-bottom) - 2 * var(--film-gap));
   padding-bottom: var(--space-3);
 }
 .chat-page.chat-split {
@@ -1612,52 +1619,111 @@ code.select {
 }
 
 /* ---------- 短い知らせ ---------- */
-/* 字幕：Altair が声で言っていること（components/Caption.tsx）。通知（toast）より上に出す */
-.caption {
+/* 字幕：声のやりとりの吹き出し（components/Caption.tsx。2026-12-03）。Altair は右（右下のキャラクターへしっぽ）、
+   自分は左の〇から。PC は左のナビ（お知らせ・設定）と右下のキャラクターにかからない所に出す */
+.vtalk {
   position: fixed;
-  left: 50%;
-  bottom: 112px;
-  transform: translateX(-50%);
+  left: calc(220px + var(--space-6));
+  right: calc(200px + var(--space-6) * 2);
+  bottom: calc(28px + var(--space-6));
   z-index: 55;
-  width: min(640px, calc(100% - 32px));
+  pointer-events: none;
   animation: toast-in var(--dur-toast) ease-out;
 }
-[data-surface="vega"] .caption {
-  bottom: calc(160px + env(safe-area-inset-bottom));
+.vtalk-vega {
+  left: var(--space-3);
+  right: var(--space-3);
+  bottom: calc(96px + env(safe-area-inset-bottom));
 }
-.caption-body {
+.vtalk-list {
   display: flex;
-  gap: var(--space-3);
-  align-items: baseline;
-  width: 100%;
-  min-height: 48px;
-  padding: var(--space-3) var(--space-4);
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.vtalk-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+.vtalk-altair {
+  justify-content: flex-end;
+}
+.vtalk-me-icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  background: var(--surface);
+}
+.vtalk-bubble {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: min(560px, 80%);
+  padding: var(--space-2) var(--space-4);
   font: inherit;
   text-align: left;
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius-surface);
-  box-shadow: var(--shadow-float);
+  border-radius: 16px;
+  box-shadow: 0 4px 16px var(--scrim);
+  pointer-events: auto;
   cursor: pointer;
 }
-.caption-body:disabled {
+.vtalk-bubble:disabled {
   cursor: default;
 }
-.caption-who {
-  flex: none;
+/* しっぽ：自分は左下、Altair は右下（キャラクターの方） */
+.vtalk-me .vtalk-bubble {
+  border-bottom-left-radius: 4px;
+}
+.vtalk-altair .vtalk-bubble {
+  border-bottom-right-radius: 4px;
+}
+.vtalk-altair .vtalk-bubble::after {
+  content: "";
+  position: absolute;
+  right: -7px;
+  bottom: 8px;
+  width: 12px;
+  height: 12px;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  transform: rotate(-45deg);
+}
+.vtalk-me .vtalk-bubble::after {
+  content: "";
+  position: absolute;
+  left: -7px;
+  bottom: 8px;
+  width: 12px;
+  height: 12px;
+  background: var(--surface);
+  border-left: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  transform: rotate(45deg);
+}
+.vtalk-who {
   font-size: 13px;
   font-weight: 700;
   color: var(--accent);
 }
-.caption-text {
+.vtalk-text {
   font-size: 15px;
   line-height: 1.6;
   max-height: 4.8em;
   overflow: hidden;
+  white-space: pre-line;
 }
 @media (prefers-reduced-motion: reduce) {
-  .caption {
+  .vtalk {
     animation: none;
   }
 }
@@ -2713,8 +2779,54 @@ details.more li + li {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.repo-manage {
-  margin-top: var(--space-6);
+/* ---------- 重ねる枠（Modal.tsx。2026-12-03） ---------- */
+/* 暗い幕はタイトルバーの下だけ（PC）。Vega は画面いっぱい */
+.modal-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: var(--space-6);
+  background: var(--scrim);
+}
+.app.pc .modal-scrim {
+  top: 32px;
+}
+[data-surface="vega"] .modal-scrim {
+  padding: var(--space-3);
+  align-items: end;
+}
+.modal {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100%);
+  max-height: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 12px 40px var(--scrim);
+  outline: none;
+}
+.modal-wide {
+  width: min(880px, 100%);
+}
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--line);
+}
+.modal-head h2 {
+  margin: 0;
+  font-size: var(--text-section);
+}
+.modal-body {
+  overflow: auto;
+  padding: var(--space-4) var(--space-5) var(--space-5);
 }
 
 /* ---------- 会話に付けるファイル（2026-12-02） ---------- */
@@ -2831,4 +2943,122 @@ details.more li + li {
   align-items: center;
   gap: var(--space-3);
   margin: 0 0 var(--space-2);
+}
+
+/* ---------- 技術の画面（2026-12-03） ---------- */
+.tech-index {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+.tech-index .chip {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text);
+  text-decoration: none;
+}
+.tech-index .chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+[data-surface="vega"] .tech-index .chip {
+  min-height: 48px;
+  display: inline-flex;
+  align-items: center;
+}
+.tech-page .section {
+  scroll-margin-top: var(--space-4);
+}
+.tech-rows {
+  margin: var(--space-3) 0 0;
+}
+.tech-rows > div {
+  display: grid;
+  grid-template-columns: 11em 1fr;
+  gap: var(--space-4);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--line);
+}
+.tech-rows dt {
+  font-weight: 700;
+}
+.tech-rows dd {
+  margin: 0;
+  line-height: 1.8;
+}
+[data-surface="vega"] .tech-rows > div {
+  grid-template-columns: 1fr;
+  gap: var(--space-1);
+}
+
+/* ---------- 返事の下の写真と出典（2026-12-03） ---------- */
+.msg-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.msg-images img {
+  display: block;
+  width: 168px;
+  height: 120px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+}
+[data-surface="vega"] .msg-images img {
+  width: calc((100vw - 64px) / 2);
+}
+.msg-sources {
+  margin-top: var(--space-2);
+  font-size: var(--text-caption);
+}
+.msg-sources summary {
+  cursor: pointer;
+  color: var(--sub);
+  width: fit-content;
+}
+.msg-sources ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-5);
+}
+.msg-sources a {
+  color: var(--accent);
+}
+
+/* ---------- 作業の一覧：日にちの見出しと、行のどこでも開く（2026-12-03） ---------- */
+.work-table .day-row th {
+  padding-top: var(--space-4);
+  font-size: var(--text-caption);
+  font-weight: normal;
+  color: var(--sub);
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+.work-table tr.work-tr {
+  cursor: pointer;
+}
+.work-table tr.work-tr:hover td {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.lines-add {
+  color: var(--good);
+}
+.lines-del {
+  color: var(--bad);
+}
+[data-surface="vega"] .msg-sources summary {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+}
+[data-surface="vega"] .msg-sources li a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
 }

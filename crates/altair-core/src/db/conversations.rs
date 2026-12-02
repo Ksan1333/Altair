@@ -146,6 +146,15 @@ impl Store {
     }
 
     /// 会話の中で、そのひとことより後ろを消す（直して送り直す・作り直すとき。2026-12-02）。消した数
+    /// Altair の返事のどれかにその文があるか（検索で見つけた画像だけを中継するため。2026-12-03）
+    pub fn assistant_mentions(&self, needle: &str) -> Result<bool> {
+        Ok(self
+            .conn()
+            .query_row("SELECT 1 FROM messages WHERE role = 'assistant' AND instr(text, ?1) > 0 LIMIT 1", [needle], |_| Ok(()))
+            .optional()?
+            .is_some())
+    }
+
     pub fn remove_messages_after(&self, conversation_id: &str, message_id: i64) -> Result<usize> {
         Ok(self.conn().execute("DELETE FROM messages WHERE conversation_id = ?1 AND id > ?2", params![conversation_id, message_id])?)
     }

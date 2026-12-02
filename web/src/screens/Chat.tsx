@@ -10,8 +10,8 @@ import { Menu, useMenu } from "../components/Menu";
 import { TalkButton, useVoiceStatus } from "../components/TalkButton";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
-import { kindLabel, lastMark, segments, type Artifact } from "../lib/artifact";
-import { dayGroups, FILE_MAX, fileParts, FILES_MAX, isTextFile, say, toMarkdown, type Attached, type ChatMessage, type Conversation, type SearchResult } from "../lib/chat";
+import { kindLabel, lastMark, segments, stripRuby, type Artifact } from "../lib/artifact";
+import { dayGroups, FILE_MAX, fileParts, FILES_MAX, isTextFile, say, splitSources, toMarkdown, type Attached, type ChatMessage, type Conversation, type SearchResult } from "../lib/chat";
 import { ago, clock, yen } from "../lib/format";
 import { useLive } from "../lib/live";
 import { go } from "../lib/route";
@@ -517,7 +517,8 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
               <span className="msg-who">Altair</span>
               <span className="sub">{STATE_LABEL[v.state]}</span>
             </div>
-            <p className="msg-text">{v.partial}</p>
+            {/* 声の返事も、アーティファクトは書いている途中から中身を出さずにカードにする（2026-12-03。中身の文字がばーっと流れていた） */}
+            <MessageBody text={v.partial} artifacts={artifacts} opened={opened} onOpen={setOpened} />
           </li>
         )}
         {busy && (
@@ -664,6 +665,41 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
 
 /** 返事の文：文の切れはし・アーティファクトのカード・書いている途中のカード */
 function MessageBody(props: { text: string; artifacts: Artifact[]; opened: { id: string; version: number } | null; onOpen: (o: { id: string; version: number }) => void }) {
+  // 調べたところ（出典と写真）は返事の下に分ける（2026-12-03）
+  const { body, sources, images } = splitSources(props.text);
+  if (sources.length > 0 || images.length > 0) {
+    return (
+      <>
+        <MessageBody {...props} text={body} />
+        {images.length > 0 && (
+          <ul className="msg-images" aria-label="見つかった写真">
+            {images.map((u) => (
+              <li key={u}>
+                <a href={u} target="_blank" rel="noreferrer" title="元の画像を開く">
+                  <img src={`/api/search-image?url=${encodeURIComponent(u)}`} alt="" loading="lazy" onError={(e) => ((e.currentTarget.closest("li") as HTMLElement).hidden = true)} />
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
+        {sources.length > 0 && (
+          // ふだんは閉じておく（2026-12-03 ユーザーの希望「調べたところはデフォルトで閉じて」）
+          <details className="msg-sources">
+            <summary>調べたところ（{sources.length} 件）</summary>
+            <ul>
+              {sources.map((s) => (
+                <li key={s.url}>
+                  <a href={s.url} target="_blank" rel="noreferrer">
+                    {s.title}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </>
+    );
+  }
   // 付けたファイルは、たためる囲みにする（名前と行数。開くと中身）
   const parts = fileParts(props.text);
   if (parts.length === 1 && parts[0].type === "text") return <TextBody {...props} />;
@@ -694,7 +730,7 @@ function TextBody({ text, artifacts, opened, onOpen }: { text: string; artifacts
     <>
       {segments(text).map((s, i) => {
         if (s.type === "text") {
-          const t = s.text.replace(/^\n+|\n+$/g, "");
+          const t = stripRuby(s.text).replace(/^\n+|\n+$/g, "");
           return t ? (
             <p key={i} className="msg-text">
               {t}

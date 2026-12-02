@@ -51,7 +51,7 @@ for (const icon of ["A", "C"]) {
   shots.push({ name: `pc-home-simple-dark-icon${icon}`, vega: false, size: PC, look: { home: "simple", icon, theme: "dark" }, hash: "#/" });
   shots.push({ name: `vega-home-simple-light-icon${icon}`, vega: true, size: PHONE, look: { home: "simple", icon, theme: "light" }, hash: "#/" });
 }
-const screens = ["work", "work-detail", "memory", "spend", "settings/look", "settings/devices", "chat", "chat-detail"];
+const screens = ["work", "work-detail", "memory", "spend", "settings/look", "settings/devices", "chat", "chat-detail", "tech", "notices"];
 for (const s of screens) {
   shots.push({ name: `pc-${s.replace("/", "-")}`, vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: `#/${s}` });
   shots.push({ name: `vega-${s.replace("/", "-")}`, vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "dark" }, hash: `#/${s}`, full: true });
@@ -72,6 +72,10 @@ if (voiceDir) {
     shots.push({ name: `pc-character-${name}`, vega: false, size: PC, look: { home: "sky", icon: "B", theme }, hash: "#/", eval: SAY(sp, state, level), wait: 1500 });
   }
 }
+// 吹き出し（2026-12-03）：本物の会話の直近 2 往復と、いま話している返事。右下のキャラクターと一緒に
+const TALK = SAY(14, "speaking", 60).replaceAll("zz", "__TALKED__");
+shots.push({ name: "pc-home-talk", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", eval: TALK, wait: 1500 });
+shots.push({ name: "pc-work-talk-light", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/work", eval: TALK, wait: 1500 });
 shots.push({ name: "vega-home-caption", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", eval: CAPTION, wait: 500 });
 // 会話を下まで読んでも、左の会話の一覧は動かない
 shots.push({ name: "pc-chat-detail-end", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-detail", end: true });
@@ -86,6 +90,9 @@ shots.push({ name: "pc-home-sky-listening", vega: false, size: PC, look: { home:
 // ファイル：送ったものを開いたところと、送る欄に付けたところ
 const FILE_OPEN = "document.querySelector('.msg-file > summary').click(); const dt = new DataTransfer(); dt.items.add(new File(['const a = 1;' + String.fromCharCode(10) + 'export default a;'], 'sample.ts')); const inp = document.querySelector('.composer input[type=file]'); inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true }));";
 shots.push({ name: "pc-chat-file", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-file", eval: FILE_OPEN, wait: 800 });
+shots.push({ name: "pc-work-end", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work", end: true });
+shots.push({ name: "pc-chat-found", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-found", end: true });
+shots.push({ name: "vega-chat-found", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/chat-found", end: true });
 shots.push({ name: "vega-chat-file", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/chat-file", eval: FILE_OPEN, wait: 800 });
 shots.push({ name: "pc-home-sky-calm", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", wait: 1200 });
 shots.push({ name: "pc-settings-look-end", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/look", end: true });
@@ -168,6 +175,7 @@ const talked = convs.conversations.find((c) => c.title === "ログの日付の�
 const drawn = convs.conversations.find((c) => c.title === "設定画面の案");
 // ファイルを付けた会話（2026-12-02）
 const filed = convs.conversations.find((c) => c.title === "Release ノートの見出し");
+const foundConv = convs.conversations.find((c) => c.title === "テンキー付きのキーボード");
 const drawnDetail = await (await fetch(`${base}/api/conversations/${drawn.id}`, { headers: { cookie: `altair_owner=${info.ownerKey}` } })).json();
 const artPage = drawnDetail.artifacts.find((a) => a.kind === "html");
 const kindsConv = convs.conversations.find((c) => c.title === "描き方の見本");
@@ -272,7 +280,7 @@ try {
     }
     await send("Emulation.setDeviceMetricsOverride", { width: s.size.w, height: s.size.h, deviceScaleFactor: 1, mobile: s.vega });
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: s.look.theme === "light" ? "light" : "dark" }] });
-    const hash = { "#/work-detail": `#/work/${waiting.id}`, "#/work-plan": `#/work/${planned.id}`, "#/work-stuck": `#/work/${stuck.id}`, "#/work-money": `#/work/${money.id}`, "#/work-review": `#/work/${review.id}`, "#/work-queued": `#/work/${queued.id}`, "#/work-workflow": `#/work/${workflow.id}`, "#/chat-detail": `#/chat/${talked.id}`, "#/chat-artifact": `#/chat/${drawn.id}`, "#/chat-file": `#/chat/${filed.id}`, "#/artifact-view": `api/artifacts/${artPage.id}/2/view`, "#/artifact-react": kindView("react"), "#/artifact-markdown": kindView("markdown"), "#/artifact-mermaid": kindView("mermaid"), "#/chat-kinds": `#/chat/${kindsConv.id}` }[s.hash] ?? s.hash;
+    const hash = { "#/work-detail": `#/work/${waiting.id}`, "#/work-plan": `#/work/${planned.id}`, "#/work-stuck": `#/work/${stuck.id}`, "#/work-money": `#/work/${money.id}`, "#/work-review": `#/work/${review.id}`, "#/work-queued": `#/work/${queued.id}`, "#/work-workflow": `#/work/${workflow.id}`, "#/chat-detail": `#/chat/${talked.id}`, "#/chat-artifact": `#/chat/${drawn.id}`, "#/chat-file": `#/chat/${filed.id}`, "#/chat-found": `#/chat/${foundConv.id}`, "#/artifact-view": `api/artifacts/${artPage.id}/2/view`, "#/artifact-react": kindView("react"), "#/artifact-markdown": kindView("markdown"), "#/artifact-mermaid": kindView("mermaid"), "#/chat-kinds": `#/chat/${kindsConv.id}` }[s.hash] ?? s.hash;
     // # の後ろだけが違うと読み直さないので、いったん空のページへ
     await send("Page.navigate", { url: "about:blank" });
     await sleep(100);
@@ -280,7 +288,7 @@ try {
     await sleep(1500);
     // 本体からの知らせを真似る（呼びかけの波・考えている間の太陽）。wait ミリ秒後の途中の絵を撮る
     if (s.eval) {
-      await send("Runtime.evaluate", { expression: s.eval });
+      await send("Runtime.evaluate", { expression: s.eval.replaceAll("__TALKED__", talked.id) });
       await sleep(s.wait ?? 500);
     }
     if (s.check) {

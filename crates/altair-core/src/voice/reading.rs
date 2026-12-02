@@ -108,9 +108,42 @@ pub fn name_out(text: &str) -> String {
     out
 }
 
+/// モデルが英語の名前のすぐ後ろに付けた《読み》を使う（2026-12-03 ユーザーの希望「英語の読み方が変」。表にない製品名などのため）。
+/// 「Keychron《キークロン》」は「キークロン」に、「Keychron K2《キークロン ケーツー》」のように空白を挟んだ名前もまとめて置き換える。
+/// 読みの前が英数字でなければ、《》だけを外して読みを残す
+pub fn apply_ruby(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('《') {
+        let Some(close_rel) = rest[open..].find('》') else { break };
+        let close = open + close_rel;
+        let reading = &rest[open + '《'.len_utf8()..close];
+        let before = &rest[..open];
+        // 読みの前の英数字の名前（空白・記号 . - + を挟んでもよい）を探す
+        let trimmed = before.trim_end();
+        let start = trimmed
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '-' | '+' | '&'))
+            .last()
+            .map_or(trimmed.len(), |(i, _)| i);
+        let name = trimmed[start..].trim_start();
+        let name_at = trimmed.len() - name.len();
+        if name.chars().any(|c| c.is_ascii_alphabetic()) && reading.chars().count() <= 40 {
+            out.push_str(&before[..name_at]);
+        } else {
+            out.push_str(before);
+        }
+        out.push_str(reading);
+        rest = &rest[close + '》'.len_utf8()..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// 読み上げ用の文にする：ファイル名・コマンドを言い換え、英数字のひと続き（`README` など）ごとに、表にあれば読みにする
 pub fn for_speech(text: &str) -> String {
-    let text = name_out(text);
+    let text = name_out(&apply_ruby(text));
     let mut out = String::with_capacity(text.len());
     let mut word = String::new();
     let flush = |word: &mut String, out: &mut String| {
@@ -153,6 +186,15 @@ mod tests {
         assert_eq!(for_speech("`App.tsx`を開きます"), "このファイルを開きます");
         // 版や数字はファイルにしない
         assert_eq!(for_speech("v1.2 にしました"), "v1.2 にしました");
+    }
+
+    #[test]
+    fn モデルが付けた読みを使う() {
+        assert_eq!(apply_ruby("Keychron《キークロン》 K2 がおすすめ"), "キークロン K2 がおすすめ");
+        assert_eq!(apply_ruby("では Keychron K2《キークロン ケーツー》と HHKB《エイチエイチケービー》です"), "では キークロン ケーツーと エイチエイチケービーです");
+        assert_eq!(apply_ruby("日本語《にほんご》"), "日本語にほんご");
+        assert_eq!(apply_ruby("閉じない《読み"), "閉じない《読み");
+        assert_eq!(for_speech("Lofree《ローフリー》 Flow"), "ローフリー Flow");
     }
 
     #[test]

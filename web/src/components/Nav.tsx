@@ -22,9 +22,10 @@ export function SideNav({ current, home, waiting }: { current: NavKey; home: Hom
     { key: "spend", label: "支出", icon: "spend", route: { name: "spend" } },
     { key: "memory", label: "記憶", icon: "memory", route: { name: "memory" } },
   ];
-  // 知らせは設定の上（2026-12-02 ユーザーの希望）
+  // 技術はお知らせの上、お知らせは設定の上（2026-12-02・03 ユーザーの希望）
   const bottom: Item[] = [
-    { key: "notices", label: "知らせ", icon: "bell", route: { name: "notices" } },
+    { key: "tech", label: "技術", icon: "chip", route: { name: "tech" } },
+    { key: "notices", label: "お知らせ", icon: "bell", route: { name: "notices" } },
     { key: "settings", label: "設定", icon: "settings", route: { name: "settings" } },
   ];
   const link = (it: Item) => (

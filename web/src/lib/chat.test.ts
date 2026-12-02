@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayGroups, fileParts, isTextFile, parseSse, toMarkdown } from "./chat";
+import { dayGroups, fileParts, isTextFile, parseSse, splitSources, toMarkdown } from "./chat";
 
 describe("流れてくる返事を読む", () => {
   it("終わった塊だけを読み、途中の行は残す", () => {
@@ -67,5 +67,13 @@ describe("Markdown に書き出す", () => {
     expect(md).toContain("**アーティファクト「画面」版 2**");
     expect(md).toContain("````jsx\nexport default 1\n````");
     expect(md).toContain("（アーティファクト。版 1）");
+  });
+});
+
+describe("調べたところ", () => {
+  it("本文・出典・写真に分ける", () => {
+    const t = "テンキー付きはこの 2 つです。\n\n調べたところ：\n- 比べた記事 https://a.example/x\n- 画像: https://i.example/1.jpg\n- 画像: http://i.example/2.jpg";
+    expect(splitSources(t)).toEqual({ body: "テンキー付きはこの 2 つです。", sources: [{ title: "比べた記事", url: "https://a.example/x" }], images: ["https://i.example/1.jpg"] });
+    expect(splitSources("ふつう")).toEqual({ body: "ふつう", sources: [], images: [] });
   });
 });

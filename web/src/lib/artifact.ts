@@ -124,3 +124,24 @@ export function fileName(title: string, kind: string, version: number): string {
   const base = title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim().slice(0, 60) || "artifact";
   return `${base}-v${version}.${EXT[kind] ?? "html"}`;
 }
+
+/**
+ * 字幕などの 1 行に出す文（2026-12-03）。アーティファクトの中身は出さず、題名だけの短い言葉に置き換える
+ * （声の会話で、書いている HTML がそのまま流れていた）
+ */
+export function captionText(text: string): string {
+  return segments(stripRuby(text))
+    .map((s) => {
+      if (s.type === "text") return s.text;
+      if (s.type === "draft") return `［${s.title || "アーティファクト"}を${s.edit ? "直して" : "書いて"}います${s.closed ? "" : "…"}］`;
+      return "［アーティファクトを画面に出しました］";
+    })
+    .join("")
+    .replace(/\n{2,}/g, "\n")
+    .trim();
+}
+
+/** 声の会話でモデルが英語の名前に付けた《読み》を画面では隠す（本体の voice::reading::apply_ruby と対。2026-12-03） */
+export function stripRuby(text: string): string {
+  return text.replace(/([A-Za-z0-9][A-Za-z0-9 .+&-]*)《[^》\n]{1,40}》/g, "$1");
+}

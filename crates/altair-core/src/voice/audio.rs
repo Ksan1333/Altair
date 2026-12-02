@@ -195,6 +195,102 @@ impl Endpointer {
         self.lenient = false;
         self
     }
+
+    /// 途中から録音と同じ区切り方にする（読み上げを止めて、スピーカーの声がなくなったあと。2026-12-03）
+    pub fn relax(&mut self) {
+        self.lenient = true;
+    }
+}
+
+/// 読み上げの途中で話し始めたら、すぐ止める（2026-12-03 ユーザーの希望「しゃべり始めたら即座に中断して聞き取りに。声に被らないで」）。
+///
+/// 読み上げている間に大きな音が 0.24 秒続いたら、まず読み上げを一時停止する（[`Gate::Pause`]）。
+/// スピーカーの Altair の声をマイクが拾っただけなら、止めたとたんに音が消えるので、止めてから 0.12〜0.5 秒の間に
+/// 大きな音がほとんどなければ読み上げを戻す（[`Gate::Resume`]）。音が続いていれば人の声とみなす（[`Gate::Confirmed`]）
+#[derive(Debug, Default)]
+pub struct BargeGate {
+    frame: Vec<f32>,
+    loud_ms: u32,
+    /// 一時停止してからの時間と、その間の大きな音の長さ
+    paused_ms: Option<u32>,
+    loud_after_ms: u32,
+    done: bool,
+}
+
+/// [`BargeGate`] の判断
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gate {
+    Keep,
+    Pause,
+    Resume,
+    Confirmed,
+}
+
+/// 話し始めとみなす長さ・止めてから見る間（ミリ秒）
+pub const BARGE_ONSET_MS: u32 = 240;
+const BARGE_GRACE_MS: u32 = 120;
+const BARGE_CHECK_MS: u32 = 500;
+/// 止めたあと、この長さだけ大きな音があれば人の声
+const BARGE_KEEP_MS: u32 = 120;
+
+impl BargeGate {
+    /// 16kHz・モノラルの音を足す。`floor` は周りの音の大きさ（[`Endpointer::level`]）、`playing` は読み上げている最中か
+    pub fn push(&mut self, samples: &[f32], floor: f32, playing: bool) -> Gate {
+        let mut out = Gate::Keep;
+        for &s in samples {
+            self.frame.push(s);
+            if self.frame.len() < FRAME {
+                continue;
+            }
+            let rms = (self.frame.iter().map(|x| x * x).sum::<f32>() / FRAME as f32).sqrt();
+            self.frame.clear();
+            let g = self.on_frame(rms > (floor * 3.0).max(MIN_SPEECH_RMS), playing);
+            if g != Gate::Keep {
+                out = g;
+            }
+        }
+        out
+    }
+
+    fn on_frame(&mut self, loud: bool, playing: bool) -> Gate {
+        if self.done {
+            return Gate::Keep;
+        }
+        match self.paused_ms {
+            None => {
+                self.loud_ms = if loud && playing { self.loud_ms + 20 } else { 0 };
+                if self.loud_ms >= BARGE_ONSET_MS {
+                    self.paused_ms = Some(0);
+                    self.loud_after_ms = 0;
+                    return Gate::Pause;
+                }
+                Gate::Keep
+            }
+            Some(t) => {
+                let t = t + 20;
+                self.paused_ms = Some(t);
+                if loud && t > BARGE_GRACE_MS {
+                    self.loud_after_ms += 20;
+                }
+                if t < BARGE_CHECK_MS {
+                    return Gate::Keep;
+                }
+                if self.loud_after_ms >= BARGE_KEEP_MS {
+                    self.done = true;
+                    Gate::Confirmed
+                } else {
+                    self.paused_ms = None;
+                    self.loud_ms = 0;
+                    Gate::Resume
+                }
+            }
+        }
+    }
+
+    /// 一時停止している最中か
+    pub fn paused(&self) -> bool {
+        self.paused_ms.is_some() && !self.done
+    }
 }
 
 impl Endpointer {
@@ -433,5 +529,43 @@ mod tests {
         assert!(!e.speaking(), "床 {:.4}", e.level());
         assert_eq!(e.push(&tone(300, 0.4)), Endpoint::Listening);
         assert!(e.speaking());
+    }
+}
+
+#[cfg(test)]
+mod barge_tests {
+    use super::*;
+
+    fn tone(ms: u32, amp: f32) -> Vec<f32> {
+        (0..(STT_RATE * ms / 1000)).map(|i| amp * ((i as f32) * 0.3).sin()).collect()
+    }
+
+    #[test]
+    fn 読み上げ中に話し始めたら止め_声が続けば人の声とみなす() {
+        let mut g = BargeGate::default();
+        // 短い物音では止めない
+        assert_eq!(g.push(&tone(100, 0.2), 0.004, true), Gate::Keep);
+        assert_eq!(g.push(&tone(100, 0.0), 0.004, true), Gate::Keep);
+        // 0.24 秒続いたら止める
+        assert_eq!(g.push(&tone(260, 0.2), 0.004, true), Gate::Pause);
+        assert!(g.paused());
+        // 止めても声が続く → 人の声
+        assert_eq!(g.push(&tone(500, 0.2), 0.004, false), Gate::Confirmed);
+        assert!(!g.paused());
+        // 決めたあとは何も言わない
+        assert_eq!(g.push(&tone(500, 0.2), 0.004, true), Gate::Keep);
+    }
+
+    #[test]
+    fn 止めたとたんに消える音はスピーカーの声とみなして戻す() {
+        let mut g = BargeGate::default();
+        assert_eq!(g.push(&tone(260, 0.2), 0.004, true), Gate::Pause);
+        // 止めた直後の 0.1 秒だけ残り、あとは静か
+        let mut after = tone(100, 0.2);
+        after.extend(tone(450, 0.0));
+        assert_eq!(g.push(&after, 0.004, false), Gate::Resume);
+        assert!(!g.paused());
+        // 読み上げていないときは止めない
+        assert_eq!(g.push(&tone(400, 0.2), 0.004, false), Gate::Keep);
     }
 }

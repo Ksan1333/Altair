@@ -251,3 +251,9 @@ async fn 見てからでもテストと文書だけなら聞かずに取り込�
     let merged = events.iter().find(|(_, k, _)| k == "merged").unwrap();
     assert!(!merged.2["summary"].as_str().unwrap_or_default().is_empty(), "{}", merged.2);
 }
+
+#[test]
+fn 変えた量を数える() {
+    assert_eq!(super::numstat_sum("3\t1\ta.rs\n-\t-\tlogo.png\n10\t0\tb.md\n"), (3, 13, 1));
+    assert_eq!(super::numstat_sum(""), (0, 0, 0));
+}

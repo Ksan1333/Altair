@@ -185,6 +185,56 @@ pub async fn search(_caller: Caller, State(st): State<Shared>, axum::extract::Qu
     Ok(Json(json!({ "results": results })))
 }
 
+#[derive(Deserialize)]
+pub struct ImageQuery {
+    url: String,
+}
+
+/// 検索で見つけた画像の写し（2026-12-03 ユーザーの希望「写真も載せて」）。画面は外の画像を直接読めない（CSP）ので本体が取ってくる。
+/// 取ってくるのは、Altair の返事の出典に「画像: <URL>」と書いた https の URL だけ（ほかの場所へ取りに行く道にしない）。
+/// 5MB まで、画像の形（SVG を除く）だけ。返すときは中で何も動かないようにする
+pub async fn search_image(_caller: Caller, State(st): State<Shared>, axum::extract::Query(q): axum::extract::Query<ImageQuery>) -> ApiResult<Response> {
+    const MAX: usize = 5 * 1024 * 1024;
+    let url = q.url.trim();
+    if !url.starts_with("https://") || url.contains(char::is_whitespace) {
+        return Err(ApiError::bad_request("https の画像だけを取ってきます"));
+    }
+    if !st.store.assistant_mentions(&format!("{}{url}", crate::search::IMAGE_MARK))? {
+        return Err(ApiError::not_found("その画像は返事にありません"));
+    }
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::limited(3))
+        .build()
+        .map_err(|_| ApiError::bad_request("画像を取りに行けませんでした"))?;
+    let resp = client.get(url).header(header::USER_AGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64)").send().await.map_err(|_| ApiError::not_found("画像を取りに行けませんでした"))?;
+    if !resp.status().is_success() {
+        return Err(ApiError::not_found("画像がありませんでした"));
+    }
+    let kind = resp.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    if !matches!(kind.as_str(), "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "image/avif") {
+        return Err(ApiError::not_found("画像ではありませんでした"));
+    }
+    if resp.content_length().is_some_and(|n| n as usize > MAX) {
+        return Err(ApiError::not_found("画像が大きすぎます"));
+    }
+    let bytes = resp.bytes().await.map_err(|_| ApiError::not_found("画像を読めませんでした"))?;
+    if bytes.len() > MAX {
+        return Err(ApiError::not_found("画像が大きすぎます"));
+    }
+    Ok((
+        [
+            (header::CONTENT_TYPE, kind),
+            (header::CACHE_CONTROL, "private, max-age=86400".to_string()),
+            (header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox".to_string()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
 /// 当たった所の前後 30 文字ほど（改行は空白にする）
 pub fn snippet(text: &str, query: &str) -> String {
     let chars: Vec<char> = text.chars().collect();

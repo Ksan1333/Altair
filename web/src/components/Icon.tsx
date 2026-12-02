@@ -22,7 +22,8 @@ export type IconName =
   | "artifact"
   | "file"
   | "stop"
-  | "search";
+  | "search"
+  | "chip";
 
 const PATHS: Record<IconName, string> = {
   sky: "M10 2.5a7.5 7.5 0 1 0 0 15a7.5 7.5 0 1 0 0-15M10 10L7.5 5.5M13 8.2a.6.6 0 1 0 0 .01",
@@ -47,6 +48,7 @@ const PATHS: Record<IconName, string> = {
   file: "M5 2.5h6.5L15 6v11.5H5zM11.5 2.5V6H15M7.5 10h5M7.5 13h5",
   stop: "M6 6h8v8H6z",
   search: "M8.5 3.5a5 5 0 1 0 0 10a5 5 0 1 0 0-10M12.2 12.2l4.3 4.3",
+  chip: "M6 6h8v8H6zM8.5 8.5h3v3h-3zM8 3v3M12 3v3M8 14v3M12 14v3M3 8h3M3 12h3M14 8h3M14 12h3",
 };
 
 export function Icon({ name, size = 16, label }: { name: IconName; size?: number; label?: string }) {

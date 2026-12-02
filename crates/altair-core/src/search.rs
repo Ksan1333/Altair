@@ -17,6 +17,10 @@ pub const SOURCES_HEAD: &str = "\n\n調べたところ：";
 /// 1 回の検索で受け取る件数と、1 件あたりモデルに渡す長さ
 const MAX_RESULTS: u32 = 5;
 const CONTENT_CHARS: usize = 600;
+/** 出典の中の画像の行の頭（2026-12-03 ユーザーの希望「文字だけ並べられても分からないので写真も載せて」）。画面が写真にする */
+pub const IMAGE_MARK: &str = "画像: ";
+/// 1 つの返事に付ける画像の数
+const MAX_IMAGES: usize = 4;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Hit {
@@ -29,6 +33,8 @@ pub struct Hit {
 pub struct Found {
     pub answer: Option<String>,
     pub hits: Vec<Hit>,
+    /// 検索で見つかった画像の URL（https だけ）
+    pub images: Vec<String>,
 }
 
 /// モデルに見せる道具の説明（OpenAI 互換の tools）
@@ -64,7 +70,7 @@ pub async fn search(base: &str, key: &str, query: &str) -> Result<Found, String>
         .timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())?;
-    let body = json!({ "query": query, "search_depth": "basic", "max_results": MAX_RESULTS, "include_answer": true });
+    let body = json!({ "query": query, "search_depth": "basic", "max_results": MAX_RESULTS, "include_answer": true, "include_images": true });
     let resp = client
         .post(format!("{}/search", base.trim_end_matches('/')))
         .bearer_auth(key)
@@ -100,7 +106,20 @@ pub fn parse(v: &Value) -> Found {
                 .collect()
         })
         .unwrap_or_default();
-    Found { answer, hits }
+    // 画像は文字の URL か { url } の形で来る。https だけを使う（写しは本体が中継する）
+    let images = v["images"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|i| i.as_str().or_else(|| i["url"].as_str()))
+                .map(str::trim)
+                .filter(|u| u.starts_with("https://") && !u.contains(char::is_whitespace) && u.len() <= 1_000)
+                .map(String::from)
+                .take(MAX_IMAGES)
+                .collect()
+        })
+        .unwrap_or_default();
+    Found { answer, hits, images }
 }
 
 /// モデルに返す道具の結果
@@ -108,13 +127,14 @@ pub fn tool_result(found: &Found) -> String {
     json!({
         "answer": found.answer,
         "results": found.hits.iter().map(|h| json!({ "title": h.title, "url": h.url, "content": h.content })).collect::<Vec<_>>(),
-        "note": "検索の結果です。ここに書かれていることだけを根拠に答え、分からないところは分からないと言ってください。URL は答えに書かなくてよい（画面に出典を出します）。"
+        "images": found.images.len(),
+        "note": "検索の結果です。ここに書かれていることだけを根拠に答え、分からないところは分からないと言ってください。URL は答えに書かなくてよい（画面に出典を出します）。images は見つかった画像の数で、画像は画面に写真として出します（画像の URL は答えに書かない）。"
     })
     .to_string()
 }
 
-/// 返事の下に付ける出典（同じ URL は 1 つにまとめ、6 件まで）
-pub fn sources_footer(hits: &[Hit]) -> String {
+/// 返事の下に付ける出典（同じ URL は 1 つにまとめ、6 件まで）と、見つかった画像（4 つまで。行の頭は IMAGE_MARK）
+pub fn sources_footer(hits: &[Hit], images: &[String]) -> String {
     let mut seen = Vec::<&str>::new();
     let mut lines = String::new();
     for h in hits {
@@ -124,6 +144,14 @@ pub fn sources_footer(hits: &[Hit]) -> String {
         seen.push(&h.url);
         let title: String = h.title.chars().take(60).collect();
         lines.push_str(&format!("\n- {title} {}", h.url));
+    }
+    let mut shown = Vec::<&str>::new();
+    for u in images {
+        if shown.contains(&u.as_str()) || shown.len() >= MAX_IMAGES {
+            continue;
+        }
+        shown.push(u);
+        lines.push_str(&format!("\n- {IMAGE_MARK}{u}"));
     }
     if lines.is_empty() { String::new() } else { format!("{SOURCES_HEAD}{lines}") }
 }
@@ -161,8 +189,12 @@ mod tests {
     #[test]
     fn 出典は同じ_url_をまとめる() {
         let h = |u: &str| Hit { title: "題".into(), url: u.into(), content: String::new() };
-        let s = sources_footer(&[h("https://a.example"), h("https://a.example"), h("https://b.example")]);
+        let s = sources_footer(&[h("https://a.example"), h("https://a.example"), h("https://b.example")], &[]);
         assert_eq!(s, format!("{SOURCES_HEAD}\n- 題 https://a.example\n- 題 https://b.example"));
-        assert_eq!(sources_footer(&[]), "");
+        assert_eq!(sources_footer(&[], &[]), "");
+        let s = sources_footer(&[], &["https://img.example/a.jpg".into(), "https://img.example/a.jpg".into()]);
+        assert_eq!(s, format!("{SOURCES_HEAD}\n- {IMAGE_MARK}https://img.example/a.jpg"));
+        let f = parse(&json!({ "images": ["https://i.example/1.png", { "url": "https://i.example/2.png" }, "http://i.example/3.png", "javascript:x"] }));
+        assert_eq!(f.images, vec!["https://i.example/1.png", "https://i.example/2.png"]);
     }
 }

@@ -27,6 +27,7 @@ export function VoiceSettingsView() {
   const [loadError, setLoadError] = useState("");
   // null は「まだ読んでいない」（空の文字は「ホットキーを使わない」）
   const [hotkey, setHotkey] = useState<string | null>(null);
+  const [words, setWords] = useState<string | null>(null);
   const [speed, setSpeed] = useState<number | null>(null);
   const [volume, setVolume] = useState<number | null>(null);
   const [endMs, setEndMs] = useState<number | null>(null);
@@ -190,6 +191,23 @@ export function VoiceSettingsView() {
             <input type="checkbox" checked={s.settings.wakeWord} disabled={!s.settings.enabled} onChange={(e) => void save({ wakeWord: e.target.checked })} />
             「アルタイル」と呼びかけて話しかける
           </label>
+          {/* ほかの呼びかけの言葉（2026-12-03 ユーザーの希望「反応しやすい言葉で呼びかけたい」） */}
+          <form
+            className="inline-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const list = (words ?? "").split(/[、,\s]+/).map((w) => w.trim()).filter(Boolean);
+              void save({ wakeWords: list }, list.length ? `呼びかけの言葉に「${list.join("」「")}」を足しました` : "足した呼びかけの言葉を消しました").then(() => setWords(null));
+            }}
+          >
+            <label className="field">
+              <span>ほかの呼びかけの言葉（読点で区切る。3〜12 文字・5 つまで）</span>
+              <input value={words ?? s.settings.wakeWords.join("、")} maxLength={80} onChange={(e) => setWords(e.target.value)} placeholder="例：ポラリス、シリウス" disabled={!s.settings.enabled} />
+            </label>
+            <button type="submit" className="btn" disabled={words === null || !s.settings.enabled}>
+              変える
+            </button>
+          </form>
           <label className="radio">
             <input type="checkbox" checked={s.settings.followUp} onChange={(e) => void save({ followUp: e.target.checked })} />
             問いかけで答えたら、続けて 6 秒聞く
@@ -203,6 +221,7 @@ export function VoiceSettingsView() {
             <ul className="sub">
               <li>ホットキー：押すと聞き始め、黙ると区切ります。聞いている間にもう一度押すとそこで区切ります。空にすると使いません。</li>
               <li>話し終わりの待ち：途中で答え始めるなら長く、答えが遅いなら短くします（呼びかけを待つときは 1.5 秒以上）。</li>
+              <li>呼びかけの言葉：whisper が聞き取りやすいのは、ふだんの会話に出ない 4〜5 音のカタカナの言葉です（星の名前のポラリス・シリウスなど）。「アルタイル」はそのまま使えます。</li>
               <li>呼びかけ：マイクを開いたまま PC の中で名前を探し、名前で始まらない声はその場で捨てます。答えている途中でも呼ぶと止めて聞きます。トレイからも切れます。</li>
               <li>続けて聞く：会話が終わる返事のあとは聞きません。</li>
               <li>止めて聞く：やりとりの間だけマイクを開きます。スピーカーの音で止まるなら切るか、ヘッドホンを使います。</li>

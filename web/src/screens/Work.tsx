@@ -1,11 +1,13 @@
 // 作業：Altair に頼んだ作業の一覧と、新しい作業を頼む。行は右クリック（Vega は長押し）でメニュー、Enter で開く。
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useState, type FormEvent } from "react";
+import { Modal } from "../components/Modal";
 import { Icon } from "../components/Icon";
 import { Menu, useMenu, type MenuItem } from "../components/Menu";
 import { Stage } from "../components/Stage";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
-import { duration, yen } from "../lib/format";
+import { dayGroups } from "../lib/chat";
+import { duration, tokens, yen } from "../lib/format";
 import { RUNNING, STOPPABLE, useLive } from "../lib/live";
 import { go, routeHash } from "../lib/route";
 import type { Repo, Task } from "../lib/types";
@@ -60,45 +62,71 @@ export function taskMenu(t: Task, reload: () => void, toast: ReturnType<typeof u
   ];
 }
 
-export function WorkRows({ tasks, now }: { tasks: Task[]; now: number }) {
+export function WorkRows({ tasks, now, grouped = false }: { tasks: Task[]; now: number; grouped?: boolean }) {
   const live = useLive();
   const toast = useToast();
   const { menu, setMenu, bind } = useMenu();
   if (tasks.length === 0) return null;
+  // 作業も、最後に動いた日で分ける（2026-12-03 ユーザーの希望。ホームの短い一覧では分けない）
+  const groups = grouped ? dayGroups(tasks, now) : [{ label: "", items: tasks }];
   return (
     <>
       {live.vega ? (
-        <ul className="rows">
-          {tasks.map((t) => (
-            <li key={t.id} {...bind(t.title, () => taskMenu(t, live.reload, toast))}>
-              <a className="work-row" href={routeHash({ name: "work-detail", id: t.id })}>
-                <span className="wr-title strong">{t.title}</span>
-                <span className="wr-yen">{yen(t.yen)}</span>
-                <span className="wr-stage">
-                  <Stage status={t.status} why={t.stuckWhy} />
-                  {RUNNING.includes(t.status) && <span className="sub">{duration(t.createdMs, now)}</span>}
-                </span>
-                <span className="wr-repo sub">{t.repoName ?? ""}</span>
-              </a>
-            </li>
-          ))}
-        </ul>
+        groups.map((g) => (
+          <Fragment key={g.label}>
+            {g.label && <h3 className="chat-group">{g.label}</h3>}
+            <ul className="rows">
+              {g.items.map((t) => (
+                <li key={t.id} {...bind(t.title, () => taskMenu(t, live.reload, toast))}>
+                  <a className="work-row" href={routeHash({ name: "work-detail", id: t.id })}>
+                    <span className="wr-title strong">{t.title}</span>
+                    <span className="wr-yen">{yen(t.yen)}</span>
+                    <span className="wr-stage">
+                      <Stage status={t.status} why={t.stuckWhy} />
+                      {RUNNING.includes(t.status) && <span className="sub">{duration(t.createdMs, now)}</span>}
+                    </span>
+                    <span className="wr-repo sub">
+                      {[t.repoName ?? "", scaleText(t)].filter(Boolean).join(" · ")}
+                    </span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </Fragment>
+        ))
       ) : (
-        <table className="table">
+        <table className="table work-table">
           <thead>
             <tr>
               <th>作業（右クリックでメニュー）</th>
               <th>段階</th>
+              <th className="num">変えた行</th>
+              <th className="num">トークン</th>
               <th className="num">時間</th>
               <th className="num">金額 / 上限</th>
             </tr>
           </thead>
-          <tbody>
-            {tasks.map((t) => (
+          {groups.map((g) => (
+          <tbody key={g.label}>
+            {g.label && (
+              <tr className="day-row">
+                <th colSpan={6} scope="colgroup">
+                  {g.label}
+                </th>
+              </tr>
+            )}
+            {g.items.map((t) => (
               <tr
                 key={t.id}
                 tabIndex={0}
+                className="work-tr"
                 {...bind(t.title, () => taskMenu(t, live.reload, toast))}
+                // 行のどこを押しても開く（2026-12-03 ユーザーの希望「題名を押さないと開けないのは不便」）。字を選んでいるときは開かない
+                onClick={(e) => {
+                  if (e.button !== 0 || window.getSelection()?.toString()) return;
+                  if ((e.target as HTMLElement).closest("a")) return;
+                  go({ name: "work-detail", id: t.id });
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") go({ name: "work-detail", id: t.id });
                   if (e.key === "Delete" && t.worktree) setMenu({ x: 0, y: 0, title: t.title, items: taskMenu(t, live.reload, toast).filter((m) => m.danger) });
@@ -113,6 +141,8 @@ export function WorkRows({ tasks, now }: { tasks: Task[]; now: number }) {
                 <td>
                   <Stage status={t.status} why={t.stuckWhy} />
                 </td>
+                <td className="num">{t.lines ? <LinesCell lines={t.lines} /> : "—"}</td>
+                <td className="num">{t.tokens ? tokens(t.tokens) : "—"}</td>
                 <td className="num">{RUNNING.includes(t.status) ? duration(t.createdMs, now) : "—"}</td>
                 <td className="num">
                   {yen(t.yen)}
@@ -121,11 +151,30 @@ export function WorkRows({ tasks, now }: { tasks: Task[]; now: number }) {
               </tr>
             ))}
           </tbody>
+          ))}
         </table>
       )}
       <Menu menu={menu} onClose={() => setMenu(null)} sheet={live.vega} />
     </>
   );
+}
+
+/** 変えた行（足した行は +、消した行は −。ファイルの数は下に小さく） */
+function LinesCell({ lines }: { lines: NonNullable<Task["lines"]> }) {
+  return (
+    <>
+      <span className="lines-add">+{lines.added.toLocaleString("ja-JP")}</span> <span className="lines-del">−{lines.removed.toLocaleString("ja-JP")}</span>
+      <div className="sub">{lines.files} ファイル</div>
+    </>
+  );
+}
+
+/** Vega の行に出す規模の短い文 */
+function scaleText(t: Task): string {
+  const parts: string[] = [];
+  if (t.lines) parts.push(`+${t.lines.added} −${t.lines.removed}`);
+  if (t.tokens) parts.push(`${tokens(t.tokens)} トークン`);
+  return parts.join(" · ");
 }
 
 /** 取り込みの承認待ちをまとめて取り込む（2 件以上のとき）。1 回目で確かめ、2 回目で順に取り込む */
@@ -168,11 +217,7 @@ export function Work() {
   // 下のリポジトリから頼むと、新しい作業の欄をそのリポジトリで開き直す
   const [newKey, setNewKey] = useState(0);
   const [managing, setManaging] = useState(false);
-  // 開いたら見える所まで送る（下に開くので）
-  const manageRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (managing) manageRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }, [managing]);
+  const closeManage = useCallback(() => setManaging(false), []);
   const repos = useData<{ repos: Repo[] }>("/api/repos", 60000);
   const now = Date.now();
   useEffect(() => {
@@ -187,7 +232,8 @@ export function Work() {
 
   const mine = live.tasks.filter((t) => t.assignee === "altair");
   const active = mine.filter((t) => RUNNING.includes(t.status));
-  const past = mine.filter((t) => !RUNNING.includes(t.status));
+  // 終わった作業は、最後に動いた日の新しい順（日にちで分けるため）
+  const past = mine.filter((t) => !RUNNING.includes(t.status)).sort((a, b) => b.updatedMs - a.updatedMs);
   return (
     <div className="page">
       <header className="page-head">
@@ -210,19 +256,13 @@ export function Work() {
       </section>
       <section className="section">
         <h2>終わった作業</h2>
-        {past.length ? <WorkRows tasks={past} now={now} /> : <p className="sub">まだありません。</p>}
+        {past.length ? <WorkRows tasks={past} now={now} grouped /> : <p className="sub">まだありません。</p>}
       </section>
-      {/* 登録・変更は下のリポジトリのすぐ上に開く（2026-12-02 ユーザーの希望「上ではなく下に」） */}
+      {/* 登録・変更は画面の上に重ねる枠で開く（2026-12-03 ユーザーの希望「モーダルで出して」） */}
       {managing && (
-        <section ref={manageRef} className="panel repo-manage" aria-label="リポジトリの登録と変更">
-          <div className="section-head">
-            <h2>リポジトリの登録と変更</h2>
-            <button type="button" className="btn" onClick={() => setManaging(false)}>
-              閉じる
-            </button>
-          </div>
+        <Modal title="リポジトリの登録と変更" onClose={closeManage} wide>
           <RepoManager onChanged={repos.reload} />
-        </section>
+        </Modal>
       )}
       {/* 登録したリポジトリ（下に止めておく。2026-12-02 ユーザーの希望）。押すとそのリポジトリで新しい作業を開く */}
       <footer className="repo-dock" aria-label="リポジトリ">

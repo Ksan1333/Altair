@@ -147,6 +147,20 @@ pub(crate) async fn start(app: &Shared, id: &str) {
     }
 }
 
+/// git diff --numstat の出力の、ファイルの数・足した行・消した行（バイナリは行に数えない）
+pub fn numstat_sum(out: &str) -> (usize, u64, u64) {
+    let mut sum = (0, 0, 0);
+    for l in out.lines() {
+        let mut it = l.splitn(3, '\t');
+        if let (Some(a), Some(r), Some(_)) = (it.next(), it.next(), it.next()) {
+            sum.0 += 1;
+            sum.1 += a.parse::<u64>().unwrap_or(0);
+            sum.2 += r.parse::<u64>().unwrap_or(0);
+        }
+    }
+    sum
+}
+
 /// commit の件名の一覧（新しい順）から、何をしたかの短い文（いちばん古い件名。ほかにもあれば「ほか N 件」）
 pub fn summary_of(log: &str) -> String {
     let subjects: Vec<&str> = log.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
@@ -201,6 +215,9 @@ async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Re
     // 何を変えたか（この作業の commit の件名。準備で commit・rebase したあと、取ってきた先頭（FETCH_HEAD）からの分を読む）。
     // 声で「何をしたか」を 1 文で伝える
     let summary = summary_of(&git::run_wt(&wt, &["log", "--format=%s", "FETCH_HEAD..HEAD"]).unwrap_or_default());
+    // 変えた量を残す（取り込んだあと worktree を消しても、作業の一覧で規模が分かるように。2026-12-03）
+    let (files, added, removed) = numstat_sum(&git::run_wt(&wt, &["diff", "--numstat", "FETCH_HEAD", "HEAD"]).unwrap_or_default());
+    let _ = app.store.add_task_event(id, "stat", &json!({ "files": files, "added": added, "removed": removed }));
     // 元が進んでいたら、rebase した中身でもう一度確かめる
     if rebased && !repo.check_command.trim().is_empty() {
         let oc = app.opencode().ok_or("OpenCode を使えません")?;

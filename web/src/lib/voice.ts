@@ -20,6 +20,8 @@ export interface VoiceSettings {
   endSilenceMs: number;
   followUp: boolean;
   bargeIn: boolean;
+  /** 「アルタイル」のほかの呼びかけの言葉 */
+  wakeWords: string[];
 }
 
 export interface VoiceProposal {

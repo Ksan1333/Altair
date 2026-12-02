@@ -198,10 +198,13 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     s.add_task_event(&rv.id, "check", &json!({ "command": "npm run check", "passed": true, "code": 0, "timedOut": false, "secs": 41, "tail": "" }))?;
     s.add_task_event(&rv.id, "merge.start", &json!({}))?;
     s.add_task_event(&rv.id, "merge.review", &json!({}))?;
+    // 変えた量（作業の一覧の「変えた行」。2026-12-03）
+    s.add_task_event(&rv.id, "stat", &json!({ "files": 4, "added": 128, "removed": 37 }))?;
     s.conn().execute("UPDATE tasks SET result = '確認が通りました。差分を見て、取り込むか決めてください' WHERE id = ?1", rusqlite::params![rv.id])?;
     // 取り込み待ちが 2 件以上あると、一覧に「まとめて取り込む」が出る
     let rv2 = task("設定の説明を足す", &web, "review", 20, 300)?;
     s.add_task_event(&rv2.id, "merge.review", &json!({ "summary": "設定の説明を足す" }))?;
+    s.add_task_event(&rv2.id, "stat", &json!({ "files": 1, "added": 12, "removed": 0 }))?;
     let wf = task("テストを毎回流す", &tool, "stuck", 50, 300)?;
     s.add_task_event(&wf.id, "merge.start", &json!({}))?;
     s.add_task_event(&wf.id, "stuck", &json!({ "why": "workflow" }))?;
@@ -297,6 +300,20 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     .map_err(std::io::Error::other)?;
     s.add_message(&rel.id, "user", &with_file, None, None, "ok")?;
     s.add_message(&rel.id, "assistant", "「1.2.0：書き出しと並べ替え」はどうでしょう。", Some("deepseek/deepseek-flash"), Some(0.0001), "ok")?;
+    // 調べた返事（架空。出典はふだん閉じておく。2026-12-03）
+    let found = s.add_conversation("テンキー付きのキーボード", "pc")?;
+    s.add_message(&found.id, "user", "テンキー付きで静かなキーボードを見比べて", None, None, "ok")?;
+    s.add_message(
+        &found.id,
+        "assistant",
+        &format!(
+            "静かさで選ぶなら、メンブレンの[製品A]か、静音軸の[製品B]です。{}\n- [比べた記事] https://example.com/keyboards\n- [製品Aの説明] https://example.com/a",
+            altair_core::search::SOURCES_HEAD
+        ),
+        Some("deepseek/deepseek-flash"),
+        Some(0.0002),
+        "ok",
+    )?;
     // アーティファクトの会話（架空。ピン止めしておく。2026-12-02）
     let art = s.add_conversation("設定画面の案", "pc")?;
     s.add_message(&art.id, "user", "sample-app の設定画面の案を、スイッチを押せる形で作って", None, None, "ok")?;

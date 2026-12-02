@@ -23,7 +23,8 @@ const SYSTEM: &str = "あなたは Altair です。持ち主の自宅の PC で�
 - 分からないことは分からないと言い、確かめていないことを確かめたように言いません。\n\
 - 天気・ニュース・値段など新しい情報や、知らないことを聞かれたら、道具 web_search があれば使って調べてから答えます。\n\
 - リポジトリのファイルは見えません。コードを直す頼みだと思ったら、作業として頼むよう勧めます（画面の「作業にする」）。\n\
-- 前の返事に「[web_search で調べた結果をもとにした返事]」とあれば、それは実際に調べて答えたものです。調べていないと言ったり、取り消したりしません。";
+- 前の返事に「[web_search で調べた結果をもとにした返事]」とあれば、それは実際に調べて答えたものです。調べていないと言ったり、取り消したりしません。\n\
+- 物（製品・場所・料理など）を挙げて見比べる頼みや「写真を見せて」と言われたら、web_search で調べます。見つかった画像は画面に写真として出ます（画像は貼れないと言いません）。";
 
 /// 履歴に入れる文。検索して答えた返事には、調べたことを書き添える（2026-12-01：検索して答えた次の返事で、
 /// モデルが道具を使ったことを覚えておらず「検索して確かめたものではない」と取り消した）
@@ -135,6 +136,7 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
 
     let mut text = String::new();
     let mut hits: Vec<crate::search::Hit> = Vec::new();
+    let mut images: Vec<String> = Vec::new();
     let mut broken = false;
     let mut cut = false;
     // 「止める」（2026-12-02）。前の返事で残った頼みは消してから始める
@@ -222,6 +224,7 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
                     match crate::search::search(&search_base, search_key.as_deref().unwrap_or_default(), &q).await {
                         Ok(found) => {
                             hits.extend(found.hits.iter().cloned());
+                            images.extend(found.images.iter().cloned());
                             crate::search::tool_result(&found)
                         }
                         Err(e) => json!({ "error": e }).to_string(),
@@ -239,7 +242,7 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
     }
     let (usd, calls) = app.store.conversation_usd_since(conversation_id, started)?;
     let usd = (calls > 0).then_some(usd);
-    let footer = crate::search::sources_footer(&hits);
+    let footer = crate::search::sources_footer(&hits, &images);
     if stopped {
         app.chat_stop_requested(conversation_id, false);
         let note = if text.trim().is_empty() { STOPPED_EMPTY.to_string() } else { format!("{}\n{STOPPED_NOTE}", text.trim_end()) };

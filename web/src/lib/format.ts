@@ -168,3 +168,10 @@ export function approvalDetail(body: { command?: string; patterns?: string[]; di
   if (typeof body.directory === "string") return body.directory;
   return "";
 }
+
+/** トークンの数「860」「1.2 万」「35 万」 */
+export function tokens(n: number): string {
+  if (n < 10_000) return n.toLocaleString("ja-JP");
+  const man = n / 10_000;
+  return `${man < 100 ? man.toFixed(1).replace(/\.0$/, "") : Math.round(man).toLocaleString("ja-JP")} 万`;
+}

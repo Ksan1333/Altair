@@ -8,6 +8,16 @@ const NAMES: [&str; 8] = ["アルタイル", "アルタイール", "アルタイ
 /// 名前の前に付けてよい呼びかけ
 const CALLS: [&str; 7] = ["ネエ", "ネー", "ネェ", "オイ", "ヘイ", "HEY", "ハイ"];
 
+/// 持ち主が足した呼びかけの言葉（設定の「呼びかけの言葉」。2026-12-03 ユーザーの希望「反応しやすい言葉で呼びかけたい」）。
+/// 比べる用の形（カタカナ・大文字）で持つ
+static EXTRA: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+
+/// 足した呼びかけの言葉を入れ替える（2 文字より短いものは、ふだんの言葉で呼んだことになりやすいので使わない）
+pub fn set_extra_names(words: &[String]) {
+    let list: Vec<String> = words.iter().map(|w| norm(w)).filter(|w| w.chars().count() >= 3).collect();
+    *EXTRA.write().unwrap_or_else(|e| e.into_inner()) = list;
+}
+
 /// 呼びかけなら、名前のあとに続けて言ったこと（なければ空）を返す。呼びかけでなければ None
 pub fn wake_split(heard: &str) -> Option<String> {
     let chars: Vec<char> = heard.chars().collect();
@@ -35,7 +45,8 @@ pub fn wake_split(heard: &str) -> Option<String> {
             break;
         }
     }
-    let exact = NAMES.iter().filter(|n| rest.starts_with(*n)).map(|n| n.chars().count()).max();
+    let extra = EXTRA.read().unwrap_or_else(|e| e.into_inner()).clone();
+    let exact = NAMES.iter().copied().chain(extra.iter().map(String::as_str)).filter(|n| rest.starts_with(*n)).map(|n| n.chars().count()).max();
     // 1 音だけ違う聞き違い（「アルタイム」「アルカイル」など）も名前とみなす。ア で始まるものだけ（2026-12-01：呼んでも認識しないと言われた）
     let head: Vec<char> = rest.chars().take(6).collect();
     let fuzzy = sounds_like_name(rest);
@@ -68,7 +79,8 @@ pub fn wake_split(heard: &str) -> Option<String> {
 /// 「あだたいで」と聞き取られて認めなかった）。ラ行・ダ行・ナ行を同じ音、タとダを同じ音とみなす
 fn same_sound(a: char, b: char) -> bool {
     const R: &str = "ラリルレロダヂヅデドナニヌネノ";
-    const T: &str = "タダトド";
+    // チ：「アルチャイル」と聞き取られた（2026-12-02）
+    const T: &str = "タダトドチ";
     a == b || (R.contains(a) && R.contains(b)) || (T.contains(a) && T.contains(b))
 }
 
@@ -76,11 +88,32 @@ fn same_sound(a: char, b: char) -> bool {
 /// ア で始まり、似た音を同じとみなして 1 音までの違いのもの（足す・消す・替える）
 fn sounds_like_name(rest: &str) -> Option<usize> {
     let name = ['ア', 'ル', 'タ', 'イ', 'ル'];
-    let head: Vec<char> = rest.chars().take(6).collect();
-    if head.first() != Some(&'ア') {
+    // 小さい ャュョ などは前の音に付くので、比べるときは数えない（「アルチャイル」を「アルチイル」として比べる）。返す長さは元の文字で
+    let all: Vec<char> = rest.chars().take(8).collect();
+    if all.first() != Some(&'ア') {
         return None;
     }
-    (4..=head.len()).map(|n| (edit_distance_by(&head[..n], &name, same_sound), n)).filter(|(d, _)| *d <= 1).min_by_key(|(d, n)| (*d, std::cmp::Reverse(*n))).map(|(_, n)| n)
+    let small = |c: &char| "ャュョァィゥェォ".contains(*c);
+    let mut head = Vec::new();
+    let mut at = Vec::new();
+    for (i, c) in all.iter().enumerate() {
+        if !small(c) {
+            head.push(*c);
+            at.push(i);
+        }
+        if head.len() == 6 {
+            break;
+        }
+    }
+    // 名前の n 音目までに当たる元の文字の数（後ろに付く小さい字も含める）
+    let len_of = |n: usize| {
+        let mut end = at.get(n - 1).map_or(all.len(), |i| i + 1);
+        while all.get(end).is_some_and(small) {
+            end += 1;
+        }
+        end
+    };
+    (4..=head.len()).map(|n| (edit_distance_by(&head[..n], &name, same_sound), n)).filter(|(d, _)| *d <= 1).min_by_key(|(d, n)| (*d, std::cmp::Reverse(*n))).map(|(_, n)| len_of(n))
 }
 
 /// 文字の並びの違い（足す・消す・替えるの回数）
@@ -276,5 +309,26 @@ mod tests {
         assert_eq!(wake_split("昨日アルタイルの話をした"), None);
         assert_eq!(wake_split(""), None);
         assert_eq!(wake_split("ある日のこと"), None);
+    }
+}
+
+#[cfg(test)]
+mod more_tests {
+    use super::*;
+
+    #[test]
+    fn 小さい字を挟んだ聞き違いと_足した呼びかけの言葉() {
+        // 2026-12-02 の記録で認めなかったもの
+        assert_eq!(wake_split("アルチャイル、明日の予定は？").as_deref(), Some("明日の予定は？"));
+        assert_eq!(wake_split("アルチャイル").as_deref(), Some(""));
+        // ふだんの言葉は呼びかけにしない
+        assert_eq!(wake_split("ありがとう"), None);
+        // 足した言葉（短すぎるものは使わない）
+        set_extra_names(&["ポラリス".into(), "ね".into()]);
+        assert_eq!(wake_split("ポラリス、天気を教えて").as_deref(), Some("天気を教えて"));
+        assert_eq!(wake_split("ねえ、ポラリス").as_deref(), Some(""));
+        assert_eq!(wake_split("ね、それで"), None);
+        set_extra_names(&[]);
+        assert_eq!(wake_split("ポラリス、天気を教えて"), None);
     }
 }

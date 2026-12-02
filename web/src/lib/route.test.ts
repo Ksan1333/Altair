@@ -29,6 +29,9 @@ describe("画面の道", () => {
     expect(parseRoute("#/settings/notify")).toEqual({ name: "notices" });
     expect(navKey({ name: "notices" }, false)).toBe("notices");
     expect(navKey({ name: "notices" }, true)).toBe("more");
+    expect(parseRoute("#/tech")).toEqual({ name: "tech" });
+    expect(navKey({ name: "tech" }, false)).toBe("tech");
+    expect(navKey({ name: "tech" }, true)).toBe("more");
   });
 
   it("作業の詳しい画面は「作業」、Vega では記憶・設定は「その他」を選んだ形", () => {

@@ -1,37 +1,102 @@
-// 字幕：Altair が声で言っていること（返事・作業の知らせ）を画面の下に出す（2026-12-01 ユーザーの希望
-// 「何を言っているか分かりにくい。文章を画面のどこかに出してほしい」）。言い終わっても 8 秒は残し、押すとその会話を開く。
-// 開いている会話の画面では、会話の中に出るので出さない。
-import { useEffect, useState } from "react";
+// 字幕：声のやりとりを吹き出しで出す（2026-12-01 ユーザーの希望「何を言っているか分かりにくい。文章を画面のどこかに出して」、
+// 2026-12-03「キャラから吹き出しで出てる感じに。私も簡単なアイコン（〇）を左に置いて、会話してるみたいに。
+// 発話が終わる前に字幕が消える→発話が終わったらに。お知らせや設定とかぶらないように。会話が 2 つくらい出るように」）。
+// - Altair の吹き出しは右（右下のキャラクターの方へしっぽ）、自分の吹き出しは左の〇から
+// - 直近の 2 往復（会話の記録から読む）と、いま作っている返事（アーティファクトの中身は出さない）
+// - 出しておくのは、やりとりの間と、声が流れ終わるまで（口の動きの知らせから流し終わる時刻が分かる）
+// - 開いている会話の画面では、会話の中に出るので出さない。押すとその会話を開く
+import { useEffect, useRef, useState } from "react";
+import { captionText } from "../lib/artifact";
+import type { ChatMessage } from "../lib/chat";
+import { useLive } from "../lib/live";
 import { go } from "../lib/route";
+import { useData } from "../lib/useData";
 import { useVoice } from "../lib/voice";
 
-const LINGER_MS = 8_000;
+/** 出す吹き出しの数（2 往復） */
+const BUBBLES = 4;
+/** 声が流れ終わってから消すまで */
+const AFTER_MS = 400;
+
+interface Bubble {
+  who: "me" | "altair";
+  text: string;
+  key: string;
+}
+
+/** 会話の記録といま作っている返事から、出す吹き出しを決める（新しいものが下） */
+export function bubblesOf(messages: ChatMessage[], partial: string, listening: boolean): Bubble[] {
+  const out: Bubble[] = messages
+    .filter((m) => m.status !== "notice" && m.status !== "error")
+    .map((m) => ({ who: m.role === "user" ? ("me" as const) : ("altair" as const), text: captionText(m.text), key: String(m.id) }));
+  const live = captionText(partial);
+  if (live) {
+    // 記録にもう入っている返事なら重ねない
+    const last = out[out.length - 1];
+    if (!(last && last.who === "altair" && last.text === live)) out.push({ who: "altair", text: live, key: "live" });
+  }
+  if (listening) out.push({ who: "me", text: "…", key: "listening" });
+  return out.filter((b) => b.text).slice(-BUBBLES);
+}
 
 export function Caption({ openConversationId }: { openConversationId: string | null }) {
+  const live = useLive();
   const v = useVoice();
-  const [shown, setShown] = useState<{ text: string; conv: string | null } | null>(null);
+  const [speakingUntil, setSpeakingUntil] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  const conv = useRef<string | null>(null);
+  if (v.conversationId) conv.current = v.conversationId;
 
-  // 返事の文が来たら出す。聞き始めたら消す
+  // 声が流れ終わる時刻（口の動きの知らせ：流し始める時刻・間隔・数）
   useEffect(() => {
-    if (v.partial) setShown({ text: v.partial, conv: v.conversationId });
-    else if (v.state === "listening" || v.state === "hearing") setShown(null);
-  }, [v.partial, v.state, v.conversationId]);
+    const on = (e: Event) => {
+      const d = (e as CustomEvent).detail as { type: string; atMs?: number; stepMs?: number; levels?: number[]; state?: string } | null;
+      if (d?.type === "mouth" && d.atMs != null && d.stepMs && d.levels) {
+        const end = d.atMs + d.stepMs * d.levels.length;
+        setSpeakingUntil((u) => Math.max(u, end));
+      }
+      // 割り込んで聞き始めたら、残りの声は流れない
+      if (d?.type === "state" && (d.state === "listening" || d.state === "hearing")) setSpeakingUntil(0);
+    };
+    window.addEventListener("altair:voice", on);
+    return () => window.removeEventListener("altair:voice", on);
+  }, []);
 
-  // 言い終わったら少し残して消す
+  const active = v.state !== "idle";
+  const speaking = now < speakingUntil + AFTER_MS;
+  const shown = active || speaking || !!v.partial;
+  // 流れ終わるまで時計を進める（流れ終わったら消す）
   useEffect(() => {
-    if (!shown || v.state !== "idle") return;
-    const t = window.setTimeout(() => setShown(null), LINGER_MS);
-    return () => window.clearTimeout(t);
-  }, [shown, v.state]);
+    if (!speaking && !active) return;
+    const t = window.setInterval(() => setNow(Date.now()), 200);
+    return () => window.clearInterval(t);
+  }, [speaking, active]);
+  useEffect(() => setNow(Date.now()), [speakingUntil]);
 
-  if (!shown || (shown.conv != null && shown.conv === openConversationId)) return null;
-  const open = () => shown.conv && go({ name: "chat", id: shown.conv });
+  const id = conv.current;
+  const detail = useData<{ messages: ChatMessage[] }>(shown && id ? `/api/conversations/${id}` : null);
+  const reload = detail.reload;
+  useEffect(() => {
+    if (shown && id) reload();
+  }, [v.version, v.state, shown, id, reload]);
+
+  if (!shown || (id != null && id === openConversationId)) return null;
+  const list = bubblesOf(detail.data?.messages ?? [], v.partial, v.state === "listening" || v.state === "hearing");
+  if (list.length === 0) return null;
+  const open = () => id && go({ name: "chat", id });
   return (
-    <div className="caption" role="status" aria-live="polite">
-      <button type="button" className="caption-body" onClick={open} disabled={!shown.conv} title={shown.conv ? "この会話を開く" : undefined}>
-        <span className="caption-who">Altair</span>
-        <span className="caption-text">{shown.text}</span>
-      </button>
+    <div className={`vtalk${live.vega ? " vtalk-vega" : ""}`} role="status" aria-live="polite" aria-label="声のやりとり">
+      <ol className="vtalk-list">
+        {list.map((b) => (
+          <li key={b.key} className={`vtalk-row vtalk-${b.who}`}>
+            {b.who === "me" && <span className="vtalk-me-icon" aria-label="あなた" />}
+            <button type="button" className="vtalk-bubble" onClick={open} disabled={!id} title={id ? "この会話を開く" : undefined}>
+              {b.who === "altair" && <span className="vtalk-who">Altair</span>}
+              <span className="vtalk-text">{b.text}</span>
+            </button>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }
