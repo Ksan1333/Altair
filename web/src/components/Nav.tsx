@@ -19,7 +19,6 @@ export function SideNav({ current, home, waiting }: { current: NavKey; home: Hom
     homeItem(home),
     { key: "chat", label: "会話", icon: "chat", route: { name: "chat" } },
     { key: "work", label: "作業", icon: "work", route: { name: "work" } },
-    { key: "tasks", label: "タスク", icon: "tasks", route: { name: "tasks" } },
     { key: "spend", label: "支出", icon: "spend", route: { name: "spend" } },
     { key: "memory", label: "記憶", icon: "memory", route: { name: "memory" } },
   ];

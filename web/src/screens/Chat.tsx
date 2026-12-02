@@ -3,7 +3,7 @@
 // 声（M3）：PC で入れていれば送る欄の横に話すボタン（Vega は声を使わない）。声で頼まれた作業の提案は「頼む・やめる」で答えられる。返事の下に、使った記憶と覚えたこと（取り消せる）を出す（M4）。
 // ピン止め（2026-12-02）：一覧の右クリック（Vega は長押し）と見出しのボタンで。ピン止めした会話は一覧の上にまとめる。
 // アーティファクト（2026-12-02）：返事の中の印をカードにし、押すと PC は会話の右、Vega は画面いっぱいに中身を開く。返事で作ったら自動で開く。
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ArtifactCard, ArtifactDraft, ArtifactPanel } from "../components/ArtifactPanel";
 import { Icon } from "../components/Icon";
 import { Menu, useMenu } from "../components/Menu";
@@ -11,7 +11,7 @@ import { TalkButton, useVoiceStatus } from "../components/TalkButton";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
 import { lastMark, segments, type Artifact } from "../lib/artifact";
-import { say, type ChatMessage, type Conversation } from "../lib/chat";
+import { dayGroups, FILE_MAX, fileParts, FILES_MAX, isTextFile, say, type Attached, type ChatMessage, type Conversation } from "../lib/chat";
 import { ago, clock, yen } from "../lib/format";
 import { useLive } from "../lib/live";
 import { go } from "../lib/route";
@@ -21,6 +21,9 @@ import { answerProposal, creditOf, focusConversation, STATE_LABEL, useVoice, typ
 import { MODELS, requestNewWork } from "./Work";
 
 const MODEL_KEY = "altair.chat.model";
+/** 返事の最初の言葉がこれより遅いと謝る（本体の chat::SLOW_AFTER と同じ） */
+const SLOW_MS = 6000;
+const SLOW_LINE = "ごめんね、時間がかかってるよ。";
 
 /** 新しい会話で作ったアーティファクトは、会話の道に移ったあとで開く（画面が作り直されるため） */
 let openAfterStart: { id: string; version: number } | null = null;
@@ -90,10 +93,15 @@ export function Chat({ id }: { id?: string }) {
         <>
           <h3 className="chat-group">ピン止め</h3>
           <ul>{pinned.map(row)}</ul>
-          {others.length > 0 && <h3 className="chat-group">ほかの会話</h3>}
         </>
       )}
-      <ul>{others.map(row)}</ul>
+      {/* ほかの会話は、最後に話した日で分ける */}
+      {dayGroups(others).map((g) => (
+        <Fragment key={g.label}>
+          <h3 className="chat-group">{g.label}</h3>
+          <ul>{g.items.map(row)}</ul>
+        </Fragment>
+      ))}
     </nav>
   );
 
@@ -183,11 +191,51 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
   const [streaming, setStreaming] = useState<string | null>(null);
   // Web を検索している言葉（返事を書いている間だけ）
   const [searching, setSearching] = useState<string | null>(null);
+  // モデルが考えている（推論の途中）・返事の最初の言葉が遅い（6 秒。2026-12-02 ユーザーの希望「時間がかかるときは謝って」）
+  const [thinking, setThinking] = useState(false);
+  const [slow, setSlow] = useState(false);
   const [text, setText] = useState("");
+  // 付けるファイル（文字のファイルだけ。2026-12-02 ユーザーの希望「ファイルを送る機能」）
+  const [files, setFiles] = useState<Attached[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const attach = async (list: FileList | File[]) => {
+    const picked = Array.from(list);
+    const next = [...files];
+    for (const f of picked) {
+      if (next.length >= FILES_MAX) {
+        setError(`ファイルは 1 回に ${FILES_MAX} つまでです`);
+        break;
+      }
+      // 4 倍より大きいものは読まずに断る（文字は 1 字 1〜4 バイト）
+      if (f.size > FILE_MAX * 4) {
+        setError(`「${f.name}」が大きすぎます（1 つ ${FILE_MAX.toLocaleString()} 文字まで）`);
+        continue;
+      }
+      const body = await f.text();
+      if (!isTextFile(body)) {
+        setError(`「${f.name}」は文字のファイルではないので送れません（画像などは DeepSeek が読めません）`);
+        continue;
+      }
+      if (body.length > FILE_MAX) {
+        setError(`「${f.name}」が長すぎます（1 つ ${FILE_MAX.toLocaleString()} 文字まで）`);
+        continue;
+      }
+      next.push({ name: f.name, text: body });
+    }
+    setFiles(next);
+  };
   const [model, setModel] = useState(() => localStorage.getItem(MODEL_KEY) ?? MODELS[0].id);
   const [error, setError] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
   const busy = streaming !== null;
+  // 送ってから最初の言葉が来ないまま（調べている間は除く）6 秒たったら謝る
+  const waiting = streaming === "" && !searching;
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setTimeout(() => setSlow(true), SLOW_MS);
+    return () => clearTimeout(t);
+  }, [waiting]);
 
   useEffect(() => {
     if (detail.data && !busy) setMessages(detail.data.messages);
@@ -222,19 +270,23 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
   const send = async (e?: FormEvent) => {
     e?.preventDefault();
     const t = text.trim();
-    if (!t || busy) return;
+    if ((!t && files.length === 0) || busy) return;
+    const sending = files;
     setError("");
     setStreaming("");
     localStorage.setItem(MODEL_KEY, model);
     let started: Conversation | null = null;
     try {
-      await say({ conversationId: id, text: t, model }, (ev) => {
+      await say({ conversationId: id, text: t, model, files: sending }, (ev) => {
         if (ev.type === "start") {
           started = ev.conversation;
           setText("");
+          setFiles([]);
           setMessages((m) => [...m, ev.message]);
         } else if (ev.type === "searching") {
           setSearching(ev.query);
+        } else if (ev.type === "thinking") {
+          setThinking(true);
         } else if (ev.type === "delta") {
           setStreaming((s) => (s ?? "") + ev.text);
         } else if (ev.type === "done") {
@@ -254,9 +306,13 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
     } finally {
       setStreaming(null);
       setSearching(null);
+      setThinking(false);
+      setSlow(false);
       // 使った記憶・覚えたことを読み直す
       if (id) detail.reload();
       onChanged();
+      // 最初の返事のあと、本体が裏で題名を付ける。付いた頃に一覧を読み直す
+      window.setTimeout(onChanged, 5000);
       if (!id && started) onStarted(started);
     }
   };
@@ -311,8 +367,9 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
           <li className="msg msg-assistant">
             <div className="msg-head">
               <span className="msg-who">Altair</span>
-              <span className="sub">{searching ? `「${searching}」を Web で調べています…` : "返事を書いています…"}</span>
+              <span className="sub">{searching ? `「${searching}」を Web で調べています…` : thinking && !streaming ? "考えています…" : "返事を書いています…"}</span>
             </div>
+            {slow && !streaming && <p className="msg-text msg-slow">{SLOW_LINE}</p>}
             <MessageBody text={streaming ?? ""} artifacts={artifacts} opened={opened} onOpen={setOpened} />
           </li>
         )}
@@ -341,7 +398,35 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
         </p>
       )}
       </div>
-      <form className="composer" onSubmit={send}>
+      <form
+        className={`composer${dragging ? " dragging" : ""}`}
+        onSubmit={send}
+        onDragOver={(e) => {
+          if (busy || !e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          if (!busy && e.dataTransfer.files.length) void attach(e.dataTransfer.files);
+        }}
+      >
+        {files.length > 0 && (
+          <ul className="attached" aria-label="付けたファイル">
+            {files.map((f, i) => (
+              <li key={i} className="attached-item">
+                <Icon name="file" size={14} />
+                <span>{f.name}</span>
+                <span className="sub">{f.text.split("\n").length} 行</span>
+                <button type="button" className="link" aria-label={`${f.name} を外す`} onClick={() => setFiles(files.filter((_, j) => j !== i))}>
+                  外す
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         <textarea
           aria-label="Altair に話すこと"
           value={text}
@@ -360,13 +445,35 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
               </option>
             ))}
           </select>
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              if (e.target.files) void attach(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            className="btn"
+            onClick={() => fileInput.current?.click()}
+            disabled={busy}
+            aria-label="ファイルを付ける"
+            title={live.vega ? "文字のファイルを付ける" : "文字のファイルを付ける（ここへ落としても付けられます）"}
+          >
+            <Icon name="file" />
+            {/* Vega は幅が足りないので記号だけ */}
+            {!live.vega && "ファイル"}
+          </button>
           {voiceOn && !live.vega && (
             <TalkButton className="btn talk-inline" conversationId={id} follow={!id}>
               <Icon name="mic" />
               話す
             </TalkButton>
           )}
-          <button type="submit" className="btn primary" disabled={busy || !text.trim()}>
+          <button type="submit" className="btn primary" disabled={busy || (!text.trim() && files.length === 0)}>
             送る
           </button>
         </div>
@@ -384,7 +491,33 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
 }
 
 /** 返事の文：文の切れはし・アーティファクトのカード・書いている途中のカード */
-function MessageBody({ text, artifacts, opened, onOpen }: { text: string; artifacts: Artifact[]; opened: { id: string; version: number } | null; onOpen: (o: { id: string; version: number }) => void }) {
+function MessageBody(props: { text: string; artifacts: Artifact[]; opened: { id: string; version: number } | null; onOpen: (o: { id: string; version: number }) => void }) {
+  // 付けたファイルは、たためる囲みにする（名前と行数。開くと中身）
+  const parts = fileParts(props.text);
+  if (parts.length === 1 && parts[0].type === "text") return <TextBody {...props} />;
+  return (
+    <>
+      {parts.map((p, i) =>
+        p.type === "text" ? (
+          <TextBody key={i} {...props} text={p.text} />
+        ) : (
+          <details key={i} className="msg-file">
+            <summary>
+              <Icon name="file" size={14} />
+              <span>{p.name}</span>
+              <span className="sub">{p.body.split("\n").length} 行</span>
+            </summary>
+            <pre>
+              <code>{p.body}</code>
+            </pre>
+          </details>
+        ),
+      )}
+    </>
+  );
+}
+
+function TextBody({ text, artifacts, opened, onOpen }: { text: string; artifacts: Artifact[]; opened: { id: string; version: number } | null; onOpen: (o: { id: string; version: number }) => void }) {
   return (
     <>
       {segments(text).map((s, i) => {

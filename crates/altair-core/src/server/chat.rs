@@ -101,9 +101,13 @@ pub async fn remove(_caller: Caller, State(st): State<Shared>, Path(id): Path<St
 pub struct Say {
     /// 続ける会話。なければ新しく始める
     conversation_id: Option<String>,
+    #[serde(default)]
     text: String,
     /// 「プロバイダー/モデル」。なければ既定（DeepSeek）
     model: Option<String>,
+    /// 付けたファイル（文字のファイルだけ）
+    #[serde(default)]
+    files: Vec<chat::Attached>,
 }
 
 fn sse(v: &Value) -> Bytes {
@@ -111,13 +115,16 @@ fn sse(v: &Value) -> Bytes {
 }
 
 pub async fn say(caller: Caller, State(st): State<Shared>, Json(s): Json<Say>) -> ApiResult<Response> {
-    let text = s.text.trim().to_string();
-    if text.is_empty() {
+    let typed = s.text.trim().to_string();
+    if typed.is_empty() && s.files.is_empty() {
         return Err(ApiError::bad_request("話すことを書いてください"));
     }
-    if text.chars().count() > TEXT_MAX {
+    // 書いた文の長さだけを見る（付けたファイルは 1 つずつ別に上限がある）
+    if typed.chars().count() > TEXT_MAX {
         return Err(ApiError::bad_request(format!("1 回に送れるのは {TEXT_MAX} 文字までです")));
     }
+    let text = chat::with_files(&typed, &s.files).map_err(ApiError::bad_request)?;
+    // 題名は書いた文の頭（ファイルだけなら最初のファイルの名前。title_of が読み分ける）
     let conv = match s.conversation_id.as_deref() {
         Some(id) => st.store.conversation(id)?.ok_or_else(|| ApiError::not_found("その会話はありません"))?,
         None => st.store.add_conversation(&chat::title_of(&text), if caller.is_owner() { "pc" } else { "vega" })?,
@@ -140,13 +147,18 @@ pub async fn say(caller: Caller, State(st): State<Shared>, Json(s): Json<Say>) -
             let v = match ev {
                 Event::Delta(t) => json!({ "type": "delta", "text": t }),
                 Event::Searching(q) => json!({ "type": "searching", "query": q }),
+                Event::Thinking => json!({ "type": "thinking" }),
             };
             if open && out_tx.send(sse(&v)).await.is_err() {
                 open = false;
             }
         }
         let done = match making.await {
-            Ok(Ok(m)) => json!({ "type": "done", "message": message_view(&st, &m) }),
+            Ok(Ok(m)) => {
+                // 最初の返事のあと、題名を裏で付ける
+                crate::title::spawn(st.clone(), m.conversation_id.clone());
+                json!({ "type": "done", "message": message_view(&st, &m) })
+            }
             Ok(Err(e)) => {
                 tracing::error!("会話: 返事を記録できません: {e}");
                 json!({ "type": "error", "message": "返事を記録できませんでした" })

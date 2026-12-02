@@ -86,7 +86,8 @@ async fn 返事のアーティファクトを版にして残し_履歴には最�
     assert_eq!(st.store.artifact_versions(&a.id).unwrap()[0].message_id, Some(m1.id));
     {
         let sent = f.lock().unwrap();
-        assert_eq!(sent[0]["max_tokens"], 8192);
+        // 上限を付けると DeepSeek が考える部分で使い切り、本文が空になる（2026-12-02）
+        assert!(sent[0].get("max_tokens").is_none());
         assert!(sent[0]["messages"][0]["content"].as_str().unwrap().contains("<artifact title="), "指示に書き方がある");
     }
     // 直してもらう：同じ題名なので版 2。履歴には版 1 の中身を渡し、版 2 のあとは版 1 を短く書く
@@ -161,4 +162,42 @@ async fn 会話はvegaからもピン止めでき_一覧の先に出る() {
     let (s, _, _) = call(&st, "PUT", &format!("/api/conversations/{}/pin", old.id), &vega, true, Some(json!({ "pinned": false }))).await;
     assert_eq!(s, StatusCode::NO_CONTENT);
     assert!(st.store.conversation(&old.id).unwrap().unwrap().pinned_ms.is_none());
+}
+
+/// 考える部分だけで出力の上限に達し、本文がないまま止まる上流（2026-12-02 に本物の DeepSeek で起きた）
+async fn only_thinking() -> impl IntoResponse {
+    let mut out = String::new();
+    out.push_str(&format!("data: {}\n\n", json!({ "choices": [{ "delta": { "reasoning_content": "まず" } }] })));
+    out.push_str(&format!("data: {}\n\n", json!({ "choices": [{ "delta": { "reasoning_content": "考える" } }] })));
+    out.push_str(&format!("data: {}\n\n", json!({ "choices": [{ "delta": {}, "finish_reason": "length" }] })));
+    out.push_str("data: [DONE]\n\n");
+    ([("content-type", "text/event-stream")], out)
+}
+
+#[tokio::test]
+async fn 考えるだけで上限に達したら_理由を残し_考えている合図を1回送る() {
+    let app = Router::new().route("/deepseek/chat/completions", post(only_thinking));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let st = AppState::new(Store::open_in_memory().unwrap(), Settings::default(), None, Some("owner".into()));
+    st.set_chat_link(Some(ChatLink { base: url, token: "t".into() }));
+    let conv = st.store.add_conversation("試し", "pc").unwrap();
+    st.store.add_message(&conv.id, "user", "画面を作って", None, None, "ok").unwrap();
+    let (tx, mut rx) = mpsc::channel(64);
+    let m = chat::reply(&st, &conv.id, None, tx).await.unwrap();
+    assert_eq!((m.status.as_str(), m.text.as_str()), ("error", chat::CUT_EMPTY));
+    let mut events = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        events.push(e);
+    }
+    assert_eq!(events, vec![chat::Event::Thinking]);
+}
+
+#[test]
+fn 終わった理由と考えている行を読む() {
+    assert_eq!(chat::finish_of(r#"data: {"choices":[{"delta":{},"finish_reason":"length"}]}"#).as_deref(), Some("length"));
+    assert_eq!(chat::finish_of(r#"data: {"choices":[{"delta":{"content":"a"}}]}"#), None);
+    assert!(chat::is_reasoning(r#"data: {"choices":[{"delta":{"reasoning_content":"x"}}]}"#));
+    assert!(!chat::is_reasoning(r#"data: {"choices":[{"delta":{"content":"x"}}]}"#));
 }

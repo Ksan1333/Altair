@@ -262,9 +262,26 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
         pieces
     };
     let mut told_search = false;
-    while let Some(ev) = ev_rx.recv().await {
+    // 返事が遅いときは、黙って待たせずに 1 回だけ謝る（2026-12-02 ユーザーの希望）
+    let slow_at = tokio::time::Instant::now() + chat::SLOW_AFTER;
+    let mut told_slow = false;
+    loop {
+        let next = if told_slow || spoke {
+            ev_rx.recv().await
+        } else {
+            match tokio::time::timeout_at(slow_at, ev_rx.recv()).await {
+                Ok(ev) => ev,
+                Err(_) => {
+                    told_slow = true;
+                    let _ = say_tx.send(chat::SLOW_LINE.into()).await;
+                    continue;
+                }
+            }
+        };
+        let Some(ev) = next else { break };
         let d = match ev {
             Event::Delta(d) => d,
+            Event::Thinking => continue,
             // 調べている間、黙っていないように 1 回だけ言う
             Event::Searching(q) => {
                 let _ = tx.send(Out::Searching(q)).await;
@@ -313,6 +330,9 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
             None
         }
     };
+    if let Some(m) = message.as_ref().filter(|m| m.status == "ok") {
+        crate::title::spawn(app.clone(), m.conversation_id.clone());
+    }
     // 返事を作れなかったときは、その理由を読み上げる
     if !spoke && let Some(m) = message.as_ref().filter(|m| m.status != "ok") {
         let _ = say_tx.send(m.text.clone()).await;

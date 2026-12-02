@@ -32,6 +32,7 @@ pub mod log;
 pub mod notify;
 pub mod look;
 pub mod memory;
+pub mod title;
 #[cfg(test)]
 mod memory_tests;
 pub mod opencode;

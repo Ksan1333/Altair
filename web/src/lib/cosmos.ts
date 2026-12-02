@@ -188,6 +188,20 @@ export function twinkle(s: Star, t: number): number {
   return s.base * (0.55 + 0.45 * Math.sin(s.phase + t * s.hz * Math.PI * 2));
 }
 
+/**
+ * 声を聞いている間のきらめき（2026-12-02 ユーザーの希望「声を認識しているか分かりにくい」）。
+ * k（0〜1）が大きいほど、ふだんのまたたきから、速く強い点滅と少し大きな粒へ寄せる。戻り値は明るさ（0〜1）と大きさの倍率
+ */
+export function sparkle(s: Star, t: number, k: number): { alpha: number; scale: number } {
+  const calm = twinkle(s, t);
+  if (k <= 0) return { alpha: calm, scale: 1 };
+  // 星ごとに 1.5〜4 回／秒。2 乗して、暗い間を長く・光る瞬間を鋭くする
+  const wave = 0.5 + 0.5 * Math.sin(s.phase * 3 + t * (1.5 + s.hz * 10) * Math.PI * 2);
+  const flash = Math.min(1, 0.15 + wave * wave * 1.1);
+  const kk = Math.min(1, k);
+  return { alpha: calm + (flash - calm) * kk, scale: 1 + wave * wave * 0.9 * kk };
+}
+
 /** 浮かぶ星の位置（px）。下から上へ浮かび、上で消えたら下から出る */
 export function floaterAt(f: Floater, t: number, width: number, height: number): { x: number; y: number } {
   const span = height + 20;
@@ -356,6 +370,8 @@ export interface CosmosHandle {
   setEnergy(target: number): void;
   /** 呼びかけられた：針を一度大きく揺らす */
   kick(): void;
+  /** 声を聞いている強さ（0〜1）。遠くの星がきらめく */
+  setSparkle(target: number): void;
   /** 昼の天球の中心（null なら画面のまん中） */
   setCenter(c: SkyCenter | null): void;
   stop(): void;
@@ -386,6 +402,8 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
   let energy = 0;
   let energyTarget = 0;
   let kickAt = -1e9;
+  let glint = 0;
+  let glintTarget = 0;
   let lastDraw = performance.now();
   let center: SkyCenter | null = null;
   let moonArt: HTMLCanvasElement | null = null;
@@ -580,10 +598,12 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
       // 遠くの星：またたきながら、ゆっくり左へ流れる（1 分で画面の 1/40 ほど）
       ctx.fillStyle = colors.ink;
       const drift = (t / 60 / 40) % 1;
+      const k = still ? 0 : glint;
       for (const s of stars) {
         const x = (((s.x - drift) % 1) + 1) % 1;
-        ctx.globalAlpha = twinkle(s, t);
-        dot(x * w, s.y * h, s.r);
+        const sp = sparkle(s, t, k);
+        ctx.globalAlpha = sp.alpha;
+        dot(x * w, s.y * h, s.r * sp.scale);
       }
     } else {
       // てっぺんの近く（宇宙の黒が透ける所）にだけ、昼でも見える淡い星
@@ -591,8 +611,9 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
       for (const s of stars) {
         const d = Math.hypot(s.x * w - day.cx, s.y * h - day.cy) / day.r;
         if (d > day.stops[2]) continue;
-        ctx.globalAlpha = twinkle(s, t) * (1 - d / day.stops[2]) * 0.8;
-        dot(s.x * w, s.y * h, s.r);
+        const sp = sparkle(s, t, still ? 0 : glint);
+        ctx.globalAlpha = sp.alpha * (1 - d / day.stops[2]) * 0.8;
+        dot(s.x * w, s.y * h, s.r * sp.scale);
       }
       moon(t);
     }
@@ -623,6 +644,7 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
     const dt = Math.min(0.1, (now - lastDraw) / 1000);
     lastDraw = now;
     energy += (energyTarget - energy) * Math.min(1, dt * 2.5);
+    glint += (glintTarget - glint) * Math.min(1, dt * 4);
     const kickLeft = Math.max(0, 1 - (now - kickAt) / 1200);
     const e = still ? 0 : Math.min(1, energy + kickLeft * 0.8);
     needles.forEach((n, i) => {
@@ -729,6 +751,9 @@ export function startCosmos(canvas: HTMLCanvasElement, moving: boolean): CosmosH
     },
     kick() {
       kickAt = performance.now();
+    },
+    setSparkle(target) {
+      glintTarget = Math.max(0, Math.min(1, target));
     },
     setCenter(c) {
       center = c;

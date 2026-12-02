@@ -548,14 +548,28 @@ a.sb-item:hover {
 .app.pc .settings-page > .page-head {
   grid-column: 1 / -1;
 }
-.app.pc .settings-toc {
+.app.pc .settings-side {
   position: sticky;
   top: var(--space-6);
+  margin-top: var(--space-6);
+}
+/* 項目の名前の下（エージェントの下）にブラックホール（鍵の置き場） */
+.settings-keys {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-6);
+  width: max-content;
+  padding-left: var(--space-4);
+  font-size: var(--text-caption);
+}
+.app.pc .settings-toc {
   flex-direction: column;
   gap: 0;
   border-bottom: 0;
   border-left: 1px solid var(--line);
-  margin: var(--space-6) 0 0;
+  margin: 0;
 }
 .app.pc .settings-toc > a {
   padding: var(--space-2) var(--space-4);
@@ -1273,6 +1287,10 @@ a.sb-item:hover {
 }
 .msg-error .msg-text {
   color: var(--bad);
+}
+/* 返事が遅いときのひとこと（2026-12-02） */
+.msg-slow {
+  color: var(--sub);
 }
 /* 返事の下の記憶（M4）：使ったもの（たたむ）と、会話から覚えたもの（取り消せる） */
 .msg-memory {
@@ -2629,6 +2647,112 @@ details.more li + li {
   padding: 0;
   border: 0;
   border-radius: 0;
+  background: none;
+  font-size: inherit;
+}
+
+/* ---------- 作業の画面の下のリポジトリ（2026-12-02） ---------- */
+/* 下に止めておく。押すとそのリポジトリで新しい作業を開く。登録・変更は右のボタン（PC だけ） */
+.repo-dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-6) calc(-1 * var(--space-2)) 0;
+  padding: var(--space-3) var(--space-2);
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+[data-theme="light"] .repo-dock {
+  background: var(--sky-panel);
+}
+.repo-dock-label {
+  flex: none;
+}
+.repo-dock-list {
+  display: flex;
+  flex: 1;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-x: auto;
+}
+.repo-dock .chip {
+  flex: none;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+[data-surface="vega"] .repo-dock .chip {
+  min-height: 48px;
+}
+.repo-dock .chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.repo-dock .chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.repo-manage {
+  margin-bottom: var(--space-6);
+}
+
+/* ---------- 会話に付けるファイル（2026-12-02） ---------- */
+.composer.dragging textarea {
+  outline: 2px dashed var(--accent);
+  outline-offset: 2px;
+}
+.attached {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.attached-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.msg-file {
+  margin-top: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.msg-file > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  cursor: pointer;
+}
+.msg-file > pre {
+  max-height: 320px;
+  margin: 0;
+  padding: var(--space-3);
+  overflow: auto;
+  border-top: 1px solid var(--line);
+  background: var(--code-bg);
+  font-family: var(--font-code);
+  font-size: 13px;
+}
+.msg-file code {
+  display: block;
+  padding: 0;
+  border: 0;
   background: none;
   font-size: inherit;
 }

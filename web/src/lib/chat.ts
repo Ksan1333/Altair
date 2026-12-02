@@ -30,6 +30,7 @@ export type ChatEvent =
   | { type: "start"; conversation: Conversation; message: ChatMessage }
   | { type: "delta"; text: string }
   | { type: "searching"; query: string }
+  | { type: "thinking" }
   | { type: "done"; message: ChatMessage }
   | { type: "error"; message: string };
 
@@ -52,7 +53,7 @@ export function parseSse<T = ChatEvent>(buffer: string): { events: T[]; rest: st
 }
 
 /** 話して、返事を流しながら受け取る。onEvent は届いた順に呼ぶ */
-export async function say(body: { conversationId?: string; text: string; model?: string }, onEvent: (e: ChatEvent) => void, signal?: AbortSignal): Promise<void> {
+export async function say(body: { conversationId?: string; text: string; model?: string; files?: Attached[] }, onEvent: (e: ChatEvent) => void, signal?: AbortSignal): Promise<void> {
   let res: Response;
   try {
     res = await fetch("/api/chat", {
@@ -87,4 +88,62 @@ export async function say(body: { conversationId?: string; text: string; model?:
     events.forEach(onEvent);
   }
   parseSse(buffer + "\n\n").events.forEach(onEvent);
+}
+
+/**
+ * 会話の一覧を日にちで分ける（2026-12-02 ユーザーの希望）。最後に話した日で、今日・昨日・この 7 日・この 30 日、
+ * それより前は月ごと（「2026 年 10 月」）。並びは渡した順（新しい順）のまま、空の組は出さない
+ */
+export function dayGroups<T extends { updatedMs: number }>(items: T[], now = Date.now()): { label: string; items: T[] }[] {
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  const today = start.getTime();
+  const day = 86_400_000;
+  const labelOf = (ms: number) => {
+    if (ms >= today) return "今日";
+    if (ms >= today - day) return "昨日";
+    if (ms >= today - 6 * day) return "この 7 日";
+    if (ms >= today - 29 * day) return "この 30 日";
+    const d = new Date(ms);
+    return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`;
+  };
+  const out: { label: string; items: T[] }[] = [];
+  for (const it of items) {
+    const label = labelOf(it.updatedMs);
+    const last = out[out.length - 1];
+    if (last && last.label === label) last.items.push(it);
+    else out.push({ label, items: [it] });
+  }
+  return out;
+}
+
+/** 送るファイル（文字のファイルだけ）。本体の chat::Attached と同じ */
+export interface Attached {
+  name: string;
+  text: string;
+}
+/** 1 回に付けられる数と、1 つの長さ（文字）。本体の chat::FILES_MAX・FILE_MAX と同じ */
+export const FILES_MAX = 5;
+export const FILE_MAX = 100_000;
+
+/** 文字のファイルとして読めるか（NUL を含むものは画像などとみなす） */
+export function isTextFile(text: string): boolean {
+  return !text.includes("\u0000");
+}
+
+export type FilePart = { type: "text"; text: string } | { type: "file"; name: string; body: string };
+
+/** ひとことの文を、書いた文と付けたファイル（`<file name="…">…</file>`）に分ける */
+export function fileParts(text: string): FilePart[] {
+  const out: FilePart[] = [];
+  const re = /<file name="([^"\n]*)">\n([\s\S]*?)\n?<\/file>/g;
+  let at = 0;
+  for (const m of text.matchAll(re)) {
+    const i = m.index ?? 0;
+    if (i > at) out.push({ type: "text", text: text.slice(at, i) });
+    out.push({ type: "file", name: m[1], body: m[2].replaceAll("<\\/file>", "</file>") });
+    at = i + m[0].length;
+  }
+  if (at < text.length) out.push({ type: "text", text: text.slice(at) });
+  return out;
 }

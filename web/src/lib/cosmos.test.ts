@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BELL_PARTIALS, CRYSTAL_PARTIALS, CRYSTAL_SCALE, DARK_SCALE, masterGain } from "./ambience";
-import { CRATERS, chartGeometry, cloudDensity, dayChartGeometry, daySkyGeometry, floaterAt, makeFloaters, makeNeedles, makeStars, makeStreaks, moonGeometry, needleAngle, twinkle, valueNoise } from "./cosmos";
+import { CRATERS, chartGeometry, cloudDensity, dayChartGeometry, daySkyGeometry, floaterAt, makeFloaters, makeNeedles, makeStars, makeStreaks, moonGeometry, needleAngle, sparkle, twinkle, valueNoise } from "./cosmos";
 
 describe("背景の宇宙", () => {
   it("星は画面の広さに合わせて増え、400 で止まり、毎回同じ並びになる", () => {
@@ -170,5 +170,26 @@ describe("昼の空", () => {
     const g = daySkyGeometry(1000, 800, null);
     expect(g.cx).toBe(500);
     expect(g.cy).toBeLessThan(0);
+  });
+});
+
+describe("声を聞いている間のきらめき", () => {
+  const stars = makeStars(1280, 800);
+  it("k が 0 ならふだんのまたたきと同じ", () => {
+    for (const s of stars.slice(0, 20)) expect(sparkle(s, 12.3, 0)).toEqual({ alpha: twinkle(s, 12.3), scale: 1 });
+  });
+  it("k が 1 なら速く大きく点滅する（1 秒の中で明るさの幅が広がる）", () => {
+    const s = stars[3];
+    const span = (k: number) => {
+      const v = Array.from({ length: 60 }, (_, i) => sparkle(s, 10 + i / 60, k).alpha);
+      return Math.max(...v) - Math.min(...v);
+    };
+    expect(span(1)).toBeGreaterThan(span(0) * 2);
+    for (let i = 0; i < 60; i++) {
+      const p = sparkle(s, 10 + i / 60, 1);
+      expect(p.alpha).toBeGreaterThanOrEqual(0);
+      expect(p.alpha).toBeLessThanOrEqual(1);
+      expect(p.scale).toBeLessThanOrEqual(1.9 + 1e-9);
+    }
   });
 });

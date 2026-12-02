@@ -10,6 +10,7 @@ import { RUNNING, STOPPABLE, useLive } from "../lib/live";
 import { go, routeHash } from "../lib/route";
 import type { Repo, Task } from "../lib/types";
 import { useData } from "../lib/useData";
+import { RepoManager } from "./Settings";
 
 // Ctrl+N（ほかの画面からも）で新しい作業の欄を開く
 let pendingNew = false;
@@ -164,6 +165,10 @@ function MergeAll({ tasks }: { tasks: Task[] }) {
 export function Work() {
   const live = useLive();
   const [creating, setCreating] = useState(pendingNew);
+  // 下のリポジトリから頼むと、新しい作業の欄をそのリポジトリで開き直す
+  const [newKey, setNewKey] = useState(0);
+  const [managing, setManaging] = useState(false);
+  const repos = useData<{ repos: Repo[] }>("/api/repos", 60000);
   const now = Date.now();
   useEffect(() => {
     pendingNew = false;
@@ -193,7 +198,18 @@ export function Work() {
           </button>
         </div>
       </header>
-      {creating && <NewWork onClose={() => setCreating(false)} />}
+      {creating && <NewWork key={newKey} onClose={() => setCreating(false)} onManage={() => setManaging(true)} />}
+      {managing && (
+        <section className="panel repo-manage" aria-label="リポジトリの登録と変更">
+          <div className="section-head">
+            <h2>リポジトリの登録と変更</h2>
+            <button type="button" className="btn" onClick={() => setManaging(false)}>
+              閉じる
+            </button>
+          </div>
+          <RepoManager onChanged={repos.reload} />
+        </section>
+      )}
       <section className="section">
         <h2>動いている作業</h2>
         {active.length ? <WorkRows tasks={active} now={now} /> : <p className="sub">いま動いている作業はありません。</p>}
@@ -202,11 +218,39 @@ export function Work() {
         <h2>終わった作業</h2>
         {past.length ? <WorkRows tasks={past} now={now} /> : <p className="sub">まだありません。</p>}
       </section>
+      {/* 登録したリポジトリ（下に止めておく。2026-12-02 ユーザーの希望）。押すとそのリポジトリで新しい作業を開く */}
+      <footer className="repo-dock" aria-label="リポジトリ">
+        <span className="repo-dock-label sub">リポジトリ</span>
+        <ul className="repo-dock-list">
+          {(repos.data?.repos ?? []).map((r) => (
+            <li key={r.id}>
+              <button
+                type="button"
+                className="chip"
+                title={`${r.name} で新しい作業を頼む`}
+                onClick={() => {
+                  localStorage.setItem(LAST_REPO, r.id);
+                  setNewKey((k) => k + 1);
+                  setCreating(true);
+                }}
+              >
+                {r.name}
+              </button>
+            </li>
+          ))}
+          {repos.data && repos.data.repos.length === 0 && <li className="sub">まだありません</li>}
+        </ul>
+        {!live.vega && (
+          <button type="button" className="btn" onClick={() => setManaging((m) => !m)} aria-expanded={managing}>
+            登録・変更
+          </button>
+        )}
+      </footer>
     </div>
   );
 }
 
-function NewWork({ onClose }: { onClose: () => void }) {
+function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => void }) {
   const live = useLive();
   const toast = useToast();
   const repos = useData<{ repos: Repo[] }>("/api/repos");
@@ -253,9 +297,18 @@ function NewWork({ onClose }: { onClose: () => void }) {
       <h2>新しい作業</h2>
       {repos.data && list.length === 0 ? (
         <p className="sub">
-          まだリポジトリを登録していません。{live.vega ? "PC の Altair の" : ""}
-          <a href={routeHash({ name: "settings", section: "repos" })}>設定 › リポジトリ</a>
-          で登録してください。
+          まだリポジトリを登録していません。
+          {live.vega ? (
+            "PC の Altair の窓の、作業の画面の下にある「登録・変更」から登録してください。"
+          ) : (
+            <>
+              下の
+              <button type="button" className="link" onClick={onManage}>
+                登録・変更
+              </button>
+              から登録してください。
+            </>
+          )}
         </p>
       ) : (
         <>

@@ -19,7 +19,6 @@ import { NoticesScreen } from "./screens/Notices";
 import { Pair } from "./screens/Pair";
 import { Settings } from "./screens/Settings";
 import { Spend } from "./screens/Spend";
-import { Tasks } from "./screens/Tasks";
 import { requestNewWork, Work } from "./screens/Work";
 import { WorkDetail } from "./screens/WorkDetail";
 
@@ -84,7 +83,6 @@ const SCREEN_NAMES: Record<Route["name"], string> = {
   chat: "会話",
   work: "作業",
   "work-detail": "作業",
-  tasks: "タスク",
   spend: "支出",
   memory: "記憶",
   notices: "知らせ",
@@ -133,8 +131,6 @@ function Shell() {
         return <Work />;
       case "work-detail":
         return <WorkDetail id={route.id} />;
-      case "tasks":
-        return <Tasks />;
       case "spend":
         return <Spend />;
       case "settings":

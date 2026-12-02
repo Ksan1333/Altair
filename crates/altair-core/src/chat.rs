@@ -15,8 +15,6 @@ use tokio::sync::mpsc;
 const HISTORY: usize = 20;
 /// 1 回に送れる文字の長さ
 pub const TEXT_MAX: usize = 8_000;
-/// 1 回の返事の出力の上限（トークン。アーティファクトの HTML は長くなるので決めて渡す。OpenCode に見せている出力の上限と同じ）
-const MAX_OUTPUT: u32 = 8_192;
 /// 1 つの返事のために検索させる回数（そのあと 1 回、検索なしで答えさせる）
 const SEARCH_ROUNDS: usize = 2;
 
@@ -52,7 +50,20 @@ pub enum Event {
     Delta(String),
     /// Web を検索している（検索の言葉）
     Searching(String),
+    /// モデルが返事を書く前に考えている（推論の途中。1 回の頼みにつき 1 度だけ送る）
+    Thinking,
 }
+
+/// 返事の最初の言葉がこれより遅いと「時間がかかってる」と伝える（声は読み上げ、文字は画面に出す。2026-12-02 ユーザーの希望）
+pub const SLOW_AFTER: std::time::Duration = std::time::Duration::from_secs(6);
+/// 遅いときに言う言葉
+pub const SLOW_LINE: &str = "ごめんね、時間がかかってるよ。";
+
+/// 出力の上限で止まったのに、本文がないときの文（2026-12-02：出力の上限を 8,192 にしたら、DeepSeek が考える部分で
+/// 上限を使い切り、本文が空になった。上限は付けないことにした）
+pub const CUT_EMPTY: &str = "考える量がモデルの上限に達して、返事を書く前に止まりました。頼みを小さく分けて、もう一度送ってください";
+/// 出力の上限で、本文の途中で止まったときに足す文
+pub const CUT_NOTE: &str = "（返事が長くなりすぎて、ここで止まりました）";
 
 /// 会話にひとこと足して返事を作り、両方を記録する。返事の途中は `tx` に流す（画面が切れても最後まで作って残す）。
 /// 戻り値は記録した返事（失敗したときは status が error で、text が理由）。
@@ -122,8 +133,9 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
     let mut text = String::new();
     let mut hits: Vec<crate::search::Hit> = Vec::new();
     let mut broken = false;
+    let mut cut = false;
     for round in 0..=SEARCH_ROUNDS {
-        let mut body = json!({ "model": model_id, "stream": true, "stream_options": { "include_usage": true }, "max_tokens": MAX_OUTPUT, "messages": messages });
+        let mut body = json!({ "model": model_id, "stream": true, "stream_options": { "include_usage": true }, "messages": messages });
         if search_key.is_some() {
             body["tools"] = json!([crate::search::tool_spec()]);
             // 最後の回は検索させず、ここまでの結果で答えさせる
@@ -156,6 +168,7 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
         let mut calls = ToolCalls::default();
         let mut pending = Vec::<u8>::new();
         let mut stream = resp.bytes_stream();
+        let mut told_thinking = false;
         while let Some(chunk) = stream.next().await {
             let Ok(chunk) = chunk else {
                 broken = true;
@@ -166,6 +179,13 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
                 let line: Vec<u8> = pending.drain(..=pos).collect();
                 let line = String::from_utf8_lossy(&line);
                 calls.push_line(&line);
+                if finish_of(&line).as_deref() == Some("length") {
+                    cut = true;
+                }
+                if !told_thinking && is_reasoning(&line) {
+                    told_thinking = true;
+                    let _ = tx.send(Event::Thinking).await;
+                }
                 if let Some(delta) = delta_of(&line) {
                     said.push_str(&delta);
                     // 画面が切れていても、返事は最後まで作って残す
@@ -215,8 +235,10 @@ pub async fn reply_with(app: &AppState, conversation_id: &str, model: Option<&st
         return add_reply(app, conversation_id, &note, &model, usd, "stopped");
     }
     if text.trim().is_empty() {
-        return app.store.add_message(conversation_id, "assistant", "モデルが空の返事を返しました", Some(&model), usd, "error");
+        let why = if cut { CUT_EMPTY } else { "モデルが空の返事を返しました" };
+        return app.store.add_message(conversation_id, "assistant", why, Some(&model), usd, "error");
     }
+    let text = if cut { format!("{}\n{CUT_NOTE}", text.trim_end()) } else { text };
     let text = if footer.is_empty() { text } else { format!("{}{footer}", text.trim_end()) };
     let msg = add_reply(app, conversation_id, &text, &model, usd, "ok")?;
     if !used.is_empty() {
@@ -302,6 +324,20 @@ pub fn delta_of(line: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
 
+/// SSE の 1 行から、返事が終わった理由（`finish_reason`。上限で止まったら "length"）を取り出す
+pub fn finish_of(line: &str) -> Option<String> {
+    let data = line.trim().strip_prefix("data:")?.trim();
+    let v: Value = serde_json::from_str(data).ok()?;
+    v["choices"][0]["finish_reason"].as_str().map(str::to_string)
+}
+
+/// SSE の 1 行が、考えている途中（`reasoning_content`）か
+pub fn is_reasoning(line: &str) -> bool {
+    let Some(data) = line.trim().strip_prefix("data:") else { return false };
+    let Ok(v) = serde_json::from_str::<Value>(data.trim()) else { return false };
+    v["choices"][0]["delta"]["reasoning_content"].as_str().is_some_and(|s| !s.is_empty())
+}
+
 /// 中継・上流が断ったときに会話に残す文（上流の文はアカウントの番号が入ることがあるので、中継の文だけを使う）
 fn refusal_text(status: u16, body: &[u8]) -> String {
     let v: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
@@ -313,9 +349,50 @@ fn refusal_text(status: u16, body: &[u8]) -> String {
     }
 }
 
+/// 1 つのひとことに付けられるファイルの数と、1 つの長さ（文字）。2026-12-02 ユーザーの希望「ファイルを送る機能」
+pub const FILES_MAX: usize = 5;
+pub const FILE_MAX: usize = 100_000;
+
+/// 送るファイル（文字のファイルだけ。画像は DeepSeek が読めないので受けない）
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct Attached {
+    pub name: String,
+    pub text: String,
+}
+
+/// ひとことにファイルを付けた文を作る。ファイルは `<file name="…">` で囲み、モデルにも画面にも同じ形で残す
+pub fn with_files(text: &str, files: &[Attached]) -> std::result::Result<String, String> {
+    if files.len() > FILES_MAX {
+        return Err(format!("ファイルは 1 回に {FILES_MAX} つまでです"));
+    }
+    let mut out = text.trim().to_string();
+    for f in files {
+        let name: String = f.name.chars().filter(|c| !c.is_control() && !"\"<>".contains(*c)).take(120).collect();
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("ファイルの名前がありません".into());
+        }
+        if f.text.contains('\0') {
+            return Err(format!("「{name}」は文字のファイルではありません（画像などは送れません）"));
+        }
+        if f.text.chars().count() > FILE_MAX {
+            return Err(format!("「{name}」が長すぎます（1 つ {FILE_MAX} 文字まで）"));
+        }
+        // 中身に閉じの印があっても囲みが崩れないようにする
+        let body = f.text.replace("\r\n", "\n").replace("</file>", "<\\/file>");
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str(&format!("<file name=\"{name}\">\n{}\n</file>", body.trim_end_matches('\n')));
+    }
+    Ok(out)
+}
+
 /// 会話の題名（最初のひとことの頭）
 pub fn title_of(text: &str) -> String {
     let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("会話");
+    // ファイルだけを送ったときは、そのファイルの名前
+    let line = line.strip_prefix("<file name=\"").and_then(|l| l.strip_suffix("\">")).unwrap_or(line);
     let mut t: String = line.chars().take(30).collect();
     if line.chars().count() > 30 {
         t.push('…');
@@ -326,6 +403,20 @@ pub fn title_of(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ファイルを囲んで付け_文字でないものと多すぎるものは断る() {
+        let f = |name: &str, text: &str| Attached { name: name.into(), text: text.into() };
+        let s = with_files(" 見て ", &[f("a\".ts", "let x = 1;\r\n</file>\n")]).unwrap();
+        assert_eq!(s, "見て\n\n<file name=\"a.ts\">\nlet x = 1;\n<\\/file>\n</file>");
+        assert_eq!(with_files("", &[f("b.md", "# 見出し")]).unwrap(), "<file name=\"b.md\">\n# 見出し\n</file>");
+        assert!(with_files("", &[f("c.png", "\u{0}PNG")]).unwrap_err().contains("文字のファイルではありません"));
+        assert!(with_files("", &[f("d.txt", &"あ".repeat(FILE_MAX + 1))]).is_err());
+        assert!(with_files("", &vec![f("e.txt", "x"); FILES_MAX + 1]).is_err());
+        assert!(with_files("", &[f("  ", "x")]).is_err());
+        // ファイルだけなら、題名はファイルの名前
+        assert_eq!(title_of(&with_files("", &[f("b.md", "# 見出し")]).unwrap()), "b.md");
+    }
 
     #[test]
     fn 検索して答えた返事は_履歴でそうと分かる() {

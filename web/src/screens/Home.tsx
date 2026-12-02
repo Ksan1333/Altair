@@ -5,24 +5,17 @@ import { Icon } from "../components/Icon";
 import { TalkButton } from "../components/TalkButton";
 import { STATE_LABEL, useVoice } from "../lib/voice";
 import { requestNewWork, WorkRows } from "./Work";
-import { dueLabel } from "./Tasks";
 import { SpendSummary } from "./Spend";
 import { clock, greeting, statusLabel, yen } from "../lib/format";
 import { RUNNING, useLive, visibleApprovals, waitingCount, type Live } from "../lib/live";
 import { routeHash } from "../lib/route";
-import type { Spend, Task } from "../lib/types";
+import type { Spend } from "../lib/types";
 import { useData } from "../lib/useData";
 import { RecentNotices } from "./Notices";
 
 function summary(waiting: number, running: number): string {
   const parts = [waiting ? `承認待ちが ${waiting} 件` : "", running ? `動いている作業が ${running} 件` : ""].filter(Boolean);
   return `${greeting()}。${parts.length ? `${parts.join("、")}あります。` : "いま動いている作業はありません。"}`;
-}
-
-/** 今日の終わりまでに期限が来る、自分のタスク（期限切れも） */
-function dueToday(tasks: Task[], now = Date.now()): Task[] {
-  const end = Math.floor((now + 9 * 3600_000) / 86400_000) * 86400_000 - 9 * 3600_000 + 86400_000;
-  return tasks.filter((t) => t.assignee === "me" && t.status !== "done" && t.dueMs != null && t.dueMs < end).sort((a, b) => (a.dueMs ?? 0) - (b.dueMs ?? 0));
 }
 
 export function Home() {
@@ -64,19 +57,6 @@ function HeadActions({ vega }: { vega: boolean }) {
   );
 }
 
-function DueList({ tasks }: { tasks: Task[] }) {
-  if (!tasks.length) return <p className="sub">今日が期限のタスクはありません。</p>;
-  return (
-    <ul className="rows">
-      {tasks.map((t) => (
-        <li key={t.id} className="todo">
-          <span>{t.title}</span>
-          <span className={`sub due${dueLabel(t.dueMs) === "期限切れ" ? " bad" : ""}`}>{dueLabel(t.dueMs)}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
 
 function SimpleHome() {
   const live = useLive();
@@ -86,7 +66,6 @@ function SimpleHome() {
   const active = work.filter((t) => RUNNING.includes(t.status));
   const recent = work.filter((t) => !RUNNING.includes(t.status)).slice(0, 5);
   const waiting = waitingCount(live);
-  const due = dueToday(live.tasks);
   return (
     <div className="page">
       <header className="page-head">
@@ -123,13 +102,6 @@ function SimpleHome() {
         </div>
         <aside className="side">
           <RecentNotices max={3} />
-          <section className="section">
-            <div className="section-head">
-              <h2>今日の期限</h2>
-              <a href={routeHash({ name: "tasks" })}>タスク</a>
-            </div>
-            <DueList tasks={due} />
-          </section>
           <section className="section">
             <div className="section-head">
               <h2>今月の支出</h2>
@@ -498,7 +470,7 @@ function SkyHome() {
   const now = Date.now();
   const waitIds = new Set(visibleApprovals(live).map((a) => a.taskId));
   const work = live.tasks.filter((t) => t.assignee === "altair" && RUNNING.includes(t.status));
-  const due = dueToday(live.tasks, now);
+  // タスク（自分の TODO）の画面は 2026-12-02 にやめたので、期限の星は置かない
   const stars: Star[] = [
     ...work.map<Star>((t) => {
       // 予約は始める時刻に置く（24 時間より先と時刻のない順番待ちは -1 ＝針の少し後ろ）
@@ -512,7 +484,6 @@ function SkyHome() {
       href: routeHash({ name: "work-detail", id: t.id }),
       };
     }),
-    ...due.map<Star>((t) => ({ key: t.id, hour: hourOf(t.dueMs ?? now), kind: "due", name: t.title, note: dueLabel(t.dueMs), href: routeHash({ name: "tasks" }) })),
   ];
   const waiting = waitingCount(live);
   const win = useWindowSize();
@@ -542,7 +513,7 @@ function SkyHome() {
           </div>
           <VoiceLine />
           <p className="legend sub">
-            <span className="lg-busy" aria-hidden="true" /> DeepSeek の混む時間帯（平日）　<span className="lg-open" aria-hidden="true" /> 順番待ち　<span className="lg-due" aria-hidden="true" /> 期限
+            <span className="lg-busy" aria-hidden="true" /> DeepSeek の混む時間帯（平日）　<span className="lg-open" aria-hidden="true" /> 順番待ち
           </p>
         </div>
         <aside className="side">
@@ -551,7 +522,7 @@ function SkyHome() {
           <section className="section">
             <h2>いまから明日の朝まで</h2>
             {stars.length === 0 ? (
-              <p className="sub">動いている作業も、今日が期限のタスクもありません。</p>
+              <p className="sub">動いている作業はありません。</p>
             ) : (
               <ul className="rows">
                 {stars.map((s) => (

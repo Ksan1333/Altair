@@ -6,7 +6,6 @@ export type Route =
   | { name: "chat"; id?: string }
   | { name: "work" }
   | { name: "work-detail"; id: string }
-  | { name: "tasks" }
   | { name: "spend" }
   | { name: "memory" }
   | { name: "settings"; section?: SettingsSection }
@@ -14,18 +13,17 @@ export type Route =
   | { name: "notices" }
   | { name: "approvals" };
 
-export type SettingsSection = "look" | "voice" | "devices" | "repos" | "agent";
-const SECTIONS: SettingsSection[] = ["look", "voice", "devices", "repos", "agent"];
+export type SettingsSection = "look" | "voice" | "devices" | "agent";
+const SECTIONS: SettingsSection[] = ["look", "voice", "devices", "agent"];
 
 /** ナビの項目（どれを選んだ形にするか） */
-export type NavKey = "home" | "chat" | "work" | "tasks" | "spend" | "memory" | "notices" | "settings" | "more";
+export type NavKey = "home" | "chat" | "work" | "spend" | "memory" | "notices" | "settings" | "more";
 
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
   switch (parts[0]) {
     case "chat":
       return parts[1] ? { name: "chat", id: parts[1] } : { name: "chat" };
-    case "tasks":
     case "spend":
     case "memory":
     case "more":
@@ -37,6 +35,8 @@ export function parseRoute(hash: string): Route {
     case "settings": {
       // 知らせは 2026-12-02 に設定から別の画面にした（前の知らせの道 #/settings/notify もそちらへ）
       if (parts[1] === "notify") return { name: "notices" };
+      // リポジトリは 2026-12-02 に作業の画面の下へ移した
+      if (parts[1] === "repos") return { name: "work" };
       const s = parts[1] as SettingsSection | undefined;
       return s && SECTIONS.includes(s) ? { name: "settings", section: s } : { name: "settings" };
     }
@@ -63,7 +63,7 @@ export function routeHash(r: Route): string {
 /** その画面で、ナビのどれを選んだ形にするか（作業の詳しい画面は「作業」。Vega ではタスク・記憶・設定は「その他」） */
 export function navKey(r: Route, vega: boolean): NavKey {
   const key: NavKey = r.name === "work-detail" || r.name === "approvals" ? "work" : r.name;
-  if (vega && (key === "tasks" || key === "memory" || key === "notices" || key === "settings")) return "more";
+  if (vega && (key === "memory" || key === "notices" || key === "settings")) return "more";
   return key;
 }
 

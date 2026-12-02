@@ -46,7 +46,11 @@ async fn speakers() -> axum::Json<Value> {
     axum::Json(json!([{ "name": "ずんだもん", "speaker_uuid": "x", "styles": [{ "id": 3, "name": "ノーマル", "type": "talk" }] }]))
 }
 
-async fn completions(State(f): State<F>, axum::Json(body): axum::Json<Value>) -> impl IntoResponse {
+async fn completions(State(f): State<F>, axum::Json(body): axum::Json<Value>) -> axum::response::Response {
+    // 題名を付ける頼み（流さない）は、返事の数に数えずに題名を返す
+    if body["stream"] != true {
+        return axum::Json(json!({ "choices": [{ "message": { "content": "「試しの題名」" } }] })).into_response();
+    }
     f.systems.lock().unwrap().push(body["messages"][0]["content"].as_str().unwrap_or("").into());
     let text = f.replies.lock().unwrap().pop_front().unwrap_or_else(|| "はい。".into());
     // 3 つに分けて流す
@@ -58,7 +62,7 @@ async fn completions(State(f): State<F>, axum::Json(body): axum::Json<Value>) ->
         out.push_str(&format!("data: {}\n\n", json!({ "choices": [{ "delta": { "content": s } }] })));
     }
     out.push_str("data: [DONE]\n\n");
-    ([("content-type", "text/event-stream")], out)
+    ([("content-type", "text/event-stream")], out).into_response()
 }
 
 async fn env() -> (Shared, F) {
@@ -415,4 +419,23 @@ fn キャラクターの絵はそのスタイルのアイコンを持つフォ�
     }
     assert_eq!(crate::voice::portrait_path(d.path(), 53), Some(info.join("b").join("portrait.png")));
     assert_eq!(crate::voice::portrait_path(d.path(), 3), None);
+}
+
+#[tokio::test]
+async fn 最初の返事のあと_題名を裏で付け_付けたあとは触らない() {
+    let (st, f) = env().await;
+    f.heard.lock().unwrap().push_back("健康アプリのアイコンを作ってみて".into());
+    let out = run(&st, None).await;
+    let id = conv_of(&out);
+    let mut title = String::new();
+    for _ in 0..50 {
+        title = st.store.conversation(&id).unwrap().unwrap().title;
+        if title == "試しの題名" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(title, "試しの題名");
+    // 付けたあと（持ち主が名前を変えたときも同じ）は、題名が最初のひとことの頭でないので触らない
+    assert!(crate::title::prompt_for(&st, &id).is_none());
 }

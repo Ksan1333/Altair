@@ -215,8 +215,8 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     s.add_notice(now - 300 * min, "result", "終わりました：ボタンの色をそろえる", "push しました（3f2a9c1）", "s1", false, "", "summarized")?;
     // 先回りの知らせ（架空。M4-2）
     s.add_notice(now - 260 * min, "summary", "朝のまとめ", "夜の知らせ 1 件・終わった作業 2・承認待ち 1・昨日 38 円（今月 4012 円）・Release まだ 1", "s5", false, "#/notices", "sent")?;
-    s.add_notice(now - 250 * min, "release", "Release がまだです：sample-app", "v1.2.0 のあとに commit が 4 個あります（いちばん古いのは 5 日前）", "s6", false, "#/settings/repos", "sent")?;
-    s.add_notice(now - 240 * min, "tidy", "片づけ忘れ：sample-tool", "commit していない変更 2 ファイルが 3 日以上そのままです", "s7", false, "#/settings/repos", "sent")?;
+    s.add_notice(now - 250 * min, "release", "Release がまだです：sample-app", "v1.2.0 のあとに commit が 4 個あります（いちばん古いのは 5 日前）", "s6", false, "#/work", "sent")?;
+    s.add_notice(now - 240 * min, "tidy", "片づけ忘れ：sample-tool", "commit していない変更 2 ファイルが 3 日以上そのままです", "s7", false, "#/work", "sent")?;
     s.add_notice(now - 200 * min, "budget", "月の予算の 80% を超えました", "今月 4012 円 / 5000 円", "s2", false, "#/spend", "sent")?;
     s.add_notice(now - 40 * min, "result", "止めて聞いています：テストを毎回流す", "GitHub Actions のワークフローが変わっています", "s3", true, &format!("#/work/{}", wf.id), "sent")?;
     s.add_notice(now - 3 * min, "approval", "取り込みの承認待ち：ボタンの文言をそろえる", "確認が通りました。取り込むか決めてください", "s4", true, &format!("#/work/{}", rv.id), "sent")?;
@@ -288,7 +288,15 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     s.add_memory(NewMemory { kind: "project", text: "sample-tool は Release の要らないリポジトリ", source: "manual", ..Default::default() })?;
     s.add_memory(NewMemory { kind: "fact", text: "平日の昼は仕事で PC を見られない", source: "auto", ..Default::default() })?;
     s.link_used_memories(second.id, &[m1.id, m2.id])?;
-    s.add_conversation("Release ノートの見出し", "pc")?;
+    let rel = s.add_conversation("Release ノートの見出し", "pc")?;
+    // ファイルを付けたひとこと（架空。2026-12-02）
+    let with_file = altair_core::chat::with_files(
+        "この見出しを短くして",
+        &[altair_core::chat::Attached { name: "RELEASE_NOTES.md".into(), text: "# sample-app 1.2.0\n\n## 変わったこと\n- 設定の画面に書き出しボタンを足した\n- 一覧を並べ替えられるようにした\n".into() }],
+    )
+    .map_err(std::io::Error::other)?;
+    s.add_message(&rel.id, "user", &with_file, None, None, "ok")?;
+    s.add_message(&rel.id, "assistant", "「1.2.0：書き出しと並べ替え」はどうでしょう。", Some("deepseek/deepseek-flash"), Some(0.0001), "ok")?;
     // アーティファクトの会話（架空。ピン止めしておく。2026-12-02）
     let art = s.add_conversation("設定画面の案", "pc")?;
     s.add_message(&art.id, "user", "sample-app の設定画面の案を、スイッチを押せる形で作って", None, None, "ok")?;

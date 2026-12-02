@@ -7,6 +7,8 @@ import { useVoice, type VoiceState } from "../lib/voice";
 
 /** 声の様子ごとの針の勢い */
 const ENERGY: Record<VoiceState, number> = { idle: 0, listening: 0.6, hearing: 0.9, thinking: 1, speaking: 0.75 };
+/** 声の様子ごとの星のきらめき：話している（録っている）間がいちばん強く、聞き取っている間は少し弱く */
+const SPARKLE: Record<VoiceState, number> = { idle: 0, listening: 1, hearing: 0.55, thinking: 0, speaking: 0 };
 
 export function Cosmos({ motion }: { motion: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -14,7 +16,10 @@ export function Cosmos({ motion }: { motion: boolean }) {
   const first = useRef(motion);
   const voice = useVoice();
 
-  useEffect(() => handle.current?.setEnergy(ENERGY[voice.state] ?? 0), [voice.state]);
+  useEffect(() => {
+    handle.current?.setEnergy(ENERGY[voice.state] ?? 0);
+    handle.current?.setSparkle(SPARKLE[voice.state] ?? 0);
+  }, [voice.state]);
   // 「アルタイル」と呼びかけられたら一度大きく揺らす。昼の天球の中心はホームの早見盤から知らされる
   useEffect(() => {
     const onWake = () => handle.current?.kick();

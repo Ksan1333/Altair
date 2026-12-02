@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSse } from "./chat";
+import { dayGroups, fileParts, isTextFile, parseSse } from "./chat";
 
 describe("流れてくる返事を読む", () => {
   it("終わった塊だけを読み、途中の行は残す", () => {
@@ -14,5 +14,39 @@ describe("流れてくる返事を読む", () => {
   it("読めない行と data でない行は飛ばす", () => {
     const { events } = parseSse(': keep\n\ndata: {壊れた\n\ndata: {"type":"error","message":"x"}\n\n');
     expect(events).toEqual([{ type: "error", message: "x" }]);
+  });
+});
+
+describe("会話を日にちで分ける", () => {
+  it("今日・昨日・この 7 日・この 30 日・月ごと", () => {
+    const now = new Date(2026, 11, 2, 10, 0).getTime();
+    const at = (y: number, m: number, d: number, h = 12) => ({ updatedMs: new Date(y, m, d, h).getTime() });
+    const items = [at(2026, 11, 2, 9), at(2026, 11, 2, 0), at(2026, 11, 1, 23), at(2026, 10, 28), at(2026, 10, 10), at(2026, 9, 31), at(2026, 9, 1)];
+    const g = dayGroups(items, now);
+    expect(g.map((x) => [x.label, x.items.length])).toEqual([
+      ["今日", 2],
+      ["昨日", 1],
+      ["この 7 日", 1],
+      ["この 30 日", 1],
+      ["2026 年 10 月", 2],
+    ]);
+    expect(dayGroups([], now)).toEqual([]);
+  });
+});
+
+describe("付けたファイル", () => {
+  it("書いた文とファイルに分け、中身の閉じの印を戻す", () => {
+    const parts = fileParts('見て\n\n<file name="a.ts">\nlet x = 1;\n<\\/file>\n</file>\n\n<file name="b.md">\n# 見出し\n</file>');
+    expect(parts).toEqual([
+      { type: "text", text: "見て\n\n" },
+      { type: "file", name: "a.ts", body: "let x = 1;\n</file>" },
+      { type: "text", text: "\n\n" },
+      { type: "file", name: "b.md", body: "# 見出し" },
+    ]);
+    expect(fileParts("ふつうの文")).toEqual([{ type: "text", text: "ふつうの文" }]);
+  });
+  it("文字のファイルか見分ける", () => {
+    expect(isTextFile("abc")).toBe(true);
+    expect(isTextFile("\u0000PNG")).toBe(false);
   });
 });

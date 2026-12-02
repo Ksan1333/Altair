@@ -51,7 +51,7 @@ for (const icon of ["A", "C"]) {
   shots.push({ name: `pc-home-simple-dark-icon${icon}`, vega: false, size: PC, look: { home: "simple", icon, theme: "dark" }, hash: "#/" });
   shots.push({ name: `vega-home-simple-light-icon${icon}`, vega: true, size: PHONE, look: { home: "simple", icon, theme: "light" }, hash: "#/" });
 }
-const screens = ["work", "work-detail", "tasks", "memory", "spend", "settings/look", "settings/devices", "settings/repos", "chat", "chat-detail"];
+const screens = ["work", "work-detail", "memory", "spend", "settings/look", "settings/devices", "chat", "chat-detail"];
 for (const s of screens) {
   shots.push({ name: `pc-${s.replace("/", "-")}`, vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: `#/${s}` });
   shots.push({ name: `vega-${s.replace("/", "-")}`, vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "dark" }, hash: `#/${s}`, full: true });
@@ -76,7 +76,18 @@ shots.push({ name: "vega-home-caption", vega: true, size: PHONE, look: { home: "
 // 会話を下まで読んでも、左の会話の一覧は動かない
 shots.push({ name: "pc-chat-detail-end", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-detail", end: true });
 // GitHub から選ぶ（この PC の gh で読んだ一覧）
-shots.push({ name: "pc-settings-repos-github", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/repos", click: ".gh-pick .btn" });
+// リポジトリは作業の画面の下（2026-12-02）。「登録・変更」を開いて、GitHub から選ぶ
+const OPEN_REPOS = "[...document.querySelectorAll('.repo-dock .btn')].find((b) => b.textContent.includes('登録')).click(); setTimeout(() => document.querySelector('.gh-pick .btn')?.click(), 400)";
+shots.push({ name: "pc-work-repos", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/work", eval: OPEN_REPOS, wait: 1500 });
+shots.push({ name: "pc-work-repos-light", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work" });
+// 声を聞いている間、背景の星がきらめく（2026-12-02）
+const HEARING = "window.dispatchEvent(new CustomEvent('altair:voice',{detail:{type:'state',state:'listening',conversationId:null}}))";
+shots.push({ name: "pc-home-sky-listening", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", eval: HEARING, wait: 1200 });
+// ファイル：送ったものを開いたところと、送る欄に付けたところ
+const FILE_OPEN = "document.querySelector('.msg-file > summary').click(); const dt = new DataTransfer(); dt.items.add(new File(['const a = 1;' + String.fromCharCode(10) + 'export default a;'], 'sample.ts')); const inp = document.querySelector('.composer input[type=file]'); inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true }));";
+shots.push({ name: "pc-chat-file", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-file", eval: FILE_OPEN, wait: 800 });
+shots.push({ name: "vega-chat-file", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/chat-file", eval: FILE_OPEN, wait: 800 });
+shots.push({ name: "pc-home-sky-calm", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", wait: 1200 });
 shots.push({ name: "pc-settings-look-end", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/look", end: true });
 // 設定の画面のブラックホールを押して、向こうの宇宙を開いたところ（明るい表示でも暗い宇宙）
 shots.push({ name: "pc-settings-look-light", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/settings/look" });
@@ -147,6 +158,8 @@ const convs = await (await fetch(`${base}/api/conversations`, { headers: { cooki
 const talked = convs.conversations.find((c) => c.title === "ログの日付の書式について");
 // アーティファクトの会話（2026-12-02。ピン止めしてある）
 const drawn = convs.conversations.find((c) => c.title === "設定画面の案");
+// ファイルを付けた会話（2026-12-02）
+const filed = convs.conversations.find((c) => c.title === "Release ノートの見出し");
 const drawnDetail = await (await fetch(`${base}/api/conversations/${drawn.id}`, { headers: { cookie: `altair_owner=${info.ownerKey}` } })).json();
 const artPage = drawnDetail.artifacts.find((a) => a.kind === "html");
 
@@ -243,7 +256,7 @@ try {
     }
     await send("Emulation.setDeviceMetricsOverride", { width: s.size.w, height: s.size.h, deviceScaleFactor: 1, mobile: s.vega });
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: s.look.theme === "light" ? "light" : "dark" }] });
-    const hash = { "#/work-detail": `#/work/${waiting.id}`, "#/work-plan": `#/work/${planned.id}`, "#/work-stuck": `#/work/${stuck.id}`, "#/work-money": `#/work/${money.id}`, "#/work-review": `#/work/${review.id}`, "#/work-queued": `#/work/${queued.id}`, "#/work-workflow": `#/work/${workflow.id}`, "#/chat-detail": `#/chat/${talked.id}`, "#/chat-artifact": `#/chat/${drawn.id}`, "#/artifact-view": `api/artifacts/${artPage.id}/2/view` }[s.hash] ?? s.hash;
+    const hash = { "#/work-detail": `#/work/${waiting.id}`, "#/work-plan": `#/work/${planned.id}`, "#/work-stuck": `#/work/${stuck.id}`, "#/work-money": `#/work/${money.id}`, "#/work-review": `#/work/${review.id}`, "#/work-queued": `#/work/${queued.id}`, "#/work-workflow": `#/work/${workflow.id}`, "#/chat-detail": `#/chat/${talked.id}`, "#/chat-artifact": `#/chat/${drawn.id}`, "#/chat-file": `#/chat/${filed.id}`, "#/artifact-view": `api/artifacts/${artPage.id}/2/view` }[s.hash] ?? s.hash;
     // # の後ろだけが違うと読み直さないので、いったん空のページへ
     await send("Page.navigate", { url: "about:blank" });
     await sleep(100);

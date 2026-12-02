@@ -87,7 +87,7 @@ pub fn release_notice(repo: &Repo, st: &CloneState, now: i64) -> Option<Notice> 
         return None;
     }
     let body = format!("{tag} のあとに commit が {n} 個あります（いちばん古いのは {} 日前）", days_ago(now, *oldest));
-    Some(Notice::new("release", format!("Release がまだです：{}", repo.name), body, format!("release:{}", repo.id)).link("#/settings/repos"))
+    Some(Notice::new("release", format!("Release がまだです：{}", repo.name), body, format!("release:{}", repo.id)).link("#/work"))
 }
 
 /// 片づけ忘れ
@@ -105,7 +105,7 @@ pub fn tidy_notice(repo: &Repo, st: &CloneState, now: i64) -> Option<Notice> {
         return None;
     }
     let body = format!("{}が 3 日以上そのままです", parts.join("と"));
-    Some(Notice::new("tidy", format!("片づけ忘れ：{}", repo.name), body, format!("tidy:{}", repo.id)).link("#/settings/repos"))
+    Some(Notice::new("tidy", format!("片づけ忘れ：{}", repo.name), body, format!("tidy:{}", repo.id)).link("#/work"))
 }
 
 /// まだ済んでいない自分のタスク

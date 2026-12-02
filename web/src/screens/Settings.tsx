@@ -16,7 +16,6 @@ const SECTIONS: { key: SettingsSection; label: string }[] = [
   { key: "look", label: "見た目" },
   { key: "voice", label: "声" },
   { key: "devices", label: "端末と Vega" },
-  { key: "repos", label: "リポジトリ" },
   { key: "agent", label: "エージェント" },
 ];
 
@@ -24,7 +23,6 @@ const BODIES: Record<SettingsSection, ComponentType> = {
   look: LookSettings,
   voice: VoiceSettingsView,
   devices: DeviceSettings,
-  repos: RepoSettings,
   agent: AgentSettings,
 };
 
@@ -79,8 +77,10 @@ export function Settings({ section }: { section?: SettingsSection }) {
     <div className="page settings-page">
       <header className="page-head">
         <h1>設定</h1>
-        <BlackHole />
+        {live.vega && <BlackHole />}
       </header>
+      {/* PC は項目の名前とブラックホールを左に止めておく（動かしても見える。2026-12-02 ユーザーの希望「スクロールすると消える」） */}
+      <aside className="settings-side">
       <nav className="tabs-inline settings-toc" aria-label="設定の項目">
         {sections.map((s) => (
           <a
@@ -99,6 +99,13 @@ export function Settings({ section }: { section?: SettingsSection }) {
           </a>
         ))}
       </nav>
+      {!live.vega && (
+        <div className="settings-keys">
+          <BlackHole />
+          <span>鍵の置き場</span>
+        </div>
+      )}
+      </aside>
       <div className="settings-body">
       {sections.map((s) => {
         const Body = BODIES[s.key];
@@ -422,7 +429,8 @@ const DESTINATIONS: { v: Repo["destination"]; label: string; note: string }[] = 
   { v: "open", label: "制限なし", note: "DeepSeek・Kimi にも送ります（自分の公開・個人のアプリ）" },
 ];
 
-function RepoSettings() {
+/** 登録したリポジトリと、登録・変更（2026-12-02 から作業の画面の下の「登録・変更」で開く） */
+export function RepoManager({ onChanged }: { onChanged?: () => void }) {
   const live = useLive();
   const toast = useToast();
   const repos = useData<{ repos: Repo[] }>("/api/repos");
@@ -435,6 +443,7 @@ function RepoSettings() {
       .finally(() => {
         setConfirm(null);
         repos.reload();
+        onChanged?.();
       });
   return (
     <>
@@ -474,7 +483,14 @@ function RepoSettings() {
           </ul>
         )}
       </section>
-      {!live.vega && <AddRepo onAdded={repos.reload} />}
+      {!live.vega && (
+        <AddRepo
+          onAdded={() => {
+            repos.reload();
+            onChanged?.();
+          }}
+        />
+      )}
     </>
   );
 }
