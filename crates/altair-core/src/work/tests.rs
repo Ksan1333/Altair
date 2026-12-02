@@ -623,3 +623,24 @@ async fn 会話の道具は作業を一覧し_ローカルだけのリポジト�
     assert!(r["error"].as_str().unwrap().contains("終わった作業"), "{r}");
     assert!(super::assist::run(&st, "web_search", "{}", false).await.is_none());
 }
+
+#[test]
+fn 古くなった失敗とやめた作業だけ_worktree_を消してよい() {
+    let day = 24 * 60 * 60 * 1000;
+    let now = 100 * day;
+    let t = |status: &str, age_days: i64, wt: bool| Task {
+        assignee: "altair".into(),
+        status: status.into(),
+        worktree: wt.then(|| "/w".into()),
+        updated_ms: now - age_days * day,
+        ..Default::default()
+    };
+    assert!(sweepable(&t("failed", KEEP_FAILED_DAYS, true), now));
+    assert!(sweepable(&t("canceled", 10, true), now));
+    // まだ新しい・worktree がない・中断（再開できる）・取り込まずに終わった done は消さない
+    assert!(!sweepable(&t("failed", KEEP_FAILED_DAYS - 1, true), now));
+    assert!(!sweepable(&t("failed", 10, false), now));
+    assert!(!sweepable(&t("interrupted", 10, true), now));
+    assert!(!sweepable(&t("done", 10, true), now));
+    assert!(!sweepable(&Task { assignee: "me".into(), ..t("failed", 10, true) }, now));
+}

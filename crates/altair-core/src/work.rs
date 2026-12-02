@@ -664,5 +664,55 @@ pub async fn discard(app: &Shared, task_id: &str) -> Result<Task, WorkError> {
     app.store.task(task_id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))
 }
 
+/// 失敗した・やめた作業の worktree を残しておく日数。過ぎたら消す（2026-12-03。失敗した作業の worktree が
+/// 依存やビルドの結果ごと残り続けていた）。それまでは Claude に回す・中身を見るのに使える
+pub const KEEP_FAILED_DAYS: i64 = 3;
+/// 消してよい状態（取り込まずに終わった done は、変えた中身が worktree にしかないので消さない）
+const SWEEPABLE: &[&str] = &["failed", "canceled"];
+
+/// 古くなった失敗・やめた作業か（worktree を消してよいか）
+pub fn sweepable(t: &Task, now_ms: i64) -> bool {
+    t.assignee == "altair" && t.worktree.is_some() && SWEEPABLE.contains(&t.status.as_str()) && now_ms - t.updated_ms >= KEEP_FAILED_DAYS * 24 * 60 * 60 * 1000
+}
+
+static SWEEPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LAST_SWEEP: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// 見張りから：古くなった失敗・やめた作業の worktree とブランチを消す（1 時間に 1 回、裏で。消せなかったものは次の回にまた試す）
+pub fn sweep(app: &Shared, now_ms: i64) {
+    use std::sync::atomic::Ordering;
+    if now_ms - LAST_SWEEP.load(Ordering::SeqCst) < 60 * 60 * 1000 {
+        return;
+    }
+    LAST_SWEEP.store(now_ms, Ordering::SeqCst);
+    let Ok(tasks) = app.store.tasks(Some("altair"), None) else { return };
+    let old: Vec<Task> = tasks.into_iter().filter(|t| sweepable(t, now_ms)).collect();
+    if old.is_empty() || SWEEPING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    tokio::spawn(async move {
+        for t in old {
+            let repo = t.repo_id.as_deref().and_then(|id| app.store.repo(id).ok().flatten());
+            let (Some(repo), Some(wt)) = (repo, t.worktree.clone()) else {
+                let _ = app.store.clear_task_worktree(&t.id);
+                continue;
+            };
+            talk::snapshot(&app, &t).await;
+            let (source, branch) = (source_repo(&app, &repo), t.branch.clone().unwrap_or_default());
+            let wt2 = PathBuf::from(&wt);
+            let removed = tokio::task::spawn_blocking(move || crate::git::remove_worktree(&source, &wt2, &branch)).await.ok().and_then(Result::ok).is_some();
+            if removed && !Path::new(&wt).exists() {
+                let _ = app.store.clear_task_worktree(&t.id);
+                let _ = app.store.add_task_event(&t.id, "cleaned", &json!({ "worktreeRemoved": true, "why": "old" }));
+                tracing::info!("作業 {} の worktree を消しました（{KEEP_FAILED_DAYS} 日たった失敗・やめた作業）", t.id);
+            } else {
+                tracing::warn!("作業 {} の古い worktree（{wt}）を消せませんでした", t.id);
+            }
+        }
+        SWEEPING.store(false, Ordering::SeqCst);
+    });
+}
+
 #[cfg(test)]
 mod tests;

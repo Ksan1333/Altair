@@ -316,6 +316,7 @@ pub async fn watch(app: Weak<AppState>, awake: crate::power::KeepAwake) {
         crate::notify::scan(&st, now).await;
         super::sched::tick(&st, now).await;
         crate::memory::tick(&st, now).await;
+        super::sweep(&st, now);
         awake.set_busy(busy);
         drop(st);
         tokio::time::sleep(TICK).await;

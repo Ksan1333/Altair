@@ -141,7 +141,20 @@ pub fn check_mirror_config(mirror: &Path, origin: &str) -> GitResult<()> {
     let file = mirror.join("config");
     let f = file.to_string_lossy().into_owned();
     // 写しの外（一時フォルダー）で、ファイルとしてだけ読む（--file は include をたどらない）
-    let list = run(&std::env::temp_dir(), &["config", "--file", &f, "--list"]).map_err(|e| bad(format!("写しの設定を読めません: {e}")))?;
+    // 一時フォルダーへ移れずに落ちることがときどきある（2026-12-02 に「cannot change to '…\Temp\': Permission denied」が 2 回。
+    // 同じ時刻にまとめて起き、あとで同じコマンドは通った）ので、少し待って 2 回まで試し直す
+    let args = ["config", "--file", f.as_str(), "--list"];
+    let mut got = run(&std::env::temp_dir(), &args);
+    for _ in 0..2 {
+        match &got {
+            Err(GitError::Failed { message, .. }) if message.contains("cannot change to") => {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                got = run(&std::env::temp_dir(), &args);
+            }
+            _ => break,
+        }
+    }
+    let list = got.map_err(|e| bad(format!("写しの設定を読めません: {e}")))?;
     let mut url_ok = false;
     for line in list.lines().filter(|l| !l.trim().is_empty()) {
         let (k, v) = line.split_once('=').unwrap_or((line, ""));
