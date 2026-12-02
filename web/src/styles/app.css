@@ -3371,3 +3371,28 @@ details.more li + li {
 .talk-altair summary .sub {
   margin-left: var(--space-2);
 }
+/* Altair を最新にする（2026-12-02） */
+.update-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin: var(--space-2) 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--sub);
+}
+.update-steps li.done {
+  color: var(--text);
+}
+.update-steps li.now {
+  color: var(--accent);
+  font-weight: 700;
+}
+.update-tail pre {
+  max-height: 240px;
+  overflow: auto;
+  font-family: var(--font-code);
+  font-size: 13px;
+  white-space: pre-wrap;
+}

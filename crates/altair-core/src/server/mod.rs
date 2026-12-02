@@ -9,6 +9,7 @@ pub(crate) mod chat;
 mod error;
 mod keys;
 mod ksanhub;
+mod update;
 mod memories;
 mod notices;
 mod pairing;
@@ -78,6 +79,10 @@ pub struct AppState {
     voice: crate::voice::VoiceHub,
     /// 「止める」を押された会話（返事を作っている途中で見て、止める。2026-12-02）
     chat_stops: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Altair を最新にする様子（selfupdate.rs）
+    update: std::sync::Mutex<crate::selfupdate::Status>,
+    /// Altair を終える（窓の側が入れる。最新にしたあと起動し直すのに使う）
+    quit_hook: RwLock<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 pub type Shared = Arc<AppState>;
@@ -108,6 +113,8 @@ impl AppState {
             notifier: crate::notify::Notifier::default(),
             voice: crate::voice::VoiceHub::default(),
             chat_stops: std::sync::Mutex::default(),
+            update: std::sync::Mutex::default(),
+            quit_hook: RwLock::new(None),
         })
     }
 
@@ -159,6 +166,28 @@ impl AppState {
     /// 画面のいちばん上の帯から窓を動かすときに呼んでもらう
     pub fn on_window(&self, f: impl Fn(window::WindowAction) -> bool + Send + Sync + 'static) {
         *self.window_hook.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
+    }
+
+    /// Altair を終えるときに呼んでもらう（最新にしたあと、手伝いの台本が入れ替えて起動し直す）
+    pub fn on_quit(&self, f: impl Fn() + Send + Sync + 'static) {
+        *self.quit_hook.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
+    }
+
+    /// Altair を終える（窓がなければ何もしない）
+    pub(crate) fn quit(&self) {
+        let hook = self.quit_hook.read().unwrap_or_else(|e| e.into_inner()).clone();
+        match hook {
+            Some(f) => f(),
+            None => tracing::warn!("終える道がないので、Altair を終えられません"),
+        }
+    }
+
+    pub(crate) fn update_status(&self) -> crate::selfupdate::Status {
+        self.update.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub(crate) fn update_status_mut(&self, f: impl FnOnce(&mut crate::selfupdate::Status)) {
+        f(&mut self.update.lock().unwrap_or_else(|e| e.into_inner()));
     }
 
     pub(crate) fn window_hook(&self) -> Option<WindowHook> {
@@ -340,6 +369,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/repos/clone", post(repos::clone))
         .route("/api/repos/{id}", put(repos::update).delete(repos::remove))
         .route("/api/ksanhub", get(ksanhub::list))
+        .route("/api/update", get(update::status).post(update::start))
         .route("/api/ksanhub/{id}/open", post(ksanhub::open))
         .route("/api/tasks", get(tasks::list).post(tasks::create))
         .route("/api/tasks/split", post(tasks::split))

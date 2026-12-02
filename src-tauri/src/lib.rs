@@ -80,6 +80,9 @@ pub fn run() {
             });
             let handle = app.handle().clone();
             ctx.state.on_window(move |action| window_action(&handle, action));
+            // 最新にしたあと、手伝いの台本が入れ替えて起動し直す（selfupdate.rs）
+            let quit = app.handle().clone();
+            ctx.state.on_quit(move || quit.exit(0));
             let state = ctx.state.clone();
             app.manage(ctx);
             build_tray(app.handle())?;

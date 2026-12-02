@@ -66,6 +66,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     state.set_keys(keys);
     if sample {
         state.set_tailscale_login(Some(SAMPLE_LOGIN.into()));
+        // 「Altair を最新にする」が押せる形を撮るため、架空のホームに Altair の clone の形だけ置く（git は動かさない）
+        let clone = dir.join("home").join("Documents").join("Claude").join("Altair");
+        std::fs::create_dir_all(clone.join(".git"))?;
+        std::fs::create_dir_all(clone.join("src-tauri"))?;
+        std::fs::write(clone.join("src-tauri").join("tauri.conf.json"), r#"{"identifier": "com.ksan1333.altair"}"#)?;
+        state.set_home(Some(dir.join("home")));
     }
     if let Some(dir) = &voice_dir {
         state.voice().engines.set_dir(Some(PathBuf::from(dir)));

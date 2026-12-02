@@ -52,6 +52,18 @@ node tools/m0/probe-edit-rs.mjs
 
 API の鍵は資格情報マネージャーに置く（PowerShell で `cmdkey /generic:altair.deepseek /user:altair /pass` と打ち、聞かれてから鍵を貼る。Moonshot は `altair.moonshot`）。
 
+## 手で入れ替える
+
+ふだんは設定の「エージェント」の「Altair を最新にする」で入れ替える。Altair が起動しないときなどは、Altair を閉じてから PowerShell の窓で次を打つ（版を上げたらインストーラーの名前の版も替える）。
+
+```powershell
+cd $env:USERPROFILE\Documents\Claude\Altair
+git pull
+npm ci
+npx --yes @tauri-apps/cli@2 build --bundles nsis
+.\target\release\bundle\nsis\Altair_0.4.0_x64-setup.exe /S /UPDATE
+```
+
 ## push の前に回すコマンド
 
 `npm run check`（`cargo test`・`cargo clippy --all-targets -- -D warnings`・vitest・tsc・vite build）。

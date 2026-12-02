@@ -10,6 +10,7 @@ import { useLive } from "../lib/live";
 import { routeHash, type SettingsSection } from "../lib/route";
 import type { Device, Repo, TailscaleInfo } from "../lib/types";
 import { useData } from "../lib/useData";
+import { UpdateSettings } from "./UpdateSettings";
 import { VoiceSettingsView } from "./VoiceSettings";
 
 const SECTIONS: { key: SettingsSection; label: string }[] = [
@@ -702,8 +703,9 @@ function AgentSettings() {
   const a = live.agent;
   const state = a?.status.state ?? "stopped";
   return (
-    <section className="section">
-      <h3>OpenCode</h3>
+    <>
+      <section className="section">
+        <h3>OpenCode</h3>
       <dl className="facts">
         <dt>版</dt>
         <dd>{a?.version ?? "—"}</dd>
@@ -717,6 +719,8 @@ function AgentSettings() {
         )}
       </dl>
       <p className="sub">OpenCode には push・タグ・Release・Actions の操作をさせません。push は確認のコマンドが通ったあと Altair が行います（M2）。</p>
-    </section>
+      </section>
+      <UpdateSettings />
+    </>
   );
 }

@@ -16,7 +16,7 @@ mod batch;
 mod flow;
 pub use batch::{Part, split, start_batch};
 pub use flow::{INTERPRET_HEAD, UPPER_MODEL, interpretation_of};
-mod limits;
+pub(crate) mod limits;
 mod merge;
 mod sched;
 mod talk;

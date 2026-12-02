@@ -120,6 +120,8 @@ shots.push({ name: "vega-chat-found", vega: true, size: PHONE, look: { home: "sk
 shots.push({ name: "vega-chat-file", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/chat-file", eval: FILE_OPEN, wait: 800 });
 shots.push({ name: "pc-home-sky-calm", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", wait: 1200 });
 shots.push({ name: "pc-settings-look-end", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/look", end: true });
+shots.push({ name: "pc-settings-agent-end", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/settings/agent", end: true });
+shots.push({ name: "vega-settings-agent-end", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/settings/agent", end: true });
 // 設定の画面のブラックホールを押して、向こうの宇宙を開いたところ（明るい表示でも暗い宇宙）
 shots.push({ name: "pc-settings-look-light", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/settings/look" });
 shots.push({ name: "pc-settings-void", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/settings/look", click: ".blackhole" });
