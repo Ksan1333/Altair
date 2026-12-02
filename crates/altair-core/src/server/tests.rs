@@ -666,3 +666,40 @@ async fn 記憶はvegaからも見て探して直して消せ_鍵らしいもの
     assert_eq!(send(&st, LOOPBACK, vega("DELETE", &format!("/api/memories/{id}")), Body::empty()).await.0, StatusCode::NO_CONTENT);
     assert_eq!(send(&st, LOOPBACK, vega("DELETE", &format!("/api/memories/{id}")), Body::empty()).await.0, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn ksanhub_の一覧を読むだけで返す() {
+    let st = state();
+    let home = tempfile::tempdir().unwrap();
+    let ksanhub = home.path().join("Documents").join("Claude").join("KsanHub");
+    std::fs::create_dir_all(&ksanhub).unwrap();
+    let exe = home.path().join("App.exe");
+    std::fs::write(&exe, b"x").unwrap();
+    let catalog = json!({
+        "apps": [
+            { "id": "a", "name": "A", "tagline": "説明", "kind": "nsis", "launch": exe.to_string_lossy().into_owned() },
+            { "id": "b", "name": "B", "tagline": "", "kind": "pages", "url": "https://example.com/" }
+        ]
+    });
+    std::fs::write(ksanhub.join("catalog.json"), serde_json::to_vec(&catalog).unwrap()).unwrap();
+    st.set_home(Some(home.path().to_path_buf()));
+
+    let (s, _, j) = send(&st, LOOPBACK, get("/api/ksanhub").header(header::COOKIE, owner_cookie()), Body::empty()).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["reason"], Value::Null);
+    assert_eq!(j["apps"][0]["name"], "A");
+    assert_eq!(j["apps"][0]["description"], "説明");
+    assert_eq!(j["apps"][0]["installed"], json!(true));
+    assert_eq!(j["apps"][1]["kind"], "pages");
+    assert_eq!(j["apps"][1]["url"], "https://example.com/");
+    assert_eq!(j["apps"][1]["installed"], Value::Null);
+}
+
+#[tokio::test]
+async fn ksanhub_はホームが分からなければ空と理由() {
+    let st = state();
+    let (s, _, j) = send(&st, LOOPBACK, get("/api/ksanhub").header(header::COOKIE, owner_cookie()), Body::empty()).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["apps"].as_array().unwrap().len(), 0);
+    assert_eq!(j["reason"], "ホームのフォルダーが分かりません");
+}

@@ -8,6 +8,7 @@ pub mod auth;
 pub(crate) mod chat;
 mod error;
 mod keys;
+mod ksanhub;
 mod memories;
 mod notices;
 mod pairing;
@@ -54,6 +55,8 @@ pub struct AppState {
     opencode: RwLock<Option<Arc<crate::opencode::OpenCode>>>,
     /// 作業の worktree の置き場（%USERPROFILE%\.altair-work。窓の側が入れる）
     work_root: RwLock<Option<PathBuf>>,
+    /// 持ち主のホームのフォルダー（KsanHub の catalog.json を読むのに使う。窓の側が入れる。テストでは None）
+    home: RwLock<Option<PathBuf>>,
     /// いま出しているペアリングの番号（1 度に 1 つ）
     pairing: std::sync::Mutex<Option<pairing::PairCode>>,
     /// 窓の操作（窓の側が入れる。テストと窓なしの起動では None）
@@ -93,6 +96,7 @@ impl AppState {
             look_hook: RwLock::new(None),
             opencode: RwLock::new(None),
             work_root: RwLock::new(None),
+            home: RwLock::new(None),
             pairing: std::sync::Mutex::new(None),
             window_hook: RwLock::new(None),
             chat_link: RwLock::new(None),
@@ -207,6 +211,14 @@ impl AppState {
 
     pub fn work_root(&self) -> Option<PathBuf> {
         self.work_root.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_home(&self, dir: Option<PathBuf>) {
+        *self.home.write().unwrap_or_else(|e| e.into_inner()) = dir;
+    }
+
+    pub fn home(&self) -> Option<PathBuf> {
+        self.home.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn keys(&self) -> crate::keys::SharedKeys {
@@ -327,6 +339,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/repos/github", get(repos::github))
         .route("/api/repos/clone", post(repos::clone))
         .route("/api/repos/{id}", put(repos::update).delete(repos::remove))
+        .route("/api/ksanhub", get(ksanhub::list))
         .route("/api/tasks", get(tasks::list).post(tasks::create))
         .route("/api/tasks/split", post(tasks::split))
         .route("/api/tasks/batch", post(tasks::batch))

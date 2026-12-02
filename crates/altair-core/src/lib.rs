@@ -27,6 +27,7 @@ pub mod git;
 pub mod github;
 pub mod home;
 pub mod keys;
+pub mod ksanhub;
 pub mod power;
 pub mod log;
 pub mod notify;
