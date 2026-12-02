@@ -466,116 +466,16 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
     }
   };
 
+  // 新しい作業は、画面の上に重ねる枠（モーダル）で開く（2026-12-03 ユーザーの希望）。
+  // 「分けて順に進める」の確かめも、同じ枠の中で中身を切り替える（重ねて開くと Esc で両方閉じるため）
   return (
-    <>
-    <form className="panel form" onSubmit={submit} onKeyDown={(e) => e.key === "Escape" && onClose()} aria-label="新しい作業">
-      <h2>新しい作業</h2>
-      {repos.data && list.length === 0 ? (
-        <p className="sub">
-          まだリポジトリを登録していません。
-          {live.vega ? (
-            "PC の Altair の窓の、作業の画面の下にある「登録・変更」から登録してください。"
-          ) : (
-            <>
-              下の
-              <button type="button" className="link" onClick={onManage}>
-                登録・変更
-              </button>
-              から登録してください。
-            </>
-          )}
-        </p>
-      ) : (
+    <Modal
+      title={parts ? `分け方を確かめる（${parts.length} 個）` : "新しい作業"}
+      onClose={parts ? closeParts : onClose}
+      wide={!!parts}
+    >
+      {parts ? (
         <>
-          <label className="field">
-            <span>リポジトリ</span>
-            <select value={repo?.id ?? ""} onChange={(e) => setRepoId(e.target.value)}>
-              {list.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name}
-                </option>
-              ))}
-            </select>
-            {repo && repo.destination !== "open" && <span className="sub">このリポジトリは送り先が「{repo.destination === "local" ? "ローカルだけ" : "記録を残さない所だけ"}」なので、外部のモデルには頼めません（ローカルのモデルは M2 から）。</span>}
-          </label>
-          <label className="field">
-            <span>作業の名前</span>
-            <input value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} autoFocus placeholder="例：設定画面に書き出しボタンを足す" />
-          </label>
-          <label className="field">
-            <span>頼むこと</span>
-            <textarea value={goal} rows={4} maxLength={4000} onChange={(e) => setGoal(e.target.value)} placeholder="何をしてほしいか、終わりの形（どうなったら終わりか）" />
-          </label>
-          <label className="field">
-            <span>モデル</span>
-            <select value={model} onChange={(e) => setModel(e.target.value)}>
-              {MODELS.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <fieldset className="field">
-            <legend>1 つの作業の上限</legend>
-            <div className="limit-fields">
-              <label>
-                <input type="number" inputMode="numeric" min={1} max={100000} value={limitYen} onChange={(e) => setLimitYen(e.target.value)} placeholder={String(spend.data?.budget.taskYen ?? 30)} aria-label="金額の上限（円）" />
-                円
-              </label>
-              <label>
-                <input type="number" inputMode="numeric" min={1} max={1440} value={limitMin} onChange={(e) => setLimitMin(e.target.value)} placeholder={String(spend.data?.budget.taskMin ?? 30)} aria-label="時間の上限（分）" />
-                分
-              </label>
-            </div>
-            <span className="sub">空なら設定の既定（{yen(spend.data?.budget.taskYen ?? 30)}・{spend.data?.budget.taskMin ?? 30} 分）。計画を上のモデルで書くと、計画だけで 30 円ほどかかります。分けて頼むときは、分けた作業それぞれの上限です。</span>
-          </fieldset>
-          <fieldset className="field">
-            <legend>始める時刻</legend>
-            <div className="radios">
-              {(
-                [
-                  ["now", "今すぐ"],
-                  ["offpeak", "空き時間帯"],
-                  ["at", "日時を決める"],
-                ] as const
-              ).map(([v, label]) => (
-                <label key={v} className="radio">
-                  <input type="radio" name="start" value={v} checked={start === v} onChange={() => setStart(v)} />
-                  {label}
-                </label>
-              ))}
-            </div>
-            {start === "offpeak" && <span className="sub">DeepSeek の混む時間帯（平日の 10〜13 時・15〜19 時）を避けて始めます。いま空いていれば、すぐ始めます。</span>}
-            {start === "at" && <input type="datetime-local" aria-label="始める日時" value={startAt} onChange={(e) => setStartAt(e.target.value)} />}
-          </fieldset>
-          {(error || s.error) && (
-            <p className="error" role="alert">
-              {error || s.error}
-            </p>
-          )}
-        </>
-      )}
-      <div className="form-actions">
-        <button type="submit" className="btn primary" disabled={busy || !repo || !title.trim() || !goal.trim() || (start === "at" && !startAt)}>
-          {busy ? "頼んでいます" : start === "now" ? "頼む" : "予約する"}
-        </button>
-        <button
-          type="button"
-          className="btn"
-          disabled={busy || splitting || !repo || goal.trim().length < 20}
-          onClick={() => void split()}
-          title="いくつもの頼みを 1 度に書いたとき：上のモデルが作業に分け、1 つずつ確かめて取り込みながら順に進めます"
-        >
-          {splitting ? "分けています…" : "分けて順に進める"}
-        </button>
-        <button type="button" className="btn" onClick={onClose}>
-          やめる
-        </button>
-      </div>
-    </form>
-      {parts && (
-        <Modal title={`分け方を確かめる（${parts.length} 個）`} onClose={closeParts} wide>
           <p className="sub">上から順に 1 つずつ進め、確認が通って取り込まれたら次を始めます。題名と中身は直せます。要らないものは外してください。</p>
           <ol className="parts">
             {parts.map((p, i) => (
@@ -603,8 +503,114 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
               やめる
             </button>
           </div>
-        </Modal>
+        </>
+      ) : (
+        <form className="form" onSubmit={submit} aria-label="新しい作業">
+          {repos.data && list.length === 0 ? (
+            <p className="sub">
+              まだリポジトリを登録していません。
+              {live.vega ? (
+                "PC の Altair の窓の、作業の画面の下にある「登録・変更」から登録してください。"
+              ) : (
+                <>
+                  下の
+                  <button type="button" className="link" onClick={onManage}>
+                    登録・変更
+                  </button>
+                  から登録してください。
+                </>
+              )}
+            </p>
+          ) : (
+            <>
+              <label className="field">
+                <span>リポジトリ</span>
+                <select value={repo?.id ?? ""} onChange={(e) => setRepoId(e.target.value)}>
+                  {list.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+                {repo && repo.destination !== "open" && <span className="sub">このリポジトリは送り先が「{repo.destination === "local" ? "ローカルだけ" : "記録を残さない所だけ"}」なので、外部のモデルには頼めません（ローカルのモデルは M2 から）。</span>}
+              </label>
+              <label className="field">
+                <span>作業の名前</span>
+                <input value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} autoFocus placeholder="例：設定画面に書き出しボタンを足す" />
+              </label>
+              <label className="field">
+                <span>頼むこと</span>
+                <textarea value={goal} rows={4} maxLength={4000} onChange={(e) => setGoal(e.target.value)} placeholder="何をしてほしいか、終わりの形（どうなったら終わりか）" />
+              </label>
+              <label className="field">
+                <span>モデル</span>
+                <select value={model} onChange={(e) => setModel(e.target.value)}>
+                  {MODELS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <fieldset className="field">
+                <legend>1 つの作業の上限</legend>
+                <div className="limit-fields">
+                  <label>
+                    <input type="number" inputMode="numeric" min={1} max={100000} value={limitYen} onChange={(e) => setLimitYen(e.target.value)} placeholder={String(spend.data?.budget.taskYen ?? 30)} aria-label="金額の上限（円）" />
+                    円
+                  </label>
+                  <label>
+                    <input type="number" inputMode="numeric" min={1} max={1440} value={limitMin} onChange={(e) => setLimitMin(e.target.value)} placeholder={String(spend.data?.budget.taskMin ?? 30)} aria-label="時間の上限（分）" />
+                    分
+                  </label>
+                </div>
+                <span className="sub">空なら設定の既定（{yen(spend.data?.budget.taskYen ?? 30)}・{spend.data?.budget.taskMin ?? 30} 分）。計画を上のモデルで書くと、計画だけで 30 円ほどかかります。分けて頼むときは、分けた作業それぞれの上限です。</span>
+              </fieldset>
+              <fieldset className="field">
+                <legend>始める時刻</legend>
+                <div className="radios">
+                  {(
+                    [
+                      ["now", "今すぐ"],
+                      ["offpeak", "空き時間帯"],
+                      ["at", "日時を決める"],
+                    ] as const
+                  ).map(([v, label]) => (
+                    <label key={v} className="radio">
+                      <input type="radio" name="start" value={v} checked={start === v} onChange={() => setStart(v)} />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+                {start === "offpeak" && <span className="sub">DeepSeek の混む時間帯（平日の 10〜13 時・15〜19 時）を避けて始めます。いま空いていれば、すぐ始めます。</span>}
+                {start === "at" && <input type="datetime-local" aria-label="始める日時" value={startAt} onChange={(e) => setStartAt(e.target.value)} />}
+              </fieldset>
+              {(error || s.error) && (
+                <p className="error" role="alert">
+                  {error || s.error}
+                </p>
+              )}
+            </>
+          )}
+          <div className="form-actions">
+            <button type="submit" className="btn primary" disabled={busy || !repo || !title.trim() || !goal.trim() || (start === "at" && !startAt)}>
+              {busy ? "頼んでいます" : start === "now" ? "頼む" : "予約する"}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={busy || splitting || !repo || goal.trim().length < 20}
+              onClick={() => void split()}
+              title="いくつもの頼みを 1 度に書いたとき：上のモデルが作業に分け、1 つずつ確かめて取り込みながら順に進めます"
+            >
+              {splitting ? "分けています…" : "分けて順に進める"}
+            </button>
+            <button type="button" className="btn" onClick={onClose}>
+              やめる
+            </button>
+          </div>
+        </form>
       )}
-    </>
+    </Modal>
   );
 }
