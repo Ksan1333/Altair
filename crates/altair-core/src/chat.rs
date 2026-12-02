@@ -268,6 +268,7 @@ async fn reply_full(app: &Shared, conversation_id: &str, model: Option<&str>, ex
         }
 
         let mut said = String::new();
+        let mut thought = String::new();
         let mut calls = ToolCalls::default();
         let mut pending = Vec::<u8>::new();
         let mut stream = resp.bytes_stream();
@@ -289,9 +290,12 @@ async fn reply_full(app: &Shared, conversation_id: &str, model: Option<&str>, ex
                 if finish_of(&line).as_deref() == Some("length") {
                     cut = true;
                 }
-                if !told_thinking && is_reasoning(&line) {
-                    told_thinking = true;
-                    let _ = tx.send(Event::Thinking).await;
+                if let Some(r) = reasoning_of(&line) {
+                    thought.push_str(&r);
+                    if !told_thinking {
+                        told_thinking = true;
+                        let _ = tx.send(Event::Thinking).await;
+                    }
                 }
                 if let Some(delta) = delta_of(&line) {
                     said.push_str(&delta);
@@ -306,11 +310,16 @@ async fn reply_full(app: &Shared, conversation_id: &str, model: Option<&str>, ex
         }
         // 道具の呼び出し：検索して、結果を渡してもう一度頼む
         let list = calls.finish();
-        messages.push(json!({
+        let mut asked = json!({
             "role": "assistant",
             "content": if said.is_empty() { Value::Null } else { Value::String(said.clone()) },
             "tool_calls": list.iter().map(|c| json!({ "id": c.id, "type": "function", "function": { "name": c.name, "arguments": c.arguments } })).collect::<Vec<_>>(),
-        }));
+        });
+        // 考えるモードで道具を呼んだ回は、考えた文も返す（返さないと次の頼みが 400 になる）
+        if !thought.is_empty() {
+            asked["reasoning_content"] = Value::String(thought);
+        }
+        messages.push(asked);
         for c in list.iter() {
             let result = match (c.name.as_str(), crate::search::query_of(&c.arguments)) {
                 (crate::search::TOOL, Some(q)) => {
@@ -467,9 +476,17 @@ pub fn finish_of(line: &str) -> Option<String> {
 
 /// SSE の 1 行が、考えている途中（`reasoning_content`）か
 pub fn is_reasoning(line: &str) -> bool {
-    let Some(data) = line.trim().strip_prefix("data:") else { return false };
-    let Ok(v) = serde_json::from_str::<Value>(data.trim()) else { return false };
-    v["choices"][0]["delta"]["reasoning_content"].as_str().is_some_and(|s| !s.is_empty())
+    reasoning_of(line).is_some()
+}
+
+/// SSE の 1 行の、考えている途中の文（`reasoning_content`）。道具を呼んだ回は、これを次の頼みに付けて返さないと
+/// DeepSeek の考えるモードが 400 で断る（2026-12-02：ファイルを読んだあとの 3 回目で
+/// 「The `reasoning_content` in the thinking mode must be passed back to the API」）
+pub fn reasoning_of(line: &str) -> Option<String> {
+    let data = line.trim().strip_prefix("data:")?.trim();
+    let v: Value = serde_json::from_str(data).ok()?;
+    let s = v["choices"][0]["delta"]["reasoning_content"].as_str()?;
+    (!s.is_empty()).then(|| s.to_string())
 }
 
 /// 中継・上流が断ったときに会話に残す文（上流の文はアカウントの番号が入ることがあるので、中継の文だけを使う）

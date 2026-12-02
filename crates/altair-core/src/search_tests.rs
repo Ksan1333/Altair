@@ -39,6 +39,8 @@ async fn completions(State(f): State<F>, axum::Json(body): axum::Json<Value>) ->
     f.bodies.lock().unwrap().push(body);
     let out = if wants_tools && !has_tool_result {
         sse(&[
+            json!({ "choices": [{ "delta": { "reasoning_content": "天気なので" } }] }),
+            json!({ "choices": [{ "delta": { "reasoning_content": "調べる" } }] }),
             json!({ "choices": [{ "delta": { "content": "調べます。" } }] }),
             json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "id": "call_a", "type": "function", "function": { "name": "web_search", "arguments": "{\"query\":\"東京" } }] } }] }),
             json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "function": { "arguments": " 天気 明日\"}" } }] } }] }),
@@ -100,6 +102,8 @@ async fn 鍵があれば_モデルが検索を頼み_結果を渡して答えさ
     let call = msgs.iter().find(|m| m["role"] == "assistant").unwrap();
     assert_eq!(call["tool_calls"][0]["id"], "call_a");
     assert_eq!(call["tool_calls"][0]["function"]["arguments"], "{\"query\":\"東京 天気 明日\"}");
+    // 考えるモードで道具を呼んだ回は、考えた文も返す（返さないと DeepSeek が 400 で断る。2026-12-02）
+    assert_eq!(call["reasoning_content"], "天気なので調べる");
     let result = msgs.iter().find(|m| m["role"] == "tool").unwrap();
     assert_eq!(result["tool_call_id"], "call_a");
     assert!(result["content"].as_str().unwrap().contains("最高 14 度"));
