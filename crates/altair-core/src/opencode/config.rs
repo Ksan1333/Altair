@@ -5,30 +5,112 @@
 use serde_json::{Map, Value, json};
 
 /// git の読み書きのうち、worktree の中で許すもの（push・tag はしない）
-pub const GIT_ALLOW: &[&str] = &["git status", "git diff", "git log", "git show", "git add", "git commit", "git restore", "git rev-parse", "git branch --show-current", "git ls-files", "git blame", "git grep"];
+pub const GIT_ALLOW: &[&str] = &[
+    "git status",
+    "git diff",
+    "git log",
+    "git show",
+    "git add",
+    "git commit",
+    "git restore",
+    "git rev-parse",
+    "git branch --show-current",
+    "git ls-files",
+    "git blame",
+    "git grep",
+];
 /// 聞かずに許すもの（2026-12-01 に「コマンドをいちいち承認するのが面倒」と言われた）：版を見る・中を見る・テストや確認を回す。
 /// 作業用ユーザーで worktree の中だけで動き、push などは下の ALWAYS_DENY が後から断る。入れる（install）・ネットにつなぐものは聞く
 pub const SAFE_ALLOW: &[&str] = &[
-    "pwd", "ls", "dir", "cat", "head", "tail", "wc", "which", "where", "echo",
+    "pwd",
+    "ls",
+    "dir",
+    "cat",
+    "head",
+    "tail",
+    "wc",
+    "which",
+    "where",
+    "echo",
     // 中を見るだけのもの（2026-12-01 の試しで、1 行の作業に od・file・grep などの承認を 6 回聞いた）
-    "grep", "rg", "od", "file", "stat", "sort", "uniq", "cut", "tr", "diff", "xxd", "basename", "dirname",
+    "grep",
+    "rg",
+    "od",
+    "file",
+    "stat",
+    "sort",
+    "uniq",
+    "cut",
+    "tr",
+    "diff",
+    "xxd",
+    "basename",
+    "dirname",
     // 行を選んで見せるだけのもの（2026-12-02 の試しで、`rg … | sed -n '1,40p'` の後ろに承認を聞いて 3 分止まった）。
     // `sed -n` は書き換えもできるが、worktree の中のファイルはもともと書いてよい（edit が allow）ので、緩くはならない
-    "sed -n", "nl", "jq", "tree", "realpath",
+    "sed -n",
+    "nl",
+    "jq",
+    "tree",
+    "realpath",
     // パッケージを絞ってテスト・確認を回す（2026-12-01 の試しで pnpm --filter @basho/api test に承認を聞いた）。
     // 作業用ユーザーで worktree の中だけ・ネットに出られないので、間に何が入っても外には届かない
-    "pnpm --filter * test", "pnpm --filter * run test", "pnpm --filter * check", "pnpm --filter * run check",
-    "pnpm --filter * typecheck", "pnpm --filter * run typecheck", "pnpm --filter * lint", "pnpm --filter * run lint",
-    "pnpm -F * test", "pnpm -F * run test", "pnpm -F * typecheck", "pnpm -F * run typecheck",
-    "npm test --workspace *", "npm run test --workspace *", "npx vitest run", "npx vitest --run", "npx tsc --noEmit",
+    "pnpm --filter * test",
+    "pnpm --filter * run test",
+    "pnpm --filter * check",
+    "pnpm --filter * run check",
+    "pnpm --filter * typecheck",
+    "pnpm --filter * run typecheck",
+    "pnpm --filter * lint",
+    "pnpm --filter * run lint",
+    "pnpm -F * test",
+    "pnpm -F * run test",
+    "pnpm -F * typecheck",
+    "pnpm -F * run typecheck",
+    "npm test --workspace *",
+    "npm run test --workspace *",
+    "npx vitest run",
+    "npx vitest --run",
+    "npx tsc --noEmit",
     "npm run check:changed",
-    "node --version", "npm --version", "pnpm --version", "git --version", "cargo --version", "rustc --version", "python --version",
-    "npm test", "npm run test", "npm run check", "npm run lint", "npm run build", "npm run typecheck",
-    "pnpm test", "pnpm check", "pnpm lint", "pnpm build", "pnpm typecheck", "pnpm run test", "pnpm run check", "pnpm run lint", "pnpm run build", "pnpm run typecheck",
-    "cargo test", "cargo check", "cargo clippy", "cargo build", "cargo fmt",
+    "node --version",
+    "npm --version",
+    "pnpm --version",
+    "git --version",
+    "cargo --version",
+    "rustc --version",
+    "python --version",
+    "npm test",
+    "npm run test",
+    "npm run check",
+    "npm run lint",
+    "npm run build",
+    "npm run typecheck",
+    "pnpm test",
+    "pnpm check",
+    "pnpm lint",
+    "pnpm build",
+    "pnpm typecheck",
+    "pnpm run test",
+    "pnpm run check",
+    "pnpm run lint",
+    "pnpm run build",
+    "pnpm run typecheck",
+    "cargo test",
+    "cargo check",
+    "cargo clippy",
+    "cargo build",
+    "cargo fmt",
 ];
 /// どんなときも断るもの（共通ルール・仕様書 11 章）
-pub const ALWAYS_DENY: &[&str] = &["git push", "git tag", "gh release", "gh workflow", "gh run", "gh api"];
+pub const ALWAYS_DENY: &[&str] = &[
+    "git push",
+    "git tag",
+    "gh release",
+    "gh workflow",
+    "gh run",
+    "gh api",
+];
 /// 書かせない場所：`.git`（worktree では `.git` はファイルで、本当の置き場を指す）と、その中（フック・設定）。
 /// OpenCode 1.19.6 は edit・write のパスを worktree からの相対で比べ、照合では `\` を `/` にそろえ、大文字・小文字を区別せず、
 /// `*` は `/` も含めて何にでも合う。下の層の `.git` も断る（M1 の最初に確かめた。`tools/m0/probe-shell.mjs`）
@@ -120,7 +202,12 @@ pub fn plan_permission(webfetch: &str) -> Value {
 /// コマンドの頭の道具の名前（パスと .exe を除き、小文字）
 fn tool_of(cmd: &str) -> String {
     let first = cmd.split_whitespace().next().unwrap_or("");
-    first.rsplit(['/', '\\']).next().unwrap_or(first).trim_end_matches(".exe").to_ascii_lowercase()
+    first
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(first)
+        .trim_end_matches(".exe")
+        .to_ascii_lowercase()
 }
 
 /// 許すコマンドに入っていてはいけないもの（2026-12-01：環境を直そうとしたエージェントの `icacls "C:/…"`・`rm -f .npmrc; ls …` が
@@ -128,13 +215,19 @@ fn tool_of(cmd: &str) -> String {
 /// 持ち主が設定で書いた `git *` などは消さないよう、ここは狭くする
 pub fn harmful_allow(cmd: &str) -> bool {
     let c = cmd.trim();
-    if [";", ">", "`", "$(", ":/", ":\\", "/c/", "~/"].iter().any(|s| c.contains(s)) {
+    if [";", ">", "`", "$(", ":/", ":\\", "/c/", "~/"]
+        .iter()
+        .any(|s| c.contains(s))
+    {
         return true;
     }
     if c.split_whitespace().next().is_some_and(|w| w.contains('=')) {
         return true;
     }
-    const HARMFUL: &[&str] = &["icacls", "cacls", "attrib", "takeown", "rm", "rmdir", "rd", "del", "erase", "chmod", "chown", "printf", "echo", "tee", "setx", "reg", "sudo", "runas", "corepack"];
+    const HARMFUL: &[&str] = &[
+        "icacls", "cacls", "attrib", "takeown", "rm", "rmdir", "rd", "del", "erase", "chmod",
+        "chown", "printf", "echo", "tee", "setx", "reg", "sudo", "runas", "corepack",
+    ];
     HARMFUL.contains(&tool_of(c).as_str())
 }
 
@@ -144,13 +237,35 @@ pub fn rememberable(cmd: &str) -> bool {
     if c.is_empty() || c.chars().count() > 200 || c.contains('\n') || harmful_allow(c) {
         return false;
     }
-    if ALWAYS_DENY.iter().any(|d| c == *d || c.starts_with(&format!("{d} "))) {
+    if ALWAYS_DENY
+        .iter()
+        .any(|d| c == *d || c.starts_with(&format!("{d} ")))
+    {
         return false;
     }
     if ["&&", "||", "|", "<"].iter().any(|s| c.contains(s)) {
         return false;
     }
-    const BROAD: &[&str] = &["git", "gh", "cmd", "powershell", "pwsh", "bash", "sh", "curl", "wget", "mv", "move", "cp", "copy", "xcopy", "robocopy", "npx", "pnpx", "dlx"];
+    const BROAD: &[&str] = &[
+        "git",
+        "gh",
+        "cmd",
+        "powershell",
+        "pwsh",
+        "bash",
+        "sh",
+        "curl",
+        "wget",
+        "mv",
+        "move",
+        "cp",
+        "copy",
+        "xcopy",
+        "robocopy",
+        "npx",
+        "pnpx",
+        "dlx",
+    ];
     !BROAD.contains(&tool_of(c).as_str())
 }
 
@@ -173,7 +288,12 @@ pub fn session_rules(allow_commands: &[String]) -> Value {
 }
 
 /// OpenCode の設定全体（`OPENCODE_CONFIG_CONTENT` で渡す）。鍵は入れない（中継の合言葉だけ）
-pub fn opencode_config(providers: &[ProviderLink], model: &str, instructions: &[String], webfetch: &str) -> Value {
+pub fn opencode_config(
+    providers: &[ProviderLink],
+    model: &str,
+    instructions: &[String],
+    webfetch: &str,
+) -> Value {
     let permission = permission(webfetch);
     let mut provider = Map::new();
     for p in providers {
@@ -182,9 +302,17 @@ pub fn opencode_config(providers: &[ProviderLink], model: &str, instructions: &[
         let models: Map<String, Value> = crate::pricing::default_prices()
             .keys()
             .filter_map(|k| k.strip_prefix(&format!("{}/", p.id)).map(str::to_string))
-            .map(|m| (m, json!({ "limit": { "context": CONTEXT_LIMIT, "output": OUTPUT_LIMIT } })))
+            .map(|m| {
+                (
+                    m,
+                    json!({ "limit": { "context": CONTEXT_LIMIT, "output": OUTPUT_LIMIT } }),
+                )
+            })
             .collect();
-        provider.insert(p.id.clone(), json!({ "options": { "baseURL": p.base_url, "apiKey": p.api_key }, "models": models }));
+        provider.insert(
+            p.id.clone(),
+            json!({ "options": { "baseURL": p.base_url, "apiKey": p.api_key }, "models": models }),
+        );
     }
     json!({
         "$schema": "https://opencode.ai/config.json",
@@ -223,7 +351,12 @@ mod tests {
 
     #[test]
     fn 今後も許すのは_単純なコマンドだけ() {
-        for ok in ["npm run build", "pnpm --version", "cargo test", "node --version"] {
+        for ok in [
+            "npm run build",
+            "pnpm --version",
+            "cargo test",
+            "node --version",
+        ] {
             assert!(rememberable(ok), "{ok}");
         }
         for ng in [
@@ -249,8 +382,14 @@ mod tests {
         let p = permission("ask");
         let keys: Vec<&String> = p["bash"].as_object().unwrap().keys().collect();
         assert_eq!(keys[0], "*");
-        let last_allow = keys.iter().rposition(|k| p["bash"][k.as_str()] == "allow").unwrap();
-        let first_deny = keys.iter().position(|k| p["bash"][k.as_str()] == "deny").unwrap();
+        let last_allow = keys
+            .iter()
+            .rposition(|k| p["bash"][k.as_str()] == "allow")
+            .unwrap();
+        let first_deny = keys
+            .iter()
+            .position(|k| p["bash"][k.as_str()] == "deny")
+            .unwrap();
         assert!(last_allow < first_deny);
         assert_eq!(p["bash"]["git push *"], "deny");
         assert_eq!(p["bash"]["git commit *"], "allow");
@@ -266,20 +405,38 @@ mod tests {
     fn 作業の規則は登録したコマンドを許したあとで_pushなどを断り直す() {
         let r = session_rules(&["npm run check".into(), "git *".into()]);
         let rules = r.as_array().unwrap();
-        assert_eq!(rules[0], json!({ "permission": "bash", "pattern": "npm run check", "action": "allow" }));
+        assert_eq!(
+            rules[0],
+            json!({ "permission": "bash", "pattern": "npm run check", "action": "allow" })
+        );
         let git_any = rules.iter().position(|x| x["pattern"] == "git *").unwrap();
-        let push = rules.iter().position(|x| x["pattern"] == "git push *").unwrap();
+        let push = rules
+            .iter()
+            .position(|x| x["pattern"] == "git push *")
+            .unwrap();
         assert!(git_any < push);
         assert_eq!(rules[push]["action"], "deny");
-        assert!(rules.iter().any(|x| x["permission"] == "edit" && x["pattern"] == ".git/*" && x["action"] == "deny"));
+        assert!(rules.iter().any(|x| x["permission"] == "edit"
+            && x["pattern"] == ".git/*"
+            && x["action"] == "deny"));
     }
 
     #[test]
     fn 設定にはプロバイダーの宛先と合言葉だけを入れる() {
-        let links = [ProviderLink { id: "deepseek".into(), base_url: "http://127.0.0.1:5000/deepseek".into(), api_key: "token".into() }];
+        let links = [ProviderLink {
+            id: "deepseek".into(),
+            base_url: "http://127.0.0.1:5000/deepseek".into(),
+            api_key: "token".into(),
+        }];
         let c = opencode_config(&links, DEFAULT_MODEL, &[], "ask");
-        assert_eq!(c["provider"]["deepseek"]["options"]["baseURL"], "http://127.0.0.1:5000/deepseek");
-        assert_eq!(c["provider"]["deepseek"]["models"]["deepseek-flash"]["limit"]["context"], CONTEXT_LIMIT);
+        assert_eq!(
+            c["provider"]["deepseek"]["options"]["baseURL"],
+            "http://127.0.0.1:5000/deepseek"
+        );
+        assert_eq!(
+            c["provider"]["deepseek"]["models"]["deepseek-flash"]["limit"]["context"],
+            CONTEXT_LIMIT
+        );
         assert_eq!(c["compaction"]["prune"], true);
         assert_eq!(c["enabled_providers"], json!(["deepseek"]));
         assert_eq!(c["default_agent"], "altair");

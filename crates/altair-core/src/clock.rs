@@ -58,7 +58,11 @@ pub fn month_jst(ms: i64) -> (i64, u32) {
 /// 日本時間のその月の始まりと、次の月の始まり（UNIX ミリ秒）
 pub fn month_range_jst(year: i64, month: u32) -> (i64, i64) {
     let start = days_from_civil(year, month, 1) * DAY_MS - JST_MS;
-    let (ny, nm) = if month == 12 { (year + 1, 1) } else { (year, month + 1) };
+    let (ny, nm) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
     (start, days_from_civil(ny, nm, 1) * DAY_MS - JST_MS)
 }
 
@@ -81,7 +85,13 @@ mod tests {
 
     #[test]
     fn 暦の行き来() {
-        for (y, m, d) in [(1970, 1, 1), (2000, 2, 29), (2026, 11, 30), (2027, 1, 1), (2028, 12, 31)] {
+        for (y, m, d) in [
+            (1970, 1, 1),
+            (2000, 2, 29),
+            (2026, 11, 30),
+            (2027, 1, 1),
+            (2028, 12, 31),
+        ] {
             assert_eq!(civil_from_days(days_from_civil(y, m, d)), (y, m, d));
         }
         assert_eq!(days_from_civil(1970, 1, 1), 0);
@@ -98,7 +108,10 @@ mod tests {
         assert_eq!(month_jst(t - 1), (2026, 11));
         assert_eq!(ymd(t, JST_MS), "2026-12-01");
         assert_eq!(ymd(t, 0), "2026-11-30");
-        assert_eq!(month_range_jst(2026, 11), (jst(2026, 11, 1, 0, 0), jst(2026, 12, 1, 0, 0)));
+        assert_eq!(
+            month_range_jst(2026, 11),
+            (jst(2026, 11, 1, 0, 0), jst(2026, 12, 1, 0, 0))
+        );
         assert_eq!(month_range_jst(2026, 12).1, jst(2027, 1, 1, 0, 0));
         assert_eq!(parse_month("2026-11"), Some((2026, 11)));
         for bad in ["2026-13", "2026-1", "26-11", "2026/11", ""] {

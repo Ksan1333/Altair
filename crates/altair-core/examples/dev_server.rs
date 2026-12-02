@@ -29,12 +29,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let sample = args.iter().any(|a| a == "--sample");
     let real = args.iter().any(|a| a == "--real-deepseek");
-    let value_of = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    let value_of = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
     let voice_dir = value_of("--voice");
     let upstream = value_of("--upstream");
-    let mut rest = args.iter().enumerate().filter(|(i, a)| {
-        !a.starts_with("--") && !(*i > 0 && matches!(args[i - 1].as_str(), "--voice" | "--upstream"))
-    }).map(|(_, a)| a);
+    let mut rest = args
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| {
+            !a.starts_with("--")
+                && !(*i > 0 && matches!(args[i - 1].as_str(), "--voice" | "--upstream"))
+        })
+        .map(|(_, a)| a);
     let dir = PathBuf::from(rest.next().ok_or("データのフォルダーを渡してください")?);
     let port: u16 = match rest.next() {
         Some(p) => p.parse()?,
@@ -53,7 +63,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             fill_sample(&store, &vega, settings.yen_per_usd)?;
             std::fs::write(dir.join("vega-key.txt"), &vega)?;
         }
-        out["vegaKey"] = json!(std::fs::read_to_string(dir.join("vega-key.txt")).unwrap_or_default().trim());
+        out["vegaKey"] = json!(
+            std::fs::read_to_string(dir.join("vega-key.txt"))
+                .unwrap_or_default()
+                .trim()
+        );
         out["tailscaleLogin"] = json!(SAMPLE_LOGIN);
     }
     let state = AppState::new(store, settings, Some(settings_path), Some(key.clone()));
@@ -67,10 +81,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if sample {
         state.set_tailscale_login(Some(SAMPLE_LOGIN.into()));
         // 「Altair を最新にする」が押せる形を撮るため、架空のホームに Altair の clone の形だけ置く（git は動かさない）
-        let clone = dir.join("home").join("Documents").join("Claude").join("Altair");
+        let clone = dir
+            .join("home")
+            .join("Documents")
+            .join("Claude")
+            .join("Altair");
         std::fs::create_dir_all(clone.join(".git"))?;
         std::fs::create_dir_all(clone.join("src-tauri"))?;
-        std::fs::write(clone.join("src-tauri").join("tauri.conf.json"), r#"{"identifier": "com.ksan1333.altair"}"#)?;
+        std::fs::write(
+            clone.join("src-tauri").join("tauri.conf.json"),
+            r#"{"identifier": "com.ksan1333.altair"}"#,
+        )?;
         state.set_home(Some(dir.join("home")));
     }
     if let Some(dir) = &voice_dir {
@@ -82,13 +103,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         if !up.starts_with("http://127.0.0.1:") {
             return Err("--upstream は http://127.0.0.1: のものだけにしてください（本物の API へは --real-deepseek）".into());
         }
-        let routes = vec![altair_core::relay::Route { provider: "deepseek".into(), upstream: up.clone(), credential: "probe.deepseek".into() }];
-        let keys: altair_core::relay::KeySource = std::sync::Arc::new(|_: &str| Some("fake-upstream-key".to_string()));
-        let r = altair_core::relay::start(state.clone(), altair_core::relay::RelayConfig { routes, keys }).await?;
+        let routes = vec![altair_core::relay::Route {
+            provider: "deepseek".into(),
+            upstream: up.clone(),
+            credential: "probe.deepseek".into(),
+        }];
+        let keys: altair_core::relay::KeySource =
+            std::sync::Arc::new(|_: &str| Some("fake-upstream-key".to_string()));
+        let r = altair_core::relay::start(
+            state.clone(),
+            altair_core::relay::RelayConfig { routes, keys },
+        )
+        .await?;
         state.set_chat_link(Some(r.chat_link()));
         Some(r)
     } else if real {
-        let r = altair_core::relay::start(state.clone(), altair_core::relay::RelayConfig::production()).await?;
+        let r =
+            altair_core::relay::start(state.clone(), altair_core::relay::RelayConfig::production())
+                .await?;
         state.set_chat_link(Some(r.chat_link()));
         Some(r)
     } else {
@@ -104,7 +136,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 声の部品を使うときは、標準入力が閉じたら（道具が終わったら）部品を止めて終わる
     tokio::task::spawn_blocking(|| {
         let mut sink = String::new();
-        while std::io::stdin().read_line(&mut sink).map(|n| n > 0).unwrap_or(false) {
+        while std::io::stdin()
+            .read_line(&mut sink)
+            .map(|n| n > 0)
+            .unwrap_or(false)
+        {
             sink.clear();
         }
     })
@@ -134,8 +170,17 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
             updated_ms: 0,
         })?)
     };
-    let (app, tool, web) = (repo("sample-app")?, repo("sample-tool")?, repo("sample-web")?);
-    let task = |title: &str, repo: &Repo, status: &str, ago_min: i64, limit: i64| -> Result<Task, Box<dyn std::error::Error>> {
+    let (app, tool, web) = (
+        repo("sample-app")?,
+        repo("sample-tool")?,
+        repo("sample-web")?,
+    );
+    let task = |title: &str,
+                repo: &Repo,
+                status: &str,
+                ago_min: i64,
+                limit: i64|
+     -> Result<Task, Box<dyn std::error::Error>> {
         let t = s.insert_task(&Task {
             title: title.into(),
             assignee: "altair".into(),
@@ -149,10 +194,18 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
         let branch = format!("altair/{}", &t.id[t.id.len() - 8..]);
         s.conn().execute(
             "UPDATE tasks SET created_ms = ?2, updated_ms = ?3, branch = ?4 WHERE id = ?1",
-            rusqlite::params![t.id, now - ago_min * min, now - ago_min.min(3) * min, branch],
+            rusqlite::params![
+                t.id,
+                now - ago_min * min,
+                now - ago_min.min(3) * min,
+                branch
+            ],
         )?;
         s.add_task_event(&t.id, "started", &json!({}))?;
-        s.conn().execute("UPDATE task_events SET at_ms = ?2 WHERE task_id = ?1", rusqlite::params![t.id, now - ago_min * min])?;
+        s.conn().execute(
+            "UPDATE task_events SET at_ms = ?2 WHERE task_id = ?1",
+            rusqlite::params![t.id, now - ago_min * min],
+        )?;
         Ok(t)
     };
     let a = task("設定画面に書き出しボタンを足す", &app, "approval", 18, 300)?;
@@ -163,10 +216,20 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     s.add_task_event(&c.id, "scheduled", &json!({ "atMs": at, "offPeak": true }))?;
     s.conn().execute(
         "UPDATE tasks SET start_at_ms = ?1, result = ?2 WHERE id = ?3",
-        rusqlite::params![at, format!("空き時間帯（{} 時ごろ）に始めます", (at / 3_600_000 + 9) % 24), c.id],
+        rusqlite::params![
+            at,
+            format!(
+                "空き時間帯（{} 時ごろ）に始めます",
+                (at / 3_600_000 + 9) % 24
+            ),
+            c.id
+        ],
     )?;
     let d = task("依存の更新を調べる", &app, "done", 170, 300)?;
-    s.conn().execute("UPDATE tasks SET updated_ms = ?2, result = 'モデルが終わりました' WHERE id = ?1", rusqlite::params![d.id, now - 48 * min])?;
+    s.conn().execute(
+        "UPDATE tasks SET updated_ms = ?2, result = 'モデルが終わりました' WHERE id = ?1",
+        rusqlite::params![d.id, now - 48 * min],
+    )?;
     s.add_task_event(&d.id, "session.idle", &json!(null))?;
     // 計画の承認待ちと、確認に続けて 2 回落ちて止めて聞いている作業（M2-1）
     let p = task("一覧に並べ替えを足す", &web, "plan", 6, 300)?;
@@ -205,7 +268,11 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     s.add_task_event(&rv.id, "merge.start", &json!({}))?;
     s.add_task_event(&rv.id, "merge.review", &json!({}))?;
     // 変えた量（作業の一覧の「変えた行」。2026-12-03）
-    s.add_task_event(&rv.id, "stat", &json!({ "files": 4, "added": 128, "removed": 37 }))?;
+    s.add_task_event(
+        &rv.id,
+        "stat",
+        &json!({ "files": 4, "added": 128, "removed": 37 }),
+    )?;
     s.conn().execute("UPDATE tasks SET result = '確認が通りました。差分を見て、取り込むか決めてください' WHERE id = ?1", rusqlite::params![rv.id])?;
     // 作業のやりとり（2026-12-02）。モデルの文・考えたこと・道具の使い方・持ち主の一言
     let at = now - 40 * 60_000;
@@ -228,8 +295,16 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     s.save_transcript(&rv.id, "ses_sample", &talk.to_string())?;
     // 取り込み待ちが 2 件以上あると、一覧に「まとめて取り込む」が出る
     let rv2 = task("設定の説明を足す", &web, "review", 20, 300)?;
-    s.add_task_event(&rv2.id, "merge.review", &json!({ "summary": "設定の説明を足す" }))?;
-    s.add_task_event(&rv2.id, "stat", &json!({ "files": 1, "added": 12, "removed": 0 }))?;
+    s.add_task_event(
+        &rv2.id,
+        "merge.review",
+        &json!({ "summary": "設定の説明を足す" }),
+    )?;
+    s.add_task_event(
+        &rv2.id,
+        "stat",
+        &json!({ "files": 1, "added": 12, "removed": 0 }),
+    )?;
     let wf = task("テストを毎回流す", &tool, "stuck", 50, 300)?;
     s.add_task_event(&wf.id, "merge.start", &json!({}))?;
     s.add_task_event(&wf.id, "stuck", &json!({ "why": "workflow" }))?;
@@ -240,18 +315,93 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     )?;
     // 知らせの履歴（M2-4）
     let min = 60_000;
-    s.add_notice(now - 300 * min, "result", "終わりました：ボタンの色をそろえる", "push しました（3f2a9c1）", "s1", false, "", "summarized")?;
+    s.add_notice(
+        now - 300 * min,
+        "result",
+        "終わりました：ボタンの色をそろえる",
+        "push しました（3f2a9c1）",
+        "s1",
+        false,
+        "",
+        "summarized",
+    )?;
     // 先回りの知らせ（架空。M4-2）
-    s.add_notice(now - 260 * min, "summary", "朝のまとめ", "夜の知らせ 1 件・終わった作業 2・承認待ち 1・昨日 38 円（今月 4012 円）・Release まだ 1", "s5", false, "#/notices", "sent")?;
-    s.add_notice(now - 250 * min, "release", "Release がまだです：sample-app", "v1.2.0 のあとに commit が 4 個あります（いちばん古いのは 5 日前）", "s6", false, "#/work", "sent")?;
-    s.add_notice(now - 240 * min, "tidy", "片づけ忘れ：sample-tool", "commit していない変更 2 ファイルが 3 日以上そのままです", "s7", false, "#/work", "sent")?;
-    s.add_notice(now - 200 * min, "budget", "月の予算の 80% を超えました", "今月 4012 円 / 5000 円", "s2", false, "#/spend", "sent")?;
-    s.add_notice(now - 40 * min, "result", "止めて聞いています：テストを毎回流す", "GitHub Actions のワークフローが変わっています", "s3", true, &format!("#/work/{}", wf.id), "sent")?;
-    s.add_notice(now - 3 * min, "approval", "取り込みの承認待ち：ボタンの文言をそろえる", "確認が通りました。取り込むか決めてください", "s4", true, &format!("#/work/{}", rv.id), "sent")?;
+    s.add_notice(
+        now - 260 * min,
+        "summary",
+        "朝のまとめ",
+        "夜の知らせ 1 件・終わった作業 2・承認待ち 1・昨日 38 円（今月 4012 円）・Release まだ 1",
+        "s5",
+        false,
+        "#/notices",
+        "sent",
+    )?;
+    s.add_notice(
+        now - 250 * min,
+        "release",
+        "Release がまだです：sample-app",
+        "v1.2.0 のあとに commit が 4 個あります（いちばん古いのは 5 日前）",
+        "s6",
+        false,
+        "#/work",
+        "sent",
+    )?;
+    s.add_notice(
+        now - 240 * min,
+        "tidy",
+        "片づけ忘れ：sample-tool",
+        "commit していない変更 2 ファイルが 3 日以上そのままです",
+        "s7",
+        false,
+        "#/work",
+        "sent",
+    )?;
+    s.add_notice(
+        now - 200 * min,
+        "budget",
+        "月の予算の 80% を超えました",
+        "今月 4012 円 / 5000 円",
+        "s2",
+        false,
+        "#/spend",
+        "sent",
+    )?;
+    s.add_notice(
+        now - 40 * min,
+        "result",
+        "止めて聞いています：テストを毎回流す",
+        "GitHub Actions のワークフローが変わっています",
+        "s3",
+        true,
+        &format!("#/work/{}", wf.id),
+        "sent",
+    )?;
+    s.add_notice(
+        now - 3 * min,
+        "approval",
+        "取り込みの承認待ち：ボタンの文言をそろえる",
+        "確認が通りました。取り込むか決めてください",
+        "s4",
+        true,
+        &format!("#/work/{}", rv.id),
+        "sent",
+    )?;
     s.read_all_notices(now - 100 * min)?;
-    s.conn().execute("UPDATE notifications SET read_ms = NULL WHERE key IN ('s3', 's4')", [])?;
-    s.add_approval(Some(&a.id), None, "sample-request-1", "bash", &json!({ "command": "npm install date-fns", "patterns": ["npm install date-fns"] }))?;
-    s.conn().execute("UPDATE approvals SET created_ms = ?1", rusqlite::params![now - 2 * min])?;
+    s.conn().execute(
+        "UPDATE notifications SET read_ms = NULL WHERE key IN ('s3', 's4')",
+        [],
+    )?;
+    s.add_approval(
+        Some(&a.id),
+        None,
+        "sample-request-1",
+        "bash",
+        &json!({ "command": "npm install date-fns", "patterns": ["npm install date-fns"] }),
+    )?;
+    s.conn().execute(
+        "UPDATE approvals SET created_ms = ?1",
+        rusqlite::params![now - 2 * min],
+    )?;
     s.add_task_event(&a.id, "approval.asked", &json!({ "kind": "bash" }))?;
     s.conn().execute(
         "UPDATE task_events SET at_ms = ?2 WHERE task_id = ?1 AND kind = 'approval.asked'",
@@ -267,7 +417,14 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
             task_id: task.map(|t| t.id.clone()),
             conversation_id: None,
             oc_session: None,
-            usage: Usage { prompt: 52_000, hit: 48_000, miss: 4_000, cache_write: 0, output: 1_800, reasoning: 0 },
+            usage: Usage {
+                prompt: 52_000,
+                hit: 48_000,
+                miss: 4_000,
+                cache_write: 0,
+                output: 1_800,
+                reasoning: 0,
+            },
             peak: false,
             usd: yen / rate,
             status: "ok",
@@ -276,7 +433,13 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
         })
     };
     use_(now - 10 * min, Some(&a), "deepseek", "deepseek-flash", 38.0)?;
-    use_(now - 20 * min, Some(&b), "deepseek", "deepseek-flash", 112.0)?;
+    use_(
+        now - 20 * min,
+        Some(&b),
+        "deepseek",
+        "deepseek-flash",
+        112.0,
+    )?;
     use_(now - 30 * min, None, "deepseek", "deepseek-flash", 2.0)?;
     let day = 86_400_000;
     let start_of_month = {
@@ -292,12 +455,28 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
 
     // 自分の TODO（今日が期限 2 件）
     let end_of_day = start_of_day_jst(now) + day - min;
-    for title in ["sample-app 1.4.0 の Release ノートを書く", "sample-tool の issue #12 に返事をする"] {
-        s.insert_task(&Task { title: title.into(), assignee: "me".into(), status: "todo".into(), due_ms: Some(end_of_day), ..Default::default() })?;
+    for title in [
+        "sample-app 1.4.0 の Release ノートを書く",
+        "sample-tool の issue #12 に返事をする",
+    ] {
+        s.insert_task(&Task {
+            title: title.into(),
+            assignee: "me".into(),
+            status: "todo".into(),
+            due_ms: Some(end_of_day),
+            ..Default::default()
+        })?;
     }
     // 会話（架空）
     let conv = s.add_conversation("ログの日付の書式について", "vega")?;
-    s.add_message(&conv.id, "user", "ログの日付の書式は ISO 8601 とローカルの書き方のどちらがいい？", None, None, "ok")?;
+    s.add_message(
+        &conv.id,
+        "user",
+        "ログの日付の書式は ISO 8601 とローカルの書き方のどちらがいい？",
+        None,
+        None,
+        "ok",
+    )?;
     let first = s.add_message(
         &conv.id,
         "assistant",
@@ -306,15 +485,50 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
         Some(0.4 / rate),
         "ok",
     )?;
-    s.add_message(&conv.id, "user", "sample-tool のログを ISO 8601 にそろえて", None, None, "ok")?;
-    let second = s.add_message(&conv.id, "assistant", "コードを直す頼みなので、「作業にする」から sample-tool の作業として頼んでください。", Some("deepseek/deepseek-flash"), Some(0.2 / rate), "ok")?;
+    s.add_message(
+        &conv.id,
+        "user",
+        "sample-tool のログを ISO 8601 にそろえて",
+        None,
+        None,
+        "ok",
+    )?;
+    let second = s.add_message(
+        &conv.id,
+        "assistant",
+        "コードを直す頼みなので、「作業にする」から sample-tool の作業として頼んでください。",
+        Some("deepseek/deepseek-flash"),
+        Some(0.2 / rate),
+        "ok",
+    )?;
     // 記憶（架空。M4）
     use altair_core::db::NewMemory;
-    let m1 = s.add_memory(NewMemory { kind: "preference", text: "返事は短めがいい", source: "manual", ..Default::default() })?;
+    let m1 = s.add_memory(NewMemory {
+        kind: "preference",
+        text: "返事は短めがいい",
+        source: "manual",
+        ..Default::default()
+    })?;
     s.update_memory(m1.id, None, None, Some(true))?;
-    let m2 = s.add_memory(NewMemory { kind: "decision", text: "ログの日時は ISO 8601 で書く", source: "auto", conversation_id: Some(&conv.id), message_id: Some(first.id) })?;
-    s.add_memory(NewMemory { kind: "project", text: "sample-tool は Release の要らないリポジトリ", source: "manual", ..Default::default() })?;
-    s.add_memory(NewMemory { kind: "fact", text: "平日の昼は仕事で PC を見られない", source: "auto", ..Default::default() })?;
+    let m2 = s.add_memory(NewMemory {
+        kind: "decision",
+        text: "ログの日時は ISO 8601 で書く",
+        source: "auto",
+        conversation_id: Some(&conv.id),
+        message_id: Some(first.id),
+    })?;
+    s.add_memory(NewMemory {
+        kind: "project",
+        text: "sample-tool は Release の要らないリポジトリ",
+        source: "manual",
+        ..Default::default()
+    })?;
+    s.add_memory(NewMemory {
+        kind: "fact",
+        text: "平日の昼は仕事で PC を見られない",
+        source: "auto",
+        ..Default::default()
+    })?;
     s.link_used_memories(second.id, &[m1.id, m2.id])?;
     let rel = s.add_conversation("Release ノートの見出し", "pc")?;
     // ファイルを付けたひとこと（架空。2026-12-02）
@@ -324,19 +538,50 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     )
     .map_err(std::io::Error::other)?;
     s.add_message(&rel.id, "user", &with_file, None, None, "ok")?;
-    s.add_message(&rel.id, "assistant", "「1.2.0：書き出しと並べ替え」はどうでしょう。", Some("deepseek/deepseek-flash"), Some(0.0001), "ok")?;
+    s.add_message(
+        &rel.id,
+        "assistant",
+        "「1.2.0：書き出しと並べ替え」はどうでしょう。",
+        Some("deepseek/deepseek-flash"),
+        Some(0.0001),
+        "ok",
+    )?;
     // 画像を付けたひとこと（架空。1×1 の PNG を引き伸ばして出す。2026-12-03）
     {
         use base64::Engine as _;
         let png = base64::engine::general_purpose::STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfz0AEAAQIAQEAfgUQAAAAAElFTkSuQmCC").map_err(std::io::Error::other)?;
         let seen = s.add_conversation("エラーの画面の写し", "pc")?;
         let up = s.add_upload(&seen.id, "エラーの画面.png", "image/png", &png)?;
-        s.add_message(&seen.id, "user", &format!("このエラーは何？\n\n{}", altair_core::upload::marker(&up, "エラーの画面.png")), None, None, "ok")?;
-        s.add_message(&seen.id, "assistant", "[架空の返事] 設定ファイルが見つからないというエラーです。", Some("moonshotai/kimi-k3.1-pro"), Some(0.002), "ok")?;
+        s.add_message(
+            &seen.id,
+            "user",
+            &format!(
+                "このエラーは何？\n\n{}",
+                altair_core::upload::marker(&up, "エラーの画面.png")
+            ),
+            None,
+            None,
+            "ok",
+        )?;
+        s.add_message(
+            &seen.id,
+            "assistant",
+            "[架空の返事] 設定ファイルが見つからないというエラーです。",
+            Some("moonshotai/kimi-k3.1-pro"),
+            Some(0.002),
+            "ok",
+        )?;
     }
     // 調べた返事（架空。出典はふだん閉じておく。2026-12-03）
     let found = s.add_conversation("テンキー付きのキーボード", "pc")?;
-    s.add_message(&found.id, "user", "テンキー付きで静かなキーボードを見比べて", None, None, "ok")?;
+    s.add_message(
+        &found.id,
+        "user",
+        "テンキー付きで静かなキーボードを見比べて",
+        None,
+        None,
+        "ok",
+    )?;
     s.add_message(
         &found.id,
         "assistant",
@@ -350,15 +595,39 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     )?;
     // アーティファクトの会話（架空。ピン止めしておく。2026-12-02）
     let art = s.add_conversation("設定画面の案", "pc")?;
-    s.add_message(&art.id, "user", "sample-app の設定画面の案を、スイッチを押せる形で作って", None, None, "ok")?;
+    s.add_message(
+        &art.id,
+        "user",
+        "sample-app の設定画面の案を、スイッチを押せる形で作って",
+        None,
+        None,
+        "ok",
+    )?;
     let v1 = r#"<style>body{font-family:"BIZ UDPGothic",sans-serif;margin:24px}h1{font-size:20px}label{display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-bottom:1px solid #8884;max-width:420px}</style>
 <h1>sample-app の設定</h1>
 <label>夜は知らせない <input type="checkbox" checked></label>
 <label>自動で更新する <input type="checkbox"></label>"#;
     let (a, n) = s.save_artifact(&art.id, "設定画面の案", "html", v1, true)?;
-    let m = s.add_message(&art.id, "assistant", &format!("スイッチを押して試せます。\n{}", altair_core::artifact::marker(&a.id, n)), Some("deepseek/deepseek-flash"), Some(0.3 / rate), "ok")?;
+    let m = s.add_message(
+        &art.id,
+        "assistant",
+        &format!(
+            "スイッチを押して試せます。\n{}",
+            altair_core::artifact::marker(&a.id, n)
+        ),
+        Some("deepseek/deepseek-flash"),
+        Some(0.3 / rate),
+        "ok",
+    )?;
     s.set_artifact_message(&a.id, n, m.id)?;
-    s.add_message(&art.id, "user", "押したら下に「保存しました」と出して", None, None, "ok")?;
+    s.add_message(
+        &art.id,
+        "user",
+        "押したら下に「保存しました」と出して",
+        None,
+        None,
+        "ok",
+    )?;
     let v2 = format!(
         "{v1}\n<p id=\"msg\" role=\"status\"></p>\n<script>for (const c of document.querySelectorAll('input')) c.addEventListener('change', () => {{ document.getElementById('msg').textContent = '保存しました'; }});</script>"
     );
@@ -368,7 +637,11 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     let m = s.add_message(
         &art.id,
         "assistant",
-        &format!("直しました。アイコンの案も付けます。\n{}\n{}", altair_core::artifact::marker(&a.id, n), altair_core::artifact::marker(&b.id, bn)),
+        &format!(
+            "直しました。アイコンの案も付けます。\n{}\n{}",
+            altair_core::artifact::marker(&a.id, n),
+            altair_core::artifact::marker(&b.id, bn)
+        ),
         Some("deepseek/deepseek-flash"),
         Some(0.4 / rate),
         "ok",
@@ -378,7 +651,14 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     s.pin_conversation(&art.id, true)?;
     // 新しい種類のアーティファクト（React・Tailwind・グラフ・文書・図。架空。2026-12-02）
     let kinds = s.add_conversation("描き方の見本", "pc")?;
-    s.add_message(&kinds.id, "user", "数え札と、手順の文書と、流れの図を作って", None, None, "ok")?;
+    s.add_message(
+        &kinds.id,
+        "user",
+        "数え札と、手順の文書と、流れの図を作って",
+        None,
+        None,
+        "ok",
+    )?;
     let react = r#"import { useState } from "react";
 import Chart from "chart.js/auto";
 import { useEffect, useRef } from "react";
@@ -402,16 +682,27 @@ export default function App() {
     let flow = "sequenceDiagram\n  participant P as PC\n  participant V as Vega\n  V->>P: 話す\n  P-->>V: 返事\n";
     let mut marks = Vec::new();
     let mut saved = Vec::new();
-    for (title, kind, body) in [("数え札", "react", react), ("手順", "markdown", md), ("流れ", "mermaid", flow)] {
+    for (title, kind, body) in [
+        ("数え札", "react", react),
+        ("手順", "markdown", md),
+        ("流れ", "mermaid", flow),
+    ] {
         let (a, n) = s.save_artifact(&kinds.id, title, kind, body, true)?;
         marks.push(altair_core::artifact::marker(&a.id, n));
         saved.push((a.id, n));
     }
-    let m = s.add_message(&kinds.id, "assistant", &format!("3 つ作りました。\n{}", marks.join("\n")), Some("deepseek/deepseek-flash"), Some(0.5 / rate), "ok")?;
+    let m = s.add_message(
+        &kinds.id,
+        "assistant",
+        &format!("3 つ作りました。\n{}", marks.join("\n")),
+        Some("deepseek/deepseek-flash"),
+        Some(0.5 / rate),
+        "ok",
+    )?;
     for (id, n) in saved {
         s.set_artifact_message(&id, n, m.id)?;
     }
-    let dev =s.add_device("[端末名]", &auth::hash_secret(vega_key))?;
+    let dev = s.add_device("[端末名]", &auth::hash_secret(vega_key))?;
     s.touch_device(dev)?;
     Ok(())
 }

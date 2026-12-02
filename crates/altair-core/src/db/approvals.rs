@@ -29,7 +29,8 @@ pub struct Approval {
     pub rememberable: bool,
 }
 
-const COLS: &str = "id, task_id, oc_session, request_id, kind, body, status, created_ms, decided_ms, decided_by";
+const COLS: &str =
+    "id, task_id, oc_session, request_id, kind, body, status, created_ms, decided_ms, decided_by";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Approval> {
     let body: String = r.get(5)?;
@@ -47,14 +48,22 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Approval> {
         rememberable: false,
     })
     .map(|mut a| {
-        a.rememberable = a.kind == "bash" && crate::opencode::command_to_remember(&a.body).is_some();
+        a.rememberable =
+            a.kind == "bash" && crate::opencode::command_to_remember(&a.body).is_some();
         a
     })
 }
 
 impl Store {
     /// 聞かれたことを記録する。同じ要求がもうあれば何もせず None
-    pub fn add_approval(&self, task_id: Option<&str>, oc_session: Option<&str>, request_id: &str, kind: &str, body: &Value) -> Result<Option<i64>> {
+    pub fn add_approval(
+        &self,
+        task_id: Option<&str>,
+        oc_session: Option<&str>,
+        request_id: &str,
+        kind: &str,
+        body: &Value,
+    ) -> Result<Option<i64>> {
         let c = self.conn();
         let n = c.execute(
             "INSERT OR IGNORE INTO approvals (task_id, oc_session, request_id, kind, body, status, created_ms) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6)",
@@ -65,20 +74,31 @@ impl Store {
 
     pub fn approval(&self, id: i64) -> Result<Option<Approval>> {
         let c = self.conn();
-        Ok(c.query_row(&format!("SELECT {COLS} FROM approvals WHERE id = ?1"), [id], row).optional()?)
+        Ok(c.query_row(
+            &format!("SELECT {COLS} FROM approvals WHERE id = ?1"),
+            [id],
+            row,
+        )
+        .optional()?)
     }
 
     /// その作業の承認（古い順。答えたものも含む。作業のやりとりに並べる）
     pub fn task_approvals(&self, task_id: &str) -> Result<Vec<Approval>> {
         let c = self.conn();
-        let mut st = c.prepare(&format!("SELECT {COLS} FROM approvals WHERE task_id = ?1 ORDER BY created_ms, id"))?;
-        Ok(st.query_map([task_id], row)?.collect::<rusqlite::Result<_>>()?)
+        let mut st = c.prepare(&format!(
+            "SELECT {COLS} FROM approvals WHERE task_id = ?1 ORDER BY created_ms, id"
+        ))?;
+        Ok(st
+            .query_map([task_id], row)?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     /// 答えを待っているもの（古い順）
     pub fn pending_approvals(&self) -> Result<Vec<Approval>> {
         let c = self.conn();
-        let mut st = c.prepare(&format!("SELECT {COLS} FROM approvals WHERE status = 'pending' ORDER BY id"))?;
+        let mut st = c.prepare(&format!(
+            "SELECT {COLS} FROM approvals WHERE status = 'pending' ORDER BY id"
+        ))?;
         Ok(st.query_map([], row)?.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -97,7 +117,10 @@ impl Store {
 
     /// OpenCode が起動し直して、この要求にはもう答えられない
     pub fn drop_approval(&self, id: i64) -> Result<bool> {
-        Ok(self.conn().execute("UPDATE approvals SET status = 'dropped', decided_ms = ?1 WHERE id = ?2", params![crate::now_ms(), id])? > 0)
+        Ok(self.conn().execute(
+            "UPDATE approvals SET status = 'dropped', decided_ms = ?1 WHERE id = ?2",
+            params![crate::now_ms(), id],
+        )? > 0)
     }
 
     /// OpenCode から答えが届いた（`permission.replied`）。Altair が答えたものはもう書いてあるので、待っているものだけ
@@ -128,10 +151,15 @@ impl Store {
     /// 作業の記録（古い順）。(日時, 種類, 中身)
     pub fn task_events(&self, task_id: &str) -> Result<Vec<(i64, String, Value)>> {
         let c = self.conn();
-        let mut st = c.prepare("SELECT at_ms, kind, body FROM task_events WHERE task_id = ?1 ORDER BY id")?;
+        let mut st =
+            c.prepare("SELECT at_ms, kind, body FROM task_events WHERE task_id = ?1 ORDER BY id")?;
         let rows = st.query_map([task_id], |r| {
             let body: String = r.get(2)?;
-            Ok((r.get(0)?, r.get(1)?, serde_json::from_str(&body).unwrap_or(Value::Null)))
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                serde_json::from_str(&body).unwrap_or(Value::Null),
+            ))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -148,22 +176,39 @@ mod tests {
         let s = Store::open_in_memory().unwrap();
         add_task(&s, "t1", "[作業]", Some("ses_1"), None);
         let body = json!({ "directory": "/w", "command": "node -e 1" });
-        let id = s.add_approval(Some("t1"), Some("ses_1"), "per_1", "bash", &body).unwrap().unwrap();
-        assert_eq!(s.add_approval(Some("t1"), Some("ses_1"), "per_1", "bash", &body).unwrap(), None);
+        let id = s
+            .add_approval(Some("t1"), Some("ses_1"), "per_1", "bash", &body)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            s.add_approval(Some("t1"), Some("ses_1"), "per_1", "bash", &body)
+                .unwrap(),
+            None
+        );
         assert_eq!(s.pending_approvals().unwrap().len(), 1);
         assert!(s.decide_approval(id, "once", "pc").unwrap());
         assert!(!s.decide_approval(id, "rejected", "[端末名]").unwrap());
         assert!(!s.approval_replied("per_1", "rejected").unwrap());
         let a = s.approval(id).unwrap().unwrap();
-        assert_eq!((a.status.as_str(), a.decided_by.as_deref(), a.body["command"].as_str()), ("once", Some("pc"), Some("node -e 1")));
+        assert_eq!(
+            (
+                a.status.as_str(),
+                a.decided_by.as_deref(),
+                a.body["command"].as_str()
+            ),
+            ("once", Some("pc"), Some("node -e 1"))
+        );
 
-        s.add_approval(None, Some("ses_2"), "per_2", "webfetch", &json!({})).unwrap();
-        s.add_approval(None, Some("ses_2"), "per_3", "bash", &json!({})).unwrap();
+        s.add_approval(None, Some("ses_2"), "per_2", "webfetch", &json!({}))
+            .unwrap();
+        s.add_approval(None, Some("ses_2"), "per_3", "bash", &json!({}))
+            .unwrap();
         assert!(s.approval_replied("per_2", "rejected").unwrap());
         assert_eq!(s.drop_pending_approvals().unwrap(), 1);
         assert!(s.pending_approvals().unwrap().is_empty());
 
-        s.add_task_event("t1", "session.error", &json!({ "name": "APIError" })).unwrap();
+        s.add_task_event("t1", "session.error", &json!({ "name": "APIError" }))
+            .unwrap();
         assert_eq!(s.task_events("t1").unwrap()[0].1, "session.error");
     }
 }

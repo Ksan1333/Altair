@@ -14,7 +14,10 @@ pub fn watch(app: &AppHandle) {
     std::thread::spawn(move || {
         #[cfg(windows)]
         unsafe {
-            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+            let _ = windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_MULTITHREADED,
+            );
         }
         let mut playing = false;
         let mut last_heard = Instant::now() - Duration::from_secs(60);
@@ -53,13 +56,21 @@ pub fn watch(app: &AppHandle) {
 #[cfg(windows)]
 fn own_pids() -> HashSet<u32> {
     use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
     let me = std::process::id();
     let mut own = HashSet::from([me]);
     let mut pairs = Vec::new();
     unsafe {
-        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return own };
-        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return own;
+        };
+        let mut e = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
         if Process32FirstW(snap, &mut e).is_ok() {
             loop {
                 pairs.push((e.th32ProcessID, e.th32ParentProcessID));
@@ -89,23 +100,38 @@ fn own_pids() -> HashSet<u32> {
 fn others_playing() -> Result<bool, String> {
     use windows::Win32::Foundation::S_OK;
     use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
-    use windows::Win32::Media::Audio::{AudioSessionStateActive, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender};
+    use windows::Win32::Media::Audio::{
+        AudioSessionStateActive, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
+        MMDeviceEnumerator, eConsole, eRender,
+    };
     use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
     use windows::core::Interface;
     let own = own_pids();
     unsafe {
-        let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|e| e.to_string())?;
+        let en: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|e| e.to_string())?;
         // スピーカーがなければ、鳴っていないとみなす
-        let Ok(dev) = en.GetDefaultAudioEndpoint(eRender, eConsole) else { return Ok(false) };
-        let mgr: IAudioSessionManager2 = dev.Activate(CLSCTX_ALL, None).map_err(|e| e.to_string())?;
+        let Ok(dev) = en.GetDefaultAudioEndpoint(eRender, eConsole) else {
+            return Ok(false);
+        };
+        let mgr: IAudioSessionManager2 =
+            dev.Activate(CLSCTX_ALL, None).map_err(|e| e.to_string())?;
         let list = mgr.GetSessionEnumerator().map_err(|e| e.to_string())?;
         let n = list.GetCount().map_err(|e| e.to_string())?;
         for i in 0..n {
-            let Ok(ctl) = list.GetSession(i) else { continue };
-            if ctl.GetState().map(|s| s != AudioSessionStateActive).unwrap_or(true) {
+            let Ok(ctl) = list.GetSession(i) else {
+                continue;
+            };
+            if ctl
+                .GetState()
+                .map(|s| s != AudioSessionStateActive)
+                .unwrap_or(true)
+            {
                 continue;
             }
-            let Ok(ctl2) = ctl.cast::<IAudioSessionControl2>() else { continue };
+            let Ok(ctl2) = ctl.cast::<IAudioSessionControl2>() else {
+                continue;
+            };
             // Windows の効果音は数えない
             if ctl2.IsSystemSoundsSession() == S_OK {
                 continue;
@@ -114,7 +140,9 @@ fn others_playing() -> Result<bool, String> {
             if pid == 0 || own.contains(&pid) {
                 continue;
             }
-            let Ok(meter) = ctl.cast::<IAudioMeterInformation>() else { continue };
+            let Ok(meter) = ctl.cast::<IAudioMeterInformation>() else {
+                continue;
+            };
             if meter.GetPeakValue().unwrap_or(0.0) > 0.001 {
                 return Ok(true);
             }

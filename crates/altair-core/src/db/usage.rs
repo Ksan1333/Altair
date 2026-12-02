@@ -106,7 +106,10 @@ impl Store {
         if let Some(task) = &r.task_id
             && r.usd > 0.0
         {
-            tx.execute("UPDATE tasks SET spent_usd = spent_usd + ?1 WHERE id = ?2", params![r.usd, task])?;
+            tx.execute(
+                "UPDATE tasks SET spent_usd = spent_usd + ?1 WHERE id = ?2",
+                params![r.usd, task],
+            )?;
         }
         tx.commit()?;
         Ok(())
@@ -116,15 +119,27 @@ impl Store {
     pub fn task_by_session(&self, session: &str) -> Result<Option<TaskBudget>> {
         Ok(self
             .conn()
-            .query_row("SELECT id, limit_yen, spent_usd FROM tasks WHERE oc_session = ?1", [session], |r| {
-                Ok(TaskBudget { id: r.get(0)?, limit_yen: r.get(1)?, spent_usd: r.get(2)? })
-            })
+            .query_row(
+                "SELECT id, limit_yen, spent_usd FROM tasks WHERE oc_session = ?1",
+                [session],
+                |r| {
+                    Ok(TaskBudget {
+                        id: r.get(0)?,
+                        limit_yen: r.get(1)?,
+                        spent_usd: r.get(2)?,
+                    })
+                },
+            )
             .optional()?)
     }
 
     /// 期間 [from, to) の API の金額（ドル）
     pub fn api_usd_between(&self, from_ms: i64, to_ms: i64) -> Result<f64> {
-        Ok(self.conn().query_row("SELECT COALESCE(SUM(usd), 0) FROM usage WHERE at_ms >= ?1 AND at_ms < ?2", params![from_ms, to_ms], |r| r.get(0))?)
+        Ok(self.conn().query_row(
+            "SELECT COALESCE(SUM(usd), 0) FROM usage WHERE at_ms >= ?1 AND at_ms < ?2",
+            params![from_ms, to_ms],
+            |r| r.get(0),
+        )?)
     }
 
     /// 期間 [from, to) の集計。日は日本時間で区切る
@@ -137,7 +152,9 @@ impl Store {
                 "SELECT strftime('%Y-%m-%d', (at_ms + ?3) / 1000, 'unixepoch') AS day, SUM(usd)
                  FROM usage WHERE at_ms >= ?1 AND at_ms < ?2 GROUP BY day ORDER BY day",
             )?;
-            out.by_day = st.query_map(params![from_ms, to_ms, jst], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+            out.by_day = st
+                .query_map(params![from_ms, to_ms, jst], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
         }
         {
             let mut st = c.prepare(
@@ -168,7 +185,14 @@ impl Store {
                  GROUP BY u.task_id ORDER BY SUM(u.usd) DESC",
             )?;
             out.by_task = st
-                .query_map(params![from_ms, to_ms], |r| Ok(TaskSpend { task_id: r.get(0)?, title: r.get(1)?, usd: r.get(2)?, calls: r.get(3)? }))?
+                .query_map(params![from_ms, to_ms], |r| {
+                    Ok(TaskSpend {
+                        task_id: r.get(0)?,
+                        title: r.get(1)?,
+                        usd: r.get(2)?,
+                        calls: r.get(3)?,
+                    })
+                })?
                 .collect::<rusqlite::Result<_>>()?;
         }
         c.query_row(
@@ -195,7 +219,13 @@ impl Store {
 
 /// 作業を 1 つ足す（テスト用。作業の作り方は M1-4 で作る）
 #[cfg(test)]
-pub(crate) fn add_task(s: &Store, id: &str, title: &str, session: Option<&str>, limit_yen: Option<i64>) {
+pub(crate) fn add_task(
+    s: &Store,
+    id: &str,
+    title: &str,
+    session: Option<&str>,
+    limit_yen: Option<i64>,
+) {
     s.conn()
         .execute(
             "INSERT INTO tasks (id, title, assignee, oc_session, limit_yen, created_ms, updated_ms) VALUES (?1, ?2, 'altair', ?3, ?4, 0, 0)",
@@ -209,13 +239,24 @@ mod tests {
     use super::*;
     use crate::clock::jst;
 
-    fn rec(at_ms: i64, model: &str, task: Option<&str>, usd: f64, status: &'static str) -> UsageRecord {
+    fn rec(
+        at_ms: i64,
+        model: &str,
+        task: Option<&str>,
+        usd: f64,
+        status: &'static str,
+    ) -> UsageRecord {
         UsageRecord {
             at_ms,
             provider: "deepseek".into(),
             model: model.into(),
             task_id: task.map(Into::into),
-            usage: Usage { hit: 900, miss: 100, output: 10, ..Default::default() },
+            usage: Usage {
+                hit: 900,
+                miss: 100,
+                output: 10,
+                ..Default::default()
+            },
             usd,
             status,
             ..Default::default()
@@ -226,18 +267,40 @@ mod tests {
     fn 記録すると作業の金額にも足し_期間と日本時間の日で集計する() {
         let s = Store::open_in_memory().unwrap();
         add_task(&s, "t1", "[作業の名前]", Some("ses_a"), Some(100));
-        assert_eq!(s.task_by_session("ses_a").unwrap(), Some(TaskBudget { id: "t1".into(), limit_yen: Some(100), spent_usd: 0.0 }));
+        assert_eq!(
+            s.task_by_session("ses_a").unwrap(),
+            Some(TaskBudget {
+                id: "t1".into(),
+                limit_yen: Some(100),
+                spent_usd: 0.0
+            })
+        );
         assert_eq!(s.task_by_session("ses_none").unwrap(), None);
 
         // 11 月 30 日 23 時（日本時間）と、12 月 1 日 0 時 30 分（UTC ではまだ 11 月 30 日）
         let late = jst(2026, 11, 30, 23, 0);
         let next = jst(2026, 12, 1, 0, 30);
-        s.record_usage(&rec(late, "deepseek-flash", Some("t1"), 0.01, "ok")).unwrap();
-        s.record_usage(&rec(late + 1, "deepseek-v4-pro", None, 0.02, "ok")).unwrap();
-        s.record_usage(&rec(next, "deepseek-flash", Some("t1"), 0.04, "ok")).unwrap();
-        s.record_usage(&UsageRecord { usage: Usage::default(), ..rec(next + 1, "deepseek-flash", Some("t1"), 0.0, "uncounted") }).unwrap();
-        s.record_usage(&UsageRecord { usage: Usage::default(), ..rec(next + 2, "deepseek-flash", None, 0.0, "refused") }).unwrap();
-        s.record_usage(&UsageRecord { usage: Usage::default(), ..rec(next + 3, "x", None, 0.0, "unpriced") }).unwrap();
+        s.record_usage(&rec(late, "deepseek-flash", Some("t1"), 0.01, "ok"))
+            .unwrap();
+        s.record_usage(&rec(late + 1, "deepseek-v4-pro", None, 0.02, "ok"))
+            .unwrap();
+        s.record_usage(&rec(next, "deepseek-flash", Some("t1"), 0.04, "ok"))
+            .unwrap();
+        s.record_usage(&UsageRecord {
+            usage: Usage::default(),
+            ..rec(next + 1, "deepseek-flash", Some("t1"), 0.0, "uncounted")
+        })
+        .unwrap();
+        s.record_usage(&UsageRecord {
+            usage: Usage::default(),
+            ..rec(next + 2, "deepseek-flash", None, 0.0, "refused")
+        })
+        .unwrap();
+        s.record_usage(&UsageRecord {
+            usage: Usage::default(),
+            ..rec(next + 3, "x", None, 0.0, "unpriced")
+        })
+        .unwrap();
 
         assert!((s.task_by_session("ses_a").unwrap().unwrap().spent_usd - 0.05).abs() < 1e-12);
         let (nov_from, nov_to) = crate::clock::month_range_jst(2026, 11);
@@ -248,11 +311,20 @@ mod tests {
         assert_eq!(r.by_day, vec![("2026-12-01".to_string(), 0.04)]);
         assert_eq!((r.calls, r.uncounted, r.refused, r.errors), (1, 1, 1, 1));
         assert_eq!(r.by_task.len(), 1);
-        assert_eq!((r.by_task[0].title.as_str(), r.by_task[0].calls), ("[作業の名前]", 1));
+        assert_eq!(
+            (r.by_task[0].title.as_str(), r.by_task[0].calls),
+            ("[作業の名前]", 1)
+        );
 
         let nov = s.spend_rows(nov_from, nov_to).unwrap();
         assert_eq!(nov.by_day, vec![("2026-11-30".to_string(), 0.03)]);
-        assert_eq!(nov.by_model.iter().map(|m| m.model.as_str()).collect::<Vec<_>>(), vec!["deepseek-v4-pro", "deepseek-flash"]);
+        assert_eq!(
+            nov.by_model
+                .iter()
+                .map(|m| m.model.as_str())
+                .collect::<Vec<_>>(),
+            vec!["deepseek-v4-pro", "deepseek-flash"]
+        );
         assert_eq!((nov.hit, nov.miss), (1800, 200));
     }
 }

@@ -3,7 +3,8 @@
 //! - 計画中（planning）：読むだけのエージェント（altair-plan）に計画だけを書かせる。終わったら計画を取り出して「計画の承認待ち」（plan）
 //! - 計画の承認：OK なら実行中（running）にして、Altair のエージェントに計画どおり変えさせる。直してほしい点を書けば計画を作り直す
 //! - 実行が終わったら確認中（checking）：登録した確認のコマンドを Altair が自分で回す（`OpenCode::run_check`）
-//! - 通ったら終わり（done。取り込みは M2-3）。落ちたら 1 回だけ、出力を渡して直させる。続けて 2 回落ちたら止めて聞く（stuck）。
+//! - 通ったら終わり（done。取り込みは M2-3）。落ちたら出力を渡して直させる。続けて 5 回落ちたら止めて聞く（stuck）。
+//!   途中で止まっても `check_fails` が DB に残るので、続きから数え直さずに再開できる（Issue #3）。
 //!   勝手にモデルを上げない。聞かれた持ち主が「上のモデルでやり直す」か「やめる（捨てる）」を選ぶ
 
 use super::{WorkError, check_model, fail, read_common_rules, system_text};
@@ -17,6 +18,8 @@ use std::path::Path;
 const PLAN_MAX: usize = 20_000;
 /// 直させるときにモデルへ渡す出力の上限（文字）
 const FIX_TAIL: usize = 4000;
+/// 確認に続けて落ちても、自分で直してやり直す回数（Issue #3。2026-12-03 に 2 回から 5 回へ）
+pub const MAX_FIX_ATTEMPTS: i64 = 5;
 
 /// 計画の 1 行目に書かせる、依頼の受け取り方の頭（2026-12-03 ユーザーの希望「解釈を 1 行で見せる」）
 pub const INTERPRET_HEAD: &str = "解釈：";
@@ -24,8 +27,14 @@ pub const INTERPRET_HEAD: &str = "解釈：";
 /// 計画から、依頼の受け取り方の 1 行を取り出す（見出しの記号や太字が付いていてもよい。頭の 5 行までを見る）
 pub fn interpretation_of(plan: &str) -> Option<String> {
     plan.lines().take(5).find_map(|l| {
-        let l = l.trim().trim_start_matches(['#', '*', '-', ' ', '0', '.', '　']).trim_start_matches("**").trim();
-        let rest = l.strip_prefix(INTERPRET_HEAD).or_else(|| l.strip_prefix("解釈:"))?;
+        let l = l
+            .trim()
+            .trim_start_matches(['#', '*', '-', ' ', '0', '.', '　'])
+            .trim_start_matches("**")
+            .trim();
+        let rest = l
+            .strip_prefix(INTERPRET_HEAD)
+            .or_else(|| l.strip_prefix("解釈:"))?;
         let rest = rest.trim().trim_matches('*').trim();
         (!rest.is_empty()).then(|| rest.chars().take(300).collect())
     })
@@ -36,7 +45,14 @@ pub const UPPER_MODEL: &str = "deepseek/deepseek-v4-pro";
 
 /// 計画を頼む文
 pub fn plan_request(goal: &str, check_command: &str) -> String {
-    let check = if check_command.trim().is_empty() { "確かめ方".to_string() } else { format!("確かめ方（確認のコマンド `{}` が通ること）", check_command.trim()) };
+    let check = if check_command.trim().is_empty() {
+        "確かめ方".to_string()
+    } else {
+        format!(
+            "確かめ方（確認のコマンド `{}` が通ること）",
+            check_command.trim()
+        )
+    };
     format!(
         "次の依頼の計画だけを書いてください。まだファイルは変えません（今のあなたは読むことしかできません）。\n\
          持ち主が計画を読んで承認してから、変更に進みます。\n\
@@ -65,12 +81,22 @@ pub fn approved_request(note: Option<&str>) -> String {
 
 /// 計画を直してもらう文
 pub fn revise_request(note: &str) -> String {
-    format!("計画を直してください。直してほしい点：\n\n{}\n\nまだファイルは変えません。直した計画を、全部書き直してください。", note.trim())
+    format!(
+        "計画を直してください。直してほしい点：\n\n{}\n\nまだファイルは変えません。直した計画を、全部書き直してください。",
+        note.trim()
+    )
 }
 
 /// 確認に落ちたので直してもらう文
 pub fn fix_request(command: &str, out: &CheckOutcome) -> String {
-    let why = if out.timed_out { "時間切れで止まりました".to_string() } else { format!("落ちました（終了コード {}）", out.code.map_or("不明".into(), |c| c.to_string())) };
+    let why = if out.timed_out {
+        "時間切れで止まりました".to_string()
+    } else {
+        format!(
+            "落ちました（終了コード {}）",
+            out.code.map_or("不明".into(), |c| c.to_string())
+        )
+    };
     format!(
         "Altair が確認のコマンド `{}` を流したところ、{why}。出力の終わり：\n\n```\n{}\n```\n\n原因を直し、もう一度確認のコマンドが通ることを確かめてから、git commit してください。",
         command.trim(),
@@ -89,14 +115,21 @@ pub fn retry_request(command: &str) -> String {
 
 /// OpenCode のセッションの発言から、最後のモデルの文を取り出す（計画）
 pub fn last_assistant_text(messages: &Value) -> String {
-    let Some(list) = messages.as_array() else { return String::new() };
+    let Some(list) = messages.as_array() else {
+        return String::new();
+    };
     for m in list.iter().rev() {
         if m["info"]["role"] != "assistant" {
             continue;
         }
         let text: Vec<&str> = m["parts"]
             .as_array()
-            .map(|ps| ps.iter().filter(|p| p["type"] == "text" && p["synthetic"] != true).filter_map(|p| p["text"].as_str()).collect())
+            .map(|ps| {
+                ps.iter()
+                    .filter(|p| p["type"] == "text" && p["synthetic"] != true)
+                    .filter_map(|p| p["text"].as_str())
+                    .collect()
+            })
             .unwrap_or_default();
         let joined = text.join("\n").trim().to_string();
         if !joined.is_empty() {
@@ -111,9 +144,9 @@ pub fn last_assistant_text(messages: &Value) -> String {
 pub enum Next {
     /// 通った
     Done,
-    /// 落ちた 1 回目：出力を渡して直させる
+    /// 落ちた：出力を渡して直させる（[`MAX_FIX_ATTEMPTS`] 回まで）
     Fix,
-    /// 続けて 2 回落ちた：止めて聞く
+    /// 続けて [`MAX_FIX_ATTEMPTS`] 回落ちた：止めて聞く
     Stuck,
 }
 
@@ -122,13 +155,33 @@ pub enum Next {
 pub fn environment_problem(output: &str) -> Option<&'static str> {
     let o = output.to_lowercase();
     let any = |words: &[&str]| words.iter().any(|w| o.contains(&w.to_lowercase()));
-    if any(&["内部コマンドまたは外部コマンド", "is not recognized as an internal or external command", "command not found", "コマンドが見つかりません"]) {
+    if any(&[
+        "内部コマンドまたは外部コマンド",
+        "is not recognized as an internal or external command",
+        "command not found",
+        "コマンドが見つかりません",
+    ]) {
         return Some("tool");
     }
-    if any(&["os error 10061", "econnrefused", "enotfound", "getaddrinfo", "etimedout", "failed to fetch", "tunnel error", "network request failed"]) {
+    if any(&[
+        "os error 10061",
+        "econnrefused",
+        "enotfound",
+        "getaddrinfo",
+        "etimedout",
+        "failed to fetch",
+        "tunnel error",
+        "network request failed",
+    ]) {
         return Some("network");
     }
-    if any(&["permission denied", "eperm", "eacces", "アクセスが拒否されました", "dubious ownership"]) {
+    if any(&[
+        "permission denied",
+        "eperm",
+        "eacces",
+        "アクセスが拒否されました",
+        "dubious ownership",
+    ]) {
         return Some("permission");
     }
     None
@@ -140,47 +193,113 @@ pub fn next_after_check(passed: bool, fails_before: i64) -> (Next, i64) {
         return (Next::Done, 0);
     }
     let n = fails_before + 1;
-    (if n >= 2 { Next::Stuck } else { Next::Fix }, n)
+    (
+        if n >= MAX_FIX_ATTEMPTS {
+            Next::Stuck
+        } else {
+            Next::Fix
+        },
+        n,
+    )
 }
 
 /// 作業のセッションに頼む（system は毎回入れる）
-pub(super) async fn prompt(app: &AppState, task: &Task, agent: &str, text: &str) -> Result<(), String> {
-    let repo = task.repo_id.as_deref().and_then(|id| app.store.repo(id).ok().flatten()).ok_or("リポジトリが見つかりません")?;
-    let (Some(dir), Some(branch), Some(session)) = (&task.worktree, &task.branch, &task.oc_session) else {
+pub(super) async fn prompt(
+    app: &AppState,
+    task: &Task,
+    agent: &str,
+    text: &str,
+) -> Result<(), String> {
+    let repo = task
+        .repo_id
+        .as_deref()
+        .and_then(|id| app.store.repo(id).ok().flatten())
+        .ok_or("リポジトリが見つかりません")?;
+    let (Some(dir), Some(branch), Some(session)) = (&task.worktree, &task.branch, &task.oc_session)
+    else {
         return Err("この作業には worktree とセッションがありません".into());
     };
-    let (provider, model_id) = task.model.split_once('/').ok_or("モデルの形が正しくありません")?;
+    let (provider, model_id) = task
+        .model
+        .split_once('/')
+        .ok_or("モデルの形が正しくありません")?;
     let oc = app.opencode().ok_or("OpenCode を使えません")?;
     let client = oc.ensure().await?;
     oc.watch(dir).await?;
     let rules = read_common_rules(app.common_rules().as_deref());
     let system = system_text(&repo, Path::new(dir), branch, rules.as_deref());
-    client.prompt_async(session, dir, text, agent, (provider, model_id), Some(&system)).await.map_err(|e| e.to_string())
+    client
+        .prompt_async(
+            session,
+            dir,
+            text,
+            agent,
+            (provider, model_id),
+            Some(&system),
+        )
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// 新しい OpenCode のセッションで続きを頼む。前のやりとりは持ち越さず、worktree の今の様子（git）から書いた引き継ぎだけを渡す
 /// （2026-12-01：上のモデルでやり直したとき、前の 13〜16 万トークンを毎回送り直して 1 回 0.19 ドルかかった）
-pub(super) async fn prompt_fresh(app: &AppState, task: &Task, agent: &str, text: &str, check_tail: Option<&str>) -> Result<(), String> {
-    let repo = task.repo_id.as_deref().and_then(|id| app.store.repo(id).ok().flatten()).ok_or("リポジトリが見つかりません")?;
-    let (Some(dir), Some(branch), Some(base)) = (&task.worktree, &task.branch, &task.base_commit) else {
+pub(super) async fn prompt_fresh(
+    app: &AppState,
+    task: &Task,
+    agent: &str,
+    text: &str,
+    check_tail: Option<&str>,
+) -> Result<(), String> {
+    let repo = task
+        .repo_id
+        .as_deref()
+        .and_then(|id| app.store.repo(id).ok().flatten())
+        .ok_or("リポジトリが見つかりません")?;
+    let (Some(dir), Some(branch), Some(base)) = (&task.worktree, &task.branch, &task.base_commit)
+    else {
         return Err("この作業には worktree がありません".into());
     };
-    let (provider, model_id) = task.model.split_once('/').ok_or("モデルの形が正しくありません")?;
-    let progress = super::worktree_of(app, &repo, Path::new(dir)).map(|wt| progress_text(&wt, base)).unwrap_or_default();
+    let (provider, model_id) = task
+        .model
+        .split_once('/')
+        .ok_or("モデルの形が正しくありません")?;
+    let progress = super::worktree_of(app, &repo, Path::new(dir))
+        .map(|wt| progress_text(&wt, base))
+        .unwrap_or_default();
     // 新しいセッションに替える前に、今のやりとりを写しておく
     super::talk::snapshot(app, task).await;
     let oc = app.opencode().ok_or("OpenCode を使えません")?;
     let client = oc.ensure().await?;
     oc.watch(dir).await?;
     let session = client
-        .create_session(dir, &task.title, agent, (provider, model_id), Some(crate::opencode::config::session_rules(&super::session_allow(&repo))))
+        .create_session(
+            dir,
+            &task.title,
+            agent,
+            (provider, model_id),
+            Some(crate::opencode::config::session_rules(
+                &super::session_allow(&repo),
+            )),
+        )
         .await
         .map_err(|e| e.to_string())?;
-    app.store.set_task_work(&task.id, dir, branch, base, Some(&session)).map_err(|e| e.to_string())?;
+    app.store
+        .set_task_work(&task.id, dir, branch, base, Some(&session))
+        .map_err(|e| e.to_string())?;
     let rules = read_common_rules(app.common_rules().as_deref());
     let system = system_text(&repo, Path::new(dir), branch, rules.as_deref());
     let body = handoff_text(&task.goal, &progress, check_tail, text);
-    client.prompt_async(&session, dir, &body, agent, (provider, model_id), Some(&system)).await.map_err(|e| e.to_string())
+    client
+        .prompt_async(
+            &session,
+            dir,
+            &body,
+            agent,
+            (provider, model_id),
+            Some(&system),
+        )
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// worktree の今の様子：元からの commit と、まだ commit していない変更
@@ -190,14 +309,25 @@ fn progress_text(wt: &crate::git::Wt, base: &str) -> String {
     let stat = crate::git::run_wt(wt, &["diff", "--stat", base]).unwrap_or_default();
     let status = crate::git::run_wt(wt, &["status", "--short"]).unwrap_or_default();
     let cut = |s: &str| s.trim().chars().take(3000).collect::<String>();
-    format!("元からの commit:\n{}\n\n元からの変更（commit していないものも含む）:\n{}\n\ngit status:\n{}", cut(&log), cut(&stat), cut(&status))
+    format!(
+        "元からの commit:\n{}\n\n元からの変更（commit していないものも含む）:\n{}\n\ngit status:\n{}",
+        cut(&log),
+        cut(&stat),
+        cut(&status)
+    )
 }
 
 /// 新しいセッションへの引き継ぎの文
 pub fn handoff_text(goal: &str, progress: &str, check_tail: Option<&str>, next: &str) -> String {
-    let mut s = format!("# 頼まれている作業\n\n{}\n\n# ここまでの様子（前のセッションの続きです。worktree にそのまま残っています）\n\n{}\n", goal.trim(), progress.trim());
+    let mut s = format!(
+        "# 頼まれている作業\n\n{}\n\n# ここまでの様子（前のセッションの続きです。worktree にそのまま残っています）\n\n{}\n",
+        goal.trim(),
+        progress.trim()
+    );
     if let Some(t) = check_tail.map(str::trim).filter(|t| !t.is_empty()) {
-        s.push_str(&format!("\n# 最後の確認のコマンドの出力（終わりの部分）\n\n```\n{t}\n```\n"));
+        s.push_str(&format!(
+            "\n# 最後の確認のコマンドの出力（終わりの部分）\n\n```\n{t}\n```\n"
+        ));
     }
     s.push_str(&format!("\n# 次にしてほしいこと\n\n{}", next.trim()));
     s
@@ -207,14 +337,22 @@ pub fn handoff_text(goal: &str, progress: &str, check_tail: Option<&str>, next: 
 fn failed(app: &AppState, id: &str, message: &str) {
     tracing::warn!("作業 {id} が失敗しました: {message}");
     let _ = app.store.set_task_status(id, "failed", &[], Some(message));
-    let _ = app.store.add_task_event(id, "failed", &json!({ "message": message }));
+    let _ = app
+        .store
+        .add_task_event(id, "failed", &json!({ "message": message }));
 }
 
 /// 計画中のモデルが終わった：計画を取り出して「計画の承認待ち」にする
 pub(super) async fn collect_plan(app: Shared, id: String) {
-    let Ok(Some(t)) = app.store.task(&id) else { return };
-    let (Some(dir), Some(session)) = (&t.worktree, &t.oc_session) else { return };
-    let Some(oc) = app.opencode() else { return failed(&app, &id, "OpenCode を使えません") };
+    let Ok(Some(t)) = app.store.task(&id) else {
+        return;
+    };
+    let (Some(dir), Some(session)) = (&t.worktree, &t.oc_session) else {
+        return;
+    };
+    let Some(oc) = app.opencode() else {
+        return failed(&app, &id, "OpenCode を使えません");
+    };
     let messages = match oc.ensure().await {
         Ok(c) => c.messages(session, dir).await.map_err(|e| e.to_string()),
         Err(e) => Err(e),
@@ -229,22 +367,41 @@ pub(super) async fn collect_plan(app: Shared, id: String) {
     if let Err(e) = app.store.set_task_plan(&id, &plan) {
         return failed(&app, &id, &e.to_string());
     }
-    if app.store.set_task_status(&id, "plan", &["planning"], None).unwrap_or(false) {
-        let _ = app.store.add_task_event(&id, "plan.ready", &json!({ "chars": plan.chars().count() }));
+    if app
+        .store
+        .set_task_status(&id, "plan", &["planning"], None)
+        .unwrap_or(false)
+    {
+        let _ =
+            app.store
+                .add_task_event(&id, "plan.ready", &json!({ "chars": plan.chars().count() }));
         tracing::info!("作業 {id} の計画ができました（承認待ち）");
     }
 }
 
 /// 計画に答える：approve なら実行へ、そうでなければ note で作り直させる
-pub async fn answer_plan(app: &Shared, id: &str, approve: bool, note: Option<&str>) -> Result<Task, WorkError> {
-    let t = app.store.task(id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
+pub async fn answer_plan(
+    app: &Shared,
+    id: &str,
+    approve: bool,
+    note: Option<&str>,
+) -> Result<Task, WorkError> {
+    let t = app
+        .store
+        .task(id)
+        .map_err(fail)?
+        .ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
     if t.status != "plan" {
-        return Err(WorkError::Refused("この作業は計画の承認待ちではありません".into()));
+        return Err(WorkError::Refused(
+            "この作業は計画の承認待ちではありません".into(),
+        ));
     }
     let _ = app.store.read_task_approval_notices(id, crate::now_ms());
     let note = note.map(str::trim).filter(|n| !n.is_empty());
     if note.is_some_and(|n| n.chars().count() > 5000) {
-        return Err(WorkError::Refused("一言は 5,000 文字までにしてください".into()));
+        return Err(WorkError::Refused(
+            "一言は 5,000 文字までにしてください".into(),
+        ));
     }
     if approve {
         wait_env(app, id).await?;
@@ -252,18 +409,36 @@ pub async fn answer_plan(app: &Shared, id: &str, approve: bool, note: Option<&st
     let (to, agent, text) = if approve {
         ("running", AGENT, approved_request(note))
     } else {
-        let Some(n) = note else { return Err(WorkError::Refused("直してほしい点を書いてください".into())) };
+        let Some(n) = note else {
+            return Err(WorkError::Refused("直してほしい点を書いてください".into()));
+        };
         ("planning", PLAN_AGENT, revise_request(n))
     };
-    if !app.store.set_task_status(id, to, &["plan"], None).map_err(fail)? {
-        return Err(WorkError::Refused("この作業は計画の承認待ちではありません".into()));
+    if !app
+        .store
+        .set_task_status(id, to, &["plan"], None)
+        .map_err(fail)?
+    {
+        return Err(WorkError::Refused(
+            "この作業は計画の承認待ちではありません".into(),
+        ));
     }
-    let _ = app.store.add_task_event(id, if approve { "plan.approved" } else { "plan.revise" }, &json!({ "note": note }));
+    let _ = app.store.add_task_event(
+        id,
+        if approve {
+            "plan.approved"
+        } else {
+            "plan.revise"
+        },
+        &json!({ "note": note }),
+    );
     // 上のモデルは計画だけ。手を動かすのは普段の安いモデル（計画が詳しければ足りる。上のモデルは 1 回が数倍高い）
     let t = if approve && t.model != crate::opencode::config::DEFAULT_MODEL {
         let cheap = crate::opencode::config::DEFAULT_MODEL;
         app.store.set_task_model(id, cheap).map_err(fail)?;
-        let _ = app.store.add_task_event(id, "model.switch", &json!({ "from": t.model, "to": cheap }));
+        let _ =
+            app.store
+                .add_task_event(id, "model.switch", &json!({ "from": t.model, "to": cheap }));
         app.store.task(id).map_err(fail)?.unwrap_or(t)
     } else {
         t
@@ -284,13 +459,24 @@ async fn wait_env(app: &AppState, id: &str) -> Result<(), WorkError> {
         if events.iter().any(|(_, k, _)| k == "preflight") {
             return Ok(());
         }
-        let recent = events.iter().rev().find(|(_, k, _)| k == "started").is_some_and(|(at, _, _)| crate::now_ms() - at < 15 * 60_000);
+        let recent = events
+            .iter()
+            .rev()
+            .find(|(_, k, _)| k == "started")
+            .is_some_and(|(at, _, _)| crate::now_ms() - at < 15 * 60_000);
         if !recent {
             return Ok(());
         }
-        let t = app.store.task(id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
+        let t = app
+            .store
+            .task(id)
+            .map_err(fail)?
+            .ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
         if t.status == "failed" {
-            return Err(WorkError::Refused(format!("作業の場所の確かめが通らなかったので、進められません。{}", t.result)));
+            return Err(WorkError::Refused(format!(
+                "作業の場所の確かめが通らなかったので、進められません。{}",
+                t.result
+            )));
         }
         if std::time::Instant::now() > deadline {
             return Err(WorkError::Refused("依存の取得と作業の前の確かめが 10 分で終わりません。少し待ってからもう一度承認してください".into()));
@@ -301,15 +487,34 @@ async fn wait_env(app: &AppState, id: &str) -> Result<(), WorkError> {
 
 /// 実行が終わった：確認のコマンドを回し、次を決める
 pub(super) async fn check_and_next(app: Shared, id: String) {
-    let Ok(Some(t)) = app.store.task(&id) else { return };
-    let repo = t.repo_id.as_deref().and_then(|r| app.store.repo(r).ok().flatten());
-    let command = repo.map(|r| r.check_command.trim().to_string()).unwrap_or_default();
-    let Some(dir) = t.worktree.clone() else { return failed(&app, &id, "worktree がありません") };
-    let Some(oc) = app.opencode() else { return failed(&app, &id, "OpenCode を使えません") };
+    let Ok(Some(t)) = app.store.task(&id) else {
+        return;
+    };
+    let repo = t
+        .repo_id
+        .as_deref()
+        .and_then(|r| app.store.repo(r).ok().flatten());
+    let command = repo
+        .map(|r| r.check_command.trim().to_string())
+        .unwrap_or_default();
+    let Some(dir) = t.worktree.clone() else {
+        return failed(&app, &id, "worktree がありません");
+    };
+    let Some(oc) = app.opencode() else {
+        return failed(&app, &id, "OpenCode を使えません");
+    };
     let skip = can_skip_check(&app, &t, Path::new(&dir));
     let out = if skip {
-        tracing::info!("作業 {id} は文書だけの変更で、元のコードの確認は通っているので、確認のコマンドを省きます");
-        CheckOutcome { passed: true, code: Some(0), timed_out: false, tail: String::new(), secs: 0 }
+        tracing::info!(
+            "作業 {id} は文書だけの変更で、元のコードの確認は通っているので、確認のコマンドを省きます"
+        );
+        CheckOutcome {
+            passed: true,
+            code: Some(0),
+            timed_out: false,
+            tail: String::new(),
+            secs: 0,
+        }
     } else {
         tracing::info!("作業 {id} の確認のコマンドを回します");
         match oc.run_check(Path::new(&dir), &command).await {
@@ -337,13 +542,23 @@ pub(super) async fn check_and_next(app: Shared, id: String) {
             super::limits::to_stuck(&app, &id, super::limits::Why::Check, &["checking"]);
         }
         Next::Fix if let Some(kind) = environment_problem(&out.tail) => {
-            tracing::warn!("作業 {id} の確認が作業の場所のせいで落ちました（{kind}）。直させずに止めて聞きます");
-            let _ = app.store.add_task_event(&id, "check.env", &json!({ "kind": kind }));
+            tracing::warn!(
+                "作業 {id} の確認が作業の場所のせいで落ちました（{kind}）。直させずに止めて聞きます"
+            );
+            let _ = app
+                .store
+                .add_task_event(&id, "check.env", &json!({ "kind": kind }));
             super::limits::to_stuck(&app, &id, super::limits::Why::Check, &["checking"]);
         }
         Next::Fix => {
-            if app.store.set_task_status(&id, "running", &["checking"], None).unwrap_or(false) {
-                let _ = app.store.add_task_event(&id, "fix", &json!({ "attempt": fails }));
+            if app
+                .store
+                .set_task_status(&id, "running", &["checking"], None)
+                .unwrap_or(false)
+            {
+                let _ = app
+                    .store
+                    .add_task_event(&id, "fix", &json!({ "attempt": fails }));
                 if let Err(e) = prompt(&app, &t, AGENT, &fix_request(&command, &out)).await {
                     failed(&app, &id, &e);
                 }
@@ -356,24 +571,59 @@ pub(super) async fn check_and_next(app: Shared, id: String) {
 /// ふだんのモデルで動いていて、この作業でまだ格上げ・やり直しをしておらず、設定（autoUpgrade）が入っていて、
 /// 作業の場所のせいで落ちたのでないときだけ
 async fn escalate(app: &Shared, t: &Task, out: &CheckOutcome) -> bool {
-    if !app.settings().auto_upgrade || t.model != crate::opencode::config::DEFAULT_MODEL || environment_problem(&out.tail).is_some() {
+    if !app.settings().auto_upgrade
+        || t.model != crate::opencode::config::DEFAULT_MODEL
+        || environment_problem(&out.tail).is_some()
+    {
         return false;
     }
-    let tried = app.store.task_events(&t.id).unwrap_or_default().iter().any(|(_, k, _)| k == "escalate" || k == "retry");
-    let Some(repo) = t.repo_id.as_deref().and_then(|r| app.store.repo(r).ok().flatten()) else { return false };
+    let tried = app
+        .store
+        .task_events(&t.id)
+        .unwrap_or_default()
+        .iter()
+        .any(|(_, k, _)| k == "escalate" || k == "retry");
+    let Some(repo) = t
+        .repo_id
+        .as_deref()
+        .and_then(|r| app.store.repo(r).ok().flatten())
+    else {
+        return false;
+    };
     if tried || check_model(app, &repo, UPPER_MODEL).is_err() {
         return false;
     }
-    if !app.store.set_task_status(&t.id, "running", &["checking"], None).unwrap_or(false) {
+    if !app
+        .store
+        .set_task_status(&t.id, "running", &["checking"], None)
+        .unwrap_or(false)
+    {
         return false;
     }
     let _ = app.store.set_task_model(&t.id, UPPER_MODEL);
     let _ = app.store.set_check_fails(&t.id, 0);
-    let _ = app.store.add_task_event(&t.id, "escalate", &json!({ "from": t.model, "to": UPPER_MODEL }));
-    tracing::info!("作業 {} は確認に続けて落ちたので、上のモデル（{UPPER_MODEL}）でやり直します", t.id);
-    let Ok(Some(t2)) = app.store.task(&t.id) else { return true };
+    let _ = app.store.add_task_event(
+        &t.id,
+        "escalate",
+        &json!({ "from": t.model, "to": UPPER_MODEL }),
+    );
+    tracing::info!(
+        "作業 {} は確認に続けて落ちたので、上のモデル（{UPPER_MODEL}）でやり直します",
+        t.id
+    );
+    let Ok(Some(t2)) = app.store.task(&t.id) else {
+        return true;
+    };
     let tail = crate::opencode::check::tail(&out.tail, FIX_TAIL);
-    if let Err(e) = prompt_fresh(app, &t2, AGENT, &retry_request(&repo.check_command), Some(&tail)).await {
+    if let Err(e) = prompt_fresh(
+        app,
+        &t2,
+        AGENT,
+        &retry_request(&repo.check_command),
+        Some(&tail),
+    )
+    .await
+    {
         failed(app, &t.id, &e);
     }
     true
@@ -382,26 +632,56 @@ async fn escalate(app: &Shared, t: &Task, out: &CheckOutcome) -> bool {
 /// 文書だけ（.md・.txt など）の変更なら確認のコマンドを省けるか：作業の前の確かめが通っていて（元のコードは通る）、
 /// 確認が文書を見ない（Rust の doc テスト・prettier・markdownlint などがない）とき。1 回 20〜30 秒かかる確認を省く
 fn can_skip_check(app: &AppState, t: &Task, dir: &Path) -> bool {
-    let base_ok = app.store.task_events(&t.id).unwrap_or_default().iter().any(|(_, k, b)| k == "preflight" && b["passed"] == true);
+    let base_ok = app
+        .store
+        .task_events(&t.id)
+        .unwrap_or_default()
+        .iter()
+        .any(|(_, k, b)| k == "preflight" && b["passed"] == true);
     if !base_ok {
         return false;
     }
-    let Some(repo) = t.repo_id.as_deref().and_then(|r| app.store.repo(r).ok().flatten()) else { return false };
-    let Some(base) = t.base_commit.as_deref() else { return false };
-    let Ok(wt) = super::worktree_of(app, &repo, dir) else { return false };
-    let Ok(files) = crate::git::changed_files(&wt, base) else { return false };
+    let Some(repo) = t
+        .repo_id
+        .as_deref()
+        .and_then(|r| app.store.repo(r).ok().flatten())
+    else {
+        return false;
+    };
+    let Some(base) = t.base_commit.as_deref() else {
+        return false;
+    };
+    let Ok(wt) = super::worktree_of(app, &repo, dir) else {
+        return false;
+    };
+    let Ok(files) = crate::git::changed_files(&wt, base) else {
+        return false;
+    };
     let paths: Vec<String> = files.into_iter().map(|c| c.path).collect();
     docs_only(&paths) && !checks_docs(dir, &repo.check_command)
 }
 
 /// 変えたファイルが全部文書か
 pub fn docs_only(paths: &[String]) -> bool {
-    !paths.is_empty() && paths.iter().all(|p| [".md", ".markdown", ".txt", ".rst"].iter().any(|e| p.to_lowercase().ends_with(e)))
+    !paths.is_empty()
+        && paths.iter().all(|p| {
+            [".md", ".markdown", ".txt", ".rst"]
+                .iter()
+                .any(|e| p.to_lowercase().ends_with(e))
+        })
 }
 
 /// 確認が文書を見ているかもしれないか（見ていそうなら省かない）
 pub fn checks_docs(dir: &Path, check_command: &str) -> bool {
-    const TOOLS: [&str; 7] = ["prettier", "markdownlint", "remark", "textlint", "cspell", "vale", "doctest"];
+    const TOOLS: [&str; 7] = [
+        "prettier",
+        "markdownlint",
+        "remark",
+        "textlint",
+        "cspell",
+        "vale",
+        "doctest",
+    ];
     if dir.join("Cargo.toml").is_file() || TOOLS.iter().any(|w| check_command.contains(w)) {
         return true;
     }
@@ -409,7 +689,11 @@ pub fn checks_docs(dir: &Path, check_command: &str) -> bool {
     let mut texts = Vec::new();
     let mut dirs = vec![dir.to_path_buf()];
     for sub in ["apps", "packages", "services", "libs"] {
-        for e in std::fs::read_dir(dir.join(sub)).into_iter().flatten().flatten() {
+        for e in std::fs::read_dir(dir.join(sub))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
             dirs.push(e.path());
         }
     }
@@ -419,7 +703,12 @@ pub fn checks_docs(dir: &Path, check_command: &str) -> bool {
         }
         for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
             let n = e.file_name().to_string_lossy().to_lowercase();
-            if n.contains("prettier") || n.contains("markdownlint") || n.contains("textlint") || n.contains("cspell") || n.starts_with(".remarkrc") {
+            if n.contains("prettier")
+                || n.contains("markdownlint")
+                || n.contains("textlint")
+                || n.contains("cspell")
+                || n.starts_with(".remarkrc")
+            {
                 return true;
             }
         }
@@ -429,21 +718,59 @@ pub fn checks_docs(dir: &Path, check_command: &str) -> bool {
 
 /// 止めて聞いた作業を、上のモデル（か同じモデル）でやり直す
 pub async fn retry(app: &Shared, id: &str, model: Option<&str>) -> Result<Task, WorkError> {
-    let t = app.store.task(id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
+    let t = app
+        .store
+        .task(id)
+        .map_err(fail)?
+        .ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
     if t.status != "stuck" || super::limits::last_why(app, id).is_some_and(|w| w != "check") {
         return Err(WorkError::Refused("やり直せるのは、確認に落ちて止めて聞いている作業だけです（上限で止めたものは「続ける」）".into()));
     }
-    let repo = t.repo_id.as_deref().and_then(|r| app.store.repo(r).ok().flatten()).ok_or_else(|| WorkError::NotFound("リポジトリが見つかりません".into()))?;
-    let model = check_model(app, &repo, model.map(str::trim).filter(|m| !m.is_empty()).unwrap_or(&t.model))?;
-    if !app.store.set_task_status(id, "running", &["stuck"], None).map_err(fail)? {
-        return Err(WorkError::Refused("やり直せるのは、止めて聞いている作業だけです".into()));
+    let repo = t
+        .repo_id
+        .as_deref()
+        .and_then(|r| app.store.repo(r).ok().flatten())
+        .ok_or_else(|| WorkError::NotFound("リポジトリが見つかりません".into()))?;
+    let model = check_model(
+        app,
+        &repo,
+        model
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .unwrap_or(&t.model),
+    )?;
+    if !app
+        .store
+        .set_task_status(id, "running", &["stuck"], None)
+        .map_err(fail)?
+    {
+        return Err(WorkError::Refused(
+            "やり直せるのは、止めて聞いている作業だけです".into(),
+        ));
     }
     app.store.set_task_model(id, &model).map_err(fail)?;
     app.store.set_check_fails(id, 0).map_err(fail)?;
-    let _ = app.store.add_task_event(id, "retry", &json!({ "model": model }));
+    let _ = app
+        .store
+        .add_task_event(id, "retry", &json!({ "model": model }));
     let t = app.store.task(id).map_err(fail)?.unwrap_or(t);
-    let tail = app.store.task_events(id).unwrap_or_default().iter().rev().find(|(_, k, _)| k == "check").and_then(|(_, _, b)| b["tail"].as_str().map(str::to_string));
-    if let Err(e) = prompt_fresh(app, &t, AGENT, &retry_request(&repo.check_command), tail.as_deref()).await {
+    let tail = app
+        .store
+        .task_events(id)
+        .unwrap_or_default()
+        .iter()
+        .rev()
+        .find(|(_, k, _)| k == "check")
+        .and_then(|(_, _, b)| b["tail"].as_str().map(str::to_string));
+    if let Err(e) = prompt_fresh(
+        app,
+        &t,
+        AGENT,
+        &retry_request(&repo.check_command),
+        tail.as_deref(),
+    )
+    .await
+    {
         failed(app, id, &e);
         return Err(WorkError::Failed(e));
     }

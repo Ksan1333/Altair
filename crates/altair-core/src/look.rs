@@ -19,10 +19,15 @@ mod tests {
 
     /// tokens.css の `selector { ... }` の中の `name: #RRGGBB;` を読む
     fn token(selector: &str, name: &str) -> u32 {
-        let start = TOKENS.find(&format!("{selector} {{")).unwrap_or_else(|| panic!("{selector} がない"));
+        let start = TOKENS
+            .find(&format!("{selector} {{"))
+            .unwrap_or_else(|| panic!("{selector} がない"));
         let block = &TOKENS[start..];
         let block = &block[..block.find('}').unwrap()];
-        let line = block.lines().find(|l| l.trim_start().starts_with(&format!("{name}:"))).unwrap_or_else(|| panic!("{selector} の {name} がない"));
+        let line = block
+            .lines()
+            .find(|l| l.trim_start().starts_with(&format!("{name}:")))
+            .unwrap_or_else(|| panic!("{selector} の {name} がない"));
         let hex = line.split('#').nth(1).unwrap().trim().trim_end_matches(';');
         u32::from_str_radix(hex, 16).unwrap()
     }
@@ -32,7 +37,11 @@ mod tests {
         for (style, home) in [("sky", HomeLook::Sky), ("simple", HomeLook::Simple)] {
             for (theme, dark) in [("dark", true), ("light", false)] {
                 let selector = format!(r#"[data-style="{style}"][data-theme="{theme}"]"#);
-                assert_eq!(caption_colors(dark, home), (token(&selector, "--bg"), token(&selector, "--text")), "{selector}");
+                assert_eq!(
+                    caption_colors(dark, home),
+                    (token(&selector, "--bg"), token(&selector, "--text")),
+                    "{selector}"
+                );
             }
         }
     }

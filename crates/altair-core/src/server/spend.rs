@@ -18,9 +18,14 @@ pub struct MonthQuery {
 }
 
 /// 月の支出（`?month=2026-11`。なければ日本時間の今月）
-pub async fn get_spend(_caller: Caller, State(st): State<Shared>, Query(q): Query<MonthQuery>) -> ApiResult<Json<Value>> {
+pub async fn get_spend(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Query(q): Query<MonthQuery>,
+) -> ApiResult<Json<Value>> {
     let (year, month) = match q.month.as_deref() {
-        Some(s) => clock::parse_month(s).ok_or_else(|| ApiError::bad_request("月は「2026-11」の形で指定してください"))?,
+        Some(s) => clock::parse_month(s)
+            .ok_or_else(|| ApiError::bad_request("月は「2026-11」の形で指定してください"))?,
         None => clock::month_jst(crate::now_ms()),
     };
     Ok(Json(spend_report(&st, year, month)?))
@@ -83,29 +88,53 @@ impl SubscriptionInput {
             return Err(ApiError::bad_request("名前は 1〜60 文字で入れてください"));
         }
         if !(0..=1_000_000).contains(&self.monthly_yen) {
-            return Err(ApiError::bad_request("月額は 0〜1,000,000 円で入れてください"));
+            return Err(ApiError::bad_request(
+                "月額は 0〜1,000,000 円で入れてください",
+            ));
         }
         if self.started_ms <= 0 {
             return Err(ApiError::bad_request("始めた日を入れてください"));
         }
         if self.ended_ms.is_some_and(|e| e < self.started_ms) {
-            return Err(ApiError::bad_request("やめた日は、始めた日より後にしてください"));
+            return Err(ApiError::bad_request(
+                "やめた日は、始めた日より後にしてください",
+            ));
         }
-        Ok(Subscription { id, name, monthly_yen: self.monthly_yen, started_ms: self.started_ms, ended_ms: self.ended_ms })
+        Ok(Subscription {
+            id,
+            name,
+            monthly_yen: self.monthly_yen,
+            started_ms: self.started_ms,
+            ended_ms: self.ended_ms,
+        })
     }
 }
 
-pub async fn list_subscriptions(_caller: Caller, State(st): State<Shared>) -> ApiResult<Json<Vec<Subscription>>> {
+pub async fn list_subscriptions(
+    _caller: Caller,
+    State(st): State<Shared>,
+) -> ApiResult<Json<Vec<Subscription>>> {
     Ok(Json(st.store.subscriptions()?))
 }
 
-pub async fn add_subscription(_caller: Caller, State(st): State<Shared>, Json(input): Json<SubscriptionInput>) -> ApiResult<(StatusCode, Json<Subscription>)> {
+pub async fn add_subscription(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Json(input): Json<SubscriptionInput>,
+) -> ApiResult<(StatusCode, Json<Subscription>)> {
     let mut s = input.checked(0)?;
-    s.id = st.store.add_subscription(&s.name, s.monthly_yen, s.started_ms, s.ended_ms)?;
+    s.id = st
+        .store
+        .add_subscription(&s.name, s.monthly_yen, s.started_ms, s.ended_ms)?;
     Ok((StatusCode::CREATED, Json(s)))
 }
 
-pub async fn put_subscription(_caller: Caller, State(st): State<Shared>, Path(id): Path<i64>, Json(input): Json<SubscriptionInput>) -> ApiResult<Json<Subscription>> {
+pub async fn put_subscription(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<i64>,
+    Json(input): Json<SubscriptionInput>,
+) -> ApiResult<Json<Subscription>> {
     let s = input.checked(id)?;
     if !st.store.update_subscription(&s)? {
         return Err(ApiError::not_found("その契約はありません"));
@@ -113,7 +142,11 @@ pub async fn put_subscription(_caller: Caller, State(st): State<Shared>, Path(id
     Ok(Json(s))
 }
 
-pub async fn delete_subscription(_caller: Caller, State(st): State<Shared>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+pub async fn delete_subscription(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
     if !st.store.remove_subscription(id)? {
         return Err(ApiError::not_found("その契約はありません"));
     }

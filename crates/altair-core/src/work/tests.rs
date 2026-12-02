@@ -4,15 +4,35 @@ use crate::opencode::{LaunchPlan, OpenCode};
 use crate::settings::Settings;
 
 fn app_with(dir: &Path, destination: &str) -> (Shared, Repo) {
-    let st = AppState::new(Store::open_in_memory().unwrap(), Settings::default(), None, None);
+    let st = AppState::new(
+        Store::open_in_memory().unwrap(),
+        Settings::default(),
+        None,
+        None,
+    );
     let repo_dir = crate::git::tests::sample_repo(dir);
-    let repo = st.store.add_repo(&Repo { destination: destination.into(), ..sample_repo(&repo_dir.to_string_lossy()) }).unwrap();
+    let repo = st
+        .store
+        .add_repo(&Repo {
+            destination: destination.into(),
+            ..sample_repo(&repo_dir.to_string_lossy())
+        })
+        .unwrap();
     st.set_work_root(dir.join("work"));
     (st, repo)
 }
 
 fn req(repo: &Repo) -> EditRequest {
-    EditRequest { repo_id: repo.id.clone(), title: "[題名]".into(), goal: "README を直す".into(), model: None, limit_yen: None, limit_min: None, start: Start::Now, after: None }
+    EditRequest {
+        repo_id: repo.id.clone(),
+        title: "[題名]".into(),
+        goal: "README を直す".into(),
+        model: None,
+        limit_yen: None,
+        limit_min: None,
+        start: Start::Now,
+        after: None,
+    }
 }
 
 #[tokio::test]
@@ -21,8 +41,19 @@ async fn 予約した作業は順番待ちで置き_時刻が来たら始め_止
     let (st, repo) = app_with(dir.path(), "open");
     let later = crate::now_ms() + 3_600_000;
     // OpenCode がなくても予約はできる（worktree はまだ作らない）
-    let t = start_edit(&st, EditRequest { start: Start::At(later), ..req(&repo) }).await.unwrap();
-    assert_eq!((t.status.as_str(), t.start_at_ms, t.worktree.as_deref()), ("queued", Some(later), None));
+    let t = start_edit(
+        &st,
+        EditRequest {
+            start: Start::At(later),
+            ..req(&repo)
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        (t.status.as_str(), t.start_at_ms, t.worktree.as_deref()),
+        ("queued", Some(later), None)
+    );
     assert!(t.result.contains("に始めます"), "{}", t.result);
     // 時刻の前は始めない
     assert_eq!(sched_tick(&st, later - 1).await, 0);
@@ -30,12 +61,31 @@ async fn 予約した作業は順番待ちで置き_時刻が来たら始め_止
     assert_eq!(sched_tick(&st, later).await, 1);
     let got = st.store.task(&t.id).unwrap().unwrap();
     assert_eq!(got.status, "failed", "{}", got.result);
-    assert!(matches!(start_now(&st, &t.id).await, Err(WorkError::Refused(_))));
+    assert!(matches!(
+        start_now(&st, &t.id).await,
+        Err(WorkError::Refused(_))
+    ));
     // 順番待ちを止めるとやめる
-    let t2 = start_edit(&st, EditRequest { start: Start::At(later), ..req(&repo) }).await.unwrap();
+    let t2 = start_edit(
+        &st,
+        EditRequest {
+            start: Start::At(later),
+            ..req(&repo)
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(interrupt(&st, &t2.id).await.unwrap().status, "canceled");
     // 8 日先は断る
-    let e = start_edit(&st, EditRequest { start: Start::At(crate::now_ms() + 8 * 86_400_000), ..req(&repo) }).await.unwrap_err();
+    let e = start_edit(
+        &st,
+        EditRequest {
+            start: Start::At(crate::now_ms() + 8 * 86_400_000),
+            ..req(&repo)
+        },
+    )
+    .await
+    .unwrap_err();
     assert!(e.to_string().contains("7 日"));
 }
 
@@ -46,8 +96,14 @@ async fn 今すぐは空き時間帯に回さず予約にしない() {
     // OpenCode がなくても、「今すぐ」は順番待ち（予約）にせず、その場で断る。
     // 前の版は混む時間帯（平日 10〜13 時・15〜19 時）だと空き時間帯まで待つ予約にしていた（2026-12-02 修正）
     let e = start_edit(&st, req(&repo)).await.unwrap_err();
-    assert!(matches!(&e, WorkError::Refused(m) if m.contains("OpenCode")), "{e}");
-    assert!(st.store.tasks(None, None).unwrap().is_empty(), "予約を作らない");
+    assert!(
+        matches!(&e, WorkError::Refused(m) if m.contains("OpenCode")),
+        "{e}"
+    );
+    assert!(
+        st.store.tasks(None, None).unwrap().is_empty(),
+        "予約を作らない"
+    );
 }
 
 #[tokio::test]
@@ -56,7 +112,10 @@ async fn 送り先がローカルだけのリポジトリは外部のモデル�
     for dest in ["local", "no_retention"] {
         let (st, repo) = app_with(dir.path(), dest);
         let e = start_edit(&st, req(&repo)).await.unwrap_err();
-        assert!(matches!(&e, WorkError::Refused(m) if m.contains("deepseek")), "{e}");
+        assert!(
+            matches!(&e, WorkError::Refused(m) if m.contains("deepseek")),
+            "{e}"
+        );
         assert!(st.store.tasks(None, None).unwrap().is_empty());
         std::fs::remove_dir_all(dir.path().join("repo")).unwrap();
     }
@@ -66,13 +125,41 @@ async fn 送り先がローカルだけのリポジトリは外部のモデル�
 async fn 料金表にないモデル_知らないプロバイダー_長すぎる題名は断る() {
     let dir = tempfile::tempdir().unwrap();
     let (st, repo) = app_with(dir.path(), "open");
-    for (model, word) in [("deepseek/unknown", "料金表"), ("ollama/x", "まだ使えません"), ("flash", "プロバイダー/モデル")] {
-        let e = start_edit(&st, EditRequest { model: Some(model.into()), ..req(&repo) }).await.unwrap_err();
+    for (model, word) in [
+        ("deepseek/unknown", "料金表"),
+        ("ollama/x", "まだ使えません"),
+        ("flash", "プロバイダー/モデル"),
+    ] {
+        let e = start_edit(
+            &st,
+            EditRequest {
+                model: Some(model.into()),
+                ..req(&repo)
+            },
+        )
+        .await
+        .unwrap_err();
         assert!(e.to_string().contains(word), "{model}: {e}");
     }
-    let e = start_edit(&st, EditRequest { title: "x".repeat(101), ..req(&repo) }).await.unwrap_err();
+    let e = start_edit(
+        &st,
+        EditRequest {
+            title: "x".repeat(101),
+            ..req(&repo)
+        },
+    )
+    .await
+    .unwrap_err();
     assert!(e.to_string().contains("題名"));
-    let e = start_edit(&st, EditRequest { repo_id: "none".into(), ..req(&repo) }).await.unwrap_err();
+    let e = start_edit(
+        &st,
+        EditRequest {
+            repo_id: "none".into(),
+            ..req(&repo)
+        },
+    )
+    .await
+    .unwrap_err();
     assert!(matches!(e, WorkError::NotFound(_)));
 }
 
@@ -87,24 +174,47 @@ async fn opencodeを起こせなければ作業は失敗で残り_worktreeは作
         bin_dir: None,
         providers: vec![],
         allow_net: false,
-        webfetch: "ask".into(), run_as: None, source_bin_dir: None, rust_home: None,
+        webfetch: "ask".into(),
+        run_as: None,
+        source_bin_dir: None,
+        rust_home: None,
     };
     st.set_opencode(Some(OpenCode::new(&st, plan)));
     let e = start_edit(&st, req(&repo)).await.unwrap_err();
-    assert!(matches!(&e, WorkError::Failed(m) if m.contains("見つかりません")), "{e}");
+    assert!(
+        matches!(&e, WorkError::Failed(m) if m.contains("見つかりません")),
+        "{e}"
+    );
     let t = &st.store.tasks(None, None).unwrap()[0];
     assert_eq!((t.status.as_str(), t.limit_yen), ("failed", Some(30)));
     let wt = PathBuf::from(t.worktree.as_deref().unwrap());
     assert!(wt.join("README.md").is_file());
     assert!(t.branch.as_deref().unwrap().starts_with("altair/"));
-    assert_eq!(st.store.task_events(&t.id).unwrap().last().unwrap().1, "failed");
+    assert_eq!(
+        st.store.task_events(&t.id).unwrap().last().unwrap().1,
+        "failed"
+    );
     // 止まった作業は Claude に回せる（試験では起動せず、記録だけ）。worktree がなければ・自分の TODO は断る（M4-3）
     hand_to_claude(&st, &t.id, "[端末名]").await.unwrap();
     let ev = st.store.task_events(&t.id).unwrap();
     let last = ev.last().unwrap();
-    assert_eq!((last.1.as_str(), last.2["name"].as_str()), ("claude.opened", Some("Altair 題名")));
-    let todo = st.store.insert_task(&Task { title: "[TODO]".into(), assignee: "me".into(), status: "todo".into(), ..Default::default() }).unwrap();
-    assert!(matches!(hand_to_claude(&st, &todo.id, "x").await, Err(WorkError::Refused(_))));
+    assert_eq!(
+        (last.1.as_str(), last.2["name"].as_str()),
+        ("claude.opened", Some("Altair 題名"))
+    );
+    let todo = st
+        .store
+        .insert_task(&Task {
+            title: "[TODO]".into(),
+            assignee: "me".into(),
+            status: "todo".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(matches!(
+        hand_to_claude(&st, &todo.id, "x").await,
+        Err(WorkError::Refused(_))
+    ));
     // 捨てると worktree とブランチを消し、作業は残る
     let t2 = discard(&st, &t.id).await.unwrap();
     assert!(!wt.exists());
@@ -119,10 +229,20 @@ async fn 送り先がローカルだけのリポジトリの作業は_claude_に
     std::fs::create_dir_all(&wt).unwrap();
     let t = st
         .store
-        .insert_task(&Task { title: "[題名]".into(), assignee: "altair".into(), status: "stuck".into(), repo_id: Some(repo.id.clone()), worktree: Some(wt.to_string_lossy().into()), ..Default::default() })
+        .insert_task(&Task {
+            title: "[題名]".into(),
+            assignee: "altair".into(),
+            status: "stuck".into(),
+            repo_id: Some(repo.id.clone()),
+            worktree: Some(wt.to_string_lossy().into()),
+            ..Default::default()
+        })
         .unwrap();
     let e = hand_to_claude(&st, &t.id, "x").await.unwrap_err();
-    assert!(matches!(&e, WorkError::Refused(m) if m.contains("ローカルだけ")), "{e}");
+    assert!(
+        matches!(&e, WorkError::Refused(m) if m.contains("ローカルだけ")),
+        "{e}"
+    );
 }
 
 #[test]
@@ -138,7 +258,11 @@ fn systemにaltairの決まりとagents_mdを入れる() {
     std::fs::write(dir.path().join("AGENTS.md"), "# [リポジトリの決まり]\n").unwrap();
     let repo = sample_repo("C:/r");
     let s = system_text(&repo, dir.path(), "altair/12345678", None);
-    assert!(s.contains("altair/12345678") && s.contains("push・tag・Release はしません") && s.contains("`npm run check`"));
+    assert!(
+        s.contains("altair/12345678")
+            && s.contains("push・tag・Release はしません")
+            && s.contains("`npm run check`")
+    );
     assert!(s.ends_with("# [リポジトリの決まり]\n"));
     assert!(!s.contains("# 持ち主の全プロジェクト共通のルール"));
     // AGENTS.md を必ず読んで従うよう、頭で頼む（2026-12-01 ユーザーの希望）
@@ -151,8 +275,16 @@ fn systemにaltairの決まりとagents_mdを入れる() {
     assert!(system_text(&repo, other.path(), "b", None).ends_with("# [CLAUDE の決まり]\n"));
 
     // 共通ルールは、Altair の決まりのあと・リポジトリの AGENTS.md の前に入れ、push などは Altair がすると添える
-    let s = system_text(&repo, dir.path(), "altair/12345678", Some("# [共通ルールの見本]\n"));
-    let (a, b) = (s.find("[共通ルールの見本]").unwrap(), s.find("[リポジトリの決まり]").unwrap());
+    let s = system_text(
+        &repo,
+        dir.path(),
+        "altair/12345678",
+        Some("# [共通ルールの見本]\n"),
+    );
+    let (a, b) = (
+        s.find("[共通ルールの見本]").unwrap(),
+        s.find("[リポジトリの決まり]").unwrap(),
+    );
     assert!(a < b);
     assert!(s.contains("Altair と持ち主が行うので、あなたはしません"));
     assert_eq!(read_common_rules(None), None);
@@ -161,29 +293,72 @@ fn systemにaltairの決まりとagents_mdを入れる() {
 
 #[test]
 fn 出来事で作業の状態を進める() {
-    let st = AppState::new(Store::open_in_memory().unwrap(), Settings::default(), None, None);
-    let t = st.store.insert_task(&Task { title: "t".into(), assignee: "altair".into(), status: "running".into(), ..Default::default() }).unwrap();
-    let ev = |kind: &str, props: serde_json::Value| Event { directory: "/w".into(), kind: kind.into(), props };
+    let st = AppState::new(
+        Store::open_in_memory().unwrap(),
+        Settings::default(),
+        None,
+        None,
+    );
+    let t = st
+        .store
+        .insert_task(&Task {
+            title: "t".into(),
+            assignee: "altair".into(),
+            status: "running".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let ev = |kind: &str, props: serde_json::Value| Event {
+        directory: "/w".into(),
+        kind: kind.into(),
+        props,
+    };
     on_event(&st, &t.id, &ev("permission.asked", json!({})));
     assert_eq!(st.store.task(&t.id).unwrap().unwrap().status, "approval");
     on_event(&st, &t.id, &ev("permission.replied", json!({})));
     assert_eq!(st.store.task(&t.id).unwrap().unwrap().status, "running");
-    on_event(&st, &t.id, &ev("session.error", json!({ "error": { "data": { "message": "上限" } } })));
+    on_event(
+        &st,
+        &t.id,
+        &ev(
+            "session.error",
+            json!({ "error": { "data": { "message": "上限" } } }),
+        ),
+    );
     on_event(&st, &t.id, &ev("session.idle", json!({})));
     let got = st.store.task(&t.id).unwrap().unwrap();
-    assert_eq!((got.status.as_str(), got.result.as_str()), ("failed", "上限"));
+    assert_eq!(
+        (got.status.as_str(), got.result.as_str()),
+        ("failed", "上限")
+    );
 }
 
 #[test]
-fn 確認に続けて2回落ちたら止めて聞き_通れば数え直す() {
+fn 確認に続けて5回落ちたら止めて聞き_通れば数え直す() {
     assert_eq!(next_after_check(false, 0), (Next::Fix, 1));
-    assert_eq!(next_after_check(false, 1), (Next::Stuck, 2));
-    assert_eq!(next_after_check(true, 1), (Next::Done, 0));
+    assert_eq!(next_after_check(false, 1), (Next::Fix, 2));
+    assert_eq!(next_after_check(false, 3), (Next::Fix, 4));
+    assert_eq!(next_after_check(false, 4), (Next::Stuck, 5));
+    assert_eq!(next_after_check(true, 4), (Next::Done, 0));
     // 作業の場所のせいで落ちたら、直させずに止めて聞く
-    assert_eq!(flow::environment_problem("'pnpm' は、内部コマンドまたは外部コマンド、操作可能なプログラム…"), Some("tool"));
-    assert_eq!(flow::environment_problem("Failed to fetch metadata … tcp connect error: (os error 10061)"), Some("network"));
-    assert_eq!(flow::environment_problem("fatal: failed to read …/commondir: Permission denied"), Some("permission"));
-    assert_eq!(flow::environment_problem("src/a.ts(3,1): error TS2304: Cannot find name 'x'."), None);
+    assert_eq!(
+        flow::environment_problem(
+            "'pnpm' は、内部コマンドまたは外部コマンド、操作可能なプログラム…"
+        ),
+        Some("tool")
+    );
+    assert_eq!(
+        flow::environment_problem("Failed to fetch metadata … tcp connect error: (os error 10061)"),
+        Some("network")
+    );
+    assert_eq!(
+        flow::environment_problem("fatal: failed to read …/commondir: Permission denied"),
+        Some("permission")
+    );
+    assert_eq!(
+        flow::environment_problem("src/a.ts(3,1): error TS2304: Cannot find name 'x'."),
+        None
+    );
 }
 
 #[test]
@@ -193,10 +368,17 @@ fn 計画は最後のモデルの文を取り出す() {
         { "info": { "role": "assistant" }, "parts": [{ "type": "text", "text": "1. README.md を変える" }, { "type": "tool" }, { "type": "text", "text": "2. 確かめる" }] },
         { "info": { "role": "assistant" }, "parts": [{ "type": "step-finish" }] },
     ]);
-    assert_eq!(last_assistant_text(&m), "1. README.md を変える\n2. 確かめる");
+    assert_eq!(
+        last_assistant_text(&m),
+        "1. README.md を変える\n2. 確かめる"
+    );
     assert_eq!(last_assistant_text(&json!([])), "");
     let p = plan_request(" README を直す ", "npm run check");
-    assert!(p.contains("`npm run check` が通ること") && p.ends_with("README を直す") && p.contains("まだファイルは変えません"));
+    assert!(
+        p.contains("`npm run check` が通ること")
+            && p.ends_with("README を直す")
+            && p.contains("まだファイルは変えません")
+    );
 }
 
 #[tokio::test]
@@ -205,17 +387,34 @@ async fn 計画の承認待ちでない作業には答えられず_止めて聞�
     let (st, repo) = app_with(dir.path(), "open");
     let t = st
         .store
-        .insert_task(&Task { title: "t".into(), assignee: "altair".into(), repo_id: Some(repo.id.clone()), status: "running".into(), model: "deepseek/deepseek-flash".into(), ..Default::default() })
+        .insert_task(&Task {
+            title: "t".into(),
+            assignee: "altair".into(),
+            repo_id: Some(repo.id.clone()),
+            status: "running".into(),
+            model: "deepseek/deepseek-flash".into(),
+            ..Default::default()
+        })
         .unwrap();
-    assert!(matches!(answer_plan(&st, &t.id, true, None).await, Err(WorkError::Refused(_))));
-    assert!(matches!(retry(&st, &t.id, None).await, Err(WorkError::Refused(_))));
+    assert!(matches!(
+        answer_plan(&st, &t.id, true, None).await,
+        Err(WorkError::Refused(_))
+    ));
+    assert!(matches!(
+        retry(&st, &t.id, None).await,
+        Err(WorkError::Refused(_))
+    ));
     st.store.set_task_status(&t.id, "plan", &[], None).unwrap();
     // 直してほしい点を書かずに「直す」は断る
-    let e = answer_plan(&st, &t.id, false, Some("  ")).await.unwrap_err();
+    let e = answer_plan(&st, &t.id, false, Some("  "))
+        .await
+        .unwrap_err();
     assert!(e.to_string().contains("直してほしい点"));
     // 止めて聞いている作業でも、料金表にないモデルではやり直さない
     st.store.set_task_status(&t.id, "stuck", &[], None).unwrap();
-    let e = retry(&st, &t.id, Some("deepseek/unknown")).await.unwrap_err();
+    let e = retry(&st, &t.id, Some("deepseek/unknown"))
+        .await
+        .unwrap_err();
     assert!(e.to_string().contains("料金表"));
     assert_eq!(st.store.task(&t.id).unwrap().unwrap().status, "stuck");
 }
@@ -224,22 +423,43 @@ async fn 計画の承認待ちでない作業には答えられず_止めて聞�
 async fn モデルが手を止めたら_計画中は計画を読み_実行中は確認に進む() {
     let dir = tempfile::tempdir().unwrap();
     let (st, repo) = app_with(dir.path(), "open");
-    let ev = |kind: &str| Event { directory: "/w".into(), kind: kind.into(), props: json!({}) };
+    let ev = |kind: &str| Event {
+        directory: "/w".into(),
+        kind: kind.into(),
+        props: json!({}),
+    };
     let mk = |status: &str| {
-        st.store.insert_task(&Task { title: "t".into(), assignee: "altair".into(), repo_id: Some(repo.id.clone()), status: status.into(), worktree: Some("/w".into()), oc_session: Some("s".into()), ..Default::default() }).unwrap()
+        st.store
+            .insert_task(&Task {
+                title: "t".into(),
+                assignee: "altair".into(),
+                repo_id: Some(repo.id.clone()),
+                status: status.into(),
+                worktree: Some("/w".into()),
+                oc_session: Some("s".into()),
+                ..Default::default()
+            })
+            .unwrap()
     };
     // OpenCode がない（試験）ので、計画を読めず・確認を回せず失敗になる。状態が進んだことを見る
     let planning = mk("planning");
     on_event(&st, &planning.id, &ev("session.idle"));
     let running = mk("running");
     on_event(&st, &running.id, &ev("session.idle"));
-    assert_eq!(st.store.task(&running.id).unwrap().unwrap().status, "checking");
+    assert_eq!(
+        st.store.task(&running.id).unwrap().unwrap().status,
+        "checking"
+    );
     for _ in 0..50 {
         tokio::task::yield_now().await;
     }
     for id in [&planning.id, &running.id] {
         let t = st.store.task(id).unwrap().unwrap();
-        assert_eq!((t.status.as_str(), t.result.as_str()), ("failed", "OpenCode を使えません"), "{id}");
+        assert_eq!(
+            (t.status.as_str(), t.result.as_str()),
+            ("failed", "OpenCode を使えません"),
+            "{id}"
+        );
     }
     // 確認のコマンドがないリポジトリは、モデルが終わったら終わり
     let mut r = repo.clone();
@@ -266,18 +486,27 @@ async fn 作業用ユーザーで動かすときは写しからworktreeを作る
         allow_net: false,
         webfetch: "ask".into(),
         run_as: None,
-        source_bin_dir: None, rust_home: None,
+        source_bin_dir: None,
+        rust_home: None,
     };
     st.set_opencode(Some(OpenCode::new(&st, plan)));
     let _ = start_edit(&st, req(&repo)).await.unwrap_err();
     let t = &st.store.tasks(None, None).unwrap()[0];
     // 計画を先に書かせる設定（既定）なので、計画中で始めて失敗した
-    assert_eq!(st.store.task_events(&t.id).unwrap().last().unwrap().1, "failed");
+    assert_eq!(
+        st.store.task_events(&t.id).unwrap().last().unwrap().1,
+        "failed"
+    );
     let mirror = dir.path().join("work-root").join("repos").join(&repo.id);
     assert!(mirror.join("HEAD").is_file());
     // worktree の .git は写しを指す（元の clone は指さない）
-    let gitfile = std::fs::read_to_string(PathBuf::from(t.worktree.as_deref().unwrap()).join(".git")).unwrap();
-    assert!(gitfile.replace('\\', "/").contains("work-root/repos"), "{gitfile}");
+    let gitfile =
+        std::fs::read_to_string(PathBuf::from(t.worktree.as_deref().unwrap()).join(".git"))
+            .unwrap();
+    assert!(
+        gitfile.replace('\\', "/").contains("work-root/repos"),
+        "{gitfile}"
+    );
     discard(&st, &t.id).await.unwrap();
 }
 
@@ -302,7 +531,12 @@ fn active_task(st: &Shared, repo: &Repo, status: &str) -> Task {
 #[test]
 fn 時間はモデルが最後に動き出した時刻から数える() {
     let ev = |at: i64, k: &str| (at, k.to_string(), json!(null));
-    let events = [ev(10, "started"), ev(20, "plan.ready"), ev(50, "plan.approved"), ev(70, "check")];
+    let events = [
+        ev(10, "started"),
+        ev(20, "plan.ready"),
+        ev(50, "plan.approved"),
+        ev(70, "check"),
+    ];
     assert_eq!(run_started(&events, 0), 50);
     assert_eq!(run_started(&[], 7), 7);
 }
@@ -313,10 +547,20 @@ async fn 時間の上限を超えたら止めて聞き_作業がなければス�
     let (st, repo) = app_with(dir.path(), "open");
     let now = crate::now_ms();
     let old = active_task(&st, &repo, "running");
-    st.store.add_task_event(&old.id, "started", &json!({})).unwrap();
-    st.store.conn().execute("UPDATE task_events SET at_ms = ?2 WHERE task_id = ?1", rusqlite::params![old.id, now - 61 * 60_000]).unwrap();
+    st.store
+        .add_task_event(&old.id, "started", &json!({}))
+        .unwrap();
+    st.store
+        .conn()
+        .execute(
+            "UPDATE task_events SET at_ms = ?2 WHERE task_id = ?1",
+            rusqlite::params![old.id, now - 61 * 60_000],
+        )
+        .unwrap();
     let fresh = active_task(&st, &repo, "running");
-    st.store.add_task_event(&fresh.id, "started", &json!({})).unwrap();
+    st.store
+        .add_task_event(&fresh.id, "started", &json!({}))
+        .unwrap();
     assert!(tick(&st, now).await, "まだ動いている作業がある");
     let got = st.store.task(&old.id).unwrap().unwrap();
     assert_eq!(got.status, "stuck");
@@ -324,20 +568,38 @@ async fn 時間の上限を超えたら止めて聞き_作業がなければス�
     assert_eq!(last_why(&st, &old.id).as_deref(), Some("time"));
     assert_eq!(st.store.task(&fresh.id).unwrap().unwrap().status, "running");
     // 時間で止めたものは「やり直す」ではなく「続ける」。上限を延ばさないと…は時間なので続けられる（OpenCode がない試験では頼めずに中断へ戻る）
-    assert!(matches!(retry(&st, &old.id, None).await, Err(WorkError::Refused(_))));
+    assert!(matches!(
+        retry(&st, &old.id, None).await,
+        Err(WorkError::Refused(_))
+    ));
     let e = resume(&st, &old.id, None, Some(120)).await.unwrap_err();
     assert!(matches!(e, WorkError::Failed(_)), "{e}");
     let got = st.store.task(&old.id).unwrap().unwrap();
-    assert_eq!((got.status.as_str(), got.limit_min), ("interrupted", Some(120)));
-    st.store.set_task_status(&fresh.id, "done", &[], None).unwrap();
+    assert_eq!(
+        (got.status.as_str(), got.limit_min),
+        ("interrupted", Some(120))
+    );
+    st.store
+        .set_task_status(&fresh.id, "done", &[], None)
+        .unwrap();
     assert!(!tick(&st, now).await, "動いている作業がない");
     // 確認と取り込み（Altair の仕事）は時間に数えない。スリープはさせない
     for status in ["checking", "merging"] {
         let t = active_task(&st, &repo, status);
-        st.store.conn().execute("UPDATE tasks SET created_ms = ?2 WHERE id = ?1", rusqlite::params![t.id, now - 300 * 60_000]).unwrap();
+        st.store
+            .conn()
+            .execute(
+                "UPDATE tasks SET created_ms = ?2 WHERE id = ?1",
+                rusqlite::params![t.id, now - 300 * 60_000],
+            )
+            .unwrap();
         assert!(tick(&st, now).await);
         assert_eq!(st.store.task(&t.id).unwrap().unwrap().status, status);
-        assert!(matches!(interrupt(&st, &t.id).await, Err(WorkError::Refused(_))) == (status == "merging"), "取り込み中は止めない");
+        assert!(
+            matches!(interrupt(&st, &t.id).await, Err(WorkError::Refused(_)))
+                == (status == "merging"),
+            "取り込み中は止めない"
+        );
         st.store.set_task_status(&t.id, "done", &[], None).unwrap();
     }
 }
@@ -348,8 +610,15 @@ async fn お金の上限で止まったら失敗ではなく止めて聞き_上�
     let (st, repo) = app_with(dir.path(), "open");
     let t = active_task(&st, &repo, "running");
     // 100 円の上限に対して 1 ドル（159 円）使った
-    st.store.conn().execute("UPDATE tasks SET spent_usd = 1.0 WHERE id = ?1", [&t.id]).unwrap();
-    let ev = Event { directory: "/w".into(), kind: "session.error".into(), props: json!({ "error": { "data": { "message": "x" } } }) };
+    st.store
+        .conn()
+        .execute("UPDATE tasks SET spent_usd = 1.0 WHERE id = ?1", [&t.id])
+        .unwrap();
+    let ev = Event {
+        directory: "/w".into(),
+        kind: "session.error".into(),
+        props: json!({ "error": { "data": { "message": "x" } } }),
+    };
     on_event(&st, &t.id, &ev);
     let got = st.store.task(&t.id).unwrap().unwrap();
     assert_eq!(got.status, "stuck");
@@ -360,7 +629,10 @@ async fn お金の上限で止まったら失敗ではなく止めて聞き_上�
     let e = resume(&st, &t.id, Some(0), None).await.unwrap_err();
     assert!(e.to_string().contains("1〜100,000"));
     // 上げれば頼みに行く（OpenCode がない試験では頼めず、中断で残る）
-    assert!(matches!(resume(&st, &t.id, Some(500), None).await, Err(WorkError::Failed(_))));
+    assert!(matches!(
+        resume(&st, &t.id, Some(500), None).await,
+        Err(WorkError::Failed(_))
+    ));
     assert_eq!(st.store.task(&t.id).unwrap().unwrap().limit_yen, Some(500));
 }
 
@@ -372,8 +644,14 @@ async fn 止めると中断になり_起動したら動いていた作業も中�
     let got = interrupt(&st, &a.id).await.unwrap();
     assert_eq!(got.status, "interrupted");
     let last = st.store.task_events(&a.id).unwrap().pop().unwrap();
-    assert_eq!((last.1.as_str(), last.2["from"].as_str()), ("interrupted", Some("running")));
-    assert!(matches!(interrupt(&st, &a.id).await, Err(WorkError::Refused(_))));
+    assert_eq!(
+        (last.1.as_str(), last.2["from"].as_str()),
+        ("interrupted", Some("running"))
+    );
+    assert!(matches!(
+        interrupt(&st, &a.id).await,
+        Err(WorkError::Refused(_))
+    ));
 
     let b = active_task(&st, &repo, "checking");
     let c = active_task(&st, &repo, "plan");
@@ -391,7 +669,9 @@ async fn 止めると中断になり_起動したら動いていた作業も中�
     let m = active_task(&st, &repo, "merging");
     assert!(!std::path::Path::new(m.worktree.as_deref().unwrap()).exists());
     interrupt_orphans(&st);
-    let Err(WorkError::Refused(why)) = resume(&st, &m.id, None, None).await else { panic!("再開してしまった") };
+    let Err(WorkError::Refused(why)) = resume(&st, &m.id, None, None).await else {
+        panic!("再開してしまった")
+    };
     assert!(why.contains("push は済んでいるかもしれません"), "{why}");
     assert_eq!(st.store.task(&m.id).unwrap().unwrap().status, "interrupted");
 }
@@ -399,18 +679,42 @@ async fn 止めると中断になり_起動したら動いていた作業も中�
 #[test]
 fn 作業の前の確かめは_git_の書き込みと確認のコマンドを続けて動かす() {
     let c = super::preflight_command("npm run check");
-    assert!(c.starts_with("git status") && c.contains("git write-tree") && c.ends_with("&& npm run check"));
+    assert!(
+        c.starts_with("git status")
+            && c.contains("git write-tree")
+            && c.ends_with("&& npm run check")
+    );
     assert!(!super::preflight_command("  ").contains("&&  "));
 }
 
 #[test]
 fn 短い頼みは計画を省き_上のモデルなら計画だけ書かせる() {
     use crate::opencode::config::DEFAULT_MODEL;
-    assert!(!super::needs_plan(true, "README の末尾に 1 行足す", DEFAULT_MODEL));
-    assert!(super::needs_plan(true, "README の末尾に 1 行足す", "deepseek/deepseek-v4-pro"));
-    assert!(super::needs_plan(true, &"長い頼み".repeat(40), DEFAULT_MODEL));
-    assert!(super::needs_plan(true, "1 行目\n2 行目\n3 行目", DEFAULT_MODEL));
-    assert!(!super::needs_plan(false, &"長い頼み".repeat(40), "deepseek/deepseek-v4-pro"));
+    assert!(!super::needs_plan(
+        true,
+        "README の末尾に 1 行足す",
+        DEFAULT_MODEL
+    ));
+    assert!(super::needs_plan(
+        true,
+        "README の末尾に 1 行足す",
+        "deepseek/deepseek-v4-pro"
+    ));
+    assert!(super::needs_plan(
+        true,
+        &"長い頼み".repeat(40),
+        DEFAULT_MODEL
+    ));
+    assert!(super::needs_plan(
+        true,
+        "1 行目\n2 行目\n3 行目",
+        DEFAULT_MODEL
+    ));
+    assert!(!super::needs_plan(
+        false,
+        &"長い頼み".repeat(40),
+        "deepseek/deepseek-v4-pro"
+    ));
 }
 
 #[test]
@@ -420,7 +724,11 @@ fn 文書だけの変更は確認を省けるが_文書を見る確認なら省�
     assert!(!docs_only(&["README.md".into(), "src/a.ts".into()]));
     assert!(!docs_only(&[]));
     let d = tempfile::tempdir().unwrap();
-    std::fs::write(d.path().join("package.json"), r#"{"scripts":{"check":"tsc"}}"#).unwrap();
+    std::fs::write(
+        d.path().join("package.json"),
+        r#"{"scripts":{"check":"tsc"}}"#,
+    )
+    .unwrap();
     assert!(!checks_docs(d.path(), "npm run check"));
     assert!(checks_docs(d.path(), "npx prettier --check ."));
     std::fs::create_dir_all(d.path().join("apps/web")).unwrap();
@@ -428,19 +736,35 @@ fn 文書だけの変更は確認を省けるが_文書を見る確認なら省�
     assert!(checks_docs(d.path(), "npm run check"));
     let r = tempfile::tempdir().unwrap();
     std::fs::write(r.path().join("Cargo.toml"), "").unwrap();
-    assert!(checks_docs(r.path(), "cargo test"), "Rust は README を doc テストにできる");
+    assert!(
+        checks_docs(r.path(), "cargo test"),
+        "Rust は README を doc テストにできる"
+    );
 }
 
 #[test]
 fn 引き継ぎには頼みと様子と確認の出力と次を書く() {
-    let s = super::flow::handoff_text("README を直す", "元からの commit:\nabc 直した", Some("error: x"), "直してください");
-    assert!(s.contains("README を直す") && s.contains("abc 直した") && s.contains("error: x") && s.ends_with("直してください"));
+    let s = super::flow::handoff_text(
+        "README を直す",
+        "元からの commit:\nabc 直した",
+        Some("error: x"),
+        "直してください",
+    );
+    assert!(
+        s.contains("README を直す")
+            && s.contains("abc 直した")
+            && s.contains("error: x")
+            && s.ends_with("直してください")
+    );
     assert!(!super::flow::handoff_text("a", "b", Some("  "), "c").contains("確認のコマンドの出力"));
 }
 
 #[test]
 fn 頼む文のパスがほかのリポジトリにだけあれば断る() {
-    assert_eq!(super::paths_in("packages/shared の timeline.ts で、a/b.ts を直す。https://x"), vec!["packages/shared", "a/b.ts"]);
+    assert_eq!(
+        super::paths_in("packages/shared の timeline.ts で、a/b.ts を直す。https://x"),
+        vec!["packages/shared", "a/b.ts"]
+    );
     let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     std::fs::create_dir_all(b.path().join("packages/shared")).unwrap();
     let repo = |id: &str, name: &str, p: &std::path::Path| crate::db::Repo {
@@ -462,17 +786,36 @@ fn 頼む文のパスがほかのリポジトリにだけあれば断る() {
     let all = [ra.clone(), rb.clone()];
     let why = super::wrong_repo(&ra, "packages/shared のテストを足して", &all).unwrap();
     assert!(why.contains("App にあります"), "{why}");
-    assert_eq!(super::wrong_repo(&rb, "packages/shared のテストを足して", &all), None);
-    assert_eq!(super::wrong_repo(&ra, "README を直して", &all), None, "パスがなければ断らない");
-    assert_eq!(super::wrong_repo(&ra, "new/dir を作って", &all), None, "どこにもないなら新しく作るのかもしれない");
+    assert_eq!(
+        super::wrong_repo(&rb, "packages/shared のテストを足して", &all),
+        None
+    );
+    assert_eq!(
+        super::wrong_repo(&ra, "README を直して", &all),
+        None,
+        "パスがなければ断らない"
+    );
+    assert_eq!(
+        super::wrong_repo(&ra, "new/dir を作って", &all),
+        None,
+        "どこにもないなら新しく作るのかもしれない"
+    );
 }
 
 #[test]
 fn 引いた文は計画を省くかの長さに数えない() {
     use crate::opencode::config::DEFAULT_MODEL;
-    let goal = format!("apps/app の説明「{}」を「{}」に変えてください。", "あ".repeat(60), "い".repeat(60));
+    let goal = format!(
+        "apps/app の説明「{}」を「{}」に変えてください。",
+        "あ".repeat(60),
+        "い".repeat(60)
+    );
     assert!(!super::needs_plan(true, &goal, DEFAULT_MODEL));
-    assert!(super::needs_plan(true, &"説明を直す".repeat(30), DEFAULT_MODEL));
+    assert!(super::needs_plan(
+        true,
+        &"説明を直す".repeat(30),
+        DEFAULT_MODEL
+    ));
 }
 
 #[test]
@@ -485,7 +828,13 @@ fn 確認の出力から関係のない_npm_の警告を除く() {
 async fn 同時に動かせる数を超えたら順番待ちにし_空いたら始める() {
     let dir = tempfile::tempdir().unwrap();
     let (st, repo) = app_with(dir.path(), "open");
-    let busy = |status: &str| Task { title: "[動いている]".into(), assignee: "altair".into(), repo_id: Some(repo.id.clone()), status: status.into(), ..Default::default() };
+    let busy = |status: &str| Task {
+        title: "[動いている]".into(),
+        assignee: "altair".into(),
+        repo_id: Some(repo.id.clone()),
+        status: status.into(),
+        ..Default::default()
+    };
     let a = st.store.insert_task(&busy("running")).unwrap();
     st.store.insert_task(&busy("checking")).unwrap();
     // 人の返事を待っているものは数えない
@@ -497,7 +846,9 @@ async fn 同時に動かせる数を超えたら順番待ちにし_空いたら�
     // 空いていなければ始めない
     assert_eq!(sched_tick(&st, crate::now_ms()).await, 0);
     // 1 つ終われば始める（ここでは OpenCode がないので失敗になる）
-    st.store.set_task_status(&a.id, "done", &["running"], None).unwrap();
+    st.store
+        .set_task_status(&a.id, "done", &["running"], None)
+        .unwrap();
     assert_eq!(sched_tick(&st, crate::now_ms()).await, 1);
     assert_eq!(st.store.task(&t.id).unwrap().unwrap().status, "failed");
 }
@@ -505,9 +856,19 @@ async fn 同時に動かせる数を超えたら順番待ちにし_空いたら�
 #[test]
 fn 計画の_1_行目から解釈を取り出す() {
     use super::{INTERPRET_HEAD, interpretation_of};
-    assert_eq!(interpretation_of("解釈：設定の画面に書き出しのボタンを足す。\n1. 変えるファイル").as_deref(), Some("設定の画面に書き出しのボタンを足す。"));
-    assert_eq!(interpretation_of("## 0. **解釈：** ログの日付を直す\n").as_deref(), Some("ログの日付を直す"));
-    assert_eq!(interpretation_of("# 計画\n\n解釈: 一覧を並べ替える\n").as_deref(), Some("一覧を並べ替える"));
+    assert_eq!(
+        interpretation_of("解釈：設定の画面に書き出しのボタンを足す。\n1. 変えるファイル")
+            .as_deref(),
+        Some("設定の画面に書き出しのボタンを足す。")
+    );
+    assert_eq!(
+        interpretation_of("## 0. **解釈：** ログの日付を直す\n").as_deref(),
+        Some("ログの日付を直す")
+    );
+    assert_eq!(
+        interpretation_of("# 計画\n\n解釈: 一覧を並べ替える\n").as_deref(),
+        Some("一覧を並べ替える")
+    );
     assert_eq!(interpretation_of("1. 変えるファイル\n2. 手順"), None);
     // 計画を頼む文に、解釈の頭・読むもの・質問の書き場所がある
     let p = super::plan_request("ボタンを足す", "npm run check");
@@ -521,14 +882,40 @@ async fn 計画を書く頼みは_計画を上のモデルに書かせる() {
     let later = crate::now_ms() + 3_600_000;
     let long = "設定の画面に書き出しのボタンを足して、押したら設定を JSON で保存できるようにする。\n保存先は選べるようにし、失敗したら理由を出す。\nテストも足す。";
     // 長い頼み：ふだんのモデルを選んでも、計画は上のモデル
-    let t = start_edit(&st, EditRequest { start: Start::At(later), goal: long.into(), ..req(&repo) }).await.unwrap();
+    let t = start_edit(
+        &st,
+        EditRequest {
+            start: Start::At(later),
+            goal: long.into(),
+            ..req(&repo)
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(t.model, super::UPPER_MODEL);
     // 短い頼みは計画を省くので、ふだんのモデルのまま
-    let t = start_edit(&st, EditRequest { start: Start::At(later), ..req(&repo) }).await.unwrap();
+    let t = start_edit(
+        &st,
+        EditRequest {
+            start: Start::At(later),
+            ..req(&repo)
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(t.model, crate::opencode::config::DEFAULT_MODEL);
     // 設定で切れる
     st.update_settings(|s| s.auto_upgrade = false).unwrap();
-    let t = start_edit(&st, EditRequest { start: Start::At(later), goal: long.into(), ..req(&repo) }).await.unwrap();
+    let t = start_edit(
+        &st,
+        EditRequest {
+            start: Start::At(later),
+            goal: long.into(),
+            ..req(&repo)
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(t.model, crate::opencode::config::DEFAULT_MODEL);
 }
 
@@ -539,27 +926,79 @@ async fn 分けた作業は_前の作業が終わってから始める() {
     let (st, repo) = app_with(dir.path(), "open");
     // 同時に動かせる数を埋めておく（OpenCode なしで 1 つ目も順番待ちになる）
     st.update_settings(|s| s.max_running = 1).unwrap();
-    st.store.insert_task(&Task { title: "[動いている作業]".into(), assignee: "altair".into(), status: "running".into(), ..Default::default() }).unwrap();
-    let parts = vec![Part { title: "[1 つ目]".into(), goal: "README を直す".into() }, Part { title: "[2 つ目]".into(), goal: "CHANGELOG を直す".into() }];
-    let tasks = start_batch(&st, &repo.id, &parts, Some("元の頼み"), None, (Some(500), Some(60))).await.unwrap();
+    st.store
+        .insert_task(&Task {
+            title: "[動いている作業]".into(),
+            assignee: "altair".into(),
+            status: "running".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let parts = vec![
+        Part {
+            title: "[1 つ目]".into(),
+            goal: "README を直す".into(),
+        },
+        Part {
+            title: "[2 つ目]".into(),
+            goal: "CHANGELOG を直す".into(),
+        },
+    ];
+    let tasks = start_batch(
+        &st,
+        &repo.id,
+        &parts,
+        Some("元の頼み"),
+        None,
+        (Some(500), Some(60)),
+    )
+    .await
+    .unwrap();
     assert_eq!(tasks.len(), 2);
-    assert!(tasks.iter().all(|t| t.limit_yen == Some(500) && t.limit_min == Some(60)), "上限は分けた作業すべてに付く");
+    assert!(
+        tasks
+            .iter()
+            .all(|t| t.limit_yen == Some(500) && t.limit_min == Some(60)),
+        "上限は分けた作業すべてに付く"
+    );
     assert!(tasks.iter().all(|t| t.status == "queued"));
     let c1 = st.store.task_chain(&tasks[0].id).unwrap().unwrap();
     let c2 = st.store.task_chain(&tasks[1].id).unwrap().unwrap();
     assert_eq!((c1.seq, c1.total, c1.after_id.clone()), (1, 2, None));
-    assert_eq!((c2.seq, c2.batch_id == c1.batch_id, c2.after_id.as_deref()), (2, true, Some(tasks[0].id.as_str())));
-    assert_eq!(st.store.batch_original(&c1.batch_id).unwrap().as_deref(), Some("元の頼み"), "分ける前の頼みを残す");
-    assert!(tasks[1].result.contains("前の作業が終わって"), "{}", tasks[1].result);
+    assert_eq!(
+        (c2.seq, c2.batch_id == c1.batch_id, c2.after_id.as_deref()),
+        (2, true, Some(tasks[0].id.as_str()))
+    );
+    assert_eq!(
+        st.store.batch_original(&c1.batch_id).unwrap().as_deref(),
+        Some("元の頼み"),
+        "分ける前の頼みを残す"
+    );
+    assert!(
+        tasks[1].result.contains("前の作業が終わって"),
+        "{}",
+        tasks[1].result
+    );
     // 前の作業が終わるまで、2 つ目は始めてよいことにならない
     assert!(super::batch::ready(&st, &tasks[0].id));
     assert!(!super::batch::ready(&st, &tasks[1].id));
-    st.store.set_task_status(&tasks[0].id, "failed", &[], None).unwrap();
-    assert!(!super::batch::ready(&st, &tasks[1].id), "失敗したら次は始めない");
-    st.store.set_task_status(&tasks[0].id, "done", &[], None).unwrap();
+    st.store
+        .set_task_status(&tasks[0].id, "failed", &[], None)
+        .unwrap();
+    assert!(
+        !super::batch::ready(&st, &tasks[1].id),
+        "失敗したら次は始めない"
+    );
+    st.store
+        .set_task_status(&tasks[0].id, "done", &[], None)
+        .unwrap();
     assert!(super::batch::ready(&st, &tasks[1].id));
     // 数が多すぎる・空は断る
-    assert!(start_batch(&st, &repo.id, &[], None, None, (None, None)).await.is_err());
+    assert!(
+        start_batch(&st, &repo.id, &[], None, None, (None, None))
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -567,7 +1006,15 @@ async fn 話しかけられない状態と長さは断り_写したやりとり�
     let dir = tempfile::tempdir().unwrap();
     let (st, repo) = app_with(dir.path(), "open");
     let add = |status: &str| {
-        st.store.insert_task(&Task { title: "[作業]".into(), assignee: "altair".into(), status: status.into(), repo_id: Some(repo.id.clone()), ..Default::default() }).unwrap()
+        st.store
+            .insert_task(&Task {
+                title: "[作業]".into(),
+                assignee: "altair".into(),
+                status: status.into(),
+                repo_id: Some(repo.id.clone()),
+                ..Default::default()
+            })
+            .unwrap()
     };
     let done = add("done");
     let msg = |r: Result<Task, WorkError>| match r {
@@ -576,17 +1023,45 @@ async fn 話しかけられない状態と長さは断り_写したやりとり�
     };
     assert!(msg(super::say(&st, &done.id, "直して").await).contains("終わった作業"));
     assert!(msg(super::say(&st, &done.id, "  ").await).contains("1〜"));
-    assert!(msg(super::say(&st, &add("checking").id, "直して").await).contains("確認・取り込みの途中"));
+    assert!(
+        msg(super::say(&st, &add("checking").id, "直して").await).contains("確認・取り込みの途中")
+    );
     assert!(msg(super::say(&st, &add("queued").id, "直して").await).contains("今すぐ始める"));
     // 失敗した作業でも、worktree がなければ続けられない
     assert!(msg(super::say(&st, &add("failed").id, "続けて").await).contains("worktree"));
     // 自分のタスクには話しかけない
-    let mine = st.store.insert_task(&Task { title: "[自分]".into(), assignee: "me".into(), status: "todo".into(), ..Default::default() }).unwrap();
+    let mine = st
+        .store
+        .insert_task(&Task {
+            title: "[自分]".into(),
+            assignee: "me".into(),
+            status: "todo".into(),
+            ..Default::default()
+        })
+        .unwrap();
     assert!(msg(super::say(&st, &mine.id, "やる").await).contains("Altair の作業だけ"));
     // 写したやりとりは、セッションの古い順に、替わったところの印を挟んで読める
-    st.store.save_transcript(&done.id, "s1", r#"[{"at":1,"who":"model","kind":"text","text":"前"}]"#).unwrap();
-    st.store.save_transcript(&done.id, "s2", r#"[{"at":5,"who":"model","kind":"text","text":"後"}]"#).unwrap();
-    st.store.save_transcript(&done.id, "s1", r#"[{"at":1,"who":"model","kind":"text","text":"前（更新）"}]"#).unwrap();
+    st.store
+        .save_transcript(
+            &done.id,
+            "s1",
+            r#"[{"at":1,"who":"model","kind":"text","text":"前"}]"#,
+        )
+        .unwrap();
+    st.store
+        .save_transcript(
+            &done.id,
+            "s2",
+            r#"[{"at":5,"who":"model","kind":"text","text":"後"}]"#,
+        )
+        .unwrap();
+    st.store
+        .save_transcript(
+            &done.id,
+            "s1",
+            r#"[{"at":1,"who":"model","kind":"text","text":"前（更新）"}]"#,
+        )
+        .unwrap();
     let (list, live) = super::transcript(&st, &done.id).await.unwrap();
     assert!(!live);
     let texts: Vec<&str> = list.iter().map(|e| e["text"].as_str().unwrap()).collect();
@@ -601,27 +1076,83 @@ async fn 会話の道具は作業を一覧し_ローカルだけのリポジト�
     let (st, repo) = app_with(dir.path(), "open");
     let other = tempfile::tempdir().unwrap();
     let local_dir = crate::git::tests::sample_repo(other.path());
-    let local = st.store.add_repo(&Repo { name: "[仕事]".into(), destination: "local".into(), ..sample_repo(&local_dir.to_string_lossy()) }).unwrap();
-    let open = st.store.insert_task(&Task { title: "[一覧の画面]".into(), assignee: "altair".into(), status: "plan".into(), repo_id: Some(repo.id.clone()), ..Default::default() }).unwrap();
-    let work = st.store.insert_task(&Task { title: "[現場の直し]".into(), assignee: "altair".into(), status: "running".into(), repo_id: Some(local.id.clone()), ..Default::default() }).unwrap();
+    let local = st
+        .store
+        .add_repo(&Repo {
+            name: "[仕事]".into(),
+            destination: "local".into(),
+            ..sample_repo(&local_dir.to_string_lossy())
+        })
+        .unwrap();
+    let open = st
+        .store
+        .insert_task(&Task {
+            title: "[一覧の画面]".into(),
+            assignee: "altair".into(),
+            status: "plan".into(),
+            repo_id: Some(repo.id.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+    let work = st
+        .store
+        .insert_task(&Task {
+            title: "[現場の直し]".into(),
+            assignee: "altair".into(),
+            status: "running".into(),
+            repo_id: Some(local.id.clone()),
+            ..Default::default()
+        })
+        .unwrap();
     let run = |name: &'static str, args: serde_json::Value, local_chat: bool| {
         let st = st.clone();
-        async move { serde_json::from_str::<serde_json::Value>(&super::assist::run(&st, name, &args.to_string(), local_chat).await.unwrap()).unwrap() }
+        async move {
+            serde_json::from_str::<serde_json::Value>(
+                &super::assist::run(&st, name, &args.to_string(), local_chat)
+                    .await
+                    .unwrap(),
+            )
+            .unwrap()
+        }
     };
     let list = run(super::assist::LIST, json!({}), false).await;
-    let ids: Vec<&str> = list["tasks"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
+    let ids: Vec<&str> = list["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_str().unwrap())
+        .collect();
     assert_eq!(ids, vec![open.id.as_str()]);
     assert_eq!(list["tasks"][0]["status"], "計画の承認待ち");
     let list = run(super::assist::LIST, json!({}), true).await;
     assert_eq!(list["tasks"].as_array().unwrap().len(), 2);
     // 見えない作業には話しかけられない
-    let r = run(super::assist::SAY, json!({ "task_id": work.id, "text": "直して" }), false).await;
-    assert!(r["error"].as_str().unwrap().contains("見つかりません"), "{r}");
+    let r = run(
+        super::assist::SAY,
+        json!({ "task_id": work.id, "text": "直して" }),
+        false,
+    )
+    .await;
+    assert!(
+        r["error"].as_str().unwrap().contains("見つかりません"),
+        "{r}"
+    );
     // 終わった作業への一言は、作業の側で断る（理由をモデルに返す）
-    st.store.set_task_status(&open.id, "done", &[], None).unwrap();
-    let r = run(super::assist::SAY, json!({ "task_id": &open.id[..8], "text": "直して" }), false).await;
+    st.store
+        .set_task_status(&open.id, "done", &[], None)
+        .unwrap();
+    let r = run(
+        super::assist::SAY,
+        json!({ "task_id": &open.id[..8], "text": "直して" }),
+        false,
+    )
+    .await;
     assert!(r["error"].as_str().unwrap().contains("終わった作業"), "{r}");
-    assert!(super::assist::run(&st, "web_search", "{}", false).await.is_none());
+    assert!(
+        super::assist::run(&st, "web_search", "{}", false)
+            .await
+            .is_none()
+    );
 }
 
 #[test]
@@ -642,5 +1173,11 @@ fn 古くなった失敗とやめた作業だけ_worktree_を消してよい() {
     assert!(!sweepable(&t("failed", 10, false), now));
     assert!(!sweepable(&t("interrupted", 10, true), now));
     assert!(!sweepable(&t("done", 10, true), now));
-    assert!(!sweepable(&Task { assignee: "me".into(), ..t("failed", 10, true) }, now));
+    assert!(!sweepable(
+        &Task {
+            assignee: "me".into(),
+            ..t("failed", 10, true)
+        },
+        now
+    ));
 }

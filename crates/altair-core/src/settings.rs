@@ -54,7 +54,14 @@ pub struct Look {
 
 impl Default for Look {
     fn default() -> Self {
-        Self { home: HomeLook::default(), icon: AppIcon::default(), theme: Theme::Dark, motion: true, sound: true, volume: 80 }
+        Self {
+            home: HomeLook::default(),
+            icon: AppIcon::default(),
+            theme: Theme::Dark,
+            motion: true,
+            sound: true,
+            volume: 80,
+        }
     }
 }
 
@@ -80,7 +87,49 @@ pub struct Budget {
 
 impl Default for Budget {
     fn default() -> Self {
-        Self { monthly_yen: 5000, task_yen: 30, task_min: 30 }
+        Self {
+            monthly_yen: 5000,
+            task_yen: 30,
+            task_min: 30,
+        }
+    }
+}
+
+/// 0 円のモデルへの切り替え（2026-12-03。Issue #3）。
+/// いつものモデルが混雑・上限・鍵切れで使えないとき、無料のモデルやローカルのモデルで続ける。
+/// `chain` は「プロバイダー/モデル」を試す順。鍵のないもの・動いていないものは飛ばす。
+/// 外部へ出してよいかは、作業のリポジトリの送り先（`destination`）に従う（「ローカルだけ」ではローカルだけ）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Fallback {
+    /// 使うか（既定は入。使えなければ今までどおり断る）
+    pub enabled: bool,
+    /// 試す順（最大 5 つ）
+    pub chain: Vec<String>,
+    /// いつものモデルのほかに試す数（1〜5。0 なら切り替えない）
+    pub max_attempts: u8,
+}
+
+impl Default for Fallback {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            chain: vec![
+                "openrouter/deepseek/deepseek-chat-v3.1:free".into(),
+                "local/qwen2.5-coder:7b".into(),
+            ],
+            max_attempts: 2,
+        }
+    }
+}
+
+impl Fallback {
+    pub fn clamped(mut self) -> Self {
+        self.max_attempts = self.max_attempts.min(5);
+        self.chain
+            .retain(|m| m.contains('/') && !m.trim().is_empty());
+        self.chain.truncate(5);
+        self
     }
 }
 
@@ -103,7 +152,14 @@ pub struct Notify {
 
 impl Default for Notify {
     fn default() -> Self {
-        Self { muted: Vec::new(), daily_max: 10, night_from: 23, night_to: 7, balance_floor_usd: 5.0, morning_hour: 8 }
+        Self {
+            muted: Vec::new(),
+            daily_max: 10,
+            night_from: 23,
+            night_to: 7,
+            balance_floor_usd: 5.0,
+            morning_hour: 8,
+        }
     }
 }
 
@@ -149,18 +205,41 @@ pub struct Voice {
 
 impl Default for Voice {
     fn default() -> Self {
-        Self { enabled: false, speaker: DEFAULT_SPEAKER, speed: 1.0, hotkey: "Ctrl+Alt+Space".into(), gpu: true, warm_on_open: true, keep_warm: false, wake_word: false, end_silence_ms: crate::voice::audio::END_SILENCE_MS, follow_up: true, barge_in: true, volume: 100, wake_words: Vec::new(), noise_suppress: true, wake_name: DEFAULT_WAKE_NAME.into() }
+        Self {
+            enabled: false,
+            speaker: DEFAULT_SPEAKER,
+            speed: 1.0,
+            hotkey: "Ctrl+Alt+Space".into(),
+            gpu: true,
+            warm_on_open: true,
+            keep_warm: false,
+            wake_word: false,
+            end_silence_ms: crate::voice::audio::END_SILENCE_MS,
+            follow_up: true,
+            barge_in: true,
+            volume: 100,
+            wake_words: Vec::new(),
+            noise_suppress: true,
+            wake_name: DEFAULT_WAKE_NAME.into(),
+        }
     }
 }
 
 /// 選べる声（VOICEVOX のスタイルの番号と見せる名前）。2026-12-01 ユーザー決定：低めの女性（既定）と渋い男性だけ
-pub const SPEAKERS: [(u32, &str); 2] = [(14, "冥鳴ひまり（低めの女性）"), (53, "麒ヶ島宗麟（渋い男性）")];
+pub const SPEAKERS: [(u32, &str); 2] = [
+    (14, "冥鳴ひまり（低めの女性）"),
+    (53, "麒ヶ島宗麟（渋い男性）"),
+];
 pub const DEFAULT_SPEAKER: u32 = 14;
 
 impl Voice {
     /// 受け取った値を使える範囲にそろえる
     pub fn clamped(mut self) -> Self {
-        self.speed = if self.speed.is_finite() { self.speed.clamp(0.5, 2.0) } else { 1.0 };
+        self.speed = if self.speed.is_finite() {
+            self.speed.clamp(0.5, 2.0)
+        } else {
+            1.0
+        };
         self.end_silence_ms = self.end_silence_ms.clamp(600, 2_000);
         self.volume = self.volume.clamp(10, 150);
         // 選べる声のほかは既定の声にする（前の既定のずんだもんなど）
@@ -179,8 +258,16 @@ impl Voice {
         }
         self.wake_words = words;
         // 呼び方：空白を除き、3〜12 文字。外れたら既定に戻す
-        let name: String = self.wake_name.chars().filter(|c| !c.is_whitespace()).collect();
-        self.wake_name = if (3..=12).contains(&name.chars().count()) { name } else { DEFAULT_WAKE_NAME.into() };
+        let name: String = self
+            .wake_name
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        self.wake_name = if (3..=12).contains(&name.chars().count()) {
+            name
+        } else {
+            DEFAULT_WAKE_NAME.into()
+        };
         self
     }
 }
@@ -212,6 +299,8 @@ pub struct Settings {
     pub plan_first: bool,
     /// 計画（設計）は上のモデルに書かせ、確認に続けて落ちたら上のモデルに格上げしてやり直すか（既定は入。2026-12-03）
     pub auto_upgrade: bool,
+    /// いつものモデルが使えないときに、0 円のモデルへ切り替える（Issue #3）
+    pub fallback: Fallback,
     /// 「見てから」のリポジトリでも、変えたのがテストと文書だけなら、確認が通ったら聞かずに取り込むか（2026-12-01 から既定で取り込む）
     pub auto_merge_safe: bool,
     /// 同時に動かす作業の数（1〜4。仕様書 7 章。超えた分は順番待ちにし、空いたら始める）
@@ -235,6 +324,7 @@ impl Default for Settings {
             work_root: r"C:\AltairWork".into(),
             plan_first: true,
             auto_upgrade: true,
+            fallback: Fallback::default(),
             auto_merge_safe: !cfg!(test),
             max_running: 2,
             notify: Notify::default(),
@@ -251,6 +341,7 @@ impl Settings {
                 let mut s: Self = serde_json::from_slice(&bytes)?;
                 // 選べなくなった声（前の既定のずんだもんなど）は、読んだときに既定の声にする
                 s.voice = s.voice.clamped();
+                s.fallback = s.fallback.clamped();
                 Ok(s)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
@@ -279,26 +370,60 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let s = Settings::load(&dir.path().join("settings.json")).unwrap();
         assert_eq!(s, Settings::default());
-        assert_eq!((s.port, s.budget.monthly_yen, s.budget.task_yen), (8790, 5000, 30));
-        assert_eq!((s.look.home, s.look.icon, s.look.theme), (HomeLook::Sky, AppIcon::B, Theme::Dark), "明るさの既定は暗い（2026-12-01 ユーザー決定）");
-        assert_eq!((s.look.motion, s.look.sound, s.look.volume), (true, true, 80), "背景の動きと BGM は既定で入り、音量は 80");
-        assert_eq!(Look { volume: 250, ..Default::default() }.clamped().volume, 100);
+        assert_eq!(
+            (s.port, s.budget.monthly_yen, s.budget.task_yen),
+            (8790, 5000, 30)
+        );
+        assert_eq!(
+            (s.look.home, s.look.icon, s.look.theme),
+            (HomeLook::Sky, AppIcon::B, Theme::Dark),
+            "明るさの既定は暗い（2026-12-01 ユーザー決定）"
+        );
+        assert_eq!(
+            (s.look.motion, s.look.sound, s.look.volume),
+            (true, true, 80),
+            "背景の動きと BGM は既定で入り、音量は 80"
+        );
+        assert_eq!(
+            Look {
+                volume: 250,
+                ..Default::default()
+            }
+            .clamped()
+            .volume,
+            100
+        );
     }
 
     #[test]
     fn 書いて読み戻せて_足りない項目は既定で読む() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a").join("settings.json");
-        let s = Settings { look: Look { home: HomeLook::Simple, icon: AppIcon::C, theme: Theme::Dark, ..Default::default() }, ..Default::default() };
+        let s = Settings {
+            look: Look {
+                home: HomeLook::Simple,
+                icon: AppIcon::C,
+                theme: Theme::Dark,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), s);
-        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(json["look"]["home"], "simple");
         assert_eq!(json["look"]["icon"], "C");
 
         std::fs::write(&path, r#"{"look":{"theme":"light"}}"#).unwrap();
         let old = Settings::load(&path).unwrap();
-        assert_eq!(old.look, Look { theme: Theme::Light, ..Default::default() });
+        assert_eq!(
+            old.look,
+            Look {
+                theme: Theme::Light,
+                ..Default::default()
+            }
+        );
         assert_eq!(old.port, 8790);
         assert!(old.prices.is_empty() && old.cn_holidays.is_empty());
     }
@@ -310,8 +435,37 @@ mod tests {
         )
         .unwrap();
         let p = s.prices["deepseek/deepseek-flash"];
-        assert_eq!((p.hit, p.miss, p.output, p.cache_write, p.peak_multiplier), (0.004, 0.2, 0.8, 0.0, 2.0));
+        assert_eq!(
+            (p.hit, p.miss, p.output, p.cache_write, p.peak_multiplier),
+            (0.004, 0.2, 0.8, 0.0, 2.0)
+        );
         assert_eq!(s.cn_holidays, vec!["2027-02-09".to_string()]);
+    }
+
+    #[test]
+    fn 無料の切り替えは_試す数と並びを範囲にそろえる() {
+        let f = Settings::default().fallback;
+        assert!(f.enabled);
+        assert_eq!(f.max_attempts, 2);
+        assert_eq!(f.chain[0], "openrouter/deepseek/deepseek-chat-v3.1:free");
+        let many: Vec<String> = (0..9).map(|i| format!("p{i}/m{i}")).collect();
+        let got = Fallback {
+            max_attempts: 99,
+            chain: many,
+            ..Default::default()
+        }
+        .clamped();
+        assert_eq!(got.max_attempts, 5);
+        assert_eq!(got.chain.len(), 5);
+        assert_eq!(
+            Fallback {
+                max_attempts: 0,
+                ..Default::default()
+            }
+            .clamped()
+            .max_attempts,
+            0
+        );
     }
 
     #[test]
@@ -325,13 +479,61 @@ mod tests {
     #[test]
     fn 声の既定は切で_速さは範囲にそろえる() {
         let v = Settings::default().voice;
-        assert_eq!((v.enabled, v.speaker, v.speed, v.hotkey.as_str(), v.gpu), (false, 14, 1.0, "Ctrl+Alt+Space", true));
-        assert_eq!(Voice { speaker: 3, ..Default::default() }.clamped().speaker, 14, "ずんだもんは既定の声にする");
-        assert_eq!(Voice { speaker: 53, ..Default::default() }.clamped().speaker, 53);
-        assert_eq!(Voice { speed: 9.0, hotkey: "  ".into(), ..Default::default() }.clamped(), Voice { speed: 2.0, hotkey: String::new(), ..Default::default() });
+        assert_eq!(
+            (v.enabled, v.speaker, v.speed, v.hotkey.as_str(), v.gpu),
+            (false, 14, 1.0, "Ctrl+Alt+Space", true)
+        );
+        assert_eq!(
+            Voice {
+                speaker: 3,
+                ..Default::default()
+            }
+            .clamped()
+            .speaker,
+            14,
+            "ずんだもんは既定の声にする"
+        );
+        assert_eq!(
+            Voice {
+                speaker: 53,
+                ..Default::default()
+            }
+            .clamped()
+            .speaker,
+            53
+        );
+        assert_eq!(
+            Voice {
+                speed: 9.0,
+                hotkey: "  ".into(),
+                ..Default::default()
+            }
+            .clamped(),
+            Voice {
+                speed: 2.0,
+                hotkey: String::new(),
+                ..Default::default()
+            }
+        );
         assert!(v.warm_on_open && !v.keep_warm && !v.wake_word && v.follow_up && v.barge_in);
         assert_eq!(v.end_silence_ms, 1_200);
-        assert_eq!(Voice { end_silence_ms: 50, ..Voice::default() }.clamped().end_silence_ms, 600);
-        assert_eq!(Voice { speed: f32::NAN, ..Default::default() }.clamped().speed, 1.0);
+        assert_eq!(
+            Voice {
+                end_silence_ms: 50,
+                ..Voice::default()
+            }
+            .clamped()
+            .end_silence_ms,
+            600
+        );
+        assert_eq!(
+            Voice {
+                speed: f32::NAN,
+                ..Default::default()
+            }
+            .clamped()
+            .speed,
+            1.0
+        );
     }
 }

@@ -20,7 +20,18 @@ const TEXT_MAX: usize = 4000;
 const DETAIL_MAX: usize = 1500;
 
 /// 動いている（やりとりを OpenCode から読み直す）状態
-const LIVE: &[&str] = &["planning", "plan", "running", "approval", "checking", "merging", "review", "stuck", "failed", "interrupted"];
+const LIVE: &[&str] = &[
+    "planning",
+    "plan",
+    "running",
+    "approval",
+    "checking",
+    "merging",
+    "review",
+    "stuck",
+    "failed",
+    "interrupted",
+];
 /// 一言で続きを頼める状態
 const CONTINUABLE: &[&str] = &["review", "stuck", "failed", "interrupted"];
 
@@ -49,7 +60,19 @@ fn rel(path: &str, dir: &str) -> String {
 fn tool_line(tool: &str, state: &Value, dir: &str) -> (String, Option<String>) {
     let input = &state["input"];
     let s = |k: &str| input[k].as_str().unwrap_or_default().to_string();
-    let path = || rel(&[s("filePath"), s("path"), state["title"].as_str().unwrap_or_default().to_string()].into_iter().find(|x| !x.is_empty()).unwrap_or_default(), dir);
+    let path = || {
+        rel(
+            &[
+                s("filePath"),
+                s("path"),
+                state["title"].as_str().unwrap_or_default().to_string(),
+            ]
+            .into_iter()
+            .find(|x| !x.is_empty())
+            .unwrap_or_default(),
+            dir,
+        )
+    };
     let text = match tool {
         "read" => format!("読みました：{}", path()),
         "write" => format!("書きました：{}", path()),
@@ -63,16 +86,27 @@ fn tool_line(tool: &str, state: &Value, dir: &str) -> (String, Option<String>) {
         "task" => format!("手分けしました：{}", cut(&s("description"), 200)),
         other => {
             let title = state["title"].as_str().unwrap_or_default();
-            if title.is_empty() { other.to_string() } else { format!("{other}：{}", cut(title, 200)) }
+            if title.is_empty() {
+                other.to_string()
+            } else {
+                format!("{other}：{}", cut(title, 200))
+            }
         }
     };
     // 落ちたときだけ、出力の終わりを添える
     let detail = (state["status"] == "error")
-        .then(|| state["error"].as_str().or(state["output"].as_str()).unwrap_or_default())
+        .then(|| {
+            state["error"]
+                .as_str()
+                .or(state["output"].as_str())
+                .unwrap_or_default()
+        })
         .filter(|d| !d.trim().is_empty())
         .map(|d| {
             let n = d.chars().count();
-            d.chars().skip(n.saturating_sub(DETAIL_MAX)).collect::<String>()
+            d.chars()
+                .skip(n.saturating_sub(DETAIL_MAX))
+                .collect::<String>()
         });
     (text, detail)
 }
@@ -143,15 +177,25 @@ fn approval_entries(approvals: Vec<crate::db::Approval>) -> Vec<Value> {
 
 /// セッションのやりとりを OpenCode から読み、DB に写す（読めなければ何もしない）
 async fn refresh(app: &AppState, t: &Task) -> bool {
-    let (Some(session), Some(dir)) = (&t.oc_session, &t.worktree) else { return false };
+    let (Some(session), Some(dir)) = (&t.oc_session, &t.worktree) else {
+        return false;
+    };
     if !std::path::Path::new(dir).is_dir() {
         return false;
     }
-    let Some(oc) = app.opencode() else { return false };
-    let Ok(client) = oc.ensure().await else { return false };
-    let Ok(messages) = client.messages(session, dir).await else { return false };
+    let Some(oc) = app.opencode() else {
+        return false;
+    };
+    let Ok(client) = oc.ensure().await else {
+        return false;
+    };
+    let Ok(messages) = client.messages(session, dir).await else {
+        return false;
+    };
     let list = entries(&messages, dir);
-    app.store.save_transcript(&t.id, session, &Value::Array(list).to_string()).is_ok()
+    app.store
+        .save_transcript(&t.id, session, &Value::Array(list).to_string())
+        .is_ok()
 }
 
 /// worktree を消す前・新しいセッションに替える前に、今のやりとりを写しておく
@@ -163,19 +207,34 @@ pub(super) async fn snapshot(app: &AppState, t: &Task) {
 
 /// 作業のやりとり（セッションの古い順。セッションが替わったところに印を入れる）と、OpenCode から読み直せたか
 pub async fn transcript(app: &AppState, task_id: &str) -> Result<(Vec<Value>, bool), WorkError> {
-    let t = app.store.task(task_id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
+    let t = app
+        .store
+        .task(task_id)
+        .map_err(fail)?
+        .ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
     let live = LIVE.contains(&t.status.as_str()) && refresh(app, &t).await;
     let mut out = Vec::new();
-    for (i, (_, body)) in app.store.transcripts(task_id).map_err(fail)?.into_iter().enumerate() {
+    for (i, (_, body)) in app
+        .store
+        .transcripts(task_id)
+        .map_err(fail)?
+        .into_iter()
+        .enumerate()
+    {
         let list: Vec<Value> = serde_json::from_str(&body).unwrap_or_default();
         if i > 0 {
-            let at = list.first().and_then(|e| e["at"].as_i64()).unwrap_or_default();
+            let at = list
+                .first()
+                .and_then(|e| e["at"].as_i64())
+                .unwrap_or_default();
             out.push(json!({ "at": at, "who": "altair", "kind": "note", "text": "ここから新しいセッションで続けました（前のやりとりは引き継ぎの文にまとめて渡しています）" }));
         }
         out.extend(list);
     }
     // 承認（「このコマンドを実行してよいですか？」）も、作業のやりとりに並べる
-    out.extend(approval_entries(app.store.task_approvals(task_id).map_err(fail)?));
+    out.extend(approval_entries(
+        app.store.task_approvals(task_id).map_err(fail)?,
+    ));
     out.sort_by_key(|e| e["at"].as_i64().unwrap_or_default());
     Ok((out, live))
 }
@@ -194,11 +253,19 @@ pub fn owner_text(text: &str, continuing: bool) -> String {
 pub async fn say(app: &Shared, id: &str, text: &str) -> Result<Task, WorkError> {
     let text = text.trim();
     if text.is_empty() || text.chars().count() > SAY_MAX {
-        return Err(WorkError::Refused(format!("一言は 1〜{SAY_MAX} 文字で入れてください")));
+        return Err(WorkError::Refused(format!(
+            "一言は 1〜{SAY_MAX} 文字で入れてください"
+        )));
     }
-    let t = app.store.task(id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
+    let t = app
+        .store
+        .task(id)
+        .map_err(fail)?
+        .ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
     if t.assignee != "altair" {
-        return Err(WorkError::Refused("話しかけられるのは Altair の作業だけです".into()));
+        return Err(WorkError::Refused(
+            "話しかけられるのは Altair の作業だけです".into(),
+        ));
     }
     let status = t.status.as_str();
     if status == "plan" {
@@ -206,45 +273,89 @@ pub async fn say(app: &Shared, id: &str, text: &str) -> Result<Task, WorkError> 
         return super::flow::answer_plan(app, id, false, Some(text)).await;
     }
     if matches!(status, "planning" | "running" | "approval") {
-        let agent = if status == "planning" { PLAN_AGENT } else { AGENT };
-        super::flow::prompt(app, &t, agent, &owner_text(text, false)).await.map_err(WorkError::Failed)?;
-        let _ = app.store.add_task_event(id, "said", &json!({ "text": text, "status": status }));
+        let agent = if status == "planning" {
+            PLAN_AGENT
+        } else {
+            AGENT
+        };
+        super::flow::prompt(app, &t, agent, &owner_text(text, false))
+            .await
+            .map_err(WorkError::Failed)?;
+        let _ = app
+            .store
+            .add_task_event(id, "said", &json!({ "text": text, "status": status }));
         return Ok(t);
     }
     if !CONTINUABLE.contains(&status) {
         return Err(WorkError::Refused(match status {
-            "checking" | "merging" => "確認・取り込みの途中です。終わってから話しかけてください".into(),
-            "queued" => "まだ始まっていない作業です。「今すぐ始める」で始めてから話しかけてください".into(),
+            "checking" | "merging" => {
+                "確認・取り込みの途中です。終わってから話しかけてください".into()
+            }
+            "queued" => {
+                "まだ始まっていない作業です。「今すぐ始める」で始めてから話しかけてください".into()
+            }
             _ => "終わった作業には話しかけられません。続きは新しい作業として頼んでください".into(),
         }));
     }
-    if t.worktree.as_deref().is_none_or(|d| !std::path::Path::new(d).is_dir()) || t.oc_session.is_none() {
+    if t.worktree
+        .as_deref()
+        .is_none_or(|d| !std::path::Path::new(d).is_dir())
+        || t.oc_session.is_none()
+    {
         return Err(WorkError::Refused("この作業には worktree とセッションがないので、続けられません。新しい作業として頼んでください".into()));
     }
     // 上限は今のまま数える（使い切っていたら、上限を上げる「続ける」から）
     let (yen_limit, _) = super::limits(app, &t);
     if super::spent_yen(app, &t) >= yen_limit as f64 {
-        return Err(WorkError::Refused(format!("使った金額が上限（{yen_limit} 円）に達しています。上限を上げて「続ける」を押してください")));
+        return Err(WorkError::Refused(format!(
+            "使った金額が上限（{yen_limit} 円）に達しています。上限を上げて「続ける」を押してください"
+        )));
     }
     if super::limits::money_why(app, &t, crate::now_ms()) == Some(super::Why::Month) {
-        return Err(WorkError::Refused("月の上限に達しています。設定の予算を上げてから続けてください".into()));
+        return Err(WorkError::Refused(
+            "月の上限に達しています。設定の予算を上げてから続けてください".into(),
+        ));
     }
     // 計画がまだできていない（計画の途中で止まった）なら計画から、そうでなければ実行から続ける
     let events = app.store.task_events(id).map_err(fail)?;
     let planned = !t.plan.trim().is_empty() || events.iter().any(|(_, k, _)| k == "plan.approved");
-    let was_planning = !planned && events.iter().any(|(_, k, _)| k == "started") && t.model == super::UPPER_MODEL;
-    let (to, agent) = if was_planning { ("planning", PLAN_AGENT) } else { ("running", AGENT) };
-    if !app.store.set_task_status(id, to, CONTINUABLE, Some("")).map_err(fail)? {
-        return Err(WorkError::Refused("続けられる状態ではなくなりました".into()));
+    let was_planning =
+        !planned && events.iter().any(|(_, k, _)| k == "started") && t.model == super::UPPER_MODEL;
+    let (to, agent) = if was_planning {
+        ("planning", PLAN_AGENT)
+    } else {
+        ("running", AGENT)
+    };
+    if !app
+        .store
+        .set_task_status(id, to, CONTINUABLE, Some(""))
+        .map_err(fail)?
+    {
+        return Err(WorkError::Refused(
+            "続けられる状態ではなくなりました".into(),
+        ));
     }
     app.store.set_check_fails(id, 0).map_err(fail)?;
-    let _ = app.store.add_task_event(id, "said", &json!({ "text": text, "status": status, "to": to }));
-    let message = if to == "planning" { format!("{OWNER_MARK}計画の途中で止まっていました。この一言も踏まえて、計画の続きを書いてください。まだファイルは変えません。\n\n{text}") } else { owner_text(text, true) };
+    let _ = app.store.add_task_event(
+        id,
+        "said",
+        &json!({ "text": text, "status": status, "to": to }),
+    );
+    let message = if to == "planning" {
+        format!(
+            "{OWNER_MARK}計画の途中で止まっていました。この一言も踏まえて、計画の続きを書いてください。まだファイルは変えません。\n\n{text}"
+        )
+    } else {
+        owner_text(text, true)
+    };
     if let Err(e) = super::flow::prompt(app, &t, agent, &message).await {
         let _ = app.store.set_task_status(id, status, &[to], Some(&e));
         return Err(WorkError::Failed(e));
     }
-    app.store.task(id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))
+    app.store
+        .task(id)
+        .map_err(fail)?
+        .ok_or_else(|| WorkError::NotFound("その作業はありません".into()))
 }
 
 #[cfg(test)]
@@ -271,8 +382,23 @@ mod tests {
             { "info": { "role": "assistant", "time": { "created": 10 } }, "parts": [ { "type": "compaction", "auto": true } ] }
         ]);
         let e = entries(&messages, dir);
-        let kinds: Vec<(&str, &str)> = e.iter().map(|x| (x["who"].as_str().unwrap(), x["kind"].as_str().unwrap())).collect();
-        assert_eq!(kinds, vec![("altair", "text"), ("model", "think"), ("model", "tool"), ("model", "tool"), ("model", "tool"), ("model", "text"), ("owner", "text"), ("altair", "note")]);
+        let kinds: Vec<(&str, &str)> = e
+            .iter()
+            .map(|x| (x["who"].as_str().unwrap(), x["kind"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                ("altair", "text"),
+                ("model", "think"),
+                ("model", "tool"),
+                ("model", "tool"),
+                ("model", "tool"),
+                ("model", "text"),
+                ("owner", "text"),
+                ("altair", "note")
+            ]
+        );
         assert_eq!(e[2]["text"], "読みました：README.md");
         assert_eq!(e[3]["text"], "コマンドを動かしました：npm run check");
         assert_eq!(e[3]["status"], "error");
@@ -286,7 +412,10 @@ mod tests {
     #[test]
     fn 長い文は切る() {
         let long = "あ".repeat(TEXT_MAX + 10);
-        let e = entries(&json!([{ "info": { "role": "assistant" }, "parts": [{ "type": "text", "text": long }] }]), "");
+        let e = entries(
+            &json!([{ "info": { "role": "assistant" }, "parts": [{ "type": "text", "text": long }] }]),
+            "",
+        );
         assert_eq!(e[0]["text"].as_str().unwrap().chars().count(), TEXT_MAX + 1);
     }
 

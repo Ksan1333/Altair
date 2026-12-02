@@ -14,10 +14,26 @@ pub struct KeySlot {
 }
 
 pub const KEY_SLOTS: &[KeySlot] = &[
-    KeySlot { name: "deepseek", label: "DeepSeek の API の鍵", hint: "作業と会話のふだんのモデル。platform.deepseek.com の API keys で作る（sk- で始まる）" },
-    KeySlot { name: "moonshot", label: "Kimi（Moonshot）の API の鍵", hint: "DeepSeek で通らなかった作業に使う。platform.moonshot.ai で作る" },
-    KeySlot { name: "tavily", label: "Web 検索（Tavily）の API の鍵", hint: "会話で天気・ニュースなどを調べるのに使う。tavily.com で作る（tvly- で始まる。毎月 1,000 回まで無料）。外へ出るのは検索の言葉だけ" },
-    KeySlot { name: "work-user", label: "作業用ユーザーの合言葉", hint: "作業用の Windows ユーザー（altair-work）のパスワード。OpenCode をそのユーザーで起こすときに使う" },
+    KeySlot {
+        name: "deepseek",
+        label: "DeepSeek の API の鍵",
+        hint: "作業と会話のふだんのモデル。platform.deepseek.com の API keys で作る（sk- で始まる）",
+    },
+    KeySlot {
+        name: "moonshot",
+        label: "Kimi（Moonshot）の API の鍵",
+        hint: "DeepSeek で通らなかった作業に使う。platform.moonshot.ai で作る",
+    },
+    KeySlot {
+        name: "tavily",
+        label: "Web 検索（Tavily）の API の鍵",
+        hint: "会話で天気・ニュースなどを調べるのに使う。tavily.com で作る（tvly- で始まる。毎月 1,000 回まで無料）。外へ出るのは検索の言葉だけ",
+    },
+    KeySlot {
+        name: "work-user",
+        label: "作業用ユーザーの合言葉",
+        hint: "作業用の Windows ユーザー（altair-work）のパスワード。OpenCode をそのユーザーで起こすときに使う",
+    },
 ];
 
 pub fn slot(name: &str) -> Option<&'static KeySlot> {
@@ -91,7 +107,11 @@ pub type SharedKeys = Arc<dyn KeyStore>;
 
 /// 既定の置き場。テストのビルドでは本物に触れない
 pub fn default_store() -> SharedKeys {
-    if cfg!(test) { Arc::new(MemoryStore::default()) } else { Arc::new(CredentialStore) }
+    if cfg!(test) {
+        Arc::new(MemoryStore::default())
+    } else {
+        Arc::new(CredentialStore)
+    }
 }
 
 #[cfg(test)]

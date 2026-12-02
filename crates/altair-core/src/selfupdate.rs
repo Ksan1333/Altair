@@ -37,7 +37,10 @@ pub struct Status {
 
 impl Status {
     pub fn busy(&self) -> bool {
-        matches!(self.state.as_str(), "pulling" | "deps" | "checking" | "building" | "restarting")
+        matches!(
+            self.state.as_str(),
+            "pulling" | "deps" | "checking" | "building" | "restarting"
+        )
     }
 }
 
@@ -50,16 +53,24 @@ pub fn clone_dir(home: &Path) -> Option<PathBuf> {
 /// `src-tauri/tauri.conf.json` の識別子が Altair のものか
 pub fn is_altair_clone(dir: &Path) -> bool {
     dir.join(".git").exists()
-        && std::fs::read_to_string(dir.join("src-tauri").join("tauri.conf.json")).is_ok_and(|s| s.contains("\"com.ksan1333.altair\""))
+        && std::fs::read_to_string(dir.join("src-tauri").join("tauri.conf.json"))
+            .is_ok_and(|s| s.contains("\"com.ksan1333.altair\""))
 }
 
 /// 始めてよいか（断る理由を返す）
-pub fn refuse_reason(exe: &Path, clone: &Path, active_tasks: usize, status: &Status) -> Option<String> {
+pub fn refuse_reason(
+    exe: &Path,
+    clone: &Path,
+    active_tasks: usize,
+    status: &Status,
+) -> Option<String> {
     if status.busy() {
         return Some("いま最新にしている途中です".into());
     }
     if active_tasks > 0 {
-        return Some(format!("動いている作業が {active_tasks} 件あります。終わってから最新にしてください（起動し直すと作業が止まります）"));
+        return Some(format!(
+            "動いている作業が {active_tasks} 件あります。終わってから最新にしてください（起動し直すと作業が止まります）"
+        ));
     }
     let lower = |p: &Path| p.to_string_lossy().replace('/', "\\").to_lowercase();
     if lower(exe).starts_with(&format!("{}\\", lower(clone).trim_end_matches('\\'))) {
@@ -70,11 +81,20 @@ pub fn refuse_reason(exe: &Path, clone: &Path, active_tasks: usize, status: &Sta
 
 /// できたインストーラー（`target/release/bundle/nsis/*-setup.exe` のいちばん新しいもの）
 pub fn newest_installer(clone: &Path) -> Option<PathBuf> {
-    let dir = clone.join("target").join("release").join("bundle").join("nsis");
+    let dir = clone
+        .join("target")
+        .join("release")
+        .join("bundle")
+        .join("nsis");
     std::fs::read_dir(dir)
         .ok()?
         .filter_map(|e| e.ok())
-        .filter(|e| e.file_name().to_string_lossy().to_lowercase().ends_with("-setup.exe"))
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .to_lowercase()
+                .ends_with("-setup.exe")
+        })
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .max_by_key(|(t, _)| *t)
         .map(|(_, p)| p)
@@ -106,7 +126,11 @@ pub fn helper_script(pid: u32, installer: &Path, exe: &Path) -> String {
 
 fn tail(s: &str) -> String {
     let n = s.chars().count();
-    if n <= TAIL_CHARS { s.to_string() } else { s.chars().skip(n - TAIL_CHARS).collect() }
+    if n <= TAIL_CHARS {
+        s.to_string()
+    } else {
+        s.chars().skip(n - TAIL_CHARS).collect()
+    }
 }
 
 fn set(app: &Shared, f: impl FnOnce(&mut Status)) {
@@ -125,15 +149,29 @@ fn fail(app: &Shared, message: String, out: &str) {
 
 /// cmd で 1 行を動かす（窓は出さない）。戻りは（通ったか、出力）
 async fn run(dir: &Path, line: &str) -> (bool, String) {
-    let comspec = std::env::var("SystemRoot").map(|r| format!(r"{r}\System32\cmd.exe")).unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
+    let comspec = std::env::var("SystemRoot")
+        .map(|r| format!(r"{r}\System32\cmd.exe"))
+        .unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
     let mut c = tokio::process::Command::new(comspec);
-    c.arg("/d").arg("/s").arg("/c").arg(line).current_dir(dir).stdin(std::process::Stdio::null()).kill_on_drop(true);
+    c.arg("/d")
+        .arg("/s")
+        .arg("/c")
+        .arg(line)
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
     // ビルドの色の記号を出させない
     c.env("NO_COLOR", "1").env("CARGO_TERM_COLOR", "never");
     #[cfg(windows)]
     c.creation_flags(0x0800_0000);
     match tokio::time::timeout(STEP_TIMEOUT, c.output()).await {
-        Err(_) => (false, format!("{} 分たっても終わらないので止めました", STEP_TIMEOUT.as_secs() / 60)),
+        Err(_) => (
+            false,
+            format!(
+                "{} 分たっても終わらないので止めました",
+                STEP_TIMEOUT.as_secs() / 60
+            ),
+        ),
         Ok(Err(e)) => (false, format!("動かせません: {e}")),
         Ok(Ok(o)) => {
             let mut out = String::from_utf8_lossy(&o.stdout).into_owned();
@@ -151,14 +189,31 @@ async fn head(dir: &Path) -> Option<String> {
 /// 最新にする（裏で動かす）。`force` なら新しいコミットがなくても作り直す
 pub fn start(app: &Shared, force: bool) -> Result<Status, String> {
     let home = app.home().ok_or("ホームのフォルダーが分かりません")?;
-    let clone = clone_dir(&home).ok_or_else(|| format!("Altair の clone（{}）が見つかりません", home.join("Documents").join("Claude").join("Altair").display()))?;
-    let exe = std::env::current_exe().map_err(|e| format!("Altair の exe の場所が分かりません: {e}"))?;
-    let active = crate::work::limits::ACTIVE.iter().map(|s| app.store.tasks(None, Some(s)).map(|v| v.len()).unwrap_or(0)).sum();
+    let clone = clone_dir(&home).ok_or_else(|| {
+        format!(
+            "Altair の clone（{}）が見つかりません",
+            home.join("Documents")
+                .join("Claude")
+                .join("Altair")
+                .display()
+        )
+    })?;
+    let exe =
+        std::env::current_exe().map_err(|e| format!("Altair の exe の場所が分かりません: {e}"))?;
+    let active = crate::work::limits::ACTIVE
+        .iter()
+        .map(|s| app.store.tasks(None, Some(s)).map(|v| v.len()).unwrap_or(0))
+        .sum();
     if let Some(why) = refuse_reason(&exe, &clone, active, &app.update_status()) {
         return Err(why);
     }
     set(app, |s| {
-        *s = Status { state: "pulling".into(), message: "最新のコミットを取っています".into(), started_ms: Some(crate::now_ms()), ..Default::default() };
+        *s = Status {
+            state: "pulling".into(),
+            message: "最新のコミットを取っています".into(),
+            started_ms: Some(crate::now_ms()),
+            ..Default::default()
+        };
     });
     let app2 = app.clone();
     tokio::spawn(async move { flow(&app2, &clone, &exe, force).await });
@@ -173,7 +228,12 @@ async fn flow(app: &Shared, clone: &Path, exe: &Path, force: bool) {
     let before = head(clone).await;
     let (ok, out) = run(clone, "git pull --ff-only").await;
     if !ok {
-        return fail(app, "git pull ができませんでした（手元とリモートが分かれている・ネットにつながらないなど）".into(), &out);
+        return fail(
+            app,
+            "git pull ができませんでした（手元とリモートが分かれている・ネットにつながらないなど）"
+                .into(),
+            &out,
+        );
     }
     let after = head(clone).await;
     set(app, |s| {
@@ -189,7 +249,14 @@ async fn flow(app: &Shared, clone: &Path, exe: &Path, force: bool) {
         return;
     }
     let lock_changed = match (&before, &after) {
-        (Some(b), Some(a)) if b != a => !run(clone, &format!("git diff --name-only {b} {a} -- package-lock.json")).await.1.trim().is_empty(),
+        (Some(b), Some(a)) if b != a => !run(
+            clone,
+            &format!("git diff --name-only {b} {a} -- package-lock.json"),
+        )
+        .await
+        .1
+        .trim()
+        .is_empty(),
         _ => false,
     };
     if lock_changed || !clone.join("node_modules").exists() {
@@ -208,7 +275,11 @@ async fn flow(app: &Shared, clone: &Path, exe: &Path, force: bool) {
     });
     let (ok, out) = run(clone, "npm run check").await;
     if !ok {
-        return fail(app, "npm run check が落ちたので、入れ替えません".into(), &out);
+        return fail(
+            app,
+            "npm run check が落ちたので、入れ替えません".into(),
+            &out,
+        );
     }
     set(app, |s| {
         s.state = "building".into();
@@ -222,8 +293,17 @@ async fn flow(app: &Shared, clone: &Path, exe: &Path, force: bool) {
     if let Err(e) = std::fs::write(&script, helper_script(std::process::id(), &installer, exe)) {
         return fail(app, format!("入れ替えの台本を書けません: {e}"), "");
     }
-    let mut c = std::process::Command::new(std::env::var("SystemRoot").map(|r| format!(r"{r}\System32\cmd.exe")).unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into()));
-    c.arg("/d").arg("/c").arg(&script).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    let mut c = std::process::Command::new(
+        std::env::var("SystemRoot")
+            .map(|r| format!(r"{r}\System32\cmd.exe"))
+            .unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into()),
+    );
+    c.arg("/d")
+        .arg("/c")
+        .arg(&script)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
     // 窓を出さず、Altair が終わっても残るよう別の組にする
     #[cfg(windows)]
     {
@@ -253,20 +333,60 @@ mod tests {
         let installed = Path::new(r"C:\Users\sample\AppData\Local\Altair\altair.exe");
         let idle = Status::default();
         assert_eq!(refuse_reason(installed, clone, 0, &idle), None);
-        assert!(refuse_reason(installed, clone, 2, &idle).unwrap().contains("2 件"));
-        assert!(refuse_reason(Path::new(r"c:\users\sample\documents\claude\altair\target\release\altair.exe"), clone, 0, &idle).unwrap().contains("clone の中"));
+        assert!(
+            refuse_reason(installed, clone, 2, &idle)
+                .unwrap()
+                .contains("2 件")
+        );
+        assert!(
+            refuse_reason(
+                Path::new(r"c:\users\sample\documents\claude\altair\target\release\altair.exe"),
+                clone,
+                0,
+                &idle
+            )
+            .unwrap()
+            .contains("clone の中")
+        );
         // 名前が似ているだけの別のフォルダーは断らない
-        assert_eq!(refuse_reason(Path::new(r"C:\Users\sample\Documents\Claude\Altair2\altair.exe"), clone, 0, &idle), None);
-        let busy = Status { state: "building".into(), ..Default::default() };
-        assert!(refuse_reason(installed, clone, 0, &busy).unwrap().contains("途中"));
-        assert!(!Status { state: "failed".into(), ..Default::default() }.busy());
+        assert_eq!(
+            refuse_reason(
+                Path::new(r"C:\Users\sample\Documents\Claude\Altair2\altair.exe"),
+                clone,
+                0,
+                &idle
+            ),
+            None
+        );
+        let busy = Status {
+            state: "building".into(),
+            ..Default::default()
+        };
+        assert!(
+            refuse_reason(installed, clone, 0, &busy)
+                .unwrap()
+                .contains("途中")
+        );
+        assert!(
+            !Status {
+                state: "failed".into(),
+                ..Default::default()
+            }
+            .busy()
+        );
     }
 
     #[test]
     fn 台本は終わるのを待って黙って入れ_起動し直す() {
-        let s = helper_script(4242, Path::new(r"C:\c\Altair_0.4.0_x64-setup.exe"), Path::new(r"C:\a\altair.exe"));
+        let s = helper_script(
+            4242,
+            Path::new(r"C:\c\Altair_0.4.0_x64-setup.exe"),
+            Path::new(r"C:\a\altair.exe"),
+        );
         let wait = s.find("PID eq 4242").unwrap();
-        let install = s.find(r#""C:\c\Altair_0.4.0_x64-setup.exe" /S /UPDATE"#).unwrap();
+        let install = s
+            .find(r#""C:\c\Altair_0.4.0_x64-setup.exe" /S /UPDATE"#)
+            .unwrap();
         let start = s.find(r#"start "" "C:\a\altair.exe""#).unwrap();
         assert!(wait < install && install < start, "{s}");
         // 窓のないプロセスでは timeout が使えない
@@ -281,15 +401,30 @@ mod tests {
         let dir = home.path().join("Documents").join("Claude").join("Altair");
         std::fs::create_dir_all(dir.join(".git")).unwrap();
         std::fs::create_dir_all(dir.join("src-tauri")).unwrap();
-        std::fs::write(dir.join("src-tauri").join("tauri.conf.json"), r#"{"identifier": "com.example.other"}"#).unwrap();
+        std::fs::write(
+            dir.join("src-tauri").join("tauri.conf.json"),
+            r#"{"identifier": "com.example.other"}"#,
+        )
+        .unwrap();
         assert_eq!(clone_dir(home.path()), None);
-        std::fs::write(dir.join("src-tauri").join("tauri.conf.json"), r#"{"identifier": "com.ksan1333.altair"}"#).unwrap();
+        std::fs::write(
+            dir.join("src-tauri").join("tauri.conf.json"),
+            r#"{"identifier": "com.ksan1333.altair"}"#,
+        )
+        .unwrap();
         assert_eq!(clone_dir(home.path()), Some(dir.clone()));
         assert_eq!(newest_installer(&dir), None);
-        let nsis = dir.join("target").join("release").join("bundle").join("nsis");
+        let nsis = dir
+            .join("target")
+            .join("release")
+            .join("bundle")
+            .join("nsis");
         std::fs::create_dir_all(&nsis).unwrap();
         std::fs::write(nsis.join("readme.txt"), "x").unwrap();
         std::fs::write(nsis.join("Altair_0.4.0_x64-setup.exe"), "x").unwrap();
-        assert_eq!(newest_installer(&dir), Some(nsis.join("Altair_0.4.0_x64-setup.exe")));
+        assert_eq!(
+            newest_installer(&dir),
+            Some(nsis.join("Altair_0.4.0_x64-setup.exe"))
+        );
     }
 }

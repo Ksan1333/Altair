@@ -62,11 +62,15 @@ const MSG_TOKEN: &str = "中継の合言葉が違うので通しません";
 const MSG_PATH: &str = "この道は中継が通しません";
 const MSG_UNREADABLE: &str = "頼みの本文が読めないので通しません";
 const MSG_UNPRICED: &str = "料金表にないモデルなので通しません。使った額を数えられないためです。設定の料金表に足すと使えます";
-const MSG_TASK_CAP: &str = "この作業に使ってよい額の上限に達したので止めました。続けるかは画面で決めてください";
-const MSG_MONTH_CAP: &str = "今月使ってよい額の上限に達したので、外部のモデルへの呼び出しを止めました";
-const MSG_BAD_RATE: &str = "設定の円のレートが正しくないので、使った額を上限と比べられず、呼び出しを止めました";
+const MSG_TASK_CAP: &str =
+    "この作業に使ってよい額の上限に達したので止めました。続けるかは画面で決めてください";
+const MSG_MONTH_CAP: &str =
+    "今月使ってよい額の上限に達したので、外部のモデルへの呼び出しを止めました";
+const MSG_BAD_RATE: &str =
+    "設定の円のレートが正しくないので、使った額を上限と比べられず、呼び出しを止めました";
 const MSG_LEDGER: &str = "支出の記録が読めないので、呼び出しを止めました";
-const MSG_NO_KEY: &str = "このプロバイダーの鍵が登録されていないので送れません。資格情報マネージャーに登録してください";
+const MSG_NO_KEY: &str =
+    "このプロバイダーの鍵が登録されていないので送れません。資格情報マネージャーに登録してください";
 const MSG_NETWORK: &str = "上流につながりません";
 
 /// 待っても直らない上流の失敗（と鍵がないとき）の文
@@ -93,9 +97,34 @@ pub struct Route {
 /// 既定の道（仕様書 13 章）
 pub fn default_routes() -> Vec<Route> {
     vec![
-        Route { provider: "deepseek".into(), upstream: "https://api.deepseek.com".into(), credential: "altair.deepseek".into() },
+        Route {
+            provider: "deepseek".into(),
+            upstream: "https://api.deepseek.com".into(),
+            credential: "altair.deepseek".into(),
+        },
         // 中国本土向けの platform.kimi.com の鍵は、api.moonshot.ai では通らない（M0）
-        Route { provider: "moonshotai".into(), upstream: "https://api.moonshot.ai/v1".into(), credential: "altair.moonshot".into() },
+        Route {
+            provider: "moonshotai".into(),
+            upstream: "https://api.moonshot.ai/v1".into(),
+            credential: "altair.moonshot".into(),
+        },
+    ]
+}
+
+/// 0 円のモデルの道（Issue #3）。OpenCode のプロバイダーには見せず、中継だけが使う。
+/// OpenRouter の無料モデルは鍵（`altair.openrouter`）が要る。ローカルの llama.cpp は鍵を付けない
+pub fn fallback_routes() -> Vec<Route> {
+    vec![
+        Route {
+            provider: "openrouter".into(),
+            upstream: "https://openrouter.ai/api/v1".into(),
+            credential: "altair.openrouter".into(),
+        },
+        Route {
+            provider: "local".into(),
+            upstream: "http://127.0.0.1:11434/v1".into(),
+            credential: String::new(),
+        },
     ]
 }
 
@@ -110,7 +139,12 @@ pub struct RelayConfig {
 impl RelayConfig {
     /// 本番：既定の道と、資格情報マネージャーの鍵
     pub fn production() -> Self {
-        Self { routes: default_routes(), keys: Arc::new(crate::credential::read) }
+        let mut routes = default_routes();
+        routes.extend(fallback_routes());
+        Self {
+            routes,
+            keys: Arc::new(crate::credential::read),
+        }
     }
 }
 
@@ -147,7 +181,10 @@ impl RunningRelay {
 
     /// 会話（内蔵サーバー）から中継へ頼むための道
     pub fn chat_link(&self) -> crate::chat::ChatLink {
-        crate::chat::ChatLink { base: format!("http://127.0.0.1:{}", self.port), token: self.token.clone() }
+        crate::chat::ChatLink {
+            base: format!("http://127.0.0.1:{}", self.port),
+            token: self.token.clone(),
+        }
     }
 
     /// 止める。流している途中の答えは少しだけ待ち、終わらなければ切る
@@ -155,7 +192,10 @@ impl RunningRelay {
         if let Some(tx) = self.shutdown.take() {
             let _ = tx.send(());
         }
-        if tokio::time::timeout(STOP_WAIT, &mut self.task).await.is_err() {
+        if tokio::time::timeout(STOP_WAIT, &mut self.task)
+            .await
+            .is_err()
+        {
             self.task.abort();
         }
     }
@@ -173,7 +213,13 @@ pub async fn start(app: Shared, config: RelayConfig) -> std::io::Result<RunningR
         .read_timeout(Duration::from_secs(600))
         .build()
         .map_err(std::io::Error::other)?;
-    let ctx = Arc::new(Ctx { app, routes: config.routes, keys: config.keys, token: token.clone(), client });
+    let ctx = Arc::new(Ctx {
+        app,
+        routes: config.routes,
+        keys: config.keys,
+        token: token.clone(),
+        client,
+    });
     let router = Router::new()
         .route("/{provider}/{*rest}", any(handle))
         .fallback(|| async { refuse(StatusCode::NOT_FOUND, "altair_path", MSG_PATH) })
@@ -192,12 +238,22 @@ pub async fn start(app: Shared, config: RelayConfig) -> std::io::Result<RunningR
         }
     });
     tracing::info!("モデルへの中継: http://127.0.0.1:{port}/");
-    Ok(RunningRelay { port, token, shutdown: Some(tx), task })
+    Ok(RunningRelay {
+        port,
+        token,
+        shutdown: Some(tx),
+        task,
+    })
 }
 
 /// 合言葉（`Authorization: Bearer`）がなければ、本文を読む前に断る
 async fn token_guard(State(ctx): State<Arc<Ctx>>, req: Request, next: Next) -> Response {
-    let given = req.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).map(str::trim);
+    let given = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim);
     if !given.is_some_and(|t| ct_eq(t, &ctx.token)) {
         tracing::warn!("中継: 合言葉のない頼みを断りました");
         return refuse(StatusCode::UNAUTHORIZED, "altair_token", MSG_TOKEN);
@@ -205,7 +261,13 @@ async fn token_guard(State(ctx): State<Arc<Ctx>>, req: Request, next: Next) -> R
     next.run(req).await
 }
 
-async fn handle(State(ctx): State<Arc<Ctx>>, Path((provider, rest)): Path<(String, String)>, method: Method, headers: HeaderMap, body: Bytes) -> Response {
+async fn handle(
+    State(ctx): State<Arc<Ctx>>,
+    Path((provider, rest)): Path<(String, String)>,
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     let Some(route) = ctx.routes.iter().find(|r| r.provider == provider).cloned() else {
         return refuse(StatusCode::NOT_FOUND, "altair_path", MSG_PATH);
     };
@@ -218,46 +280,95 @@ async fn handle(State(ctx): State<Arc<Ctx>>, Path((provider, rest)): Path<(Strin
 
 async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -> Response {
     let at_ms = crate::now_ms();
-    let started = Instant::now();
     let settings = ctx.app.settings();
-    let session = headers.get(SESSION_HEADER).and_then(|v| v.to_str().ok()).map(|s| s.chars().take(128).collect::<String>());
-    let parsed = serde_json::from_slice::<Value>(&body).ok().filter(Value::is_object);
-    let model: String = parsed.as_ref().and_then(|v| v["model"].as_str()).unwrap_or_default().chars().take(100).collect();
-    let task = match session.as_deref().map(|s| ctx.app.store.task_by_session(s)).transpose() {
+    let session = headers
+        .get(SESSION_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.chars().take(128).collect::<String>());
+    let parsed = serde_json::from_slice::<Value>(&body)
+        .ok()
+        .filter(Value::is_object);
+    let model: String = parsed
+        .as_ref()
+        .and_then(|v| v["model"].as_str())
+        .unwrap_or_default()
+        .chars()
+        .take(100)
+        .collect();
+    let task = match session
+        .as_deref()
+        .map(|s| ctx.app.store.task_by_session(s))
+        .transpose()
+    {
         Ok(t) => t.flatten(),
         Err(e) => {
             tracing::error!("中継: 作業を探せません: {e}");
             return refuse(StatusCode::PAYMENT_REQUIRED, "altair_stop", MSG_LEDGER);
         }
     };
-    let conversation = headers.get(CONVERSATION_HEADER).and_then(|v| v.to_str().ok()).map(|s| s.chars().take(64).collect::<String>());
-    let mut rec = UsageRecord {
+    let conversation = headers
+        .get(CONVERSATION_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.chars().take(64).collect::<String>());
+    let rec_for = |provider: &str, model: &str| UsageRecord {
         at_ms,
-        provider: route.provider.clone(),
-        model: model.clone(),
+        provider: provider.to_string(),
+        model: model.to_string(),
         task_id: task.as_ref().map(|t| t.id.clone()),
-        conversation_id: conversation,
-        oc_session: session,
+        conversation_id: conversation.clone(),
+        oc_session: session.clone(),
         status: "ok",
         ..Default::default()
     };
 
     // 読めない本文と料金表にないモデルは、使った額を数えられないので通さない
     let Some(mut json) = parsed else {
+        let mut rec = rec_for(&route.provider, &model);
         rec.status = "unpriced";
         rec.note = Some("unreadable".into());
         record(&ctx.app, &rec);
         return refuse(StatusCode::BAD_REQUEST, "altair_unreadable", MSG_UNREADABLE);
     };
-    let Some(price) = pricing::price_table(&settings.prices).get(&format!("{}/{model}", route.provider)).copied() else {
+    let Some(price) = pricing::price_table(&settings.prices)
+        .get(&format!("{}/{model}", route.provider))
+        .copied()
+    else {
+        let mut rec = rec_for(&route.provider, &model);
         rec.status = "unpriced";
         record(&ctx.app, &rec);
         return refuse(StatusCode::BAD_REQUEST, "altair_unpriced", MSG_UNPRICED);
     };
 
+    // いつものモデルが使えないときは、0 円のモデルを順に試す（Issue #3。設定の fallback）。
+    // 送り先が「ローカルだけ」のリポジトリでは、外のモデルへは切り替えない
+    let mut candidates: Vec<Candidate> = Vec::new();
+    let mut first_fail: Option<Fail> = None;
     match over_budget(&ctx.app, &settings, task.as_ref(), at_ms) {
-        Ok(None) => {}
+        Ok(None) => match (ctx.keys)(&route.credential) {
+            Some(key) => candidates.push(Candidate {
+                route: route.clone(),
+                model: model.clone(),
+                price,
+                key,
+            }),
+            None => {
+                let mut rec = rec_for(&route.provider, &model);
+                rec.status = "error";
+                rec.note = Some("nokey".into());
+                record(&ctx.app, &rec);
+                tracing::warn!(
+                    "中継: 資格情報マネージャーに {} がありません",
+                    route.credential
+                );
+                first_fail = Some(Fail::Refuse(
+                    StatusCode::PAYMENT_REQUIRED,
+                    "altair_stop",
+                    MSG_NO_KEY,
+                ));
+            }
+        },
         Ok(Some(reason)) => {
+            let mut rec = rec_for(&route.provider, &model);
             rec.status = "refused";
             rec.note = Some(reason.into());
             record(&ctx.app, &rec);
@@ -267,76 +378,256 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
                 "month_cap" => MSG_MONTH_CAP,
                 _ => MSG_BAD_RATE,
             };
-            return refuse(StatusCode::PAYMENT_REQUIRED, "altair_cap", message);
+            first_fail = Some(Fail::Refuse(
+                StatusCode::PAYMENT_REQUIRED,
+                "altair_cap",
+                message,
+            ));
         }
         Err(e) => {
             tracing::error!("中継: 支出の記録を読めません: {e}");
             return refuse(StatusCode::PAYMENT_REQUIRED, "altair_stop", MSG_LEDGER);
         }
     }
-
-    let Some(key) = (ctx.keys)(&route.credential) else {
-        rec.status = "error";
-        rec.note = Some("nokey".into());
-        record(&ctx.app, &rec);
-        tracing::warn!("中継: 資格情報マネージャーに {} がありません", route.credential);
-        return refuse(StatusCode::PAYMENT_REQUIRED, "altair_stop", MSG_NO_KEY);
-    };
+    if settings.fallback.enabled && settings.fallback.max_attempts > 0 {
+        let external_ok = allow_external_fallback(&ctx.app, task.as_ref(), conversation.as_deref());
+        let max = usize::from(settings.fallback.max_attempts.min(5));
+        let mut added = 0;
+        for entry in &settings.fallback.chain {
+            if added >= max {
+                break;
+            }
+            let Some((provider, fallback_model)) = entry.split_once('/') else {
+                continue;
+            };
+            if provider == route.provider && fallback_model == model {
+                continue;
+            }
+            if !external_ok && provider != "local" {
+                continue;
+            }
+            let Some(fallback_route) = ctx.routes.iter().find(|r| r.provider == provider).cloned()
+            else {
+                continue;
+            };
+            let key = if fallback_route.credential.trim().is_empty() {
+                String::new()
+            } else {
+                let Some(key) = (ctx.keys)(&fallback_route.credential) else {
+                    continue;
+                };
+                key
+            };
+            candidates.push(Candidate {
+                route: fallback_route,
+                model: fallback_model.to_string(),
+                price: Price {
+                    hit: 0.0,
+                    miss: 0.0,
+                    output: 0.0,
+                    cache_write: 0.0,
+                    peak_multiplier: 1.0,
+                },
+                key,
+            });
+            added += 1;
+        }
+    }
+    if candidates.is_empty() {
+        return fail_response(first_fail.unwrap_or(Fail::Refuse(
+            StatusCode::PAYMENT_REQUIRED,
+            "altair_stop",
+            MSG_NO_KEY,
+        )));
+    }
 
     // 流す答えの最後に、使った量を入れてもらう（OpenCode 1.19.6 は自分で付けるので、ふつうは本文を変えない）
     let stream = json["stream"].as_bool() == Some(true);
-    let body = if stream && json["stream_options"]["include_usage"].as_bool() != Some(true) {
+    if stream && json["stream_options"]["include_usage"].as_bool() != Some(true) {
         if !json["stream_options"].is_object() {
             json["stream_options"] = json!({});
         }
         json["stream_options"]["include_usage"] = Value::Bool(true);
-        serde_json::to_vec(&json).map(Bytes::from).unwrap_or(body)
-    } else {
-        body
-    };
-    rec.peak = route.provider == "deepseek" && pricing::is_deepseek_peak(at_ms, &settings.cn_holidays);
+    }
 
-    let accept = headers.get(header::ACCEPT).cloned().unwrap_or_else(|| HeaderValue::from_static("*/*"));
-    let mut req = ctx
-        .client
-        .post(format!("{}/chat/completions", route.upstream.trim_end_matches('/')))
-        .header(header::CONTENT_TYPE, "application/json")
-        .header(header::ACCEPT, accept)
-        .bearer_auth(&key)
-        .body(body);
-    if let Some(ua) = headers.get(header::USER_AGENT) {
-        req = req.header(header::USER_AGENT, ua.clone());
-    }
-    // ここから先は、どこで終わっても（頼んだ側が切っても）1 行を記録する
-    let call = Call { app: ctx.app.clone(), rec, price, started, done: false };
-    let resp = match req.send().await {
-        Ok(r) => r,
-        Err(e) => {
-            tracing::warn!("中継: {} につながりません: {e}", route.provider);
-            call.fail("network");
-            return refuse(StatusCode::BAD_GATEWAY, "altair_network", MSG_NETWORK);
+    let accept = headers
+        .get(header::ACCEPT)
+        .cloned()
+        .unwrap_or_else(|| HeaderValue::from_static("*/*"));
+    let total = candidates.len();
+    for (i, cand) in candidates.into_iter().enumerate() {
+        let more = i + 1 < total;
+        let started = Instant::now();
+        let mut body_json = json.clone();
+        body_json["model"] = Value::String(cand.model.clone());
+        let body = serde_json::to_vec(&body_json)
+            .map(Bytes::from)
+            .unwrap_or_else(|_| body.clone());
+        let mut rec = rec_for(&cand.route.provider, &cand.model);
+        rec.peak = cand.route.provider == "deepseek"
+            && pricing::is_deepseek_peak(at_ms, &settings.cn_holidays);
+        let mut req = ctx
+            .client
+            .post(format!(
+                "{}/chat/completions",
+                cand.route.upstream.trim_end_matches('/')
+            ))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, accept.clone())
+            .body(body);
+        if !cand.key.is_empty() {
+            req = req.bearer_auth(&cand.key);
         }
+        if let Some(ua) = headers.get(header::USER_AGENT) {
+            req = req.header(header::USER_AGENT, ua.clone());
+        }
+        // ここから先は、どこで終わっても（頼んだ側が切っても）1 行を記録する
+        let call = Call {
+            app: ctx.app.clone(),
+            rec,
+            price: cand.price,
+            started,
+            done: false,
+        };
+        let resp = match req.send().await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!("中継: {} につながりません: {e}", cand.route.provider);
+                call.fail("network");
+                if first_fail.is_none() {
+                    first_fail = Some(Fail::Refuse(
+                        StatusCode::BAD_GATEWAY,
+                        "altair_network",
+                        MSG_NETWORK,
+                    ));
+                }
+                continue;
+            }
+        };
+        let status = resp.status();
+        let pass = pass_headers(resp.headers());
+        if !status.is_success() {
+            let text = read_capped(resp, ERROR_MAX).await;
+            let kind = classify_upstream_error(status.as_u16(), &text);
+            tracing::warn!(
+                "中継: {} が {} を返しました（{}）: {}",
+                cand.route.provider,
+                status.as_u16(),
+                kind.unwrap_or("待てば直る"),
+                error_summary(&text)
+            );
+            if let Some(kind) = kind {
+                call.fail(kind);
+                // 残高・鍵・一日の上限は、OpenCode がやり直し続けないよう 402 にする。
+                // 0 円のモデルがあれば先にそちらを試す
+                if first_fail.is_none() {
+                    first_fail = Some(Fail::Refuse(
+                        StatusCode::PAYMENT_REQUIRED,
+                        "altair_stop",
+                        fatal_message(kind),
+                    ));
+                }
+                if more {
+                    continue;
+                }
+                return fail_response(first_fail.take().unwrap());
+            }
+            call.fail(&format!("http_{}", status.as_u16()));
+            // 待てば直る失敗（429・混雑）と、残高・鍵・一日の上限は、次の 0 円のモデルを試す。
+            // 頼みの誤り（400 など）は、モデルを替えても直らないのでそのまま返す
+            if retryable_status(status) {
+                if first_fail.is_none() {
+                    first_fail = Some(Fail::Response(status, pass, text));
+                }
+                if more {
+                    continue;
+                }
+                return fail_response(first_fail.take().unwrap());
+            }
+            return (status, pass, Body::from(text)).into_response();
+        }
+        let tap = Tap {
+            inner: resp.bytes_stream().boxed(),
+            buf: Vec::new(),
+            stream,
+            overflow: false,
+            call: Some(call),
+        };
+        return (status, pass, Body::from_stream(tap)).into_response();
+    }
+    fail_response(first_fail.unwrap_or(Fail::Refuse(
+        StatusCode::BAD_GATEWAY,
+        "altair_network",
+        MSG_NETWORK,
+    )))
+}
+
+/// 0 円のモデルへ切り替える 1 つの候補
+struct Candidate {
+    route: Route,
+    model: String,
+    price: Price,
+    key: String,
+}
+
+enum Fail {
+    Refuse(StatusCode, &'static str, &'static str),
+    Response(StatusCode, HeaderMap, Vec<u8>),
+}
+
+fn fail_response(fail: Fail) -> Response {
+    match fail {
+        Fail::Refuse(status, kind, message) => refuse(status, kind, message),
+        Fail::Response(status, headers, body) => {
+            (status, headers, Body::from(body)).into_response()
+        }
+    }
+}
+
+/// 待てば直る（ほかのモデルを試す価値がある）状態か
+fn retryable_status(status: StatusCode) -> bool {
+    status == StatusCode::TOO_MANY_REQUESTS
+        || status == StatusCode::REQUEST_TIMEOUT
+        || status.is_server_error()
+}
+
+/// 送り先が「ローカルだけ」でなければ、外の 0 円モデルも試してよい。
+/// 会話は、結びついたリポジトリ（あれば）の送り先で決める
+fn allow_external_fallback(
+    app: &AppState,
+    task: Option<&TaskBudget>,
+    conversation: Option<&str>,
+) -> bool {
+    let repo_id = match task {
+        Some(task) => app
+            .store
+            .task(&task.id)
+            .ok()
+            .flatten()
+            .and_then(|t| t.repo_id),
+        None => match conversation {
+            Some(id) => app
+                .store
+                .conversation(id)
+                .ok()
+                .flatten()
+                .and_then(|c| c.repo_id),
+            None => None,
+        },
     };
-    let status = resp.status();
-    let pass = pass_headers(resp.headers());
-    if !status.is_success() {
-        let text = read_capped(resp, ERROR_MAX).await;
-        let kind = classify_upstream_error(status.as_u16(), &text);
-        tracing::warn!("中継: {} が {} を返しました（{}）: {}", route.provider, status.as_u16(), kind.unwrap_or("待てば直る"), error_summary(&text));
-        if let Some(kind) = kind {
-            call.fail(kind);
-            return refuse(StatusCode::PAYMENT_REQUIRED, "altair_stop", fatal_message(kind));
-        }
-        // 待てば直る失敗（1 分ごとの上限・混雑など）と頼みの誤りは、そのまま返す（OpenCode が自分でやり直す）
-        call.fail(&format!("http_{}", status.as_u16()));
-        return (status, pass, Body::from(text)).into_response();
+    match repo_id.and_then(|id| app.store.repo(&id).ok().flatten()) {
+        Some(repo) => repo.destination == "open",
+        None => true,
     }
-    let tap = Tap { inner: resp.bytes_stream().boxed(), buf: Vec::new(), stream, overflow: false, call: Some(call) };
-    (status, pass, Body::from_stream(tap)).into_response()
 }
 
 /// 上限に達しているか。作業の上限（なければ設定の既定）と、月の上限（日本時間の月。API の分だけで、月額の契約は入れない）
-fn over_budget(app: &AppState, s: &Settings, task: Option<&TaskBudget>, at_ms: i64) -> crate::Result<Option<&'static str>> {
+fn over_budget(
+    app: &AppState,
+    s: &Settings,
+    task: Option<&TaskBudget>,
+    at_ms: i64,
+) -> crate::Result<Option<&'static str>> {
     let rate = s.yen_per_usd;
     // レートが 0・負・数でないと、円にした額がどの上限にも達しなくなるので、止める側に倒す
     if !(rate.is_finite() && rate > 0.0) {
@@ -360,7 +651,13 @@ async fn models(ctx: &Ctx, route: &Route) -> Response {
     let Some(key) = (ctx.keys)(&route.credential) else {
         return refuse(StatusCode::PAYMENT_REQUIRED, "altair_stop", MSG_NO_KEY);
     };
-    match ctx.client.get(format!("{}/models", route.upstream.trim_end_matches('/'))).bearer_auth(key).send().await {
+    match ctx
+        .client
+        .get(format!("{}/models", route.upstream.trim_end_matches('/')))
+        .bearer_auth(key)
+        .send()
+        .await
+    {
         Ok(resp) => {
             let status = resp.status();
             let pass = pass_headers(resp.headers());
@@ -376,13 +673,21 @@ async fn models(ctx: &Ctx, route: &Route) -> Response {
 
 /// 中継が作る断り（OpenAI 形式の `{"error": {"message", "type"}}`）
 fn refuse(status: StatusCode, kind: &'static str, message: &'static str) -> Response {
-    (status, Json(json!({ "error": { "message": message, "type": kind } }))).into_response()
+    (
+        status,
+        Json(json!({ "error": { "message": message, "type": kind } })),
+    )
+        .into_response()
 }
 
 /// 上流の答えのヘッダーのうち、OpenCode に返すもの
 fn pass_headers(from: &HeaderMap) -> HeaderMap {
     let mut out = HeaderMap::new();
-    for name in [header::CONTENT_TYPE, header::RETRY_AFTER, HeaderName::from_static("retry-after-ms")] {
+    for name in [
+        header::CONTENT_TYPE,
+        header::RETRY_AFTER,
+        HeaderName::from_static("retry-after-ms"),
+    ] {
         if let Some(v) = from.get(&name) {
             out.insert(name, v.clone());
         }
@@ -406,8 +711,14 @@ async fn read_capped(mut resp: reqwest::Response, max: usize) -> Vec<u8> {
 /// 動作の記録に書く、上流の失敗の文（短くする。記録は鍵らしい文字を伏せて書く）
 fn error_summary(body: &[u8]) -> String {
     let text = String::from_utf8_lossy(body);
-    let message = serde_json::from_str::<Value>(&text).ok().and_then(|v| v["error"]["message"].as_str().map(String::from));
-    message.unwrap_or_else(|| text.into_owned()).chars().take(160).collect()
+    let message = serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|v| v["error"]["message"].as_str().map(String::from));
+    message
+        .unwrap_or_else(|| text.into_owned())
+        .chars()
+        .take(160)
+        .collect()
 }
 
 /// 上流の失敗のうち、待っても直らないもの（作業の出来とは関係ない）を見分ける。
@@ -417,8 +728,17 @@ pub fn classify_upstream_error(status: u16, body: &[u8]) -> Option<&'static str>
     let (kind, message) = match serde_json::from_str::<Value>(&text) {
         Ok(v) => {
             let e = &v["error"];
-            let kind = e["type"].as_str().or_else(|| e["code"].as_str()).unwrap_or_default().to_lowercase();
-            (kind, e["message"].as_str().map_or_else(|| text.to_lowercase(), str::to_lowercase))
+            let kind = e["type"]
+                .as_str()
+                .or_else(|| e["code"].as_str())
+                .unwrap_or_default()
+                .to_lowercase();
+            (
+                kind,
+                e["message"]
+                    .as_str()
+                    .map_or_else(|| text.to_lowercase(), str::to_lowercase),
+            )
         }
         Err(_) => (String::new(), text.to_lowercase()),
     };
@@ -427,11 +747,22 @@ pub fn classify_upstream_error(status: u16, body: &[u8]) -> Option<&'static str>
         402 => return Some("balance"),
         _ => {}
     }
-    const MONEY: [&str; 6] = ["quota", "suspend", "balance", "billing", "insufficient", "recharge"];
-    if (status == 429 || status == 403) && (kind.contains("quota") || MONEY.iter().any(|w| message.contains(w))) {
+    const MONEY: [&str; 6] = [
+        "quota",
+        "suspend",
+        "balance",
+        "billing",
+        "insufficient",
+        "recharge",
+    ];
+    if (status == 429 || status == 403)
+        && (kind.contains("quota") || MONEY.iter().any(|w| message.contains(w)))
+    {
         return Some("balance");
     }
-    let tpd = message.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "tpd");
+    let tpd = message
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| w == "tpd");
     if status == 429 && (tpd || message.contains("per day") || message.contains("daily")) {
         return Some("daily_limit");
     }
@@ -537,7 +868,9 @@ impl Tap {
         } else if self.overflow {
             None
         } else {
-            serde_json::from_slice::<Value>(&self.buf).ok().and_then(|v| v.get("usage").filter(|u| u.is_object()).cloned())
+            serde_json::from_slice::<Value>(&self.buf)
+                .ok()
+                .and_then(|v| v.get("usage").filter(|u| u.is_object()).cloned())
         };
         call.finish(usage.as_ref().and_then(pricing::split_usage), aborted);
     }

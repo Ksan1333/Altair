@@ -44,7 +44,9 @@ pub fn pdf_text(bytes: &[u8]) -> Result<String, String> {
     let text = match got {
         Ok(Ok(t)) => t,
         Ok(Err(e)) => return Err(format!("PDF を読めませんでした（{e}）")),
-        Err(_) => return Err("PDF を読めませんでした（中身が壊れているか、対応していない形です）".into()),
+        Err(_) => {
+            return Err("PDF を読めませんでした（中身が壊れているか、対応していない形です）".into());
+        }
     };
     // 行末の空白と、3 行以上続く空行を詰める
     let mut out = String::with_capacity(text.len());
@@ -71,9 +73,17 @@ pub fn pdf_text(bytes: &[u8]) -> Result<String, String> {
 
 /// 名前を、印の中に書ける形にする
 pub fn clean_name(name: &str) -> String {
-    let n: String = name.chars().filter(|c| !c.is_control() && !"\"<>".contains(*c)).take(120).collect();
+    let n: String = name
+        .chars()
+        .filter(|c| !c.is_control() && !"\"<>".contains(*c))
+        .take(120)
+        .collect();
     let n = n.trim();
-    if n.is_empty() { "画像".into() } else { n.to_string() }
+    if n.is_empty() {
+        "画像".into()
+    } else {
+        n.to_string()
+    }
 }
 
 /// ひとことの文に残す印
@@ -89,7 +99,10 @@ pub fn parts(text: &str) -> Vec<(String, Option<(String, String)>)> {
         let after = &rest[at + "<image id=\"".len()..];
         let parsed = after.split_once("\" name=\"").and_then(|(id, tail)| {
             let (name, tail) = tail.split_once("\"/>")?;
-            let ok = !id.is_empty() && id.len() <= 40 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') && !name.contains('\n');
+            let ok = !id.is_empty()
+                && id.len() <= 40
+                && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+                && !name.contains('\n');
             ok.then(|| (id.to_string(), name.to_string(), tail))
         });
         match parsed {
@@ -119,7 +132,10 @@ pub fn plain(text: &str) -> String {
     if !text.contains("<image id=\"") {
         return text.to_string();
     }
-    let s: String = parts(text).into_iter().map(|(t, img)| img.map_or(t, |(_, name)| format!("［画像：{name}］"))).collect();
+    let s: String = parts(text)
+        .into_iter()
+        .map(|(t, img)| img.map_or(t, |(_, name)| format!("［画像：{name}］")))
+        .collect();
     s.trim().to_string()
 }
 
@@ -130,9 +146,18 @@ mod tests {
     #[test]
     fn 中身の頭で種類を決める() {
         assert_eq!(sniff(b"%PDF-1.7\n"), Some(Kind::Pdf));
-        assert_eq!(sniff(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0]), Some(Kind::Image("image/png")));
-        assert_eq!(sniff(&[0xFF, 0xD8, 0xFF, 0xE0]), Some(Kind::Image("image/jpeg")));
-        assert_eq!(sniff(b"RIFF\0\0\0\0WEBPVP8 "), Some(Kind::Image("image/webp")));
+        assert_eq!(
+            sniff(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0]),
+            Some(Kind::Image("image/png"))
+        );
+        assert_eq!(
+            sniff(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            Some(Kind::Image("image/jpeg"))
+        );
+        assert_eq!(
+            sniff(b"RIFF\0\0\0\0WEBPVP8 "),
+            Some(Kind::Image("image/webp"))
+        );
         assert_eq!(sniff(b"GIF89a"), Some(Kind::Image("image/gif")));
         // SVG や実行ファイルは受けない
         assert_eq!(sniff(b"<svg xmlns"), None);
@@ -146,15 +171,26 @@ mod tests {
         let text = format!("これは何？\n\n{m}\nと <image id=\"x y\" name=\"だめ\"/>");
         let p = parts(&text);
         assert_eq!(p[0], ("これは何？\n\n".to_string(), None));
-        assert_eq!(p[1].1, Some(("01a2-3b".to_string(), "画面の写真.png".to_string())));
-        assert!(p.iter().filter(|x| x.1.is_some()).count() == 1, "id が変な印は画像にしない");
+        assert_eq!(
+            p[1].1,
+            Some(("01a2-3b".to_string(), "画面の写真.png".to_string()))
+        );
+        assert!(
+            p.iter().filter(|x| x.1.is_some()).count() == 1,
+            "id が変な印は画像にしない"
+        );
         assert!(plain(&text).starts_with("これは何？\n\n［画像：画面の写真.png］"));
         assert_eq!(plain("ふつうの文"), "ふつうの文");
     }
 
     #[test]
     fn 壊れた_pdf_は理由を返す() {
-        assert!(pdf_text(b"%PDF-1.7
-broken").is_err());
+        assert!(
+            pdf_text(
+                b"%PDF-1.7
+broken"
+            )
+            .is_err()
+        );
     }
 }

@@ -35,7 +35,12 @@ pub struct EnvPlan<'a> {
 pub fn rust_vars(rust: &Path) -> Option<Vec<(&'static str, PathBuf)>> {
     let bin = rust.join("cargo").join("bin");
     bin.is_dir().then(|| {
-        vec![("RUSTUP_HOME", rust.join("rustup")), ("CARGO_HOME", rust.join("cargo")), ("CARGO_TARGET_DIR", rust.join("target")), ("CARGO_NET_OFFLINE", PathBuf::from("true"))]
+        vec![
+            ("RUSTUP_HOME", rust.join("rustup")),
+            ("CARGO_HOME", rust.join("cargo")),
+            ("CARGO_TARGET_DIR", rust.join("target")),
+            ("CARGO_NET_OFFLINE", PathBuf::from("true")),
+        ]
     })
 }
 
@@ -48,7 +53,16 @@ fn dropped(key: &str) -> bool {
         || k.ends_with("PASSWORD")
         || k.starts_with("OPENCODE_")
         || k.starts_with("XDG_")
-        || matches!(k.as_str(), "HTTP_PROXY" | "HTTPS_PROXY" | "NO_PROXY" | "ALL_PROXY" | "SHELL" | "GIT_CONFIG_COUNT" | "GIT_CONFIG_PARAMETERS")
+        || matches!(
+            k.as_str(),
+            "HTTP_PROXY"
+                | "HTTPS_PROXY"
+                | "NO_PROXY"
+                | "ALL_PROXY"
+                | "SHELL"
+                | "GIT_CONFIG_COUNT"
+                | "GIT_CONFIG_PARAMETERS"
+        )
         || k.starts_with("GIT_CONFIG_KEY_")
         || k.starts_with("GIT_CONFIG_VALUE_")
 }
@@ -61,14 +75,40 @@ pub fn hooks_dir(root: &Path) -> PathBuf {
 /// 子に渡す環境変数の全部（`Command::env_clear` のあとに入れる）
 /// 作業用ユーザーの環境を読めないときに組み立てる：持ち主の環境から、持ち主のものの変数（プロフィール・一時フォルダー・
 /// 持ち主のフォルダーの下を指すもの）を除き、作業用ユーザーのプロフィール（`<SystemDrive>\Users\<user>`）の場所を入れる
-pub fn fallback_user_env(user: &str, owner: impl IntoIterator<Item = (OsString, OsString)>) -> Vec<(OsString, OsString)> {
+pub fn fallback_user_env(
+    user: &str,
+    owner: impl IntoIterator<Item = (OsString, OsString)>,
+) -> Vec<(OsString, OsString)> {
     let owner: Vec<(OsString, OsString)> = owner.into_iter().collect();
-    let get = |k: &str| owner.iter().find(|(n, _)| n.to_string_lossy().eq_ignore_ascii_case(k)).map(|(_, v)| v.to_string_lossy().into_owned());
+    let get = |k: &str| {
+        owner
+            .iter()
+            .find(|(n, _)| n.to_string_lossy().eq_ignore_ascii_case(k))
+            .map(|(_, v)| v.to_string_lossy().into_owned())
+    };
     let drive = get("SystemDrive").unwrap_or_else(|| "C:".into());
-    let owner_home = get("USERPROFILE").map(|h| h.to_lowercase()).filter(|h| !h.is_empty());
-    let under_owner = |v: &str| owner_home.as_deref().is_some_and(|h| v.to_lowercase().starts_with(h));
+    let owner_home = get("USERPROFILE")
+        .map(|h| h.to_lowercase())
+        .filter(|h| !h.is_empty());
+    let under_owner = |v: &str| {
+        owner_home
+            .as_deref()
+            .is_some_and(|h| v.to_lowercase().starts_with(h))
+    };
     let home = format!(r"{drive}\Users\{user}");
-    const OWNERS: &[&str] = &["USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "HOMEDRIVE", "HOMEPATH", "USERNAME", "ONEDRIVE", "ONEDRIVECONSUMER", "ONEDRIVECOMMERCIAL"];
+    const OWNERS: &[&str] = &[
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "TEMP",
+        "TMP",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "USERNAME",
+        "ONEDRIVE",
+        "ONEDRIVECONSUMER",
+        "ONEDRIVECOMMERCIAL",
+    ];
     let mut out: Vec<(OsString, OsString)> = Vec::new();
     for (k, v) in &owner {
         let name = k.to_string_lossy().to_uppercase();
@@ -77,7 +117,10 @@ pub fn fallback_user_env(user: &str, owner: impl IntoIterator<Item = (OsString, 
         }
         let value = v.to_string_lossy();
         if name == "PATH" {
-            let kept: Vec<&str> = value.split(';').filter(|p| !p.is_empty() && !under_owner(p)).collect();
+            let kept: Vec<&str> = value
+                .split(';')
+                .filter(|p| !p.is_empty() && !under_owner(p))
+                .collect();
             out.push((k.clone(), kept.join(";").into()));
         } else if !under_owner(&value) {
             out.push((k.clone(), v.clone()));
@@ -99,8 +142,14 @@ pub fn fallback_user_env(user: &str, owner: impl IntoIterator<Item = (OsString, 
     out
 }
 
-pub fn child_env(parent: impl IntoIterator<Item = (OsString, OsString)>, plan: &EnvPlan) -> Vec<(OsString, OsString)> {
-    let mut env: Vec<(OsString, OsString)> = parent.into_iter().filter(|(k, _)| !dropped(&k.to_string_lossy())).collect();
+pub fn child_env(
+    parent: impl IntoIterator<Item = (OsString, OsString)>,
+    plan: &EnvPlan,
+) -> Vec<(OsString, OsString)> {
+    let mut env: Vec<(OsString, OsString)> = parent
+        .into_iter()
+        .filter(|(k, _)| !dropped(&k.to_string_lossy()))
+        .collect();
     let mut set = |k: &str, v: &OsStr| env.push((k.into(), v.to_os_string()));
     if let Some(shell) = plan.shell {
         set("SHELL", shell.as_os_str());
@@ -113,7 +162,12 @@ pub fn child_env(parent: impl IntoIterator<Item = (OsString, OsString)>, plan: &
     // 作業用ユーザーで動かすと、worktree の持ち主（持ち主のユーザー）と違うので git が「持ち主の違うリポジトリ」と断る。作業の場所の中だけで動くので許す
     set("GIT_CONFIG_KEY_2", "safe.directory".as_ref());
     set("GIT_CONFIG_VALUE_2", "*".as_ref());
-    for (k, sub) in [("XDG_CONFIG_HOME", "config"), ("XDG_DATA_HOME", "data"), ("XDG_CACHE_HOME", "cache"), ("XDG_STATE_HOME", "state")] {
+    for (k, sub) in [
+        ("XDG_CONFIG_HOME", "config"),
+        ("XDG_DATA_HOME", "data"),
+        ("XDG_CACHE_HOME", "cache"),
+        ("XDG_STATE_HOME", "state"),
+    ] {
         set(k, plan.root.join(sub).as_os_str());
     }
     set("OPENCODE_DISABLE_AUTOUPDATE", "1".as_ref());
@@ -133,7 +187,10 @@ pub fn child_env(parent: impl IntoIterator<Item = (OsString, OsString)>, plan: &
             set(k, "127.0.0.1,localhost".as_ref());
         }
         // pnpm に、リポジトリが指定する版（packageManager）を取りに行かせない。版は Altair が作業の場所に写す（work/deps.rs）
-        set("npm_config_manage_package_manager_versions", "false".as_ref());
+        set(
+            "npm_config_manage_package_manager_versions",
+            "false".as_ref(),
+        );
     }
     if let Some(dir) = plan.bin_dir {
         prepend_path(&mut env, dir);
@@ -142,7 +199,11 @@ pub fn child_env(parent: impl IntoIterator<Item = (OsString, OsString)>, plan: &
         && let Some(vars) = rust_vars(rust)
     {
         // 親（持ち主）の同じ名前の変数は捨てて、作業用ユーザーの置き場だけにする
-        env.retain(|(k, _)| !vars.iter().any(|(n, _)| k.to_string_lossy().eq_ignore_ascii_case(n)));
+        env.retain(|(k, _)| {
+            !vars
+                .iter()
+                .any(|(n, _)| k.to_string_lossy().eq_ignore_ascii_case(n))
+        });
         for (k, v) in vars {
             env.push((k.into(), v.into_os_string()));
         }
@@ -153,7 +214,10 @@ pub fn child_env(parent: impl IntoIterator<Item = (OsString, OsString)>, plan: &
 
 /// PATH（Windows では Path のこともある）の前に dir を足す。名前の違う PATH を 2 つ作らない
 fn prepend_path(env: &mut Vec<(OsString, OsString)>, dir: &Path) {
-    match env.iter_mut().find(|(k, _)| k.to_string_lossy().eq_ignore_ascii_case("PATH")) {
+    match env
+        .iter_mut()
+        .find(|(k, _)| k.to_string_lossy().eq_ignore_ascii_case("PATH"))
+    {
         Some((_, v)) => {
             let mut paths = vec![dir.to_path_buf()];
             paths.extend(std::env::split_paths(v));
@@ -169,7 +233,8 @@ fn prepend_path(env: &mut Vec<(OsString, OsString)>, dir: &Path) {
 pub fn owner_identity() -> Vec<(OsString, OsString)> {
     let get = |key: &str| -> Option<String> {
         let mut c = std::process::Command::new("git");
-        c.args(["config", "--global", "--get", key]).stdin(std::process::Stdio::null());
+        c.args(["config", "--global", "--get", key])
+            .stdin(std::process::Stdio::null());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -194,7 +259,11 @@ pub fn owner_identity() -> Vec<(OsString, OsString)> {
 /// Git for Windows の bash.exe（`…\Git\bin\bash.exe`。PATH を整えてから本物の bash を起こす入り口）を探す。
 /// OpenCode が自分で探すときは、PATH で最初に見つけた git.exe の 2 つ上しか見ないので、scoop の shim などが先にあると見つからない
 pub fn git_bash_path() -> Option<PathBuf> {
-    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let var = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(p) = var("ProgramFiles") {
         candidates.push(p.join("Git").join("bin").join("bash.exe"));
@@ -203,7 +272,14 @@ pub fn git_bash_path() -> Option<PathBuf> {
         candidates.push(p.join("Programs").join("Git").join("bin").join("bash.exe"));
     }
     if let Some(p) = var("USERPROFILE") {
-        candidates.push(p.join("scoop").join("apps").join("git").join("current").join("bin").join("bash.exe"));
+        candidates.push(
+            p.join("scoop")
+                .join("apps")
+                .join("git")
+                .join("current")
+                .join("bin")
+                .join("bash.exe"),
+        );
     }
     // PATH の git.exe（…\Git\cmd・…\Git\mingw64\bin・…\Git\ucrt64\bin）から Git の入れ先（usr\bin があるところ）を探す
     if let Some(path) = std::env::var_os("PATH") {
@@ -235,7 +311,10 @@ mod tests {
             ("SystemDrive", "C:"),
             ("USERPROFILE", r"C:\Users\owner"),
             ("APPDATA", r"C:\Users\owner\AppData\Roaming"),
-            ("Path", r"C:\Windows\system32;C:\Users\owner\AppData\Local\bin;C:\Program Files\Git\cmd"),
+            (
+                "Path",
+                r"C:\Windows\system32;C:\Users\owner\AppData\Local\bin;C:\Program Files\Git\cmd",
+            ),
             ("NVM_HOME", r"C:\Users\owner\nvm"),
             ("ComSpec", r"C:\Windows\system32\cmd.exe"),
         ]
@@ -243,16 +322,33 @@ mod tests {
         .map(|(k, v)| (k.into(), v.into()))
         .collect();
         let e = fallback_user_env("altair-work", owner);
-        assert_eq!(get(&e, "USERPROFILE"), [&OsString::from(r"C:\Users\altair-work")]);
-        assert_eq!(get(&e, "TEMP"), [&OsString::from(r"C:\Users\altair-work\AppData\Local\Temp")]);
-        assert_eq!(get(&e, "Path"), [&OsString::from(r"C:\Windows\system32;C:\Program Files\Git\cmd")]);
+        assert_eq!(
+            get(&e, "USERPROFILE"),
+            [&OsString::from(r"C:\Users\altair-work")]
+        );
+        assert_eq!(
+            get(&e, "TEMP"),
+            [&OsString::from(r"C:\Users\altair-work\AppData\Local\Temp")]
+        );
+        assert_eq!(
+            get(&e, "Path"),
+            [&OsString::from(
+                r"C:\Windows\system32;C:\Program Files\Git\cmd"
+            )]
+        );
         assert!(get(&e, "NVM_HOME").is_empty());
         assert_eq!(get(&e, "ComSpec").len(), 1);
-        assert!(!e.iter().any(|(_, v)| v.to_string_lossy().to_lowercase().contains(r"users\owner")));
+        assert!(
+            !e.iter()
+                .any(|(_, v)| v.to_string_lossy().to_lowercase().contains(r"users\owner"))
+        );
     }
 
     fn get<'a>(env: &'a [(OsString, OsString)], key: &str) -> Vec<&'a OsString> {
-        env.iter().filter(|(k, _)| k == key).map(|(_, v)| v).collect()
+        env.iter()
+            .filter(|(k, _)| k == key)
+            .map(|(_, v)| v)
+            .collect()
     }
 
     #[test]
@@ -274,29 +370,71 @@ mod tests {
         let root = Path::new(r"C:\data\opencode");
         let shell = Path::new(r"C:\Git\bin\bash.exe");
         let bin = Path::new(r"C:\data\opencode\bin");
-        let env = child_env(parent, &EnvPlan { root, password: "pw", config_json: "{}", shell: Some(shell), bin_dir: Some(bin), allow_net: false, rust: None });
-        for k in ["DEEPSEEK_API_KEY", "GH_TOKEN", "Some_Secret", "OPENCODE_CONFIG"] {
+        let env = child_env(
+            parent,
+            &EnvPlan {
+                root,
+                password: "pw",
+                config_json: "{}",
+                shell: Some(shell),
+                bin_dir: Some(bin),
+                allow_net: false,
+                rust: None,
+            },
+        );
+        for k in [
+            "DEEPSEEK_API_KEY",
+            "GH_TOKEN",
+            "Some_Secret",
+            "OPENCODE_CONFIG",
+        ] {
             assert!(get(&env, k).is_empty(), "{k}");
         }
         assert_eq!(get(&env, "USERNAME"), [&OsString::from("someone")]);
         assert_eq!(get(&env, "SHELL"), [&OsString::from(shell)]);
         assert_eq!(get(&env, "GIT_CONFIG_COUNT"), [&OsString::from("3")]);
         assert_eq!(get(&env, "GIT_CONFIG_VALUE_2"), [&OsString::from("*")]);
-        assert_eq!(get(&env, "GIT_CONFIG_VALUE_0"), [&OsString::from(root.join("no-hooks"))]);
-        assert_eq!(get(&env, "XDG_CONFIG_HOME"), [&OsString::from(root.join("config"))]);
+        assert_eq!(
+            get(&env, "GIT_CONFIG_VALUE_0"),
+            [&OsString::from(root.join("no-hooks"))]
+        );
+        assert_eq!(
+            get(&env, "XDG_CONFIG_HOME"),
+            [&OsString::from(root.join("config"))]
+        );
         assert_eq!(get(&env, "https_proxy"), [&OsString::from(CLOSED_PROXY)]);
-        assert_eq!(get(&env, "OPENCODE_DISABLE_PROJECT_CONFIG"), [&OsString::from("1")]);
-        assert_eq!(get(&env, "OPENCODE_SERVER_PASSWORD"), [&OsString::from("pw")]);
+        assert_eq!(
+            get(&env, "OPENCODE_DISABLE_PROJECT_CONFIG"),
+            [&OsString::from("1")]
+        );
+        assert_eq!(
+            get(&env, "OPENCODE_SERVER_PASSWORD"),
+            [&OsString::from("pw")]
+        );
         // PATH は 1 つのまま、前に足す
         assert!(get(&env, "PATH").is_empty());
         let path = get(&env, "Path")[0].to_string_lossy().into_owned();
-        assert!(path.starts_with(r"C:\data\opencode\bin;") && path.ends_with(r"C:\Windows"), "{path}");
+        assert!(
+            path.starts_with(r"C:\data\opencode\bin;") && path.ends_with(r"C:\Windows"),
+            "{path}"
+        );
     }
 
     #[test]
     fn 外へ出してよいときはプロキシーを付けない() {
         let root = Path::new("/data");
-        let env = child_env([], &EnvPlan { root, password: "pw", config_json: "{}", shell: None, bin_dir: None, allow_net: true, rust: None });
+        let env = child_env(
+            [],
+            &EnvPlan {
+                root,
+                password: "pw",
+                config_json: "{}",
+                shell: None,
+                bin_dir: None,
+                allow_net: true,
+                rust: None,
+            },
+        );
         assert!(get(&env, "HTTPS_PROXY").is_empty());
         assert!(get(&env, "SHELL").is_empty());
     }
@@ -305,19 +443,46 @@ mod tests {
     fn 作業用ユーザーの_rust_があればその置き場を使い_なければ何も足さない() {
         let tmp = tempfile::tempdir().unwrap();
         let rust = tmp.path().join("rust");
-        let parent = [("CARGO_HOME", r"C:\Users\owner\.cargo"), ("Path", r"C:\Windows")].map(|(k, v)| (OsString::from(k), OsString::from(v)));
-        let plan = |r| EnvPlan { root: Path::new("/data"), password: "pw", config_json: "{}", shell: None, bin_dir: None, allow_net: false, rust: r };
+        let parent = [
+            ("CARGO_HOME", r"C:\Users\owner\.cargo"),
+            ("Path", r"C:\Windows"),
+        ]
+        .map(|(k, v)| (OsString::from(k), OsString::from(v)));
+        let plan = |r| EnvPlan {
+            root: Path::new("/data"),
+            password: "pw",
+            config_json: "{}",
+            shell: None,
+            bin_dir: None,
+            allow_net: false,
+            rust: r,
+        };
         // まだ入れていない：持ち主の変数をそのまま渡す（ふつうの PATH のまま）
         let env = child_env(parent.clone(), &plan(Some(&rust)));
-        assert_eq!(get(&env, "CARGO_HOME"), [&OsString::from(r"C:\Users\owner\.cargo")]);
+        assert_eq!(
+            get(&env, "CARGO_HOME"),
+            [&OsString::from(r"C:\Users\owner\.cargo")]
+        );
         assert!(get(&env, "CARGO_NET_OFFLINE").is_empty());
         std::fs::create_dir_all(rust.join("cargo").join("bin")).unwrap();
         let env = child_env(parent, &plan(Some(&rust)));
-        assert_eq!(get(&env, "CARGO_HOME"), [&OsString::from(rust.join("cargo"))]);
-        assert_eq!(get(&env, "RUSTUP_HOME"), [&OsString::from(rust.join("rustup"))]);
-        assert_eq!(get(&env, "CARGO_TARGET_DIR"), [&OsString::from(rust.join("target"))]);
+        assert_eq!(
+            get(&env, "CARGO_HOME"),
+            [&OsString::from(rust.join("cargo"))]
+        );
+        assert_eq!(
+            get(&env, "RUSTUP_HOME"),
+            [&OsString::from(rust.join("rustup"))]
+        );
+        assert_eq!(
+            get(&env, "CARGO_TARGET_DIR"),
+            [&OsString::from(rust.join("target"))]
+        );
         assert_eq!(get(&env, "CARGO_NET_OFFLINE"), [&OsString::from("true")]);
         let path = get(&env, "Path")[0].clone();
-        assert_eq!(std::env::split_paths(&path).next().unwrap(), rust.join("cargo").join("bin"));
+        assert_eq!(
+            std::env::split_paths(&path).next().unwrap(),
+            rust.join("cargo").join("bin")
+        );
     }
 }

@@ -40,7 +40,15 @@ const CONV_COLS: &str = "id, title, origin, repo_id, created_ms, updated_ms, pin
 const MSG_COLS: &str = "id, conversation_id, role, text, created_ms, model, usd, status";
 
 fn conv_row(r: &rusqlite::Row) -> rusqlite::Result<Conversation> {
-    Ok(Conversation { id: r.get(0)?, title: r.get(1)?, origin: r.get(2)?, repo_id: r.get(3)?, created_ms: r.get(4)?, updated_ms: r.get(5)?, pinned_ms: r.get(6)? })
+    Ok(Conversation {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        origin: r.get(2)?,
+        repo_id: r.get(3)?,
+        created_ms: r.get(4)?,
+        updated_ms: r.get(5)?,
+        pinned_ms: r.get(6)?,
+    })
 }
 
 fn msg_row(r: &rusqlite::Row) -> rusqlite::Result<Message> {
@@ -59,16 +67,39 @@ fn msg_row(r: &rusqlite::Row) -> rusqlite::Result<Message> {
 impl Store {
     pub fn add_conversation(&self, title: &str, origin: &str) -> Result<Conversation> {
         let now = crate::now_ms();
-        let c = Conversation { id: crate::new_id(), title: title.into(), origin: origin.into(), repo_id: None, created_ms: now, updated_ms: now, pinned_ms: None };
+        let c = Conversation {
+            id: crate::new_id(),
+            title: title.into(),
+            origin: origin.into(),
+            repo_id: None,
+            created_ms: now,
+            updated_ms: now,
+            pinned_ms: None,
+        };
         self.conn().execute(
             &format!("INSERT INTO conversations ({CONV_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"),
-            params![c.id, c.title, c.origin, c.repo_id, c.created_ms, c.updated_ms, c.pinned_ms],
+            params![
+                c.id,
+                c.title,
+                c.origin,
+                c.repo_id,
+                c.created_ms,
+                c.updated_ms,
+                c.pinned_ms
+            ],
         )?;
         Ok(c)
     }
 
     pub fn conversation(&self, id: &str) -> Result<Option<Conversation>> {
-        Ok(self.conn().query_row(&format!("SELECT {CONV_COLS} FROM conversations WHERE id = ?1"), [id], conv_row).optional()?)
+        Ok(self
+            .conn()
+            .query_row(
+                &format!("SELECT {CONV_COLS} FROM conversations WHERE id = ?1"),
+                [id],
+                conv_row,
+            )
+            .optional()?)
     }
 
     /// ピン止めしたものを先に（どちらも新しく話した順）。ピン止めしていないものは limit 件まで（ピン止めしたものは全部）
@@ -80,31 +111,53 @@ impl Store {
                UNION ALL SELECT * FROM (SELECT {CONV_COLS} FROM conversations WHERE pinned_ms IS NULL ORDER BY updated_ms DESC, id LIMIT ?1)\
              ) ORDER BY pinned_ms IS NULL, updated_ms DESC, id"
         ))?;
-        Ok(st.query_map([limit], conv_row)?.collect::<rusqlite::Result<_>>()?)
+        Ok(st
+            .query_map([limit], conv_row)?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     /// ピン止めする・外す。あれば true（もうピン止めしていれば時刻は変えない）
     pub fn pin_conversation(&self, id: &str, pinned: bool) -> Result<bool> {
         let c = self.conn();
         let n = if pinned {
-            c.execute("UPDATE conversations SET pinned_ms = COALESCE(pinned_ms, ?2) WHERE id = ?1", params![id, crate::now_ms()])?
+            c.execute(
+                "UPDATE conversations SET pinned_ms = COALESCE(pinned_ms, ?2) WHERE id = ?1",
+                params![id, crate::now_ms()],
+            )?
         } else {
-            c.execute("UPDATE conversations SET pinned_ms = NULL WHERE id = ?1", [id])?
+            c.execute(
+                "UPDATE conversations SET pinned_ms = NULL WHERE id = ?1",
+                [id],
+            )?
         };
         Ok(n > 0)
     }
 
     pub fn rename_conversation(&self, id: &str, title: &str) -> Result<bool> {
-        Ok(self.conn().execute("UPDATE conversations SET title = ?2 WHERE id = ?1", params![id, title])? > 0)
+        Ok(self.conn().execute(
+            "UPDATE conversations SET title = ?2 WHERE id = ?1",
+            params![id, title],
+        )? > 0)
     }
 
     /// 消す（中身も消える）。あれば true
     pub fn remove_conversation(&self, id: &str) -> Result<bool> {
-        Ok(self.conn().execute("DELETE FROM conversations WHERE id = ?1", [id])? > 0)
+        Ok(self
+            .conn()
+            .execute("DELETE FROM conversations WHERE id = ?1", [id])?
+            > 0)
     }
 
     /// 会話に 1 つ足し、会話の updated_ms を進める
-    pub fn add_message(&self, conversation_id: &str, role: &str, text: &str, model: Option<&str>, usd: Option<f64>, status: &str) -> Result<Message> {
+    pub fn add_message(
+        &self,
+        conversation_id: &str,
+        role: &str,
+        text: &str,
+        model: Option<&str>,
+        usd: Option<f64>,
+        status: &str,
+    ) -> Result<Message> {
         let now = crate::now_ms();
         let mut c = self.conn();
         let tx = c.transaction()?;
@@ -113,7 +166,10 @@ impl Store {
             params![conversation_id, role, text, now, model, usd, status],
         )?;
         let id = tx.last_insert_rowid();
-        tx.execute("UPDATE conversations SET updated_ms = ?2 WHERE id = ?1", params![conversation_id, now])?;
+        tx.execute(
+            "UPDATE conversations SET updated_ms = ?2 WHERE id = ?1",
+            params![conversation_id, now],
+        )?;
         tx.commit()?;
         Ok(Message {
             id,
@@ -129,20 +185,30 @@ impl Store {
 
     /// ひとことの文字を書き換える（声の会話で、作業の提案の印を抜いて残すため）
     pub fn set_message_text(&self, id: i64, text: &str) -> Result<()> {
-        self.conn().execute("UPDATE messages SET text = ?2 WHERE id = ?1", params![id, text])?;
+        self.conn().execute(
+            "UPDATE messages SET text = ?2 WHERE id = ?1",
+            params![id, text],
+        )?;
         Ok(())
     }
 
     /// 行の状態を変える（作業の知らせとそれへの答えを "notice" にして、モデルに渡す履歴から外す）
     pub fn set_message_status(&self, id: i64, status: &str) -> Result<()> {
-        self.conn().execute("UPDATE messages SET status = ?2 WHERE id = ?1", params![id, status])?;
+        self.conn().execute(
+            "UPDATE messages SET status = ?2 WHERE id = ?1",
+            params![id, status],
+        )?;
         Ok(())
     }
 
     pub fn messages(&self, conversation_id: &str) -> Result<Vec<Message>> {
         let c = self.conn();
-        let mut st = c.prepare(&format!("SELECT {MSG_COLS} FROM messages WHERE conversation_id = ?1 ORDER BY id"))?;
-        Ok(st.query_map([conversation_id], msg_row)?.collect::<rusqlite::Result<_>>()?)
+        let mut st = c.prepare(&format!(
+            "SELECT {MSG_COLS} FROM messages WHERE conversation_id = ?1 ORDER BY id"
+        ))?;
+        Ok(st
+            .query_map([conversation_id], msg_row)?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     /// 会話の中で、そのひとことより後ろを消す（直して送り直す・作り直すとき。2026-12-02）。消した数
@@ -150,23 +216,39 @@ impl Store {
     pub fn assistant_mentions(&self, needle: &str) -> Result<bool> {
         Ok(self
             .conn()
-            .query_row("SELECT 1 FROM messages WHERE role = 'assistant' AND instr(text, ?1) > 0 LIMIT 1", [needle], |_| Ok(()))
+            .query_row(
+                "SELECT 1 FROM messages WHERE role = 'assistant' AND instr(text, ?1) > 0 LIMIT 1",
+                [needle],
+                |_| Ok(()),
+            )
             .optional()?
             .is_some())
     }
 
     pub fn remove_messages_after(&self, conversation_id: &str, message_id: i64) -> Result<usize> {
-        Ok(self.conn().execute("DELETE FROM messages WHERE conversation_id = ?1 AND id > ?2", params![conversation_id, message_id])?)
+        Ok(self.conn().execute(
+            "DELETE FROM messages WHERE conversation_id = ?1 AND id > ?2",
+            params![conversation_id, message_id],
+        )?)
     }
 
     /// 会話を探す（題名とひとことの文字。新しい順）。戻り値は（会話、当たったひとこと（題名だけに当たったら None））
-    pub fn search_conversations(&self, query: &str, limit: usize) -> Result<Vec<(Conversation, Option<Message>)>> {
+    pub fn search_conversations(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<(Conversation, Option<Message>)>> {
         let q = query.trim();
         if q.is_empty() {
             return Ok(Vec::new());
         }
         // LIKE の特別な字を消す
-        let pat = format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+        let pat = format!(
+            "%{}%",
+            q.replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_")
+        );
         let c = self.conn();
         let mut st = c.prepare(&format!(
             "SELECT {CONV_COLS}, (SELECT id FROM messages m WHERE m.conversation_id = conversations.id AND m.text LIKE ?1 ESCAPE '\\' ORDER BY m.id DESC LIMIT 1) AS hit \
@@ -174,13 +256,24 @@ impl Store {
              ORDER BY updated_ms DESC LIMIT ?2"
         ))?;
         let rows: Vec<(Conversation, Option<i64>)> = st
-            .query_map(params![pat, limit as i64], |r| Ok((conv_row(r)?, r.get::<_, Option<i64>>(CONV_COLS.split(',').count())?)))?
+            .query_map(params![pat, limit as i64], |r| {
+                Ok((
+                    conv_row(r)?,
+                    r.get::<_, Option<i64>>(CONV_COLS.split(',').count())?,
+                ))
+            })?
             .collect::<rusqlite::Result<_>>()?;
         drop(st);
         let mut out = Vec::new();
         for (conv, hit) in rows {
             let msg = match hit {
-                Some(id) => c.query_row(&format!("SELECT {MSG_COLS} FROM messages WHERE id = ?1"), [id], msg_row).optional()?,
+                Some(id) => c
+                    .query_row(
+                        &format!("SELECT {MSG_COLS} FROM messages WHERE id = ?1"),
+                        [id],
+                        msg_row,
+                    )
+                    .optional()?,
                 None => None,
             };
             out.push((conv, msg));
@@ -215,20 +308,41 @@ mod tests {
         let s = Store::open_in_memory().unwrap();
         let a = s.add_conversation("一つ目", "pc").unwrap();
         let b = s.add_conversation("二つ目", "vega").unwrap();
-        s.add_message(&a.id, "user", "こんにちは", None, None, "ok").unwrap();
-        let m = s.add_message(&a.id, "assistant", "はい", Some("deepseek/deepseek-flash"), Some(0.001), "ok").unwrap();
+        s.add_message(&a.id, "user", "こんにちは", None, None, "ok")
+            .unwrap();
+        let m = s
+            .add_message(
+                &a.id,
+                "assistant",
+                "はい",
+                Some("deepseek/deepseek-flash"),
+                Some(0.001),
+                "ok",
+            )
+            .unwrap();
         // 話した会話が先に来る
-        s.conn().execute("UPDATE conversations SET updated_ms = 1 WHERE id = ?1", [&b.id]).unwrap();
+        s.conn()
+            .execute(
+                "UPDATE conversations SET updated_ms = 1 WHERE id = ?1",
+                [&b.id],
+            )
+            .unwrap();
         assert_eq!(s.conversations(10).unwrap()[0].id, a.id);
         let msgs = s.messages(&a.id).unwrap();
-        assert_eq!(msgs.iter().map(|m| m.role.as_str()).collect::<Vec<_>>(), ["user", "assistant"]);
+        assert_eq!(
+            msgs.iter().map(|m| m.role.as_str()).collect::<Vec<_>>(),
+            ["user", "assistant"]
+        );
         assert_eq!(s.last_message(&a.id).unwrap().unwrap(), m);
         assert!(s.rename_conversation(&a.id, "名前").unwrap());
         assert_eq!(s.conversation(&a.id).unwrap().unwrap().title, "名前");
         assert!(s.remove_conversation(&a.id).unwrap());
         assert!(s.messages(&a.id).unwrap().is_empty());
         assert!(s.conversation(&a.id).unwrap().is_none());
-        assert!(!s.pin_conversation(&a.id, true).unwrap(), "ない会話は false");
+        assert!(
+            !s.pin_conversation(&a.id, true).unwrap(),
+            "ない会話は false"
+        );
     }
 
     #[test]
@@ -238,7 +352,12 @@ mod tests {
         let mid = s.add_conversation("中", "pc").unwrap();
         let new = s.add_conversation("新しい", "pc").unwrap();
         for (c, t) in [(&old, 1), (&mid, 2), (&new, 3)] {
-            s.conn().execute("UPDATE conversations SET updated_ms = ?2 WHERE id = ?1", params![c.id, t]).unwrap();
+            s.conn()
+                .execute(
+                    "UPDATE conversations SET updated_ms = ?2 WHERE id = ?1",
+                    params![c.id, t],
+                )
+                .unwrap();
         }
         let titles = |v: Vec<Conversation>| v.into_iter().map(|c| c.title).collect::<Vec<_>>();
         assert!(s.pin_conversation(&old.id, true).unwrap());
@@ -252,6 +371,9 @@ mod tests {
         s.pin_conversation(&old.id, true).unwrap();
         assert_eq!(s.conversation(&old.id).unwrap().unwrap().pinned_ms, at);
         assert!(s.pin_conversation(&old.id, false).unwrap());
-        assert_eq!(titles(s.conversations(10).unwrap()), ["新しい", "中", "古い"]);
+        assert_eq!(
+            titles(s.conversations(10).unwrap()),
+            ["新しい", "中", "古い"]
+        );
     }
 }

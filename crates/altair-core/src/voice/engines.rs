@@ -30,7 +30,19 @@ pub fn vad_args(model: &Path) -> Vec<String> {
     if !model.is_file() {
         return Vec::new();
     }
-    ["--vad", "-vm", &model.to_string_lossy(), "-vt", "0.15", "-vspd", "30", "-vp", "250"].map(String::from).to_vec()
+    [
+        "--vad",
+        "-vm",
+        &model.to_string_lossy(),
+        "-vt",
+        "0.15",
+        "-vspd",
+        "30",
+        "-vp",
+        "250",
+    ]
+    .map(String::from)
+    .to_vec()
 }
 /// GPU で起こすのに要る空き（MB）。whisper-server は約 0.85GB 使う
 const GPU_FREE_MB: u64 = 1024;
@@ -40,7 +52,14 @@ pub const IDLE_MS: i64 = 5 * 60 * 1000;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// whisper が無音や雑音に返しがちな決まり文句（聞き取れなかったとみなす）
-const HALLUCINATIONS: [&str; 6] = ["ご視聴ありがとうございました", "ご清聴ありがとうございました", "チャンネル登録", "お疲れ様でした", "字幕", "(音楽)"];
+const HALLUCINATIONS: [&str; 6] = [
+    "ご視聴ありがとうございました",
+    "ご清聴ありがとうございました",
+    "チャンネル登録",
+    "お疲れ様でした",
+    "字幕",
+    "(音楽)",
+];
 
 struct Proc {
     child: Child,
@@ -109,31 +128,48 @@ impl Default for Engines {
             whisper: Mutex::new(None),
             voicevox: Mutex::new(None),
             last_used: AtomicI64::new(0),
-            http: reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(3)).build().unwrap_or_default(),
+            http: reqwest::Client::builder()
+                .no_proxy()
+                .connect_timeout(Duration::from_secs(3))
+                .build()
+                .unwrap_or_default(),
             ahead: std::sync::Mutex::new(None),
         }
     }
 }
 
 fn free_port() -> std::io::Result<u16> {
-    Ok(std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?.local_addr()?.port())
+    Ok(
+        std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?
+            .local_addr()?
+            .port(),
+    )
 }
 
 fn threads() -> usize {
-    std::thread::available_parallelism().map(|n| (n.get() / 2).clamp(1, 6)).unwrap_or(4)
+    std::thread::available_parallelism()
+        .map(|n| (n.get() / 2).clamp(1, 6))
+        .unwrap_or(4)
 }
 
 /// GPU の空き（MB）。nvidia-smi がなければ None
 fn gpu_free_mb() -> Option<u64> {
     let mut c = std::process::Command::new("nvidia-smi");
-    c.args(["--query-gpu=memory.free", "--format=csv,noheader,nounits"]).stdin(Stdio::null()).stderr(Stdio::null());
+    c.args(["--query-gpu=memory.free", "--format=csv,noheader,nounits"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         c.creation_flags(CREATE_NO_WINDOW);
     }
     let out = c.output().ok()?;
-    String::from_utf8_lossy(&out.stdout).lines().next()?.trim().parse().ok()
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .next()?
+        .trim()
+        .parse()
+        .ok()
 }
 
 impl Engines {
@@ -147,7 +183,10 @@ impl Engines {
 
     /// テスト：子プロセスを起こさず、決めた宛先を使う
     pub fn use_fixed(&self, stt: &str, tts: &str) {
-        *self.fixed.write().unwrap_or_else(|e| e.into_inner()) = Some((stt.trim_end_matches('/').into(), tts.trim_end_matches('/').into()));
+        *self.fixed.write().unwrap_or_else(|e| e.into_inner()) = Some((
+            stt.trim_end_matches('/').into(),
+            tts.trim_end_matches('/').into(),
+        ));
     }
 
     fn fixed(&self) -> Option<(String, String)> {
@@ -156,12 +195,27 @@ impl Engines {
 
     pub fn installed(&self) -> Installed {
         if self.fixed().is_some() {
-            return Installed { whisper_gpu: true, whisper_cpu: true, model: true, voicevox: true };
+            return Installed {
+                whisper_gpu: true,
+                whisper_cpu: true,
+                model: true,
+                voicevox: true,
+            };
         }
-        let Some(d) = self.dir() else { return Installed::default() };
+        let Some(d) = self.dir() else {
+            return Installed::default();
+        };
         Installed {
-            whisper_gpu: d.join("whisper").join("cuda").join("whisper-server.exe").is_file(),
-            whisper_cpu: d.join("whisper").join("x64").join("whisper-server.exe").is_file(),
+            whisper_gpu: d
+                .join("whisper")
+                .join("cuda")
+                .join("whisper-server.exe")
+                .is_file(),
+            whisper_cpu: d
+                .join("whisper")
+                .join("x64")
+                .join("whisper-server.exe")
+                .is_file(),
             model: d.join("models").join(STT_MODEL).is_file(),
             voicevox: d.join("voicevox").join("run.exe").is_file(),
         }
@@ -171,7 +225,11 @@ impl Engines {
         let w = self.whisper.lock().await;
         let v = self.voicevox.lock().await;
         let fixed = self.fixed().is_some();
-        EngineStatus { whisper: fixed || w.is_some(), whisper_gpu: w.as_ref().map(|p| p.gpu), voicevox: fixed || v.is_some() }
+        EngineStatus {
+            whisper: fixed || w.is_some(),
+            whisper_gpu: w.as_ref().map(|p| p.gpu),
+            voicevox: fixed || v.is_some(),
+        }
     }
 
     fn touch(&self) {
@@ -199,14 +257,29 @@ impl Engines {
         }
         let gpu = want_gpu && inst.whisper_gpu && gpu_free_mb().is_some_and(|mb| mb >= GPU_FREE_MB);
         if want_gpu && !gpu {
-            tracing::warn!("声: GPU が使えない（空きが足りない・CUDA の版がない）ので、聞き取りを CPU で動かします（遅くなります）");
+            tracing::warn!(
+                "声: GPU が使えない（空きが足りない・CUDA の版がない）ので、聞き取りを CPU で動かします（遅くなります）"
+            );
         }
-        let exe_dir = dir.join("whisper").join(if gpu { "cuda" } else if inst.whisper_cpu { "x64" } else { "cuda" });
+        let exe_dir = dir.join("whisper").join(if gpu {
+            "cuda"
+        } else if inst.whisper_cpu {
+            "x64"
+        } else {
+            "cuda"
+        });
         let port = free_port().map_err(|e| format!("空いている番号がありません: {e}"))?;
         let model = dir.join("models").join(STT_MODEL);
         // GPU で動かすときは CPU のスレッドを 2 つにする（読み上げの VOICEVOX と CPU を取り合わないため。M3-6）
         let t = if gpu { 2 } else { threads() };
-        let mut args: Vec<String> = vec!["-m".into(), model.to_string_lossy().into(), "-l".into(), "ja".into(), "-t".into(), t.to_string()];
+        let mut args: Vec<String> = vec![
+            "-m".into(),
+            model.to_string_lossy().into(),
+            "-l".into(),
+            "ja".into(),
+            "-t".into(),
+            t.to_string(),
+        ];
         args.extend(["--host", "127.0.0.1", "--port"].map(String::from));
         args.push(port.to_string());
         args.push("-nt".into());
@@ -215,13 +288,28 @@ impl Engines {
         }
         args.extend(vad_args(&dir.join("models").join(VAD_MODEL)));
         let url = format!("http://127.0.0.1:{port}");
-        let p = spawn(&exe_dir.join("whisper-server.exe"), &args, &exe_dir, &dir.join("whisper.log"), url.clone(), gpu)?;
+        let p = spawn(
+            &exe_dir.join("whisper-server.exe"),
+            &args,
+            &exe_dir,
+            &dir.join("whisper.log"),
+            url.clone(),
+            gpu,
+        )?;
         *slot = Some(p);
-        if let Err(e) = self.wait_ready(&format!("{url}/"), Duration::from_secs(60)).await {
+        if let Err(e) = self
+            .wait_ready(&format!("{url}/"), Duration::from_secs(60))
+            .await
+        {
             *slot = None;
-            return Err(format!("whisper-server が起きません（{e}）。記録は whisper.log"));
+            return Err(format!(
+                "whisper-server が起きません（{e}）。記録は whisper.log"
+            ));
         }
-        tracing::info!("声: whisper-server を起こしました（{}）", if gpu { "GPU" } else { "CPU" });
+        tracing::info!(
+            "声: whisper-server を起こしました（{}）",
+            if gpu { "GPU" } else { "CPU" }
+        );
         Ok((url, gpu))
     }
 
@@ -244,11 +332,28 @@ impl Engines {
         }
         let exe_dir = dir.join("voicevox");
         let port = free_port().map_err(|e| format!("空いている番号がありません: {e}"))?;
-        let args: Vec<String> = vec!["--host".into(), "127.0.0.1".into(), "--port".into(), port.to_string(), "--cpu_num_threads".into(), threads().to_string()];
+        let args: Vec<String> = vec![
+            "--host".into(),
+            "127.0.0.1".into(),
+            "--port".into(),
+            port.to_string(),
+            "--cpu_num_threads".into(),
+            threads().to_string(),
+        ];
         let url = format!("http://127.0.0.1:{port}");
-        let p = spawn(&exe_dir.join("run.exe"), &args, &exe_dir, &dir.join("voicevox.log"), url.clone(), false)?;
+        let p = spawn(
+            &exe_dir.join("run.exe"),
+            &args,
+            &exe_dir,
+            &dir.join("voicevox.log"),
+            url.clone(),
+            false,
+        )?;
         *slot = Some(p);
-        if let Err(e) = self.wait_ready(&format!("{url}/version"), Duration::from_secs(90)).await {
+        if let Err(e) = self
+            .wait_ready(&format!("{url}/version"), Duration::from_secs(90))
+            .await
+        {
             *slot = None;
             return Err(format!("VOICEVOX が起きません（{e}）。記録は voicevox.log"));
         }
@@ -259,7 +364,12 @@ impl Engines {
     async fn wait_ready(&self, url: &str, limit: Duration) -> Result<(), String> {
         let until = tokio::time::Instant::now() + limit;
         loop {
-            if let Ok(r) = self.http.get(url).timeout(Duration::from_secs(2)).send().await
+            if let Ok(r) = self
+                .http
+                .get(url)
+                .timeout(Duration::from_secs(2))
+                .send()
+                .await
                 && (r.status().is_success() || r.status() == reqwest::StatusCode::NOT_FOUND)
             {
                 return Ok(());
@@ -308,7 +418,9 @@ impl Engines {
 
     /// 16kHz・モノラルの WAV を文字にする。戻り値は文字と、GPU で聞き取ったか
     pub async fn transcribe(&self, wav: Vec<u8>, want_gpu: bool) -> Result<(String, bool), String> {
-        self.transcribe_scored(wav, want_gpu).await.map(|(t, g, _)| (t, g))
+        self.transcribe_scored(wav, want_gpu)
+            .await
+            .map(|(t, g, _)| (t, g))
     }
 
     /// 聞き取り、確からしさ（区切りごとの `avg_logprob` のいちばん低いもの。区切りがなければ None）も返す
@@ -317,22 +429,39 @@ impl Engines {
     pub async fn transcribe_ahead(&self, wav: Vec<u8>, want_gpu: bool) {
         let cell = Arc::new(tokio::sync::OnceCell::new());
         *self.ahead.lock().unwrap_or_else(|e| e.into_inner()) = Some((wav_key(&wav), cell.clone()));
-        let _ = cell.get_or_init(|| self.transcribe_now(wav, want_gpu)).await;
+        let _ = cell
+            .get_or_init(|| self.transcribe_now(wav, want_gpu))
+            .await;
     }
 
     pub async fn transcribe_scored(&self, wav: Vec<u8>, want_gpu: bool) -> Heard {
         let key = wav_key(&wav);
-        let ahead = self.ahead.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|(k, _)| *k == key).map(|(_, c)| c);
+        let ahead = self
+            .ahead
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .filter(|(k, _)| *k == key)
+            .map(|(_, c)| c);
         if let Some(cell) = ahead {
-            return cell.get_or_init(|| self.transcribe_now(wav, want_gpu)).await.clone();
+            return cell
+                .get_or_init(|| self.transcribe_now(wav, want_gpu))
+                .await
+                .clone();
         }
         self.transcribe_now(wav, want_gpu).await
     }
 
     async fn transcribe_now(&self, wav: Vec<u8>, want_gpu: bool) -> Heard {
         let (url, gpu) = self.whisper_url(want_gpu).await?;
-        let part = reqwest::multipart::Part::bytes(wav).file_name("voice.wav").mime_str("audio/wav").map_err(|e| e.to_string())?;
-        let form = reqwest::multipart::Form::new().part("file", part).text("response_format", "verbose_json").text("temperature", "0");
+        let part = reqwest::multipart::Part::bytes(wav)
+            .file_name("voice.wav")
+            .mime_str("audio/wav")
+            .map_err(|e| e.to_string())?;
+        let form = reqwest::multipart::Form::new()
+            .part("file", part)
+            .text("response_format", "verbose_json")
+            .text("temperature", "0");
         let r = self
             .http
             .post(format!("{url}/inference"))
@@ -344,13 +473,26 @@ impl Engines {
         if !r.status().is_success() {
             return Err(format!("聞き取りに失敗しました（{}）", r.status().as_u16()));
         }
-        let v: Value = r.json().await.map_err(|e| format!("聞き取りの答えを読めません: {e}"))?;
+        let v: Value = r
+            .json()
+            .await
+            .map_err(|e| format!("聞き取りの答えを読めません: {e}"))?;
         self.touch();
-        Ok((clean_transcript(v["text"].as_str().unwrap_or("")), gpu, min_logprob(&v)))
+        Ok((
+            clean_transcript(v["text"].as_str().unwrap_or("")),
+            gpu,
+            min_logprob(&v),
+        ))
     }
 
     /// 文を声にする（24kHz の WAV）。volume は声の大きさの % （100 がそのまま）
-    pub async fn synthesize(&self, text: &str, speaker: u32, speed: f32, volume: u32) -> Result<Vec<u8>, String> {
+    pub async fn synthesize(
+        &self,
+        text: &str,
+        speaker: u32,
+        speed: f32,
+        volume: u32,
+    ) -> Result<Vec<u8>, String> {
         // 英語の言葉を読み仮名に（README を 1 文字ずつ読まないように）
         let spoken = super::reading::for_speech(text);
         let text = spoken.as_str();
@@ -364,7 +506,10 @@ impl Engines {
             .await
             .map_err(|e| format!("読み上げの部品につながりません: {e}"))?;
         if !q.status().is_success() {
-            return Err(format!("読み上げの準備に失敗しました（{}）", q.status().as_u16()));
+            return Err(format!(
+                "読み上げの準備に失敗しました（{}）",
+                q.status().as_u16()
+            ));
         }
         let mut query: Value = q.json().await.map_err(|e| e.to_string())?;
         query["speedScale"] = serde_json::json!(speed);
@@ -388,9 +533,18 @@ impl Engines {
     /// VOICEVOX のキャラクターとスタイル（`/speakers` のまま）
     pub async fn speakers(&self) -> Result<Value, String> {
         let url = self.voicevox_url().await?;
-        let r = self.http.get(format!("{url}/speakers")).timeout(Duration::from_secs(30)).send().await.map_err(|e| e.to_string())?;
+        let r = self
+            .http
+            .get(format!("{url}/speakers"))
+            .timeout(Duration::from_secs(30))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
         if !r.status().is_success() {
-            return Err(format!("キャラクターの一覧を読めません（{}）", r.status().as_u16()));
+            return Err(format!(
+                "キャラクターの一覧を読めません（{}）",
+                r.status().as_u16()
+            ));
         }
         r.json().await.map_err(|e| e.to_string())
     }
@@ -398,7 +552,8 @@ impl Engines {
     /// しばらく使っていなければ止める
     pub async fn stop_idle(&self, idle_ms: i64) {
         if crate::now_ms() - self.last_used.load(Ordering::Relaxed) >= idle_ms {
-            let stopped = self.whisper.lock().await.take().is_some() | self.voicevox.lock().await.take().is_some();
+            let stopped = self.whisper.lock().await.take().is_some()
+                | self.voicevox.lock().await.take().is_some();
             if stopped {
                 tracing::info!("声: しばらく使わなかったので部品を止めました");
             }
@@ -411,18 +566,34 @@ impl Engines {
     }
 }
 
-fn spawn(exe: &Path, args: &[String], cwd: &Path, log: &Path, url: String, gpu: bool) -> Result<Proc, String> {
-    let out = std::fs::File::create(log).map_err(|e| format!("{} を作れません: {e}", log.display()))?;
+fn spawn(
+    exe: &Path,
+    args: &[String],
+    cwd: &Path,
+    log: &Path,
+    url: String,
+    gpu: bool,
+) -> Result<Proc, String> {
+    let out =
+        std::fs::File::create(log).map_err(|e| format!("{} を作れません: {e}", log.display()))?;
     let err = out.try_clone().map_err(|e| e.to_string())?;
     let mut c = Command::new(exe);
-    c.args(args).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::from(out)).stderr(Stdio::from(err)).kill_on_drop(true);
+    c.args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(out))
+        .stderr(Stdio::from(err))
+        .kill_on_drop(true);
     // whisper.cpp（OpenMP）が仕事のあとに CPU を回して待たないようにする（読み上げが遅れるため）
     c.env("OMP_WAIT_POLICY", "PASSIVE");
     #[cfg(windows)]
     c.creation_flags(CREATE_NO_WINDOW);
-    let child = c.spawn().map_err(|e| format!("{} を起こせません: {e}", exe.display()))?;
+    let child = c
+        .spawn()
+        .map_err(|e| format!("{} を起こせません: {e}", exe.display()))?;
     #[cfg(windows)]
-    let job = crate::opencode::job::Job::kill_on_close().filter(|j| child.raw_handle().is_some_and(|h| j.assign(h)));
+    let job = crate::opencode::job::Job::kill_on_close()
+        .filter(|j| child.raw_handle().is_some_and(|h| j.assign(h)));
     Ok(Proc {
         child,
         url,
@@ -435,19 +606,31 @@ fn spawn(exe: &Path, args: &[String], cwd: &Path, log: &Path, url: String, gpu: 
 
 /// まだ温めていない部品なら印を付けて true（温めるのは 1 回だけ）
 async fn take_prime(slot: &Mutex<Option<Proc>>) -> bool {
-    slot.lock().await.as_ref().is_some_and(|p| !p.primed.swap(true, Ordering::Relaxed))
+    slot.lock()
+        .await
+        .as_ref()
+        .is_some_and(|p| !p.primed.swap(true, Ordering::Relaxed))
 }
 
 /// 聞き取った文を整える（前後の空白と、無音に返しがちな決まり文句を除く）
 /// whisper-server の verbose_json の区切りの `avg_logprob` のいちばん低いもの
 pub fn min_logprob(v: &Value) -> Option<f32> {
-    v["segments"].as_array()?.iter().filter_map(|s| s["avg_logprob"].as_f64()).map(|x| x as f32).reduce(f32::min)
+    v["segments"]
+        .as_array()?
+        .iter()
+        .filter_map(|s| s["avg_logprob"].as_f64())
+        .map(|x| x as f32)
+        .reduce(f32::min)
 }
 
 pub fn clean_transcript(text: &str) -> String {
     let t = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let bare: String = t.chars().filter(|c| !"。、.!！?？ ".contains(*c)).collect();
-    if bare.is_empty() || HALLUCINATIONS.iter().any(|h| bare == *h || (bare.contains(h) && bare.chars().count() <= h.chars().count() + 4)) {
+    if bare.is_empty()
+        || HALLUCINATIONS.iter().any(|h| {
+            bare == *h || (bare.contains(h) && bare.chars().count() <= h.chars().count() + 4)
+        })
+    {
         return String::new();
     }
     t
@@ -465,7 +648,10 @@ mod tests {
         std::fs::write(&m, b"x").unwrap();
         let a = vad_args(&m);
         assert_eq!(a[0], "--vad");
-        assert!(a.windows(2).any(|w| w[0] == "-vm" && w[1] == m.to_string_lossy()));
+        assert!(
+            a.windows(2)
+                .any(|w| w[0] == "-vm" && w[1] == m.to_string_lossy())
+        );
         assert!(a.windows(2).any(|w| w[0] == "-vt" && w[1] == "0.15"));
     }
 
@@ -473,8 +659,14 @@ mod tests {
     fn 無音への決まり文句は聞き取れなかったことにする() {
         assert_eq!(clean_transcript("  ご視聴ありがとうございました。 "), "");
         assert_eq!(clean_transcript("。"), "");
-        assert_eq!(clean_transcript(" ビルドが 終わったら 知らせて "), "ビルドが 終わったら 知らせて");
-        assert_eq!(clean_transcript("今日の作業はお疲れ様でしたと言ってから三件の作業を読み上げて"), "今日の作業はお疲れ様でしたと言ってから三件の作業を読み上げて");
+        assert_eq!(
+            clean_transcript(" ビルドが 終わったら 知らせて "),
+            "ビルドが 終わったら 知らせて"
+        );
+        assert_eq!(
+            clean_transcript("今日の作業はお疲れ様でしたと言ってから三件の作業を読み上げて"),
+            "今日の作業はお疲れ様でしたと言ってから三件の作業を読み上げて"
+        );
     }
 
     #[test]
@@ -484,7 +676,11 @@ mod tests {
         assert!(!e.installed().ready(), "場所が決まっていなければ使えない");
         e.set_dir(Some(dir.path().to_path_buf()));
         assert!(!e.installed().ready());
-        for f in ["whisper/x64/whisper-server.exe", &format!("models/{STT_MODEL}"), "voicevox/run.exe"] {
+        for f in [
+            "whisper/x64/whisper-server.exe",
+            &format!("models/{STT_MODEL}"),
+            "voicevox/run.exe",
+        ] {
             let p = dir.path().join(f);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, b"").unwrap();

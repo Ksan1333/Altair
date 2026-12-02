@@ -14,7 +14,20 @@ pub const FIND_MAX: usize = 60;
 const FIND_DEPTH: usize = 8;
 
 /// たどらないフォルダー（大きいだけで、読む意味がない）
-const SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", "dist", "build", ".gradle", ".venv", "venv", "__pycache__", ".next", "bin", "obj"];
+const SKIP_DIRS: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    ".gradle",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".next",
+    "bin",
+    "obj",
+];
 
 /// 読ませないファイルか（鍵・署名・資格情報らしいもの）。名前だけで決める
 pub fn is_secret(name: &str) -> bool {
@@ -28,7 +41,9 @@ pub fn is_secret(name: &str) -> bool {
         || n.starts_with("id_ed25519")
         || n == ".npmrc"
         || n == ".netrc"
-        || [".jks", ".keystore", ".pem", ".key", ".pfx", ".p12"].iter().any(|e| n.ends_with(e))
+        || [".jks", ".keystore", ".pem", ".key", ".pfx", ".p12"]
+            .iter()
+            .any(|e| n.ends_with(e))
 }
 
 /// 根の中の相対パスを、本物のパスにする。根の外・`.git`・秘密のファイルは断る（理由の文を返す）
@@ -51,13 +66,20 @@ pub fn resolve(root: &Path, rel: &str) -> Result<PathBuf, String> {
             _ => return Err("リポジトリの外は読めません".into()),
         }
     }
-    if rel_path.file_name().is_some_and(|n| is_secret(&n.to_string_lossy())) {
+    if rel_path
+        .file_name()
+        .is_some_and(|n| is_secret(&n.to_string_lossy()))
+    {
         return Err("鍵や資格情報らしいファイルは読めません".into());
     }
     let joined = root.join(rel_path);
     // つなぎ（ジャンクション・シンボリックリンク）で外へ出ていないかを、本物のパスで確かめる
-    let real_root = root.canonicalize().map_err(|_| "リポジトリの場所が見つかりません".to_string())?;
-    let real = joined.canonicalize().map_err(|_| format!("{rel} は見つかりません"))?;
+    let real_root = root
+        .canonicalize()
+        .map_err(|_| "リポジトリの場所が見つかりません".to_string())?;
+    let real = joined
+        .canonicalize()
+        .map_err(|_| format!("{rel} は見つかりません"))?;
     if !real.starts_with(&real_root) {
         return Err("リポジトリの外は読めません".into());
     }
@@ -116,7 +138,9 @@ fn walk(root: &Path, dir: &Path, word: &str, depth: usize, out: &mut Vec<String>
     if depth > FIND_DEPTH || out.len() >= FIND_MAX {
         return;
     }
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
     let mut entries: Vec<_> = rd.flatten().collect();
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
@@ -192,7 +216,11 @@ mod tests {
         assert!(!more);
         assert_eq!(names[0], "docs/");
         assert!(names.contains(&"catalog.json".to_string()));
-        assert!(!names.iter().any(|n| n == ".git/" || n == ".env" || n == "release.jks"));
+        assert!(
+            !names
+                .iter()
+                .any(|n| n == ".git/" || n == ".env" || n == "release.jks")
+        );
     }
 
     #[test]
@@ -206,20 +234,38 @@ mod tests {
         std::fs::write(d.path().join("big.txt"), &big).unwrap();
         let (text, cut) = read_text(&d.path().join("big.txt")).unwrap();
         assert!(cut);
-        assert!(text.len() <= READ_MAX && text.chars().all(|c| c == 'あ'), "文字の途中で切らない");
+        assert!(
+            text.len() <= READ_MAX && text.chars().all(|c| c == 'あ'),
+            "文字の途中で切らない"
+        );
     }
 
     #[test]
     fn 名前で探し_重いフォルダーと秘密はたどらない() {
         let d = tree();
-        assert_eq!(find(d.path(), "CATALOG"), vec!["catalog.json".to_string(), "docs/catalog-notes.md".to_string()]);
+        assert_eq!(
+            find(d.path(), "CATALOG"),
+            vec![
+                "catalog.json".to_string(),
+                "docs/catalog-notes.md".to_string()
+            ]
+        );
         assert!(find(d.path(), "env").is_empty());
         assert!(find(d.path(), " ").is_empty());
     }
 
     #[test]
     fn 秘密らしい名前() {
-        for n in [".env", ".env.local", "signing.properties", "local.properties", "credentials.json", "a.JKS", "server.pem", "id_rsa.pub"] {
+        for n in [
+            ".env",
+            ".env.local",
+            "signing.properties",
+            "local.properties",
+            "credentials.json",
+            "a.JKS",
+            "server.pem",
+            "id_rsa.pub",
+        ] {
             assert!(is_secret(n), "{n}");
         }
         for n in ["catalog.json", "README.md", "envelope.ts", "keys.rs"] {

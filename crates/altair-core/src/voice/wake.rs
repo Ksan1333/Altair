@@ -4,7 +4,16 @@
 //! 呼びかけでない区切りは、文字にしたらすぐ捨てる（記録も、外へ送ることもしない）。
 
 /// 名前の聞き取られ方（カタカナにして、空白と句読点を除いたあとで比べる）
-const NAMES: [&str; 8] = ["アルタイル", "アルタイール", "アルタイア", "アルタイヤ", "アルテア", "アルタイ", "ALTAIR", "或るタイル"];
+const NAMES: [&str; 8] = [
+    "アルタイル",
+    "アルタイール",
+    "アルタイア",
+    "アルタイヤ",
+    "アルテア",
+    "アルタイ",
+    "ALTAIR",
+    "或るタイル",
+];
 /// 名前の前に付けてよい呼びかけ
 const CALLS: [&str; 7] = ["ネエ", "ネー", "ネェ", "オイ", "ヘイ", "HEY", "ハイ"];
 
@@ -12,7 +21,8 @@ const CALLS: [&str; 7] = ["ネエ", "ネー", "ネェ", "オイ", "ヘイ", "HEY
 /// 比べる用の形（カタカナ・大文字）で持つ
 /// （もとの名前の仲間を使うか, 足した言葉, 呼び方）。試験では、ほかの試験と混ざらないようスレッドごとに持つ
 #[cfg(not(test))]
-static CONF: std::sync::RwLock<(bool, Vec<String>, String)> = std::sync::RwLock::new((true, Vec::new(), String::new()));
+static CONF: std::sync::RwLock<(bool, Vec<String>, String)> =
+    std::sync::RwLock::new((true, Vec::new(), String::new()));
 #[cfg(test)]
 thread_local! {
     static CONF: std::cell::RefCell<(bool, Vec<String>, String)> = const { std::cell::RefCell::new((true, Vec::new(), String::new())) };
@@ -37,7 +47,11 @@ fn set_conf(c: (bool, Vec<String>, String)) {
 
 /// 足した呼びかけの言葉を入れ替える（2 文字より短いものは、ふだんの言葉で呼んだことになりやすいので使わない）
 pub fn set_extra_names(words: &[String]) {
-    let list: Vec<String> = words.iter().map(|w| norm(w)).filter(|w| w.chars().count() >= 3).collect();
+    let list: Vec<String> = words
+        .iter()
+        .map(|w| norm(w))
+        .filter(|w| w.chars().count() >= 3)
+        .collect();
     let (family, _, name) = conf();
     set_conf((family, list, name));
 }
@@ -50,7 +64,11 @@ pub fn set_extra_names(words: &[String]) {
 pub fn set_names(name: &str, words: &[String]) {
     let n = norm(name);
     let family = n.chars().count() < 3 || NAMES.contains(&n.as_str());
-    let mut list: Vec<String> = words.iter().map(|w| norm(w)).filter(|w| w.chars().count() >= 3).collect();
+    let mut list: Vec<String> = words
+        .iter()
+        .map(|w| norm(w))
+        .filter(|w| w.chars().count() >= 3)
+        .collect();
     if !family {
         list.insert(0, n.clone());
     }
@@ -86,14 +104,35 @@ pub fn wake_split(heard: &str) -> Option<String> {
     }
     let (family, extra, name) = conf();
     let builtin: &[&str] = if family { &NAMES } else { &[] };
-    let exact = builtin.iter().copied().chain(extra.iter().map(String::as_str)).filter(|n| rest.starts_with(*n)).map(|n| n.chars().count()).max();
+    let exact = builtin
+        .iter()
+        .copied()
+        .chain(extra.iter().map(String::as_str))
+        .filter(|n| rest.starts_with(*n))
+        .map(|n| n.chars().count())
+        .max();
     // 1 音だけ違う聞き違い（「アルタイム」「アルカイル」など）も名前とみなす。ア で始まるものだけ（2026-12-01：呼んでも認識しないと言われた）
     let head: Vec<char> = rest.chars().take(6).collect();
-    let fuzzy = if family { sounds_like_name(rest, if name.is_empty() { "アルタイル" } else { &name }) } else { None };
+    let fuzzy = if family {
+        sounds_like_name(
+            rest,
+            if name.is_empty() {
+                "アルタイル"
+            } else {
+                &name
+            },
+        )
+    } else {
+        None
+    };
     // 一覧の名前に当たればそちら（「アルタイ起きてる？」の「起」を名前に含めない）。ただし 1 音違いの 5 文字がカタカナで終わる
     // ときは、そちらが長い名前（「アルタイム」を「アルタイ」＋「ム」にしない）
     let name_len = match (exact, fuzzy) {
-        (Some(e), Some(f)) if e < f && head.get(f - 1).is_some_and(|c| ('ァ'..='ヶ').contains(c)) => f,
+        (Some(e), Some(f))
+            if e < f && head.get(f - 1).is_some_and(|c| ('ァ'..='ヶ').contains(c)) =>
+        {
+            f
+        }
         (Some(e), _) => e,
         (None, f) => f?,
     };
@@ -103,7 +142,10 @@ pub fn wake_split(heard: &str) -> Option<String> {
     // 名前のすぐあとに助詞が続く（「アルタイルが編集した」「アルタイルの設定」）なら、呼びかけではなく文の中の名前。
     // 文の途中で区切られたとき、名前を落として「が編集した」だけを頼みにしていた（2026-12-01）
     // 間（読点・空白）を挟まず、名前のすぐ次の文字を見る
-    let right_after = pos.get(used.wrapping_sub(1)).map(|&i| i + 1).unwrap_or(chars.len());
+    let right_after = pos
+        .get(used.wrapping_sub(1))
+        .map(|&i| i + 1)
+        .unwrap_or(chars.len());
     if skipped == 0
         && let Some(&next) = chars.get(right_after)
         && "がのをにはもとでへやかカガノヲニハモトデヘヤ".contains(next)
@@ -111,7 +153,9 @@ pub fn wake_split(heard: &str) -> Option<String> {
         return Some(heard.trim().to_string());
     }
     let tail: String = chars[from..].iter().collect();
-    let tail = tail.trim_start_matches(|c: char| c.is_whitespace() || "、。，．,.!?！？".contains(c)).trim_end();
+    let tail = tail
+        .trim_start_matches(|c: char| c.is_whitespace() || "、。，．,.!?！？".contains(c))
+        .trim_end();
     Some(tail.to_string())
 }
 
@@ -157,11 +201,19 @@ fn sounds_like_name(rest: &str, name_s: &str) -> Option<usize> {
         }
         end
     };
-    let (lo, hi) = if name.len() <= 4 { (name.len(), name.len()) } else { (name.len() - 1, head.len()) };
+    let (lo, hi) = if name.len() <= 4 {
+        (name.len(), name.len())
+    } else {
+        (name.len() - 1, head.len())
+    };
     if head.len() < lo {
         return None;
     }
-    (lo..=hi.min(head.len())).map(|n| (edit_distance_by(&head[..n], &name, same_sound), n)).filter(|(d, _)| *d <= 1).min_by_key(|(d, n)| (*d, std::cmp::Reverse(*n))).map(|(_, n)| len_of(n))
+    (lo..=hi.min(head.len()))
+        .map(|n| (edit_distance_by(&head[..n], &name, same_sound), n))
+        .filter(|(d, _)| *d <= 1)
+        .min_by_key(|(d, n)| (*d, std::cmp::Reverse(*n)))
+        .map(|(_, n)| len_of(n))
 }
 
 /// 文字の並びの違い（足す・消す・替えるの回数）
@@ -174,7 +226,11 @@ fn edit_distance_by(a: &[char], b: &[char], same: impl Fn(char, char) -> bool) -
     for (i, ca) in a.iter().enumerate() {
         let mut cur = vec![i + 1];
         for (j, cb) in b.iter().enumerate() {
-            cur.push((prev[j] + usize::from(!same(*ca, *cb))).min(prev[j + 1] + 1).min(cur[j] + 1));
+            cur.push(
+                (prev[j] + usize::from(!same(*ca, *cb)))
+                    .min(prev[j + 1] + 1)
+                    .min(cur[j] + 1),
+            );
         }
         prev = cur;
     }
@@ -187,7 +243,9 @@ pub fn near_wake(heard: &str) -> Option<String> {
     let h = norm(heard);
     let head: Vec<char> = h.chars().take(6).collect();
     let name = ['ア', 'ル', 'タ', 'イ', 'ル'];
-    let close = (3..=6).any(|n| n <= head.len() && edit_distance(&head[..n], &name) <= 2) || h.contains("タイル") || h.starts_with("アル");
+    let close = (3..=6).any(|n| n <= head.len() && edit_distance(&head[..n], &name) <= 2)
+        || h.contains("タイル")
+        || h.starts_with("アル");
     close.then(|| heard.trim().chars().take(8).collect())
 }
 
@@ -228,7 +286,19 @@ pub fn is_echo(heard: &str, said: &str) -> bool {
 }
 
 /// 名前を呼ばずに割り込むときに、止める言葉として受け付けるもの（短くても割り込む）
-const STOP_WORDS: &[&str] = &["マッテ", "待ッテ", "ストップ", "止メテ", "トメテ", "ヤメテ", "チョット", "違ウ", "チガウ", "ネエ", "ネエネエ"];
+const STOP_WORDS: &[&str] = &[
+    "マッテ",
+    "待ッテ",
+    "ストップ",
+    "止メテ",
+    "トメテ",
+    "ヤメテ",
+    "チョット",
+    "違ウ",
+    "チガウ",
+    "ネエ",
+    "ネエネエ",
+];
 
 /// 名前を呼ばない割り込みとして受け付けるか（2026-12-01：スピーカーから出た Altair の声や物音を whisper が「ごめん」「ごちそう」
 /// 「うん」のような短い言葉に聞き違え、割り込んで頼みにしていた）。
@@ -246,14 +316,26 @@ pub fn barge_ok(heard: &str, said: &str, avg_logprob: Option<f32>) -> bool {
 }
 
 /// whisper が無音や物音から作りがちな文（字幕の決まり文句）
-const HALLUCINATIONS: &[&str] = &["ゴ視聴アリガトウゴザイマシタ", "ゴ視聴アリガトウ", "チャンネル登録", "字幕", "オヤスミナサイ"];
+const HALLUCINATIONS: &[&str] = &[
+    "ゴ視聴アリガトウゴザイマシタ",
+    "ゴ視聴アリガトウ",
+    "チャンネル登録",
+    "字幕",
+    "オヤスミナサイ",
+];
 
 /// 聞き取った文を、話しかけではなく物音・聞き違いとして捨てるか（2026-12-01：「ごちそう」「ごめん」「あるたいで」が会話に入り、
 /// 雑談の返事が作業の提案を出し直した）。
 /// - whisper の決まり文句
 /// - 続けて聞いたときに、前に Altair が言ったことを拾っただけのもの
 /// - 「はい・いいえ」でない短い言葉（4 文字まで）で、確からしさが低いもの（`min_logprob` が -0.6 より低い）
-pub fn is_noise(heard: &str, prev_said: &str, logprob: Option<f32>, follow: bool, answer: bool) -> bool {
+pub fn is_noise(
+    heard: &str,
+    prev_said: &str,
+    logprob: Option<f32>,
+    follow: bool,
+    answer: bool,
+) -> bool {
     let h = norm(heard);
     if h.is_empty() {
         return true;
@@ -273,15 +355,51 @@ mod tests {
     fn 物音と聞き違いは捨て_はいと話しかけは残す() {
         // 1〜2 文字の返事は、言った文に同じ字があっても自分の声とみなさない
         assert!(!is_echo("ん", "このコマンド を実行してよいですか？"));
-        assert!(!is_noise("うん", "このコマンド を実行してよいですか？", Some(-0.07), true, true));
-        assert!(is_echo("実行してよいですか", "このコマンド を実行してよいですか？"));
+        assert!(!is_noise(
+            "うん",
+            "このコマンド を実行してよいですか？",
+            Some(-0.07),
+            true,
+            true
+        ));
+        assert!(is_echo(
+            "実行してよいですか",
+            "このコマンド を実行してよいですか？"
+        ));
         use super::is_noise;
-        assert!(is_noise("ご視聴ありがとうございました", "", None, false, false));
+        assert!(is_noise(
+            "ご視聴ありがとうございました",
+            "",
+            None,
+            false,
+            false
+        ));
         assert!(is_noise("ごちそう", "", Some(-0.9), true, false));
-        assert!(!is_noise("ごちそう", "", Some(-0.1), true, false), "確からしければ残す");
-        assert!(!is_noise("はい", "", Some(-0.9), true, true), "はい・いいえは短くても残す");
-        assert!(is_noise("計画ができました", "計画ができました。この計画で進めてよいですか？", Some(-0.1), true, false), "続けて聞いたときの自分の声");
-        assert!(!is_noise("明日の天気を教えて", "計画ができました。", Some(-0.3), true, false));
+        assert!(
+            !is_noise("ごちそう", "", Some(-0.1), true, false),
+            "確からしければ残す"
+        );
+        assert!(
+            !is_noise("はい", "", Some(-0.9), true, true),
+            "はい・いいえは短くても残す"
+        );
+        assert!(
+            is_noise(
+                "計画ができました",
+                "計画ができました。この計画で進めてよいですか？",
+                Some(-0.1),
+                true,
+                false
+            ),
+            "続けて聞いたときの自分の声"
+        );
+        assert!(!is_noise(
+            "明日の天気を教えて",
+            "計画ができました。",
+            Some(-0.3),
+            true,
+            false
+        ));
     }
 
     use super::*;
@@ -294,7 +412,10 @@ mod tests {
         assert!(!is_echo("アルタイル、ちょっと待って", said));
         assert!(!is_echo("アルタイル", ""));
         // 1 文字聞き違えても自分の声
-        assert!(is_echo("この作業でよければ回しますが", "README に一文を足すんですね。その作業でよければ回しますが、作業として頼んでいいですか。"));
+        assert!(is_echo(
+            "この作業でよければ回しますが",
+            "README に一文を足すんですね。その作業でよければ回しますが、作業として頼んでいいですか。"
+        ));
     }
 
     #[test]
@@ -307,22 +428,36 @@ mod tests {
         assert!(barge_ok("待って", said, Some(-0.1)));
         assert!(barge_ok("ちょっと待って", said, None));
         assert!(barge_ok("ストップ", said, Some(-0.2)));
-        assert!(barge_ok("その君にファイルを編集してもらいたい", said, Some(-0.02)));
+        assert!(barge_ok(
+            "その君にファイルを編集してもらいたい",
+            said,
+            Some(-0.02)
+        ));
         // 自分の声・確からしさが低いものは捨てる
         assert!(!barge_ok("この作業でよければ回しますが", said, Some(-0.1)));
-        assert!(!barge_ok("その君にファイルを編集してもらいたい", said, Some(-0.8)));
+        assert!(!barge_ok(
+            "その君にファイルを編集してもらいたい",
+            said,
+            Some(-0.8)
+        ));
     }
 
     #[test]
     fn 先頭の名前で呼びかけを見分け_続きを取り出す() {
         assert_eq!(wake_split("アルタイル").as_deref(), Some(""));
         // 1 音違いも名前とみなす。ア で始まらないものや 2 音違いは認めない
-        assert_eq!(wake_split("あるたいむ、明日の天気").as_deref(), Some("明日の天気"));
+        assert_eq!(
+            wake_split("あるたいむ、明日の天気").as_deref(),
+            Some("明日の天気")
+        );
         assert_eq!(wake_split("アルカイル").as_deref(), Some(""));
         assert_eq!(wake_split("カルタイル"), None);
         // 「ル」を ド・ダ・ナ と聞き違えたもの（2026-12-02 の記録）
         assert_eq!(wake_split("あなただいる").as_deref(), Some(""));
-        assert_eq!(wake_split("アドタイド、明日の天気").as_deref(), Some("明日の天気"));
+        assert_eq!(
+            wake_split("アドタイド、明日の天気").as_deref(),
+            Some("明日の天気")
+        );
         assert_eq!(wake_split("あだたいで").as_deref(), Some(""));
         // ふつうの言葉は呼びかけにしない
         assert_eq!(wake_split("あなたは誰"), None);
@@ -331,23 +466,56 @@ mod tests {
         assert_eq!(wake_split("アルバイト"), None);
         // 近い言葉は頭だけ記録に出す
         assert_eq!(near_wake("歩いる。今日は").as_deref(), None);
-        assert_eq!(near_wake("あるタイヤで明日の").as_deref(), Some("あるタイヤで明日の".chars().take(8).collect::<String>().as_str()));
+        assert_eq!(
+            near_wake("あるタイヤで明日の").as_deref(),
+            Some(
+                "あるタイヤで明日の"
+                    .chars()
+                    .take(8)
+                    .collect::<String>()
+                    .as_str()
+            )
+        );
         assert_eq!(near_wake("今日の天気"), None);
         assert_eq!(wake_split("アルタイル。").as_deref(), Some(""));
-        assert_eq!(wake_split("アルタイル、明日の東京の天気は？").as_deref(), Some("明日の東京の天気は？"));
-        assert_eq!(wake_split("あるたいる 今日の予定を教えて").as_deref(), Some("今日の予定を教えて"));
-        assert_eq!(wake_split("ねえ、アルタイル。調子はどう?").as_deref(), Some("調子はどう?"));
-        assert_eq!(wake_split("Altair, what time is it?").as_deref(), Some("what time is it?"));
-        assert_eq!(wake_split("アルタイ、起きてる？").as_deref(), Some("起きてる？"));
+        assert_eq!(
+            wake_split("アルタイル、明日の東京の天気は？").as_deref(),
+            Some("明日の東京の天気は？")
+        );
+        assert_eq!(
+            wake_split("あるたいる 今日の予定を教えて").as_deref(),
+            Some("今日の予定を教えて")
+        );
+        assert_eq!(
+            wake_split("ねえ、アルタイル。調子はどう?").as_deref(),
+            Some("調子はどう?")
+        );
+        assert_eq!(
+            wake_split("Altair, what time is it?").as_deref(),
+            Some("what time is it?")
+        );
+        assert_eq!(
+            wake_split("アルタイ、起きてる？").as_deref(),
+            Some("起きてる？")
+        );
     }
 
     #[test]
     fn 名前のすぐあとに助詞が続けば_名前ごと頼みにする() {
         // 文の途中で区切られた続き。名前を落とさない
-        assert_eq!(wake_split("アルタイルが編集したっていうことを記述してほしい").as_deref(), Some("アルタイルが編集したっていうことを記述してほしい"));
-        assert_eq!(wake_split("アルタイルの設定を開いて").as_deref(), Some("アルタイルの設定を開いて"));
+        assert_eq!(
+            wake_split("アルタイルが編集したっていうことを記述してほしい").as_deref(),
+            Some("アルタイルが編集したっていうことを記述してほしい")
+        );
+        assert_eq!(
+            wake_split("アルタイルの設定を開いて").as_deref(),
+            Some("アルタイルの設定を開いて")
+        );
         // 読点や間があれば呼びかけ
-        assert_eq!(wake_split("アルタイル、の設定を開いて").as_deref(), Some("の設定を開いて"));
+        assert_eq!(
+            wake_split("アルタイル、の設定を開いて").as_deref(),
+            Some("の設定を開いて")
+        );
         assert_eq!(wake_split("アルタイル 天気").as_deref(), Some("天気"));
     }
 
@@ -367,23 +535,35 @@ mod more_tests {
     #[test]
     fn 小さい字を挟んだ聞き違いと_足した呼びかけの言葉() {
         // 2026-12-02 の記録で認めなかったもの
-        assert_eq!(wake_split("アルチャイル、明日の予定は？").as_deref(), Some("明日の予定は？"));
+        assert_eq!(
+            wake_split("アルチャイル、明日の予定は？").as_deref(),
+            Some("明日の予定は？")
+        );
         assert_eq!(wake_split("アルチャイル").as_deref(), Some(""));
         // ふだんの言葉は呼びかけにしない
         assert_eq!(wake_split("ありがとう"), None);
         // 足した言葉（短すぎるものは使わない）
         set_extra_names(&["ポラリス".into(), "ね".into()]);
-        assert_eq!(wake_split("ポラリス、天気を教えて").as_deref(), Some("天気を教えて"));
+        assert_eq!(
+            wake_split("ポラリス、天気を教えて").as_deref(),
+            Some("天気を教えて")
+        );
         assert_eq!(wake_split("ねえ、ポラリス").as_deref(), Some(""));
         assert_eq!(wake_split("ね、それで"), None);
         set_extra_names(&[]);
         assert_eq!(wake_split("ポラリス、天気を教えて"), None);
         // 呼び方：アルテアは、もとの名前の仲間（アルタイルでも応える）
         set_names("アルテア", &[]);
-        assert_eq!(wake_split("アルテア、いま何時？").as_deref(), Some("いま何時？"));
+        assert_eq!(
+            wake_split("アルテア、いま何時？").as_deref(),
+            Some("いま何時？")
+        );
         assert_eq!(wake_split("アルタイル").as_deref(), Some(""));
         // 聞き違いは、設定した呼び方（アルテア）を基準に比べる（2026-12-04）
-        assert_eq!(wake_split("アルデア、明日の天気").as_deref(), Some("明日の天気"));
+        assert_eq!(
+            wake_split("アルデア、明日の天気").as_deref(),
+            Some("明日の天気")
+        );
         assert_eq!(wake_split("アルテヤ").as_deref(), Some(""));
         assert_eq!(wake_split("アルティア").as_deref(), Some(""));
         // 呼び方に寄っていない言葉は呼びかけにしない
@@ -391,8 +571,14 @@ mod more_tests {
         assert_eq!(wake_split("アルバイト"), None);
         // ほかの呼び方にしたら、もとの名前では応えず、録音して覚えた聞こえ方でも応える
         set_names("シリウス", &["知り薄".into()]);
-        assert_eq!(wake_split("シリウス、いま何時？").as_deref(), Some("いま何時？"));
-        assert_eq!(wake_split("知り薄、いま何時？").as_deref(), Some("いま何時？"));
+        assert_eq!(
+            wake_split("シリウス、いま何時？").as_deref(),
+            Some("いま何時？")
+        );
+        assert_eq!(
+            wake_split("知り薄、いま何時？").as_deref(),
+            Some("いま何時？")
+        );
         assert_eq!(wake_split("アルタイル、いま何時？"), None);
         set_names("", &[]);
         assert_eq!(wake_split("アルタイル").as_deref(), Some(""));

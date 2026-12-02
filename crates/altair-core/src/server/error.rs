@@ -16,11 +16,19 @@ pub type ApiResult<T> = Result<T, ApiError>;
 
 impl ApiError {
     pub fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
-        Self { status, code, message: message.into() }
+        Self {
+            status,
+            code,
+            message: message.into(),
+        }
     }
 
     pub fn unauthorized() -> Self {
-        Self::new(StatusCode::UNAUTHORIZED, "unauthorized", "この端末はまだ Altair とつながっていません。PC の Altair に出る 6 桁の番号でペアリングしてください")
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "この端末はまだ Altair とつながっていません。PC の Altair に出る 6 桁の番号でペアリングしてください",
+        )
     }
 
     pub fn forbidden(message: impl Into<String>) -> Self {
@@ -45,8 +53,12 @@ impl ApiError {
 impl From<crate::Error> for ApiError {
     fn from(e: crate::Error) -> Self {
         match e {
-            crate::Error::NotFound(_) => Self::new(StatusCode::NOT_FOUND, "not_found", e.to_string()),
-            crate::Error::Invalid(_) => Self::new(StatusCode::BAD_REQUEST, "invalid", e.to_string()),
+            crate::Error::NotFound(_) => {
+                Self::new(StatusCode::NOT_FOUND, "not_found", e.to_string())
+            }
+            crate::Error::Invalid(_) => {
+                Self::new(StatusCode::BAD_REQUEST, "invalid", e.to_string())
+            }
             _ => {
                 tracing::error!("API: {e}");
                 Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string())
@@ -57,6 +69,10 @@ impl From<crate::Error> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.status, Json(json!({ "error": { "code": self.code, "message": self.message } }))).into_response()
+        (
+            self.status,
+            Json(json!({ "error": { "code": self.code, "message": self.message } })),
+        )
+            .into_response()
     }
 }

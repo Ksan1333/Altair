@@ -14,8 +14,16 @@ pub fn dir(data_dir: &Path) -> PathBuf {
 }
 
 /// 窓を作る。鍵は自分のサーバーの画面にだけ渡し、ほかの場所へは移らない
-pub fn create_main(app: &AppHandle, port: u16, owner_key: &str, data_dir: PathBuf, look: &Look) -> tauri::Result<WebviewWindow> {
-    let url: tauri::Url = format!("{}/", pc_window::origin(port)).parse().expect("正しい URL");
+pub fn create_main(
+    app: &AppHandle,
+    port: u16,
+    owner_key: &str,
+    data_dir: PathBuf,
+    look: &Look,
+) -> tauri::Result<WebviewWindow> {
+    let url: tauri::Url = format!("{}/", pc_window::origin(port))
+        .parse()
+        .expect("正しい URL");
     let dark = !matches!(look.theme, Theme::Light);
     let (bg, _) = altair_core::look::caption_colors(dark, look.home);
     WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(url))

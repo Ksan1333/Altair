@@ -66,7 +66,11 @@ fn image_content(store: &crate::db::Store, text: &str, left: &mut usize) -> Valu
         match img {
             None => said.push_str(&t),
             Some((id, name)) => {
-                let got = if skip > 0 { None } else { store.upload(&id).ok().flatten() };
+                let got = if skip > 0 {
+                    None
+                } else {
+                    store.upload(&id).ok().flatten()
+                };
                 skip = skip.saturating_sub(1);
                 match got {
                     Some(u) => {
@@ -88,7 +92,12 @@ fn image_content(store: &crate::db::Store, text: &str, left: &mut usize) -> Valu
     }
     // 画像を 1 枚も渡さないなら、ふつうの文にする
     if out.iter().all(|p| p["type"] == "text") {
-        return Value::String(out.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n"));
+        return Value::String(
+            out.iter()
+                .filter_map(|p| p["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
     }
     Value::Array(out)
 }
@@ -128,46 +137,99 @@ pub const CUT_NOTE: &str = "（返事が長くなりすぎて、ここで止ま�
 
 /// 会話にひとこと足して返事を作り、両方を記録する。返事の途中は `tx` に流す（画面が切れても最後まで作って残す）。
 /// 戻り値は記録した返事（失敗したときは status が error で、text が理由）。
-pub async fn reply(app: &Shared, conversation_id: &str, model: Option<&str>, tx: mpsc::Sender<Event>) -> crate::Result<Message> {
+pub async fn reply(
+    app: &Shared,
+    conversation_id: &str,
+    model: Option<&str>,
+    tx: mpsc::Sender<Event>,
+) -> crate::Result<Message> {
     reply_with(app, conversation_id, model, None, tx).await
 }
 
 /// [`reply`] に、決まりの指示のあとに足す指示（声の会話の決まりなど）を付けて頼む
-pub async fn reply_with(app: &Shared, conversation_id: &str, model: Option<&str>, extra_system: Option<&str>, tx: mpsc::Sender<Event>) -> crate::Result<Message> {
+pub async fn reply_with(
+    app: &Shared,
+    conversation_id: &str,
+    model: Option<&str>,
+    extra_system: Option<&str>,
+    tx: mpsc::Sender<Event>,
+) -> crate::Result<Message> {
     reply_full(app, conversation_id, model, extra_system, false, tx).await
 }
 
 /// リサーチ：何度も調べて、出典の番号を付けた報告書（文書のアーティファクト）にする
-pub async fn reply_research(app: &Shared, conversation_id: &str, model: Option<&str>, tx: mpsc::Sender<Event>) -> crate::Result<Message> {
+pub async fn reply_research(
+    app: &Shared,
+    conversation_id: &str,
+    model: Option<&str>,
+    tx: mpsc::Sender<Event>,
+) -> crate::Result<Message> {
     reply_full(app, conversation_id, model, Some(RESEARCH_SYSTEM), true, tx).await
 }
 
-async fn reply_full(app: &Shared, conversation_id: &str, model: Option<&str>, extra_system: Option<&str>, research: bool, tx: mpsc::Sender<Event>) -> crate::Result<Message> {
-    let mut model = model.map(str::trim).filter(|m| !m.is_empty()).unwrap_or(DEFAULT_MODEL).to_string();
+async fn reply_full(
+    app: &Shared,
+    conversation_id: &str,
+    model: Option<&str>,
+    extra_system: Option<&str>,
+    research: bool,
+    tx: mpsc::Sender<Event>,
+) -> crate::Result<Message> {
+    let mut model = model
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .unwrap_or(DEFAULT_MODEL)
+        .to_string();
     let history = app.store.messages(conversation_id)?;
     // 渡す範囲に画像があれば、画像を読めるモデルに頼む（DeepSeek は読めない。2026-12-03）
     let start = history.len().saturating_sub(HISTORY);
-    if !model.starts_with("moonshotai/") && history[start..].iter().any(|m| m.role == "user" && m.text.contains("<image id=\"")) {
+    if !model.starts_with("moonshotai/")
+        && history[start..]
+            .iter()
+            .any(|m| m.role == "user" && m.text.contains("<image id=\""))
+    {
         model = crate::upload::VISION_MODEL.to_string();
     }
     let model = model;
-    let fail = |text: &str| app.store.add_message(conversation_id, "assistant", text, Some(&model), None, "error");
-    let last_user = history.iter().rev().find(|m| m.role == "user").map(|m| m.text.clone()).unwrap_or_default();
+    let fail = |text: &str| {
+        app.store.add_message(
+            conversation_id,
+            "assistant",
+            text,
+            Some(&model),
+            None,
+            "error",
+        )
+    };
+    let last_user = history
+        .iter()
+        .rev()
+        .find(|m| m.role == "user")
+        .map(|m| m.text.clone())
+        .unwrap_or_default();
     // 「覚えて」「忘れて」はモデルに頼まずに、その場で覚える・消す（MEM-02）
     if let Some(cmd) = crate::memory::command_of(&last_user) {
         let (said, learned) = match cmd {
-            crate::memory::Command::Remember(body) => crate::memory::remember_now(app, conversation_id, &body)?,
+            crate::memory::Command::Remember(body) => {
+                crate::memory::remember_now(app, conversation_id, &body)?
+            }
             crate::memory::Command::Forget(body) => (crate::memory::forget_now(app, &body)?, None),
         };
         let _ = tx.send(Event::Delta(said.clone())).await;
-        let msg = app.store.add_message(conversation_id, "assistant", &said, None, None, "ok")?;
+        let msg = app
+            .store
+            .add_message(conversation_id, "assistant", &said, None, None, "ok")?;
         if let Some(m) = learned {
             app.store.set_memory_message(m.id, msg.id)?;
         }
         return Ok(msg);
     }
     // 固定した記憶と、関係しそうな記憶を添える（MEM-03。送り先が「ローカルだけ」の会話では添えない）
-    let used = if crate::memory::local_only(app, conversation_id) { Vec::new() } else { crate::memory::related(app, &last_user) };
+    let used = if crate::memory::local_only(app, conversation_id) {
+        Vec::new()
+    } else {
+        crate::memory::related(app, &last_user)
+    };
     let Some((provider, model_id)) = model.split_once('/') else {
         return fail("モデルの名前は「プロバイダー/モデル」の形で選んでください");
     };
@@ -175,8 +237,16 @@ async fn reply_full(app: &Shared, conversation_id: &str, model: Option<&str>, ex
         return fail("モデルへの中継が動いていないので返事を作れません");
     };
     let mut system = match extra_system {
-        Some(x) => format!("{SYSTEM}\n{}\n{}\n{x}", crate::artifact::SYSTEM, now_line(crate::now_ms())),
-        None => format!("{SYSTEM}\n{}\n{}", crate::artifact::SYSTEM, now_line(crate::now_ms())),
+        Some(x) => format!(
+            "{SYSTEM}\n{}\n{}\n{x}",
+            crate::artifact::SYSTEM,
+            now_line(crate::now_ms())
+        ),
+        None => format!(
+            "{SYSTEM}\n{}\n{}",
+            crate::artifact::SYSTEM,
+            now_line(crate::now_ms())
+        ),
     };
     if !research {
         system.push('\n');
@@ -201,18 +271,33 @@ async fn reply_full(app: &Shared, conversation_id: &str, model: Option<&str>, ex
             past.push(json!({ "role": "user", "content": image_content(&app.store, &m.text, &mut images_left) }));
             continue;
         }
-        let text = crate::artifact::expand_for_model(&app.store, &history_text(&m.role, &m.text), &mut seen);
+        let text = crate::artifact::expand_for_model(
+            &app.store,
+            &history_text(&m.role, &m.text),
+            &mut seen,
+        );
         past.push(json!({ "role": m.role, "content": text }));
     }
     messages.extend(past.into_iter().rev());
     // Web 検索の鍵があるときだけ、道具をモデルに見せる
     let keys = app.keys();
-    let search_key = tokio::task::spawn_blocking(move || keys.read(&crate::keys::target(crate::search::KEY_NAME))).await.ok().flatten();
+    let search_key = tokio::task::spawn_blocking(move || {
+        keys.read(&crate::keys::target(crate::search::KEY_NAME))
+    })
+    .await
+    .ok()
+    .flatten();
     let search_base = app.search_base();
     if research && search_key.is_none() {
-        return fail("リサーチには Web 検索（Tavily）の鍵が要ります。設定の鍵の置き場で入れてください");
+        return fail(
+            "リサーチには Web 検索（Tavily）の鍵が要ります。設定の鍵の置き場で入れてください",
+        );
     }
-    let rounds = if research { RESEARCH_ROUNDS } else { SEARCH_ROUNDS };
+    let rounds = if research {
+        RESEARCH_ROUNDS
+    } else {
+        SEARCH_ROUNDS
+    };
     // 道具：Web 検索（鍵があるとき）と、作業を扱う道具（リサーチのときは渡さない。2026-12-02）
     let local_chat = crate::memory::local_only(app, conversation_id);
     let mut tools: Vec<Value> = Vec::new();
@@ -224,7 +309,11 @@ async fn reply_full(app: &Shared, conversation_id: &str, model: Option<&str>, ex
     }
     let mut searches = 0usize;
     let started = crate::now_ms();
-    let client = reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(5)).read_timeout(Duration::from_secs(300)).build();
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .connect_timeout(Duration::from_secs(5))
+        .read_timeout(Duration::from_secs(300))
+        .build();
     let Ok(client) = client else {
         return fail("中継につなぐ準備ができませんでした");
     };
@@ -326,13 +415,28 @@ async fn reply_full(app: &Shared, conversation_id: &str, model: Option<&str>, ex
                     let _ = tx.send(Event::Searching(q.clone())).await;
                     tracing::info!("会話: Web を検索する（{} 文字）", q.chars().count());
                     searches += 1;
-                    let cap = if research { RESEARCH_SEARCHES } else { CHAT_SEARCHES };
+                    let cap = if research {
+                        RESEARCH_SEARCHES
+                    } else {
+                        CHAT_SEARCHES
+                    };
                     if searches > cap {
-                        let why = if research { "検索の回数の上限です。ここまでの結果で報告書を書いてください" } else { "検索の回数の上限です。ここまでの結果で答えてください" };
+                        let why = if research {
+                            "検索の回数の上限です。ここまでの結果で報告書を書いてください"
+                        } else {
+                            "検索の回数の上限です。ここまでの結果で答えてください"
+                        };
                         messages.push(json!({ "role": "tool", "tool_call_id": c.id, "content": json!({ "error": why }).to_string() }));
                         continue;
                     }
-                    match crate::search::search(&search_base, search_key.as_deref().unwrap_or_default(), &q, research).await {
+                    match crate::search::search(
+                        &search_base,
+                        search_key.as_deref().unwrap_or_default(),
+                        &q,
+                        research,
+                    )
+                    .await
+                    {
                         Ok(found) => {
                             hits.extend(found.hits.iter().cloned());
                             images.extend(found.images.iter().cloned());
@@ -344,7 +448,9 @@ async fn reply_full(app: &Shared, conversation_id: &str, model: Option<&str>, ex
                                         order.push(&h.url);
                                     }
                                 }
-                                crate::search::tool_result_numbered(&found, |u| order.iter().position(|x| *x == u).map_or(0, |i| i + 1))
+                                crate::search::tool_result_numbered(&found, |u| {
+                                    order.iter().position(|x| *x == u).map_or(0, |i| i + 1)
+                                })
                             } else {
                                 crate::search::tool_result(&found)
                             }
@@ -352,10 +458,12 @@ async fn reply_full(app: &Shared, conversation_id: &str, model: Option<&str>, ex
                         Err(e) => json!({ "error": e }).to_string(),
                     }
                 }
-                (name, _) => match crate::work::assist::run(app, name, &c.arguments, local_chat).await {
-                    Some(r) => r,
-                    None => json!({ "error": "その道具はありません" }).to_string(),
-                },
+                (name, _) => {
+                    match crate::work::assist::run(app, name, &c.arguments, local_chat).await {
+                        Some(r) => r,
+                        None => json!({ "error": "その道具はありません" }).to_string(),
+                    }
+                }
             };
             messages.push(json!({ "role": "tool", "tool_call_id": c.id, "content": result }));
         }
@@ -367,22 +475,53 @@ async fn reply_full(app: &Shared, conversation_id: &str, model: Option<&str>, ex
     }
     let (usd, calls) = app.store.conversation_usd_since(conversation_id, started)?;
     let usd = (calls > 0).then_some(usd);
-    let footer = if research { crate::search::sources_footer_with(&hits, &images, crate::search::RESEARCH_SOURCES, true) } else { crate::search::sources_footer(&hits, &images) };
+    let footer = if research {
+        crate::search::sources_footer_with(&hits, &images, crate::search::RESEARCH_SOURCES, true)
+    } else {
+        crate::search::sources_footer(&hits, &images)
+    };
     if stopped {
         app.chat_stop_requested(conversation_id, false);
-        let note = if text.trim().is_empty() { STOPPED_EMPTY.to_string() } else { format!("{}\n{STOPPED_NOTE}", text.trim_end()) };
+        let note = if text.trim().is_empty() {
+            STOPPED_EMPTY.to_string()
+        } else {
+            format!("{}\n{STOPPED_NOTE}", text.trim_end())
+        };
         return add_reply(app, conversation_id, &note, &model, usd, "stopped");
     }
     if broken {
-        let note = if text.is_empty() { "返事の途中でつながりが切れました".to_string() } else { text };
+        let note = if text.is_empty() {
+            "返事の途中でつながりが切れました".to_string()
+        } else {
+            text
+        };
         return add_reply(app, conversation_id, &note, &model, usd, "stopped");
     }
     if text.trim().is_empty() {
-        let why = if cut { CUT_EMPTY } else { "モデルが空の返事を返しました" };
-        return app.store.add_message(conversation_id, "assistant", why, Some(&model), usd, "error");
+        let why = if cut {
+            CUT_EMPTY
+        } else {
+            "モデルが空の返事を返しました"
+        };
+        return app.store.add_message(
+            conversation_id,
+            "assistant",
+            why,
+            Some(&model),
+            usd,
+            "error",
+        );
     }
-    let text = if cut { format!("{}\n{CUT_NOTE}", text.trim_end()) } else { text };
-    let text = if footer.is_empty() { text } else { format!("{}{footer}", text.trim_end()) };
+    let text = if cut {
+        format!("{}\n{CUT_NOTE}", text.trim_end())
+    } else {
+        text
+    };
+    let text = if footer.is_empty() {
+        text
+    } else {
+        format!("{}{footer}", text.trim_end())
+    };
     let msg = add_reply(app, conversation_id, &text, &model, usd, "ok")?;
     if !used.is_empty() {
         let ids: Vec<i64> = used.iter().map(|m| m.id).collect();
@@ -392,9 +531,23 @@ async fn reply_full(app: &Shared, conversation_id: &str, model: Option<&str>, ex
 }
 
 /// 返事を残す：アーティファクトを取り出して版を足し、文の中を印にしてから記録し、版に返事を結ぶ
-fn add_reply(app: &AppState, conversation_id: &str, text: &str, model: &str, usd: Option<f64>, status: &str) -> crate::Result<Message> {
+fn add_reply(
+    app: &AppState,
+    conversation_id: &str,
+    text: &str,
+    model: &str,
+    usd: Option<f64>,
+    status: &str,
+) -> crate::Result<Message> {
     let (text, saved) = crate::artifact::store_reply(&app.store, conversation_id, text)?;
-    let msg = app.store.add_message(conversation_id, "assistant", &text, Some(model), usd, status)?;
+    let msg = app.store.add_message(
+        conversation_id,
+        "assistant",
+        &text,
+        Some(model),
+        usd,
+        status,
+    )?;
     for (id, v) in saved {
         app.store.set_artifact_message(&id, v, msg.id)?;
     }
@@ -407,7 +560,13 @@ fn now_line(ms: i64) -> String {
     const DAYS: [&str; 7] = ["日", "月", "火", "水", "木", "金", "土"];
     let local = ms + JST_MS;
     let minutes = local.rem_euclid(86_400_000) / 60_000;
-    format!("- 今は {}（{}）{:02}:{:02}（日本時間）です。", ymd(ms, JST_MS), DAYS[weekday_utc(local) as usize], minutes / 60, minutes % 60)
+    format!(
+        "- 今は {}（{}）{:02}:{:02}（日本時間）です。",
+        ymd(ms, JST_MS),
+        DAYS[weekday_utc(local) as usize],
+        minutes / 60,
+        minutes % 60
+    )
 }
 
 /// 道具の呼び出し 1 つ
@@ -424,9 +583,15 @@ pub struct ToolCalls(std::collections::BTreeMap<u64, ToolCall>);
 
 impl ToolCalls {
     pub fn push_line(&mut self, line: &str) {
-        let Some(data) = line.trim().strip_prefix("data:").map(str::trim) else { return };
-        let Ok(v) = serde_json::from_str::<Value>(data) else { return };
-        let Some(list) = v["choices"][0]["delta"]["tool_calls"].as_array() else { return };
+        let Some(data) = line.trim().strip_prefix("data:").map(str::trim) else {
+            return;
+        };
+        let Ok(v) = serde_json::from_str::<Value>(data) else {
+            return;
+        };
+        let Some(list) = v["choices"][0]["delta"]["tool_calls"].as_array() else {
+            return;
+        };
         for t in list {
             let c = self.0.entry(t["index"].as_u64().unwrap_or(0)).or_default();
             if let Some(id) = t["id"].as_str().filter(|s| !s.is_empty()) {
@@ -471,7 +636,9 @@ pub fn delta_of(line: &str) -> Option<String> {
 pub fn finish_of(line: &str) -> Option<String> {
     let data = line.trim().strip_prefix("data:")?.trim();
     let v: Value = serde_json::from_str(data).ok()?;
-    v["choices"][0]["finish_reason"].as_str().map(str::to_string)
+    v["choices"][0]["finish_reason"]
+        .as_str()
+        .map(str::to_string)
 }
 
 /// SSE の 1 行が、考えている途中（`reasoning_content`）か
@@ -492,10 +659,14 @@ pub fn reasoning_of(line: &str) -> Option<String> {
 /// 中継・上流が断ったときに会話に残す文（上流の文はアカウントの番号が入ることがあるので、中継の文だけを使う）
 fn refusal_text(status: u16, body: &[u8]) -> String {
     let v: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
-    let from_relay = v["error"]["type"].as_str().is_some_and(|t| t.starts_with("altair_"));
+    let from_relay = v["error"]["type"]
+        .as_str()
+        .is_some_and(|t| t.starts_with("altair_"));
     match (from_relay, v["error"]["message"].as_str()) {
         (true, Some(m)) => m.to_string(),
-        _ if status == 429 => "モデルが混んでいて断られました。少し待ってからもう一度送ってください".into(),
+        _ if status == 429 => {
+            "モデルが混んでいて断られました。少し待ってからもう一度送ってください".into()
+        }
         _ => format!("モデルが断りました（{status}）"),
     }
 }
@@ -521,32 +692,51 @@ pub fn with_files(text: &str, files: &[Attached]) -> std::result::Result<String,
     }
     let mut out = text.trim().to_string();
     for f in files {
-        let name: String = f.name.chars().filter(|c| !c.is_control() && !"\"<>".contains(*c)).take(120).collect();
+        let name: String = f
+            .name
+            .chars()
+            .filter(|c| !c.is_control() && !"\"<>".contains(*c))
+            .take(120)
+            .collect();
         let name = name.trim();
         if name.is_empty() {
             return Err("ファイルの名前がありません".into());
         }
         if f.text.contains('\0') {
-            return Err(format!("「{name}」は文字のファイルではありません（画像などは送れません）"));
+            return Err(format!(
+                "「{name}」は文字のファイルではありません（画像などは送れません）"
+            ));
         }
         if f.text.chars().count() > FILE_MAX {
-            return Err(format!("「{name}」が長すぎます（1 つ {FILE_MAX} 文字まで）"));
+            return Err(format!(
+                "「{name}」が長すぎます（1 つ {FILE_MAX} 文字まで）"
+            ));
         }
         // 中身に閉じの印があっても囲みが崩れないようにする
         let body = f.text.replace("\r\n", "\n").replace("</file>", "<\\/file>");
         if !out.is_empty() {
             out.push_str("\n\n");
         }
-        out.push_str(&format!("<file name=\"{name}\">\n{}\n</file>", body.trim_end_matches('\n')));
+        out.push_str(&format!(
+            "<file name=\"{name}\">\n{}\n</file>",
+            body.trim_end_matches('\n')
+        ));
     }
     Ok(out)
 }
 
 /// 会話の題名（最初のひとことの頭）
 pub fn title_of(text: &str) -> String {
-    let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("会話");
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("会話");
     // ファイルだけを送ったときは、そのファイルの名前
-    let line = line.strip_prefix("<file name=\"").and_then(|l| l.strip_suffix("\">")).unwrap_or(line);
+    let line = line
+        .strip_prefix("<file name=\"")
+        .and_then(|l| l.strip_suffix("\">"))
+        .unwrap_or(line);
     // 画像だけを送ったときは、その画像の名前
     let plain = crate::upload::plain(line);
     let line = plain.as_str();
@@ -563,22 +753,45 @@ mod tests {
 
     #[test]
     fn ファイルを囲んで付け_文字でないものと多すぎるものは断る() {
-        let f = |name: &str, text: &str| Attached { name: name.into(), text: text.into(), data: None };
+        let f = |name: &str, text: &str| Attached {
+            name: name.into(),
+            text: text.into(),
+            data: None,
+        };
         let s = with_files(" 見て ", &[f("a\".ts", "let x = 1;\r\n</file>\n")]).unwrap();
-        assert_eq!(s, "見て\n\n<file name=\"a.ts\">\nlet x = 1;\n<\\/file>\n</file>");
-        assert_eq!(with_files("", &[f("b.md", "# 見出し")]).unwrap(), "<file name=\"b.md\">\n# 見出し\n</file>");
-        assert!(with_files("", &[f("c.png", "\u{0}PNG")]).unwrap_err().contains("文字のファイルではありません"));
+        assert_eq!(
+            s,
+            "見て\n\n<file name=\"a.ts\">\nlet x = 1;\n<\\/file>\n</file>"
+        );
+        assert_eq!(
+            with_files("", &[f("b.md", "# 見出し")]).unwrap(),
+            "<file name=\"b.md\">\n# 見出し\n</file>"
+        );
+        assert!(
+            with_files("", &[f("c.png", "\u{0}PNG")])
+                .unwrap_err()
+                .contains("文字のファイルではありません")
+        );
         assert!(with_files("", &[f("d.txt", &"あ".repeat(FILE_MAX + 1))]).is_err());
         assert!(with_files("", &vec![f("e.txt", "x"); FILES_MAX + 1]).is_err());
         assert!(with_files("", &[f("  ", "x")]).is_err());
         // ファイルだけなら、題名はファイルの名前
-        assert_eq!(title_of(&with_files("", &[f("b.md", "# 見出し")]).unwrap()), "b.md");
+        assert_eq!(
+            title_of(&with_files("", &[f("b.md", "# 見出し")]).unwrap()),
+            "b.md"
+        );
     }
 
     #[test]
     fn 検索して答えた返事は_履歴でそうと分かる() {
-        let searched = format!("晴れです。{}\n- 題 https://a.example", crate::search::SOURCES_HEAD);
-        assert!(history_text("assistant", &searched).starts_with("[web_search で調べた結果をもとにした返事]\n晴れです。"));
+        let searched = format!(
+            "晴れです。{}\n- 題 https://a.example",
+            crate::search::SOURCES_HEAD
+        );
+        assert!(
+            history_text("assistant", &searched)
+                .starts_with("[web_search で調べた結果をもとにした返事]\n晴れです。")
+        );
         assert_eq!(history_text("assistant", "こんにちは"), "こんにちは");
         assert_eq!(history_text("user", &searched), searched);
         assert!(SYSTEM.contains("取り消したりしません"));
@@ -586,8 +799,14 @@ mod tests {
 
     #[test]
     fn 流す答えの行から文字だけを取り出す() {
-        assert_eq!(delta_of(r#"data: {"choices":[{"delta":{"content":"こんにちは"}}]}"#).as_deref(), Some("こんにちは"));
-        assert_eq!(delta_of(r#"data: {"choices":[],"usage":{"prompt_tokens":1}}"#), None);
+        assert_eq!(
+            delta_of(r#"data: {"choices":[{"delta":{"content":"こんにちは"}}]}"#).as_deref(),
+            Some("こんにちは")
+        );
+        assert_eq!(
+            delta_of(r#"data: {"choices":[],"usage":{"prompt_tokens":1}}"#),
+            None
+        );
         assert_eq!(delta_of("data: [DONE]"), None);
         assert_eq!(delta_of(": keep-alive"), None);
     }
@@ -596,7 +815,8 @@ mod tests {
     fn 断りの文は中継のものだけを使い_上流の文は出さない() {
         let relay = r#"{"error":{"message":"今月使ってよい額の上限に達したので、外部のモデルへの呼び出しを止めました","type":"altair_cap"}}"#;
         assert!(refusal_text(402, relay.as_bytes()).contains("上限"));
-        let upstream = br#"{"error":{"message":"account 12345 bad","type":"invalid_request_error"}}"#;
+        let upstream =
+            br#"{"error":{"message":"account 12345 bad","type":"invalid_request_error"}}"#;
         assert_eq!(refusal_text(400, upstream), "モデルが断りました（400）");
         assert!(refusal_text(429, upstream).contains("混んで"));
     }

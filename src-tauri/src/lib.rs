@@ -74,12 +74,19 @@ pub fn run() {
             let handle = app.handle().clone();
             ctx.state.on_toast(move |n| {
                 use tauri_plugin_notification::NotificationExt;
-                if let Err(e) = handle.notification().builder().title(&n.title).body(&n.body).show() {
+                if let Err(e) = handle
+                    .notification()
+                    .builder()
+                    .title(&n.title)
+                    .body(&n.body)
+                    .show()
+                {
                     tracing::warn!("Windows の通知を出せません: {e}");
                 }
             });
             let handle = app.handle().clone();
-            ctx.state.on_window(move |action| window_action(&handle, action));
+            ctx.state
+                .on_window(move |action| window_action(&handle, action));
             // 最新にしたあと、手伝いの台本が入れ替えて起動し直す（selfupdate.rs）
             let quit = app.handle().clone();
             ctx.state.on_quit(move || quit.exit(0));
@@ -90,7 +97,11 @@ pub fn run() {
             voice::setup(app.handle(), &state)?;
             // BGM：ほかのアプリが音を出したら止める
             other_audio::watch(app.handle());
-            tracing::info!("Altair {} を起動しました（トレイまで {} ms）", altair_core::VERSION, started.elapsed().as_millis());
+            tracing::info!(
+                "Altair {} を起動しました（トレイまで {} ms）",
+                altair_core::VERSION,
+                started.elapsed().as_millis()
+            );
             if !hidden {
                 show_main(app.handle())?;
             }
@@ -101,19 +112,31 @@ pub fn run() {
 
     app.run(|app, event| match event {
         // 窓を閉じただけなら終わらない（トレイに残る）。トレイの「終了」は code が Some で来る
-        tauri::RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
+        tauri::RunEvent::ExitRequested {
+            code: None, api, ..
+        } => api.prevent_exit(),
         // 「Windows に合わせる」の間に Windows の明るさが変わったら、タイトルバーの色をそろえ直す
-        tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::ThemeChanged(_), .. } => {
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::ThemeChanged(_),
+            ..
+        } => {
             if let (Some(w), Some(ctx)) = (app.get_webview_window(&label), app.try_state::<Ctx>()) {
                 caption::apply(&w, &ctx.state.settings().look);
             }
         }
         // 最小化したか・戻ったかを画面に知らせる（BGM を止める・流し直す。WebView2 は最小化しても document.hidden に
         // ならないことがあるため）。最小化すると Windows は大きさ 0 の Resized を送る
-        tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Resized(_), .. } => {
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Resized(_),
+            ..
+        } => {
             if let Some(w) = app.get_webview_window(&label) {
                 let shown = !w.is_minimized().unwrap_or(false) && w.is_visible().unwrap_or(true);
-                let _ = w.eval(format!("window.dispatchEvent(new CustomEvent('altair:shown',{{detail:{shown}}}))"));
+                let _ = w.eval(format!(
+                    "window.dispatchEvent(new CustomEvent('altair:shown',{{detail:{shown}}}))"
+                ));
             }
         }
         tauri::RunEvent::Exit => stop_server(app),
@@ -123,26 +146,45 @@ pub fn run() {
 
 /// 設定と DB を開き、内蔵サーバーを始める。だめなら、利用者に見せる理由を返す
 fn start_core(data_dir: &Path, user_home: &Path) -> Result<Ctx, String> {
-    std::fs::create_dir_all(data_dir).map_err(|e| format!("データの場所を作れません（{}）: {e}", data_dir.display()))?;
+    std::fs::create_dir_all(data_dir)
+        .map_err(|e| format!("データの場所を作れません（{}）: {e}", data_dir.display()))?;
     let settings_path = data_dir.join(home::SETTINGS_FILE);
-    let settings = Settings::load(&settings_path).map_err(|e| format!("設定のファイルを読めません（{}）: {e}", settings_path.display()))?;
+    let settings = Settings::load(&settings_path).map_err(|e| {
+        format!(
+            "設定のファイルを読めません（{}）: {e}",
+            settings_path.display()
+        )
+    })?;
     let db_path = data_dir.join(home::DB_FILE);
     let store = Store::open(&db_path).map_err(|e| format!("{e}\n\n{}", db_path.display()))?;
     let owner_key = server::auth::new_secret();
     let port = settings.port;
-    let state = AppState::new(store, settings, Some(settings_path), Some(owner_key.clone()));
+    let state = AppState::new(
+        store,
+        settings,
+        Some(settings_path),
+        Some(owner_key.clone()),
+    );
     let running = tauri::async_runtime::block_on(server::start(state.clone(), port)).map_err(|e| {
         format!("内蔵サーバーを 127.0.0.1:{port} で始められません。ほかのアプリがこの番号を使っているかもしれません（設定の port で変えられます）。\n\n{e}")
     })?;
-    let relay = tauri::async_runtime::block_on(relay::start(state.clone(), RelayConfig::production()))
-        .map_err(|e| format!("モデルへの中継を始められません。\n\n{e}"))?;
+    let relay =
+        tauri::async_runtime::block_on(relay::start(state.clone(), RelayConfig::production()))
+            .map_err(|e| format!("モデルへの中継を始められません。\n\n{e}"))?;
     state.set_chat_link(Some(relay.chat_link()));
     // OpenCode は使うときに起こす（ここでは起こし方を決めるだけ）
     let s = state.settings();
     // 作業用ユーザーが決まっていれば、そのユーザーで作業の場所の中で起こす（16 章。決まっていなければ持ち主のまま）
     let work_root_for_user = std::path::PathBuf::from(s.work_root.trim());
-    let work_user = (!s.work_user.trim().is_empty() && work_root_for_user.is_absolute()).then(|| (s.work_user.trim(), work_root_for_user.as_path()));
-    let plan = opencode::LaunchPlan::production(data_dir, &s.opencode_path, s.opencode_allow_net, &relay, work_user);
+    let work_user = (!s.work_user.trim().is_empty() && work_root_for_user.is_absolute())
+        .then(|| (s.work_user.trim(), work_root_for_user.as_path()));
+    let plan = opencode::LaunchPlan::production(
+        data_dir,
+        &s.opencode_path,
+        s.opencode_allow_net,
+        &relay,
+        work_user,
+    );
     state.set_opencode(Some(opencode::OpenCode::new(&state, plan)));
     state.set_mirror_root(work_user.map(|(_, w)| opencode::work_layout::mirrors(w)));
     state.set_work_user(work_user.map(|(u, _)| u.to_string()));
@@ -161,7 +203,10 @@ fn start_core(data_dir: &Path, user_home: &Path) -> Result<Ctx, String> {
         Ok(n) => tracing::info!("覚えてはいけなかった「今後も許す」を {n} 個消しました"),
         Err(e) => tracing::warn!("「今後も許す」を確かめられません: {e}"),
     }
-    tauri::async_runtime::spawn(altair_core::work::watch(std::sync::Arc::downgrade(&state), altair_core::power::KeepAwake::start()));
+    tauri::async_runtime::spawn(altair_core::work::watch(
+        std::sync::Arc::downgrade(&state),
+        altair_core::power::KeepAwake::start(),
+    ));
     // 声の部品（whisper.cpp・VOICEVOX）は使うときに起こし、5 分使わなければ止める
     state.voice().engines.set_dir(Some(data_dir.join("voice")));
     tauri::async_runtime::spawn(altair_core::voice::watch(std::sync::Arc::downgrade(&state)));
@@ -172,7 +217,9 @@ fn start_core(data_dir: &Path, user_home: &Path) -> Result<Ctx, String> {
         tauri::async_runtime::spawn(async move { st.voice().engines.warm(v.gpu).await });
     }
     // Vega からの要求は、Tailscale の自分のログインのときだけ受ける（読めるまでは受けない）
-    tauri::async_runtime::spawn(altair_core::tailscale::watch_login(std::sync::Arc::downgrade(&state)));
+    tauri::async_runtime::spawn(altair_core::tailscale::watch_login(
+        std::sync::Arc::downgrade(&state),
+    ));
     Ok(Ctx {
         server: Mutex::new(Some(running)),
         relay: Mutex::new(Some(relay)),
@@ -200,14 +247,22 @@ fn show_main(app: &AppHandle) -> tauri::Result<()> {
     }
     let ctx = app.state::<Ctx>();
     let look: Look = ctx.state.settings().look;
-    let w = webview_data::create_main(app, ctx.port, &ctx.owner_key, ctx.webview_dir.clone(), &look)?;
+    let w = webview_data::create_main(
+        app,
+        ctx.port,
+        &ctx.owner_key,
+        ctx.webview_dir.clone(),
+        &look,
+    )?;
     caption::apply(&w, &look);
     Ok(())
 }
 
 /// 画面のいちばん上の帯からの窓の操作。戻り値は、操作のあと最大化しているか
 fn window_action(app: &AppHandle, action: WindowAction) -> bool {
-    let Some(w) = app.get_webview_window(webview_data::MAIN) else { return false };
+    let Some(w) = app.get_webview_window(webview_data::MAIN) else {
+        return false;
+    };
     let done = match action {
         WindowAction::State => Ok(()),
         WindowAction::Minimize => w.minimize(),
@@ -234,7 +289,9 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let sep = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&open, &wake, &sep, &quit])?;
     TrayIconBuilder::with_id(TRAY)
-        .icon(tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?)
+        .icon(tauri::image::Image::from_bytes(include_bytes!(
+            "../icons/32x32.png"
+        ))?)
         .tooltip("Altair")
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -245,7 +302,12 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
                 open_main(tray.app_handle());
             }
         })
@@ -254,7 +316,9 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn stop_server(app: &AppHandle) {
-    let Some(ctx) = app.try_state::<Ctx>() else { return };
+    let Some(ctx) = app.try_state::<Ctx>() else {
+        return;
+    };
     tauri::async_runtime::block_on(ctx.state.voice().engines.stop_all());
     // 先に OpenCode（とその子）を止め、次に中継を止める（流している途中の答えは少しだけ待つ）
     if let Some(oc) = ctx.state.opencode() {
@@ -277,10 +341,19 @@ fn fatal(message: &str) {
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
-        let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+        let wide = |s: &str| {
+            s.encode_utf16()
+                .chain(std::iter::once(0))
+                .collect::<Vec<u16>>()
+        };
         let (text, title) = (wide(message), wide("Altair"));
         unsafe {
-            MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR);
+            MessageBoxW(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+                title.as_ptr(),
+                MB_OK | MB_ICONERROR,
+            );
         }
     }
     #[cfg(not(windows))]

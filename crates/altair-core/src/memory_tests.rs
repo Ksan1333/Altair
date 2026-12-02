@@ -19,7 +19,10 @@ async fn completions(State(f): State<F>, axum::Json(body): axum::Json<Value>) ->
     let stream = body["stream"].as_bool().unwrap_or(false);
     f.lock().unwrap().push(body);
     if stream {
-        let out = format!("data: {}\n\ndata: [DONE]\n\n", json!({ "choices": [{ "delta": { "content": "はい。" } }] }));
+        let out = format!(
+            "data: {}\n\ndata: [DONE]\n\n",
+            json!({ "choices": [{ "delta": { "content": "はい。" } }] })
+        );
         ([("content-type", "text/event-stream")], out)
     } else {
         let answer = json!({ "memories": [
@@ -28,64 +31,140 @@ async fn completions(State(f): State<F>, axum::Json(body): axum::Json<Value>) ->
             { "kind": "decision", "text": "前に取り消したこと" },
             { "kind": "weather", "text": "明日は晴れ" },
         ] });
-        ([("content-type", "application/json")], json!({ "choices": [{ "message": { "content": answer.to_string() } }] }).to_string())
+        (
+            [("content-type", "application/json")],
+            json!({ "choices": [{ "message": { "content": answer.to_string() } }] }).to_string(),
+        )
     }
 }
 
 async fn env() -> (Shared, F) {
     let f: F = Arc::default();
-    let app = Router::new().route("/deepseek/chat/completions", post(completions)).with_state(f.clone());
+    let app = Router::new()
+        .route("/deepseek/chat/completions", post(completions))
+        .with_state(f.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let st = AppState::new(Store::open_in_memory().unwrap(), Settings::default(), None, Some("owner".into()));
-    st.set_chat_link(Some(ChatLink { base: url, token: "t".into() }));
+    let st = AppState::new(
+        Store::open_in_memory().unwrap(),
+        Settings::default(),
+        None,
+        Some("owner".into()),
+    );
+    st.set_chat_link(Some(ChatLink {
+        base: url,
+        token: "t".into(),
+    }));
     (st, f)
 }
 
 fn system_of(body: &Value) -> String {
-    body["messages"][0]["content"].as_str().unwrap_or_default().to_string()
+    body["messages"][0]["content"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
 }
 
 #[tokio::test]
 async fn 頼みごとに固定した記憶と関係する記憶を添え_使った記憶を返事に結ぶ() {
     let (st, f) = env().await;
-    let pinned = st.store.add_memory(NewMemory { kind: "preference", text: "返事は短めがいい", source: "manual", ..Default::default() }).unwrap();
-    st.store.update_memory(pinned.id, None, None, Some(true)).unwrap();
-    let tea = st.store.add_memory(NewMemory { kind: "preference", text: "朝は紅茶が好き", source: "manual", ..Default::default() }).unwrap();
-    st.store.add_memory(NewMemory { kind: "project", text: "Basho は東京に置く", source: "manual", ..Default::default() }).unwrap();
+    let pinned = st
+        .store
+        .add_memory(NewMemory {
+            kind: "preference",
+            text: "返事は短めがいい",
+            source: "manual",
+            ..Default::default()
+        })
+        .unwrap();
+    st.store
+        .update_memory(pinned.id, None, None, Some(true))
+        .unwrap();
+    let tea = st
+        .store
+        .add_memory(NewMemory {
+            kind: "preference",
+            text: "朝は紅茶が好き",
+            source: "manual",
+            ..Default::default()
+        })
+        .unwrap();
+    st.store
+        .add_memory(NewMemory {
+            kind: "project",
+            text: "Basho は東京に置く",
+            source: "manual",
+            ..Default::default()
+        })
+        .unwrap();
     let conv = st.store.add_conversation("試し", "pc").unwrap();
-    st.store.add_message(&conv.id, "user", "おすすめの紅茶を教えて", None, None, "ok").unwrap();
+    st.store
+        .add_message(&conv.id, "user", "おすすめの紅茶を教えて", None, None, "ok")
+        .unwrap();
     let (tx, _rx) = mpsc::channel(64);
     let m = chat::reply(&st, &conv.id, None, tx).await.unwrap();
     let system = system_of(&f.lock().unwrap()[0]);
-    assert!(system.contains("返事は短めがいい") && system.contains("朝は紅茶が好き"), "{system}");
+    assert!(
+        system.contains("返事は短めがいい") && system.contains("朝は紅茶が好き"),
+        "{system}"
+    );
     assert!(!system.contains("Basho"), "関係ない記憶は添えない");
-    let used: Vec<i64> = st.store.used_memories_in(&conv.id).unwrap().into_iter().map(|(mid, x)| {
-        assert_eq!(mid, m.id);
-        x.id
-    }).collect();
+    let used: Vec<i64> = st
+        .store
+        .used_memories_in(&conv.id)
+        .unwrap()
+        .into_iter()
+        .map(|(mid, x)| {
+            assert_eq!(mid, m.id);
+            x.id
+        })
+        .collect();
     assert_eq!(used, vec![pinned.id, tea.id]);
 }
 
 #[tokio::test]
 async fn 止まった会話から候補を作り_鍵らしいものと取り消したものと種類の違うものは覚えない() {
     let (st, f) = env().await;
-    let gone = st.store.add_memory(NewMemory { kind: "decision", text: "前に取り消したこと", source: "auto", ..Default::default() }).unwrap();
+    let gone = st
+        .store
+        .add_memory(NewMemory {
+            kind: "decision",
+            text: "前に取り消したこと",
+            source: "auto",
+            ..Default::default()
+        })
+        .unwrap();
     st.store.delete_memory(gone.id).unwrap();
     let conv = st.store.add_conversation("試し", "pc").unwrap();
-    st.store.add_message(&conv.id, "user", "毎朝紅茶を飲んでるんだ", None, None, "ok").unwrap();
-    let reply = st.store.add_message(&conv.id, "assistant", "いいですね。", None, None, "ok").unwrap();
+    st.store
+        .add_message(&conv.id, "user", "毎朝紅茶を飲んでるんだ", None, None, "ok")
+        .unwrap();
+    let reply = st
+        .store
+        .add_message(&conv.id, "assistant", "いいですね。", None, None, "ok")
+        .unwrap();
     // まだ 5 分たっていなければ作らない
     crate::memory::tick(&st, crate::now_ms()).await;
     assert!(f.lock().unwrap().is_empty());
     crate::memory::tick(&st, crate::now_ms() + crate::memory::IDLE_MS + 1_000).await;
     let list = st.store.memories().unwrap();
-    assert_eq!(list.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["朝は紅茶を飲む"]);
-    assert_eq!((list[0].source.as_str(), list[0].message_id), ("auto", Some(reply.id)));
+    assert_eq!(
+        list.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+        ["朝は紅茶を飲む"]
+    );
+    assert_eq!(
+        (list[0].source.as_str(), list[0].message_id),
+        ("auto", Some(reply.id))
+    );
     let sent = f.lock().unwrap()[0].clone();
     assert_eq!(sent["stream"], false);
-    assert!(sent["messages"][1]["content"].as_str().unwrap().contains("持ち主：毎朝紅茶を飲んでるんだ"));
+    assert!(
+        sent["messages"][1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("持ち主：毎朝紅茶を飲んでるんだ")
+    );
     // 同じ会話は、新しく話すまで作り直さない
     crate::memory::tick(&st, crate::now_ms() + 2 * crate::memory::IDLE_MS).await;
     assert_eq!(f.lock().unwrap().len(), 1);
@@ -99,39 +178,83 @@ async fn 別の会話の候補作りはお互いを邪魔しない() {
     let a_app = Router::new()
         .route(
             "/deepseek/chat/completions",
-            post(move |State(f): State<F>, axum::Json(body): axum::Json<Value>| {
-                async move {
+            post(
+                move |State(f): State<F>, axum::Json(body): axum::Json<Value>| async move {
                     f.lock().unwrap().push(body);
                     a_received.notify_one();
                     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                    let answer = json!({ "memories": [{ "kind": "preference", "text": "夜は早く寝る" }] });
-                    ([("content-type", "application/json")], json!({ "choices": [{ "message": { "content": answer.to_string() } }] }).to_string())
-                }
-            }),
+                    let answer =
+                        json!({ "memories": [{ "kind": "preference", "text": "夜は早く寝る" }] });
+                    (
+                        [("content-type", "application/json")],
+                        json!({ "choices": [{ "message": { "content": answer.to_string() } }] })
+                            .to_string(),
+                    )
+                },
+            ),
         )
         .with_state(Arc::<Mutex<Vec<Value>>>::default());
     let a_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let a_url = format!("http://{}", a_listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(a_listener, a_app).await.unwrap() });
-    let a = AppState::new(Store::open_in_memory().unwrap(), Settings::default(), None, Some("owner".into()));
-    a.set_chat_link(Some(ChatLink { base: a_url, token: "t".into() }));
+    let a = AppState::new(
+        Store::open_in_memory().unwrap(),
+        Settings::default(),
+        None,
+        Some("owner".into()),
+    );
+    a.set_chat_link(Some(ChatLink {
+        base: a_url,
+        token: "t".into(),
+    }));
     let a_conv = a.store.add_conversation("試し", "pc").unwrap();
-    a.store.add_message(&a_conv.id, "user", "夜は早く寝てる", None, None, "ok").unwrap();
-    a.store.add_message(&a_conv.id, "assistant", "そうですね。", None, None, "ok").unwrap();
+    a.store
+        .add_message(&a_conv.id, "user", "夜は早く寝てる", None, None, "ok")
+        .unwrap();
+    a.store
+        .add_message(&a_conv.id, "assistant", "そうですね。", None, None, "ok")
+        .unwrap();
 
     let (b, _b_f) = env().await;
-    let b_gone = b.store.add_memory(NewMemory { kind: "decision", text: "前に取り消したこと", source: "auto", ..Default::default() }).unwrap();
+    let b_gone = b
+        .store
+        .add_memory(NewMemory {
+            kind: "decision",
+            text: "前に取り消したこと",
+            source: "auto",
+            ..Default::default()
+        })
+        .unwrap();
     b.store.delete_memory(b_gone.id).unwrap();
     let b_conv = b.store.add_conversation("試し", "pc").unwrap();
-    b.store.add_message(&b_conv.id, "user", "毎朝紅茶を飲んでるんだ", None, None, "ok").unwrap();
-    b.store.add_message(&b_conv.id, "assistant", "いいですね。", None, None, "ok").unwrap();
+    b.store
+        .add_message(
+            &b_conv.id,
+            "user",
+            "毎朝紅茶を飲んでるんだ",
+            None,
+            None,
+            "ok",
+        )
+        .unwrap();
+    b.store
+        .add_message(&b_conv.id, "assistant", "いいですね。", None, None, "ok")
+        .unwrap();
 
     // A の候補作りを始め、返事を待たせているところで B の候補作りを進める
     let a2 = a.clone();
-    let a_tick = tokio::spawn(async move { crate::memory::tick(&a2, crate::now_ms() + crate::memory::IDLE_MS + 1_000).await });
+    let a_tick = tokio::spawn(async move {
+        crate::memory::tick(&a2, crate::now_ms() + crate::memory::IDLE_MS + 1_000).await
+    });
     received.notified().await;
     crate::memory::tick(&b, crate::now_ms() + crate::memory::IDLE_MS + 1_000).await;
-    let texts: Vec<String> = b.store.memories().unwrap().into_iter().map(|m| m.text).collect();
+    let texts: Vec<String> = b
+        .store
+        .memories()
+        .unwrap()
+        .into_iter()
+        .map(|m| m.text)
+        .collect();
     assert_eq!(texts, vec!["朝は紅茶を飲む".to_string()]);
     a_tick.await.unwrap();
 }
@@ -140,12 +263,36 @@ async fn 別の会話の候補作りはお互いを邪魔しない() {
 async fn 送り先がローカルだけのリポジトリの会話では_記憶を添えず候補も作らない() {
     let (st, f) = env().await;
     let dir = tempfile::tempdir().unwrap();
-    let repo = st.store.add_repo(&crate::db::Repo { destination: "local".into(), ..crate::db::sample_repo(&dir.path().to_string_lossy()) }).unwrap();
-    let pinned = st.store.add_memory(NewMemory { kind: "preference", text: "返事は短めがいい", source: "manual", ..Default::default() }).unwrap();
-    st.store.update_memory(pinned.id, None, None, Some(true)).unwrap();
+    let repo = st
+        .store
+        .add_repo(&crate::db::Repo {
+            destination: "local".into(),
+            ..crate::db::sample_repo(&dir.path().to_string_lossy())
+        })
+        .unwrap();
+    let pinned = st
+        .store
+        .add_memory(NewMemory {
+            kind: "preference",
+            text: "返事は短めがいい",
+            source: "manual",
+            ..Default::default()
+        })
+        .unwrap();
+    st.store
+        .update_memory(pinned.id, None, None, Some(true))
+        .unwrap();
     let conv = st.store.add_conversation("試し", "pc").unwrap();
-    st.store.conn().execute("UPDATE conversations SET repo_id = ?1 WHERE id = ?2", [&repo.id, &conv.id]).unwrap();
-    st.store.add_message(&conv.id, "user", "この現場のコードの話", None, None, "ok").unwrap();
+    st.store
+        .conn()
+        .execute(
+            "UPDATE conversations SET repo_id = ?1 WHERE id = ?2",
+            [&repo.id, &conv.id],
+        )
+        .unwrap();
+    st.store
+        .add_message(&conv.id, "user", "この現場のコードの話", None, None, "ok")
+        .unwrap();
     let (tx, _rx) = mpsc::channel(64);
     chat::reply(&st, &conv.id, None, tx).await.unwrap();
     assert!(!system_of(&f.lock().unwrap()[0]).contains("返事は短めがいい"));
@@ -156,14 +303,62 @@ async fn 送り先がローカルだけのリポジトリの会話では_記憶�
 
 #[tokio::test]
 async fn 作業には固定したもの_リポジトリの名前が出るもの_決めたことと好みだけを添える() {
-    let st = AppState::new(Store::open_in_memory().unwrap(), Settings::default(), None, Some("owner".into()));
-    let pinned = st.store.add_memory(NewMemory { kind: "fact", text: "平日は昼に返事が遅い", source: "manual", ..Default::default() }).unwrap();
-    st.store.update_memory(pinned.id, None, None, Some(true)).unwrap();
-    let named = st.store.add_memory(NewMemory { kind: "project", text: "Sample のデータは東京に置く", source: "manual", ..Default::default() }).unwrap();
-    let liked = st.store.add_memory(NewMemory { kind: "preference", text: "アプリの一覧は名前の順がいい", source: "manual", ..Default::default() }).unwrap();
+    let st = AppState::new(
+        Store::open_in_memory().unwrap(),
+        Settings::default(),
+        None,
+        Some("owner".into()),
+    );
+    let pinned = st
+        .store
+        .add_memory(NewMemory {
+            kind: "fact",
+            text: "平日は昼に返事が遅い",
+            source: "manual",
+            ..Default::default()
+        })
+        .unwrap();
+    st.store
+        .update_memory(pinned.id, None, None, Some(true))
+        .unwrap();
+    let named = st
+        .store
+        .add_memory(NewMemory {
+            kind: "project",
+            text: "Sample のデータは東京に置く",
+            source: "manual",
+            ..Default::default()
+        })
+        .unwrap();
+    let liked = st
+        .store
+        .add_memory(NewMemory {
+            kind: "preference",
+            text: "アプリの一覧は名前の順がいい",
+            source: "manual",
+            ..Default::default()
+        })
+        .unwrap();
     // ありふれた言葉（アプリ）で当たるだけの別の話は送らない
-    st.store.add_memory(NewMemory { kind: "project", text: "[架空の]健康アプリの画面を作っている", source: "manual", ..Default::default() }).unwrap();
-    st.store.add_memory(NewMemory { kind: "fact", text: "アプリの一覧を眺めるのが好きな友達がいる", source: "manual", ..Default::default() }).unwrap();
-    let ids: Vec<i64> = crate::memory::related_to_work(&st, "Sample", "アプリの一覧の画面を足す").into_iter().map(|m| m.id).collect();
+    st.store
+        .add_memory(NewMemory {
+            kind: "project",
+            text: "[架空の]健康アプリの画面を作っている",
+            source: "manual",
+            ..Default::default()
+        })
+        .unwrap();
+    st.store
+        .add_memory(NewMemory {
+            kind: "fact",
+            text: "アプリの一覧を眺めるのが好きな友達がいる",
+            source: "manual",
+            ..Default::default()
+        })
+        .unwrap();
+    let ids: Vec<i64> = crate::memory::related_to_work(&st, "Sample", "アプリの一覧の画面を足す")
+        .into_iter()
+        .map(|m| m.id)
+        .collect();
     assert_eq!(ids, vec![pinned.id, named.id, liked.id]);
 }

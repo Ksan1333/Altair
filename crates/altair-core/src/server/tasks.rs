@@ -15,7 +15,10 @@ use std::path::PathBuf;
 
 fn view(st: &AppState, t: &Task) -> Value {
     let rate = st.settings().yen_per_usd;
-    let repo = t.repo_id.as_deref().and_then(|id| st.store.repo(id).ok().flatten());
+    let repo = t
+        .repo_id
+        .as_deref()
+        .and_then(|id| st.store.repo(id).ok().flatten());
     let mut v = serde_json::to_value(t).unwrap_or(Value::Null);
     v["yen"] = json!((t.spent_usd * rate * 100.0).round() / 100.0);
     v["repoName"] = json!(repo.map(|r| r.name));
@@ -47,7 +50,11 @@ pub struct ListQuery {
     status: Option<String>,
 }
 
-pub async fn list(_caller: Caller, State(st): State<Shared>, Query(q): Query<ListQuery>) -> ApiResult<Json<Value>> {
+pub async fn list(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Query(q): Query<ListQuery>,
+) -> ApiResult<Json<Value>> {
     let tasks = st.store.tasks(q.assignee.as_deref(), q.status.as_deref())?;
     // 規模（変えた行・使ったトークン）は git を読むので、別のスレッドで作る
     let st2 = st.clone();
@@ -77,12 +84,21 @@ fn scale(st: &AppState, t: &Task, v: &mut Value) {
         v["tokens"] = json!(u.hit + u.miss + u.cache_write + u.output);
     }
     let live = match (&t.worktree, &t.base_commit) {
-        (Some(wt), Some(base)) if PathBuf::from(wt).is_dir() => worktree_of(st, t, wt).and_then(|w| git::changed_files(&w, base).ok()),
+        (Some(wt), Some(base)) if PathBuf::from(wt).is_dir() => {
+            worktree_of(st, t, wt).and_then(|w| git::changed_files(&w, base).ok())
+        }
         _ => None,
     };
     let lines = match live {
-        Some(f) => Some(json!({ "files": f.len(), "added": f.iter().filter_map(|c| c.added).sum::<u64>(), "removed": f.iter().filter_map(|c| c.removed).sum::<u64>() })),
-        None => st.store.task_events(&t.id).ok().and_then(|ev| ev.into_iter().rev().find(|(_, k, _)| k == "stat").map(|(_, _, b)| b)),
+        Some(f) => Some(
+            json!({ "files": f.len(), "added": f.iter().filter_map(|c| c.added).sum::<u64>(), "removed": f.iter().filter_map(|c| c.removed).sum::<u64>() }),
+        ),
+        None => st.store.task_events(&t.id).ok().and_then(|ev| {
+            ev.into_iter()
+                .rev()
+                .find(|(_, k, _)| k == "stat")
+                .map(|(_, _, b)| b)
+        }),
     };
     v["lines"] = json!(lines);
 }
@@ -105,7 +121,12 @@ pub enum NewTask {
     },
     /// 自分の TODO
     #[serde(rename = "todo", rename_all = "camelCase")]
-    Todo { title: String, #[serde(default)] priority: i64, due_ms: Option<i64> },
+    Todo {
+        title: String,
+        #[serde(default)]
+        priority: i64,
+        due_ms: Option<i64>,
+    },
 }
 
 fn work_error(e: WorkError) -> ApiError {
@@ -116,9 +137,22 @@ fn work_error(e: WorkError) -> ApiError {
     }
 }
 
-pub async fn create(caller: Caller, State(st): State<Shared>, Json(n): Json<NewTask>) -> ApiResult<(StatusCode, Json<Value>)> {
+pub async fn create(
+    caller: Caller,
+    State(st): State<Shared>,
+    Json(n): Json<NewTask>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
     let task = match n {
-        NewTask::Edit { repo_id, title, goal, model, limit_yen, limit_min, start, start_at_ms } => {
+        NewTask::Edit {
+            repo_id,
+            title,
+            goal,
+            model,
+            limit_yen,
+            limit_min,
+            start,
+            start_at_ms,
+        } => {
             tracing::info!("{} から編集を頼まれました", caller.name());
             let start = match (start.as_deref().unwrap_or("now"), start_at_ms) {
                 ("now", _) => work::Start::Now,
@@ -126,11 +160,36 @@ pub async fn create(caller: Caller, State(st): State<Shared>, Json(n): Json<NewT
                 ("at", Some(t)) => work::Start::At(t),
                 _ => return Err(ApiError::bad_request("始める時刻が正しくありません")),
             };
-            work::start_edit(&st, EditRequest { repo_id, title, goal, model, limit_yen, limit_min, start, after: None }).await.map_err(work_error)?
+            work::start_edit(
+                &st,
+                EditRequest {
+                    repo_id,
+                    title,
+                    goal,
+                    model,
+                    limit_yen,
+                    limit_min,
+                    start,
+                    after: None,
+                },
+            )
+            .await
+            .map_err(work_error)?
         }
-        NewTask::Todo { title, priority, due_ms } => {
+        NewTask::Todo {
+            title,
+            priority,
+            due_ms,
+        } => {
             let title = checked_title(&title)?;
-            st.store.insert_task(&Task { title, assignee: "me".into(), status: "todo".into(), priority, due_ms, ..Default::default() })?
+            st.store.insert_task(&Task {
+                title,
+                assignee: "me".into(),
+                status: "todo".into(),
+                priority,
+                due_ms,
+                ..Default::default()
+            })?
         }
     };
     Ok((StatusCode::CREATED, Json(view(&st, &task))))
@@ -145,26 +204,50 @@ fn checked_title(title: &str) -> ApiResult<String> {
 }
 
 fn find(st: &AppState, id: &str) -> ApiResult<Task> {
-    st.store.task(id)?.ok_or_else(|| ApiError::not_found("その作業はありません"))
+    st.store
+        .task(id)?
+        .ok_or_else(|| ApiError::not_found("その作業はありません"))
 }
 
 /// 作業の worktree を、Altair が決めた git のフォルダーで扱う（.git ファイルは読まない）
 fn worktree_of(st: &AppState, t: &Task, wt: &str) -> Option<git::Wt> {
-    let repo = t.repo_id.as_deref().and_then(|r| st.store.repo(r).ok().flatten())?;
-    crate::work::worktree_of(st, &repo, &PathBuf::from(wt)).map_err(|e| tracing::warn!("作業 {} の worktree: {e}", t.id)).ok()
+    let repo = t
+        .repo_id
+        .as_deref()
+        .and_then(|r| st.store.repo(r).ok().flatten())?;
+    crate::work::worktree_of(st, &repo, &PathBuf::from(wt))
+        .map_err(|e| tracing::warn!("作業 {} の worktree: {e}", t.id))
+        .ok()
 }
 
 /// 詳しい画面：作業・使った量とキャッシュの命中率・記録・その作業の承認待ち・変えたファイル
-pub async fn detail(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+pub async fn detail(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
     let t = find(&st, &id)?;
     let usage = st.store.task_usage(&id)?;
-    let events: Vec<Value> = st.store.task_events(&id)?.into_iter().map(|(at, kind, body)| json!({ "atMs": at, "kind": kind, "body": body })).collect();
-    let approvals: Vec<_> = st.store.pending_approvals()?.into_iter().filter(|a| a.task_id.as_deref() == Some(id.as_str())).collect();
+    let events: Vec<Value> = st
+        .store
+        .task_events(&id)?
+        .into_iter()
+        .map(|(at, kind, body)| json!({ "atMs": at, "kind": kind, "body": body }))
+        .collect();
+    let approvals: Vec<_> = st
+        .store
+        .pending_approvals()?
+        .into_iter()
+        .filter(|a| a.task_id.as_deref() == Some(id.as_str()))
+        .collect();
     let files = match (&t.worktree, &t.base_commit) {
         (Some(wt), Some(base)) if PathBuf::from(wt).is_dir() => match worktree_of(&st, &t, wt) {
             Some(w) => {
                 let base = base.clone();
-                tokio::task::spawn_blocking(move || git::changed_files(&w, &base)).await.ok().and_then(Result::ok)
+                tokio::task::spawn_blocking(move || git::changed_files(&w, &base))
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
             }
             None => None,
         },
@@ -178,7 +261,11 @@ pub async fn detail(_caller: Caller, State(st): State<Shared>, Path(id): Path<St
         v["original"] = json!(o);
     }
     v["usage"] = json!(usage);
-    v["hitRate"] = json!(crate::pricing::hit_rate(usage.hit, usage.miss, usage.cache_write));
+    v["hitRate"] = json!(crate::pricing::hit_rate(
+        usage.hit,
+        usage.miss,
+        usage.cache_write
+    ));
     v["events"] = json!(events);
     v["approvals"] = json!(approvals);
     v["files"] = json!(files);
@@ -191,36 +278,57 @@ pub struct DiffQuery {
 }
 
 /// 1 つのファイルの差分
-pub async fn diff(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>, Query(q): Query<DiffQuery>) -> ApiResult<Json<Value>> {
+pub async fn diff(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+    Query(q): Query<DiffQuery>,
+) -> ApiResult<Json<Value>> {
     let t = find(&st, &id)?;
     if !git::safe_rel_path(&q.path) {
         return Err(ApiError::bad_request("ファイルの場所が正しくありません"));
     }
-    if let Some(repo) = t.repo_id.as_deref().and_then(|r| st.store.repo(r).ok().flatten())
+    if let Some(repo) = t
+        .repo_id
+        .as_deref()
+        .and_then(|r| st.store.repo(r).ok().flatten())
         && !repo.show_diff
     {
-        return Err(ApiError::forbidden("このリポジトリは差分を画面に出さない設定です"));
+        return Err(ApiError::forbidden(
+            "このリポジトリは差分を画面に出さない設定です",
+        ));
     }
     let (Some(wt), Some(base)) = (t.worktree.clone(), t.base_commit.clone()) else {
         return Err(ApiError::not_found("この作業には worktree がありません"));
     };
     let path = q.path.clone();
-    let w = worktree_of(&st, &t, &wt).ok_or_else(|| ApiError::not_found("この作業の worktree を確かめられません"))?;
+    let w = worktree_of(&st, &t, &wt)
+        .ok_or_else(|| ApiError::not_found("この作業の worktree を確かめられません"))?;
     let text = tokio::task::spawn_blocking(move || git::file_diff(&w, &base, &path))
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string()))?
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "git", e.to_string()))?;
     // 大きすぎる差分は切る（画面とスマホの通信のため）
     let cut: String = text.chars().take(200_000).collect();
-    Ok(Json(json!({ "path": q.path, "diff": cut, "truncated": cut.len() < text.len() })))
+    Ok(Json(
+        json!({ "path": q.path, "diff": cut, "truncated": cut.len() < text.len() }),
+    ))
 }
 
-pub async fn stop(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+pub async fn stop(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
     let t = work::interrupt(&st, &id).await.map_err(work_error)?;
     Ok(Json(view(&st, &t)))
 }
 
-pub async fn discard(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+pub async fn discard(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
     let t = work::discard(&st, &id).await.map_err(work_error)?;
     Ok(Json(view(&st, &t)))
 }
@@ -233,21 +341,40 @@ pub struct PlanAnswer {
 }
 
 /// 計画に答える（PC と Vega から）
-pub async fn answer_plan(caller: Caller, State(st): State<Shared>, Path(id): Path<String>, Json(a): Json<PlanAnswer>) -> ApiResult<Json<Value>> {
-    tracing::info!("{} が作業の計画に答えました（{}）", caller.name(), if a.approve { "承認" } else { "直す" });
-    let t = work::answer_plan(&st, &id, a.approve, a.note.as_deref()).await.map_err(work_error)?;
+pub async fn answer_plan(
+    caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+    Json(a): Json<PlanAnswer>,
+) -> ApiResult<Json<Value>> {
+    tracing::info!(
+        "{} が作業の計画に答えました（{}）",
+        caller.name(),
+        if a.approve { "承認" } else { "直す" }
+    );
+    let t = work::answer_plan(&st, &id, a.approve, a.note.as_deref())
+        .await
+        .map_err(work_error)?;
     Ok(Json(view(&st, &t)))
 }
 
 /// 順番待ちの作業を、待たずに今すぐ始める（M2-5）
-pub async fn start_now(caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+pub async fn start_now(
+    caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
     tracing::info!("{} が予約した作業を今すぐ始めました", caller.name());
     let t = work::start_now(&st, &id).await.map_err(work_error)?;
     Ok(Json(view(&st, &t)))
 }
 
 /// 取り込む（「見てから」の承認・取り込みで止めて聞いている作業のやり直し）
-pub async fn merge(caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+pub async fn merge(
+    caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
     tracing::info!("{} が作業の取り込みを選びました", caller.name());
     let t = work::approve_merge(&st, &id).await.map_err(work_error)?;
     Ok(Json(view(&st, &t)))
@@ -261,9 +388,16 @@ pub struct ResumeBody {
 }
 
 /// 中断した作業か、上限で止めた作業を続ける（上限を上げるときは新しい上限）
-pub async fn resume(caller: Caller, State(st): State<Shared>, Path(id): Path<String>, Json(b): Json<ResumeBody>) -> ApiResult<Json<Value>> {
+pub async fn resume(
+    caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+    Json(b): Json<ResumeBody>,
+) -> ApiResult<Json<Value>> {
     tracing::info!("{} が作業を再開しました", caller.name());
-    let t = work::resume(&st, &id, b.limit_yen, b.limit_min).await.map_err(work_error)?;
+    let t = work::resume(&st, &id, b.limit_yen, b.limit_min)
+        .await
+        .map_err(work_error)?;
     Ok(Json(view(&st, &t)))
 }
 
@@ -274,9 +408,16 @@ pub struct RetryBody {
 }
 
 /// 止めて聞いている作業をやり直す
-pub async fn retry(caller: Caller, State(st): State<Shared>, Path(id): Path<String>, Json(b): Json<RetryBody>) -> ApiResult<Json<Value>> {
+pub async fn retry(
+    caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+    Json(b): Json<RetryBody>,
+) -> ApiResult<Json<Value>> {
     tracing::info!("{} が作業のやり直しを選びました", caller.name());
-    let t = work::retry(&st, &id, b.model.as_deref()).await.map_err(work_error)?;
+    let t = work::retry(&st, &id, b.model.as_deref())
+        .await
+        .map_err(work_error)?;
     Ok(Json(view(&st, &t)))
 }
 
@@ -292,37 +433,61 @@ pub struct EditTodo {
 }
 
 /// 自分のタスクを変える（作業は止める・捨てるで変える）
-pub async fn update(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>, Json(e): Json<EditTodo>) -> ApiResult<Json<Value>> {
+pub async fn update(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+    Json(e): Json<EditTodo>,
+) -> ApiResult<Json<Value>> {
     let t = find(&st, &id)?;
     if t.assignee != "me" {
-        return Err(ApiError::bad_request("Altair の作業は、止める・捨てるで変えてください"));
+        return Err(ApiError::bad_request(
+            "Altair の作業は、止める・捨てるで変えてください",
+        ));
     }
     if !matches!(e.status.as_str(), "todo" | "done") {
         return Err(ApiError::bad_request("状態は todo か done にしてください"));
     }
-    st.store.edit_task(&id, &checked_title(&e.title)?, e.priority, e.due_ms)?;
+    st.store
+        .edit_task(&id, &checked_title(&e.title)?, e.priority, e.due_ms)?;
     st.store.set_task_status(&id, &e.status, &[], None)?;
     Ok(Json(view(&st, &find(&st, &id)?)))
 }
 
 /// 自分のタスクを消す（作業は使った金額の記録のために残す）
-pub async fn remove(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+pub async fn remove(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+) -> ApiResult<StatusCode> {
     let t = find(&st, &id)?;
     if t.assignee != "me" {
-        return Err(ApiError::bad_request("Altair の作業は消せません（捨てると worktree だけを消します）"));
+        return Err(ApiError::bad_request(
+            "Altair の作業は消せません（捨てると worktree だけを消します）",
+        ));
     }
     st.store.remove_task(&id)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// 止めた作業を Claude に回す（AUTO-08）：その worktree で `claude remote-control` を開く。Vega から押しても PC に開く
-pub async fn to_claude(caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let t = work::hand_to_claude(&st, &id, caller.name()).await.map_err(work_error)?;
+pub async fn to_claude(
+    caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let t = work::hand_to_claude(&st, &id, caller.name())
+        .await
+        .map_err(work_error)?;
     Ok(Json(view(&st, &t)))
 }
 
 /// 作業のやりとり（モデルの文・考えたこと・道具の使い方・持ち主の一言）。動いている作業は OpenCode から読み直す
-pub async fn talk(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+pub async fn talk(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
     let (entries, live) = work::transcript(&st, &id).await.map_err(work_error)?;
     Ok(Json(json!({ "entries": entries, "live": live })))
 }
@@ -333,7 +498,12 @@ pub struct SayBody {
 }
 
 /// 作業に話しかける（計画の承認待ちなら直してもらう・動いていれば一言を送る・止まっていれば続きを頼む）
-pub async fn say(caller: Caller, State(st): State<Shared>, Path(id): Path<String>, Json(b): Json<SayBody>) -> ApiResult<Json<Value>> {
+pub async fn say(
+    caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+    Json(b): Json<SayBody>,
+) -> ApiResult<Json<Value>> {
     tracing::info!("{} が作業に話しかけました", caller.name());
     let t = work::say(&st, &id, &b.text).await.map_err(work_error)?;
     Ok(Json(view(&st, &t)))
@@ -347,8 +517,15 @@ pub struct SplitBody {
 }
 
 /// 大きな頼みを作業に分ける案を作る（まだ頼まない。画面で見て直してから batch で頼む）
-pub async fn split(caller: Caller, State(st): State<Shared>, Json(b): Json<SplitBody>) -> ApiResult<Json<Value>> {
-    let repo = st.store.repo(&b.repo_id)?.ok_or_else(|| ApiError::not_found("そのリポジトリは登録されていません"))?;
+pub async fn split(
+    caller: Caller,
+    State(st): State<Shared>,
+    Json(b): Json<SplitBody>,
+) -> ApiResult<Json<Value>> {
+    let repo = st
+        .store
+        .repo(&b.repo_id)?
+        .ok_or_else(|| ApiError::not_found("そのリポジトリは登録されていません"))?;
     tracing::info!("{} から頼みの分け方を頼まれました", caller.name());
     let (parts, notes) = work::split(&st, &repo, &b.goal).await.map_err(work_error)?;
     Ok(Json(json!({ "parts": parts, "notes": notes })))
@@ -369,8 +546,28 @@ pub struct BatchBody {
 }
 
 /// 分けた作業を順に頼む
-pub async fn batch(caller: Caller, State(st): State<Shared>, Json(b): Json<BatchBody>) -> ApiResult<(StatusCode, Json<Value>)> {
-    tracing::info!("{} から分けた作業（{} 個）を頼まれました", caller.name(), b.parts.len());
-    let tasks = work::start_batch(&st, &b.repo_id, &b.parts, b.original.as_deref(), b.model.as_deref(), (b.limit_yen, b.limit_min)).await.map_err(work_error)?;
-    Ok((StatusCode::CREATED, Json(json!({ "tasks": tasks.iter().map(|t| view(&st, t)).collect::<Vec<_>>() }))))
+pub async fn batch(
+    caller: Caller,
+    State(st): State<Shared>,
+    Json(b): Json<BatchBody>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    tracing::info!(
+        "{} から分けた作業（{} 個）を頼まれました",
+        caller.name(),
+        b.parts.len()
+    );
+    let tasks = work::start_batch(
+        &st,
+        &b.repo_id,
+        &b.parts,
+        b.original.as_deref(),
+        b.model.as_deref(),
+        (b.limit_yen, b.limit_min),
+    )
+    .await
+    .map_err(work_error)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "tasks": tasks.iter().map(|t| view(&st, t)).collect::<Vec<_>>() })),
+    ))
 }

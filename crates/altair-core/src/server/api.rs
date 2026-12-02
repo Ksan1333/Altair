@@ -14,7 +14,9 @@ pub async fn ping() -> Json<Value> {
 
 /// 自分（PC の窓か、ペアリングした端末か）
 pub async fn me(caller: Caller) -> Json<Value> {
-    Json(json!({ "owner": caller.is_owner(), "deviceName": caller.name(), "version": crate::VERSION }))
+    Json(
+        json!({ "owner": caller.is_owner(), "deviceName": caller.name(), "version": crate::VERSION }),
+    )
 }
 
 /// 見た目の設定（PC と Vega で 1 つ）
@@ -22,7 +24,11 @@ pub async fn get_look(_caller: Caller, State(st): State<Shared>) -> Json<Look> {
     Json(st.settings().look)
 }
 
-pub async fn put_look(_caller: Caller, State(st): State<Shared>, Json(look): Json<Look>) -> ApiResult<Json<Look>> {
+pub async fn put_look(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Json(look): Json<Look>,
+) -> ApiResult<Json<Look>> {
     let s = st.update_settings(|s| s.look = look.clamped())?;
     st.notify_look(s.look);
     Ok(Json(s.look))

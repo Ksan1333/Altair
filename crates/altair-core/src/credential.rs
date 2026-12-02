@@ -5,7 +5,12 @@
 /// 資格情報の中身（バイト列）を文字にする。cmdkey と多くの道具は UTF-16LE で入れる
 pub fn decode_blob(b: &[u8]) -> String {
     if b.len() >= 2 && b.len().is_multiple_of(2) {
-        let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+        let units: Vec<u16> = b
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .collect();
         if let Ok(s) = String::from_utf16(&units)
             && s.chars().all(|c| (' '..='~').contains(&c))
         {
@@ -18,7 +23,9 @@ pub fn decode_blob(b: &[u8]) -> String {
 /// 汎用の資格情報を読む。なければ（空なら）None
 #[cfg(windows)]
 pub fn read(target: &str) -> Option<String> {
-    use windows_sys::Win32::Security::Credentials::{CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW};
+    use windows_sys::Win32::Security::Credentials::{
+        CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW,
+    };
     let name: Vec<u16> = target.encode_utf16().chain(Some(0)).collect();
     let mut p: *mut CREDENTIALW = std::ptr::null_mut();
     // SAFETY: name は 0 で終わる UTF-16。成功したら p は CredFree で返すまで有効
@@ -32,7 +39,10 @@ pub fn read(target: &str) -> Option<String> {
         let text = if c.CredentialBlobSize == 0 || c.CredentialBlob.is_null() {
             String::new()
         } else {
-            decode_blob(std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize))
+            decode_blob(std::slice::from_raw_parts(
+                c.CredentialBlob,
+                c.CredentialBlobSize as usize,
+            ))
         };
         CredFree(p as *const _);
         text
@@ -49,10 +59,15 @@ pub fn read(_target: &str) -> Option<String> {
 /// 汎用の資格情報を書く（この Windows ユーザーで、ログオンをまたいで残す）。中身は UTF-16LE で入れる（cmdkey と同じ）
 #[cfg(windows)]
 pub fn write(target: &str, secret: &str) -> std::io::Result<()> {
-    use windows_sys::Win32::Security::Credentials::{CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredWriteW};
+    use windows_sys::Win32::Security::Credentials::{
+        CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredWriteW,
+    };
     let mut name: Vec<u16> = target.encode_utf16().chain(Some(0)).collect();
     let mut user: Vec<u16> = "altair".encode_utf16().chain(Some(0)).collect();
-    let mut blob: Vec<u8> = secret.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+    let mut blob: Vec<u8> = secret
+        .encode_utf16()
+        .flat_map(|u| u.to_le_bytes())
+        .collect();
     let cred = CREDENTIALW {
         Flags: 0,
         Type: CRED_TYPE_GENERIC,
@@ -72,7 +87,11 @@ pub fn write(target: &str, secret: &str) -> std::io::Result<()> {
     let ok = unsafe { CredWriteW(&cred, 0) };
     // 中身の写しを残さない
     blob.iter_mut().for_each(|b| *b = 0);
-    if ok == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+    if ok == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
 }
 
 #[cfg(not(windows))]
@@ -91,7 +110,11 @@ pub fn delete(target: &str) -> std::io::Result<()> {
         return Ok(());
     }
     let e = std::io::Error::last_os_error();
-    if e.raw_os_error() == Some(ERROR_NOT_FOUND as i32) { Ok(()) } else { Err(e) }
+    if e.raw_os_error() == Some(ERROR_NOT_FOUND as i32) {
+        Ok(())
+    } else {
+        Err(e)
+    }
 }
 
 #[cfg(not(windows))]
@@ -105,7 +128,10 @@ mod tests {
 
     #[test]
     fn 中身の読み方() {
-        let utf16: Vec<u8> = "sk-test-key".encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        let utf16: Vec<u8> = "sk-test-key"
+            .encode_utf16()
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
         assert_eq!(decode_blob(&utf16), "sk-test-key");
         assert_eq!(decode_blob(b"sk-test-key"), "sk-test-key");
         // 奇数の長さや、UTF-16 として読むと記号以外になるものは UTF-8 で読む
@@ -119,12 +145,17 @@ mod tests {
     #[test]
     #[ignore]
     fn credential_本物で書いて読んで消す() {
-        use windows_sys::Win32::Security::Credentials::{CRED_PERSIST_SESSION, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredWriteW};
+        use windows_sys::Win32::Security::Credentials::{
+            CRED_PERSIST_SESSION, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredWriteW,
+        };
         let target = format!("altair.selftest-{}", crate::new_id());
         let secret = "selftest-not-a-real-key";
         let mut name: Vec<u16> = target.encode_utf16().chain(Some(0)).collect();
         let mut user: Vec<u16> = "altair".encode_utf16().chain(Some(0)).collect();
-        let mut blob: Vec<u8> = secret.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        let mut blob: Vec<u8> = secret
+            .encode_utf16()
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
         // SAFETY: すべての指す先は、この関数の間だけ生きる Vec
         let cred = CREDENTIALW {
             Flags: 0,

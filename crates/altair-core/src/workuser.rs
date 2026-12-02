@@ -17,12 +17,18 @@ pub const DEFAULT_USER: &str = "altair-work";
 
 /// ユーザー名として使えるか（台本に埋めるので、英数字と - _ だけ）
 pub fn valid_name(u: &str) -> bool {
-    !u.is_empty() && u.len() <= 20 && u.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    !u.is_empty()
+        && u.len() <= 20
+        && u.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// 作業の場所として使えるか（絶対パスで、台本を壊す文字がない）
 pub fn valid_root(p: &str) -> bool {
-    Path::new(p).is_absolute() && !p.chars().any(|c| matches!(c, '\'' | '"' | '`' | '$' | '\n' | '\r' | ';'))
+    Path::new(p).is_absolute()
+        && !p
+            .chars()
+            .any(|c| matches!(c, '\'' | '"' | '`' | '$' | '\n' | '\r' | ';'))
 }
 
 /// 合言葉：32 文字。大文字・小文字・数字・記号を 1 つ以上（Windows の複雑さの決まりに合うように）。紛らわしい字は使わない
@@ -33,7 +39,10 @@ pub fn new_password() -> String {
     const SYM: &[u8] = b"-_.!#%+=";
     let mut rng = rand::rng();
     let all: Vec<u8> = [UP, LOW, DIG, SYM].concat();
-    let mut v: Vec<u8> = [UP, LOW, DIG, SYM].iter().map(|set| set[rng.random_range(0..set.len())]).collect();
+    let mut v: Vec<u8> = [UP, LOW, DIG, SYM]
+        .iter()
+        .map(|set| set[rng.random_range(0..set.len())])
+        .collect();
     while v.len() < 32 {
         v.push(all[rng.random_range(0..all.len())]);
     }
@@ -98,8 +107,13 @@ pub fn run_elevated(script_path: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let inner = format!("'\"{}\"'", script_path.display().to_string().replace('\'', "''"));
-        let cmd = format!("Start-Process -FilePath powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',{inner})");
+        let inner = format!(
+            "'\"{}\"'",
+            script_path.display().to_string().replace('\'', "''")
+        );
+        let cmd = format!(
+            "Start-Process -FilePath powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',{inner})"
+        );
         let st = std::process::Command::new("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-Command", &cmd])
             .stdin(std::process::Stdio::null())
@@ -107,7 +121,9 @@ pub fn run_elevated(script_path: &Path) -> Result<(), String> {
             .status()
             .map_err(|e| format!("PowerShell を動かせません: {e}"))?;
         if !st.success() {
-            return Err("管理者の確認で「いいえ」が押されたか、管理者として動かせませんでした".into());
+            return Err(
+                "管理者の確認で「いいえ」が押されたか、管理者として動かせませんでした".into(),
+            );
         }
         Ok(())
     }
@@ -126,20 +142,36 @@ pub enum Made {
 }
 
 /// 作業用ユーザーを用意する。`run` は台本を管理者で動かすもの（試験では偽物を渡す）
-pub fn setup(user: &str, root: &str, keys: &SharedKeys, run: impl Fn(&Path) -> Result<(), String>) -> Result<Made, String> {
+pub fn setup(
+    user: &str,
+    root: &str,
+    keys: &SharedKeys,
+    run: impl Fn(&Path) -> Result<(), String>,
+) -> Result<Made, String> {
     if !valid_name(user) {
-        return Err("作業用ユーザーの名前は、英数字と - _ だけ（20 文字まで）にしてください".into());
+        return Err(
+            "作業用ユーザーの名前は、英数字と - _ だけ（20 文字まで）にしてください".into(),
+        );
     }
     if !valid_root(root) {
         return Err("作業の場所（workRoot）が正しくありません".into());
     }
-    let dir: PathBuf = std::env::temp_dir().join(format!("altair-wu-{:08x}", rand::rng().random::<u32>()));
+    let dir: PathBuf =
+        std::env::temp_dir().join(format!("altair-wu-{:08x}", rand::rng().random::<u32>()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("一時フォルダーを作れません: {e}"))?;
     let out = (|| {
         let pw = new_password();
-        let (pw_file, result, ps1) = (dir.join("p.txt"), dir.join("result.txt"), dir.join("setup.ps1"));
+        let (pw_file, result, ps1) = (
+            dir.join("p.txt"),
+            dir.join("result.txt"),
+            dir.join("setup.ps1"),
+        );
         std::fs::write(&pw_file, &pw).map_err(|e| format!("一時ファイルを書けません: {e}"))?;
-        std::fs::write(&ps1, script(user, root, &crate::acl::owner(), &pw_file, &result)).map_err(|e| format!("台本を書けません: {e}"))?;
+        std::fs::write(
+            &ps1,
+            script(user, root, &crate::acl::owner(), &pw_file, &result),
+        )
+        .map_err(|e| format!("台本を書けません: {e}"))?;
         let ran = run(&ps1);
         let _ = std::fs::remove_file(&pw_file);
         let said = std::fs::read_to_string(&result).unwrap_or_default();
@@ -148,7 +180,11 @@ pub fn setup(user: &str, root: &str, keys: &SharedKeys, run: impl Fn(&Path) -> R
             "ok created" => Made::Created,
             "ok reset" => Made::Reset,
             _ => {
-                let why = said.strip_prefix("error ").map(str::to_string).or(ran.err()).unwrap_or_else(|| "理由は分かりません".into());
+                let why = said
+                    .strip_prefix("error ")
+                    .map(str::to_string)
+                    .or(ran.err())
+                    .unwrap_or_else(|| "理由は分かりません".into());
                 return Err(format!("作業用ユーザーを用意できませんでした（{why}）"));
             }
         };
@@ -167,7 +203,11 @@ mod tests {
     fn 合言葉は長く_複雑さの決まりに合い_毎回違う() {
         let a = new_password();
         assert_eq!(a.len(), 32);
-        assert!(a.chars().any(|c| c.is_ascii_uppercase()) && a.chars().any(|c| c.is_ascii_lowercase()) && a.chars().any(|c| c.is_ascii_digit()));
+        assert!(
+            a.chars().any(|c| c.is_ascii_uppercase())
+                && a.chars().any(|c| c.is_ascii_lowercase())
+                && a.chars().any(|c| c.is_ascii_digit())
+        );
         assert!(a.chars().any(|c| "-_.!#%+=".contains(c)));
         assert!(crate::keys::validate(&a).is_ok());
         assert_ne!(a, new_password());
@@ -187,24 +227,61 @@ mod tests {
 
     #[test]
     fn 台本は_asciiだけで_合言葉を書かず_読んだらすぐ消す() {
-        let s = script("altair-work", r"C:\AltairWork", r"PC\[持ち主]", Path::new(r"C:\t\p.txt"), Path::new(r"C:\t\r.txt"));
-        assert!(s.lines().filter(|l| !l.contains("[持ち主]")).all(|l| l.is_ascii()));
+        let s = script(
+            "altair-work",
+            r"C:\AltairWork",
+            r"PC\[持ち主]",
+            Path::new(r"C:\t\p.txt"),
+            Path::new(r"C:\t\r.txt"),
+        );
+        assert!(
+            s.lines()
+                .filter(|l| !l.contains("[持ち主]"))
+                .all(|l| l.is_ascii())
+        );
         assert!(s.contains("Remove-Item -LiteralPath $pwFile -Force"));
-        assert!(s.contains("Set-LocalUser") && s.contains("New-LocalUser") && s.contains("S-1-5-32-545"));
+        assert!(
+            s.contains("Set-LocalUser")
+                && s.contains("New-LocalUser")
+                && s.contains("S-1-5-32-545")
+        );
         // 既にあるレジストリのキーを New-Item -Force で作り直さない（中の値が消えるため）
         assert!(s.contains("if (-not (Test-Path -LiteralPath $key))"));
         assert!(s.contains("$owner = 'PC\\[持ち主]'"));
         // 引用符は 2 重にして埋める
-        assert!(script("u", r"C:\x", "o'o", Path::new("p"), Path::new("r")).contains("$owner = 'o''o'"));
+        assert!(
+            script("u", r"C:\x", "o'o", Path::new("p"), Path::new("r")).contains("$owner = 'o''o'")
+        );
         // PowerShell の構文として読める（動かさずに読むだけ）
         #[cfg(windows)]
         {
             let dir = tempfile::tempdir().unwrap();
             let f = dir.path().join("s.ps1");
-            std::fs::write(&f, script("altair-work", r"C:\AltairWork", r"PC\owner", Path::new(r"C:\t\p.txt"), Path::new(r"C:\t\r.txt"))).unwrap();
-            let check = format!("$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('{}',[ref]$null,[ref]$e);$e.Count", f.display());
-            let out = std::process::Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &check]).output().unwrap();
-            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "0", "{}", String::from_utf8_lossy(&out.stderr));
+            std::fs::write(
+                &f,
+                script(
+                    "altair-work",
+                    r"C:\AltairWork",
+                    r"PC\owner",
+                    Path::new(r"C:\t\p.txt"),
+                    Path::new(r"C:\t\r.txt"),
+                ),
+            )
+            .unwrap();
+            let check = format!(
+                "$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('{}',[ref]$null,[ref]$e);$e.Count",
+                f.display()
+            );
+            let out = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", &check])
+                .output()
+                .unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout).trim(),
+                "0",
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
         }
     }
 
@@ -215,7 +292,15 @@ mod tests {
         // 偽の管理者：台本から合言葉のファイルと結果のファイルを読み取り、合言葉を覚えてから結果を書く
         let made = setup("altair-work", r"C:\AltairWork", &keys, |ps1| {
             let s = std::fs::read_to_string(ps1).unwrap();
-            let pick = |name: &str| s.lines().find(|l| l.starts_with(name)).unwrap().split('\'').nth(1).unwrap().to_string();
+            let pick = |name: &str| {
+                s.lines()
+                    .find(|l| l.starts_with(name))
+                    .unwrap()
+                    .split('\'')
+                    .nth(1)
+                    .unwrap()
+                    .to_string()
+            };
             let pw = std::fs::read_to_string(pick("$pwFile")).unwrap();
             *seen.lock().unwrap() = pw;
             std::fs::write(pick("$result"), "\u{feff}ok created\r\n").unwrap();
@@ -228,13 +313,23 @@ mod tests {
         assert_eq!(stored.len(), 32);
         // UAC で「いいえ」：何も入れない
         let keys2: SharedKeys = std::sync::Arc::new(crate::keys::MemoryStore::default());
-        let e = setup("altair-work", r"C:\AltairWork", &keys2, |_| Err("いいえ".into())).unwrap_err();
+        let e = setup("altair-work", r"C:\AltairWork", &keys2, |_| {
+            Err("いいえ".into())
+        })
+        .unwrap_err();
         assert!(e.contains("いいえ"), "{e}");
         assert!(!keys2.has(&crate::keys::target("work-user")));
         // 台本の中で失敗した理由はそのまま伝える
         let e = setup("altair-work", r"C:\AltairWork", &keys2, |ps1| {
             let s = std::fs::read_to_string(ps1).unwrap();
-            let r = s.lines().find(|l| l.starts_with("$result")).unwrap().split('\'').nth(1).unwrap().to_string();
+            let r = s
+                .lines()
+                .find(|l| l.starts_with("$result"))
+                .unwrap()
+                .split('\'')
+                .nth(1)
+                .unwrap()
+                .to_string();
             std::fs::write(r, "error icacls failed").unwrap();
             Err("x".into())
         })

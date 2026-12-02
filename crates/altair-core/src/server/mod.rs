@@ -10,13 +10,13 @@ mod error;
 mod keys;
 mod ksanhub;
 mod live;
-mod update;
 mod memories;
 mod notices;
 mod pairing;
 mod repos;
 mod spend;
 mod tasks;
+mod update;
 mod voice;
 mod web;
 pub mod window;
@@ -95,7 +95,12 @@ type LookHook = Arc<dyn Fn(Look) + Send + Sync>;
 pub type WindowHook = Arc<dyn Fn(window::WindowAction) -> bool + Send + Sync>;
 
 impl AppState {
-    pub fn new(store: Store, settings: Settings, settings_path: Option<PathBuf>, owner_key: Option<String>) -> Shared {
+    pub fn new(
+        store: Store,
+        settings: Settings,
+        settings_path: Option<PathBuf>,
+        owner_key: Option<String>,
+    ) -> Shared {
         Arc::new(Self {
             store,
             settings: RwLock::new(settings),
@@ -125,13 +130,20 @@ impl AppState {
 
     /// 会話の返事を止めるよう頼む（作っている途中の返事が次の切れ目で止まる）
     pub fn request_chat_stop(&self, conversation_id: &str) {
-        self.chat_stops.lock().unwrap_or_else(|e| e.into_inner()).insert(conversation_id.to_string());
+        self.chat_stops
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(conversation_id.to_string());
     }
 
     /// 止めるよう頼まれていたら true を返し、頼みを消す（`peek` が true なら消さない）
     pub fn chat_stop_requested(&self, conversation_id: &str, peek: bool) -> bool {
         let mut g = self.chat_stops.lock().unwrap_or_else(|e| e.into_inner());
-        if peek { g.contains(conversation_id) } else { g.remove(conversation_id) }
+        if peek {
+            g.contains(conversation_id)
+        } else {
+            g.remove(conversation_id)
+        }
     }
 
     pub fn voice(&self) -> &crate::voice::VoiceHub {
@@ -144,7 +156,11 @@ impl AppState {
 
     /// PC の通知を出す関数を入れる（窓の側）
     pub fn on_toast(&self, f: impl Fn(&crate::notify::Notice) + Send + Sync + 'static) {
-        *self.notifier.toast.write().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(f));
+        *self
+            .notifier
+            .toast
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(f));
     }
 
     pub fn set_chat_link(&self, link: Option<crate::chat::ChatLink>) {
@@ -152,11 +168,17 @@ impl AppState {
     }
 
     pub fn chat_link(&self) -> Option<crate::chat::ChatLink> {
-        self.chat_link.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.chat_link
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn search_base(&self) -> String {
-        self.search_base.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.search_base
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn set_search_base(&self, base: &str) {
@@ -180,7 +202,11 @@ impl AppState {
 
     /// Altair を終える（窓がなければ何もしない）
     pub(crate) fn quit(&self) {
-        let hook = self.quit_hook.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let hook = self
+            .quit_hook
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         match hook {
             Some(f) => f(),
             None => tracing::warn!("終える道がないので、Altair を終えられません"),
@@ -188,7 +214,10 @@ impl AppState {
     }
 
     pub(crate) fn update_status(&self) -> crate::selfupdate::Status {
-        self.update.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.update
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub(crate) fn update_status_mut(&self, f: impl FnOnce(&mut crate::selfupdate::Status)) {
@@ -196,11 +225,18 @@ impl AppState {
     }
 
     pub(crate) fn window_hook(&self) -> Option<WindowHook> {
-        self.window_hook.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.window_hook
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub(crate) fn notify_look(&self, look: Look) {
-        let hook = self.look_hook.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let hook = self
+            .look_hook
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         if let Some(f) = hook {
             f(look);
         }
@@ -208,7 +244,10 @@ impl AppState {
 
     /// 今の設定（写し）
     pub fn settings(&self) -> Settings {
-        self.settings.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.settings
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// 設定を変えて書く。書けなければ変えない
@@ -224,11 +263,17 @@ impl AppState {
     }
 
     pub fn tailscale_login(&self) -> Option<String> {
-        self.tailscale_login.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.tailscale_login
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn set_tailscale_login(&self, login: Option<String>) {
-        *self.tailscale_login.write().unwrap_or_else(|e| e.into_inner()) = login;
+        *self
+            .tailscale_login
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = login;
     }
 
     pub fn set_opencode(&self, oc: Option<Arc<crate::opencode::OpenCode>>) {
@@ -236,7 +281,10 @@ impl AppState {
     }
 
     pub fn opencode(&self) -> Option<Arc<crate::opencode::OpenCode>> {
-        self.opencode.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.opencode
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn set_work_root(&self, dir: PathBuf) {
@@ -244,7 +292,10 @@ impl AppState {
     }
 
     pub fn work_root(&self) -> Option<PathBuf> {
-        self.work_root.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.work_root
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn set_home(&self, dir: Option<PathBuf>) {
@@ -331,7 +382,11 @@ pub async fn start(state: Shared, port: u16) -> std::io::Result<RunningServer> {
         }
     });
     tracing::info!("内蔵サーバー: http://127.0.0.1:{port}/");
-    Ok(RunningServer { port, shutdown: Some(tx), task })
+    Ok(RunningServer {
+        port,
+        shutdown: Some(tx),
+        task,
+    })
 }
 
 pub fn router(state: Shared) -> Router {
@@ -340,8 +395,14 @@ pub fn router(state: Shared) -> Router {
         .route("/api/me", get(api::me))
         .route("/api/settings/look", get(api::get_look).put(api::put_look))
         .route("/api/spend", get(spend::get_spend))
-        .route("/api/subscriptions", get(spend::list_subscriptions).post(spend::add_subscription))
-        .route("/api/subscriptions/{id}", put(spend::put_subscription).delete(spend::delete_subscription))
+        .route(
+            "/api/subscriptions",
+            get(spend::list_subscriptions).post(spend::add_subscription),
+        )
+        .route(
+            "/api/subscriptions/{id}",
+            put(spend::put_subscription).delete(spend::delete_subscription),
+        )
         .route("/api/agent", get(approvals::agent_status))
         .route("/api/approvals", get(approvals::list))
         .route("/api/approvals/{id}", post(approvals::answer))
@@ -351,10 +412,16 @@ pub fn router(state: Shared) -> Router {
         .route("/api/keys/{name}", put(keys::put).delete(keys::remove))
         .route("/api/work-user/setup", post(keys::setup_work_user))
         // 画像・PDF を付けられるので、受ける大きさを広げる（base64 で 5 つまで）
-        .route("/api/chat", post(chat::say).layer(axum::extract::DefaultBodyLimit::max(48 * 1024 * 1024)))
+        .route(
+            "/api/chat",
+            post(chat::say).layer(axum::extract::DefaultBodyLimit::max(48 * 1024 * 1024)),
+        )
         .route("/api/uploads/{id}", get(chat::upload))
         .route("/api/conversations", get(chat::list))
-        .route("/api/conversations/{id}", get(chat::detail).put(chat::rename).delete(chat::remove))
+        .route(
+            "/api/conversations/{id}",
+            get(chat::detail).put(chat::rename).delete(chat::remove),
+        )
         .route("/api/conversations/{id}/pin", put(chat::pin))
         .route("/api/conversations/search", get(chat::search))
         .route("/api/search-image", get(chat::search_image))
@@ -380,7 +447,10 @@ pub fn router(state: Shared) -> Router {
         .route("/api/tasks", get(tasks::list).post(tasks::create))
         .route("/api/tasks/split", post(tasks::split))
         .route("/api/tasks/batch", post(tasks::batch))
-        .route("/api/tasks/{id}", get(tasks::detail).put(tasks::update).delete(tasks::remove))
+        .route(
+            "/api/tasks/{id}",
+            get(tasks::detail).put(tasks::update).delete(tasks::remove),
+        )
         .route("/api/tasks/{id}/diff", get(tasks::diff))
         .route("/api/tasks/{id}/stop", post(tasks::stop))
         .route("/api/tasks/{id}/discard", post(tasks::discard))
@@ -393,13 +463,19 @@ pub fn router(state: Shared) -> Router {
         .route("/api/tasks/{id}/talk", get(tasks::talk))
         .route("/api/tasks/{id}/say", post(tasks::say))
         .route("/api/memories", get(memories::list).post(memories::add))
-        .route("/api/memories/{id}", put(memories::update).delete(memories::remove))
+        .route(
+            "/api/memories/{id}",
+            put(memories::update).delete(memories::remove),
+        )
         .route("/api/notices", get(notices::list))
         .route("/api/notices/read", post(notices::read_all))
         .route("/api/notices/settings", put(notices::put_settings))
         .route("/api/notices/test", post(notices::test))
         .route("/api/push/key", get(notices::key))
-        .route("/api/push/subscription", post(notices::subscribe).delete(notices::unsubscribe))
+        .route(
+            "/api/push/subscription",
+            post(notices::subscribe).delete(notices::unsubscribe),
+        )
         .route("/api/voice", get(voice::status))
         .route("/api/voice/settings", put(voice::put_settings))
         .route("/api/voice/wake-learn", post(voice::wake_learn))
@@ -407,7 +483,10 @@ pub fn router(state: Shared) -> Router {
         .route("/api/voice/preview", post(voice::preview))
         .route("/api/voice/portrait/{speaker}", get(voice::portrait))
         // 30 秒の 16kHz・モノラルは約 1MB。少し余裕を持たせる
-        .route("/api/voice/turn", post(voice::turn).layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)))
+        .route(
+            "/api/voice/turn",
+            post(voice::turn).layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)),
+        )
         .route("/api/voice/listen", post(voice::listen))
         .route("/api/voice/focus", post(voice::focus))
         .route("/api/voice/stop", post(voice::stop))
@@ -417,7 +496,10 @@ pub fn router(state: Shared) -> Router {
         .route("/api/{*rest}", any(api::not_found))
         .fallback(web::static_handler)
         .layer(middleware::from_fn(auth::csrf_guard))
-        .layer(middleware::from_fn_with_state(state.clone(), auth::peer_guard))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::peer_guard,
+        ))
         .layer(middleware::from_fn(security_headers))
         .layer(CompressionLayer::new())
         .with_state(state)
@@ -426,7 +508,10 @@ pub fn router(state: Shared) -> Router {
 async fn security_headers(req: Request, next: Next) -> Response {
     let mut res = next.run(req).await;
     let h = res.headers_mut();
-    h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    h.insert(
+        "x-content-type-options",
+        HeaderValue::from_static("nosniff"),
+    );
     h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
     // アーティファクトを見せる道だけは、自分で SAMEORIGIN を付ける（Altair の画面の iframe で開く）
     if !h.contains_key("x-frame-options") {

@@ -24,7 +24,9 @@ pub struct PathInput {
 
 /// 持ち主のホームのフォルダー（clone 先を決める）
 fn user_home() -> ApiResult<PathBuf> {
-    std::env::var_os("USERPROFILE").map(PathBuf::from).ok_or_else(|| ApiError::internal("ホームのフォルダーが分かりません"))
+    std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .ok_or_else(|| ApiError::internal("ホームのフォルダーが分かりません"))
 }
 
 /// GitHub の自分のリポジトリの一覧（この PC の gh で読む）。それぞれ、clone 先にもうあるか・登録してあるかを付ける
@@ -36,7 +38,11 @@ pub async fn github(_owner: Owner, State(st): State<Shared>) -> ApiResult<Json<V
         let dest = crate::github::clone_dest(&home, &r.name);
         let local = dest.join(".git").exists();
         let path = dest.to_string_lossy().into_owned();
-        let registered = if local { st.store.repo_by_path(&path)?.map(|x| x.id) } else { None };
+        let registered = if local {
+            st.store.repo_by_path(&path)?.map(|x| x.id)
+        } else {
+            None
+        };
         out.push(json!({ "name": r.name, "fullName": r.name_with_owner, "private": r.is_private, "description": r.description, "path": path, "local": local, "registered": registered }));
     }
     Ok(Json(json!({ "repos": out })))
@@ -51,22 +57,39 @@ pub struct CloneInput {
 /// GitHub から clone する（登録は、このあと画面で場所を調べてから行う）
 pub async fn clone(_owner: Owner, Json(p): Json<CloneInput>) -> ApiResult<Json<Value>> {
     if !crate::github::valid_full_name(&p.full_name) {
-        return Err(ApiError::bad_request("リポジトリの名前は「持ち主/名前」の形で書いてください"));
+        return Err(ApiError::bad_request(
+            "リポジトリの名前は「持ち主/名前」の形で書いてください",
+        ));
     }
-    let name = p.full_name.split_once('/').map(|(_, n)| n).unwrap_or_default();
+    let name = p
+        .full_name
+        .split_once('/')
+        .map(|(_, n)| n)
+        .unwrap_or_default();
     let dest = crate::github::clone_dest(&user_home()?, name);
     tracing::info!("リポジトリ: {} を clone します", p.full_name);
-    crate::github::clone(&p.full_name, &dest).await.map_err(ApiError::bad_request)?;
+    crate::github::clone(&p.full_name, &dest)
+        .await
+        .map_err(ApiError::bad_request)?;
     tracing::info!("リポジトリ: {} を clone しました", p.full_name);
     Ok(Json(json!({ "path": dest.to_string_lossy() })))
 }
 
 /// 登録の前に場所を調べる：いちばん上のフォルダー・既定のブランチ・確認のコマンドの候補（README・package.json・Cargo.toml から）
-pub async fn inspect(_owner: Owner, State(st): State<Shared>, Json(p): Json<PathInput>) -> ApiResult<Json<Value>> {
+pub async fn inspect(
+    _owner: Owner,
+    State(st): State<Shared>,
+    Json(p): Json<PathInput>,
+) -> ApiResult<Json<Value>> {
     let top = toplevel(&p.path)?;
     let (top2, top3) = (top.clone(), top.clone());
-    let branch = tokio::task::spawn_blocking(move || git::default_branch(&top2)).await.map_err(internal)?.unwrap_or_else(|_| "main".into());
-    let candidates = tokio::task::spawn_blocking(move || check_candidates(&top3)).await.map_err(internal)?;
+    let branch = tokio::task::spawn_blocking(move || git::default_branch(&top2))
+        .await
+        .map_err(internal)?
+        .unwrap_or_else(|_| "main".into());
+    let candidates = tokio::task::spawn_blocking(move || check_candidates(&top3))
+        .await
+        .map_err(internal)?;
     let path = top.to_string_lossy().into_owned();
     Ok(Json(json!({
         "path": path,
@@ -100,31 +123,66 @@ fn yes() -> bool {
     true
 }
 
-pub async fn add(_owner: Owner, State(st): State<Shared>, Json(input): Json<RepoInput>) -> ApiResult<(StatusCode, Json<Repo>)> {
+pub async fn add(
+    _owner: Owner,
+    State(st): State<Shared>,
+    Json(input): Json<RepoInput>,
+) -> ApiResult<(StatusCode, Json<Repo>)> {
     let repo = checked(&st, input, None).await?;
     if st.store.repo_by_path(&repo.path)?.is_some() {
-        return Err(ApiError::bad_request("このリポジトリはもう登録してあります"));
+        return Err(ApiError::bad_request(
+            "このリポジトリはもう登録してあります",
+        ));
     }
     let repo = st.store.add_repo(&repo)?;
-    tracing::info!("リポジトリを登録しました（{}。送り先 {}）", repo.name, repo.destination);
+    tracing::info!(
+        "リポジトリを登録しました（{}。送り先 {}）",
+        repo.name,
+        repo.destination
+    );
     Ok((StatusCode::CREATED, Json(repo)))
 }
 
-pub async fn update(_owner: Owner, State(st): State<Shared>, Path(id): Path<String>, Json(input): Json<RepoInput>) -> ApiResult<Json<Repo>> {
-    let old = st.store.repo(&id)?.ok_or_else(|| ApiError::not_found("そのリポジトリは登録されていません"))?;
+pub async fn update(
+    _owner: Owner,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+    Json(input): Json<RepoInput>,
+) -> ApiResult<Json<Repo>> {
+    let old = st
+        .store
+        .repo(&id)?
+        .ok_or_else(|| ApiError::not_found("そのリポジトリは登録されていません"))?;
     let repo = checked(&st, input, Some(&old)).await?;
-    if st.store.repo_by_path(&repo.path)?.is_some_and(|r| r.id != id) {
+    if st
+        .store
+        .repo_by_path(&repo.path)?
+        .is_some_and(|r| r.id != id)
+    {
         return Err(ApiError::bad_request("その場所はほかの登録で使っています"));
     }
     st.store.update_repo(&repo)?;
     if old.destination != repo.destination {
-        tracing::info!("リポジトリ {} の送り先を {} から {} に変えました", repo.name, old.destination, repo.destination);
+        tracing::info!(
+            "リポジトリ {} の送り先を {} から {} に変えました",
+            repo.name,
+            old.destination,
+            repo.destination
+        );
     }
     Ok(Json(st.store.repo(&id)?.unwrap_or(repo)))
 }
 
-pub async fn remove(_owner: Owner, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<StatusCode> {
-    if st.store.remove_repo(&id)? { Ok(StatusCode::NO_CONTENT) } else { Err(ApiError::not_found("そのリポジトリは登録されていません")) }
+pub async fn remove(
+    _owner: Owner,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+) -> ApiResult<StatusCode> {
+    if st.store.remove_repo(&id)? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::not_found("そのリポジトリは登録されていません"))
+    }
 }
 
 fn internal(e: impl std::fmt::Display) -> ApiError {
@@ -134,11 +192,17 @@ fn internal(e: impl std::fmt::Display) -> ApiError {
 fn toplevel(path: &str) -> ApiResult<PathBuf> {
     let p = FsPath::new(path.trim());
     if path.trim().is_empty() || !p.is_absolute() || !p.is_dir() {
-        return Err(ApiError::bad_request("リポジトリのフォルダーを、絶対パスで入れてください"));
+        return Err(ApiError::bad_request(
+            "リポジトリのフォルダーを、絶対パスで入れてください",
+        ));
     }
-    let top = git::toplevel(p).map_err(|_| ApiError::bad_request("そのフォルダーは git のリポジトリではありません"))?;
+    let top = git::toplevel(p)
+        .map_err(|_| ApiError::bad_request("そのフォルダーは git のリポジトリではありません"))?;
     // git は / で返すので、Windows の形にそろえる
-    Ok(PathBuf::from(top.to_string_lossy().replace('/', std::path::MAIN_SEPARATOR_STR)))
+    Ok(PathBuf::from(
+        top.to_string_lossy()
+            .replace('/', std::path::MAIN_SEPARATOR_STR),
+    ))
 }
 
 /// 入力を確かめて、登録の形にする
@@ -147,44 +211,77 @@ async fn checked(st: &Shared, i: RepoInput, old: Option<&Repo>) -> ApiResult<Rep
     if let Some(work) = st.work_root()
         && top.starts_with(&work)
     {
-        return Err(ApiError::bad_request("Altair の作業の場所（.altair-work）の中は登録できません"));
+        return Err(ApiError::bad_request(
+            "Altair の作業の場所（.altair-work）の中は登録できません",
+        ));
     }
-    let name = if i.name.trim().is_empty() { top.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() } else { i.name.trim().to_string() };
+    let name = if i.name.trim().is_empty() {
+        top.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    } else {
+        i.name.trim().to_string()
+    };
     if name.is_empty() || name.chars().count() > 60 {
         return Err(ApiError::bad_request("名前は 1〜60 文字で入れてください"));
     }
     let branch = i.default_branch.trim().to_string();
     let (top2, b2) = (top.clone(), branch.clone());
-    if branch.is_empty() || !tokio::task::spawn_blocking(move || git::valid_branch(&top2, &b2)).await.map_err(internal)? {
-        return Err(ApiError::bad_request("既定のブランチの名前が正しくありません"));
+    if branch.is_empty()
+        || !tokio::task::spawn_blocking(move || git::valid_branch(&top2, &b2))
+            .await
+            .map_err(internal)?
+    {
+        return Err(ApiError::bad_request(
+            "既定のブランチの名前が正しくありません",
+        ));
     }
     let check = i.check_command.trim().to_string();
     if check.chars().count() > 200 || check.contains(['\n', '\r']) {
-        return Err(ApiError::bad_request("確認のコマンドは 1 行・200 文字までにしてください"));
+        return Err(ApiError::bad_request(
+            "確認のコマンドは 1 行・200 文字までにしてください",
+        ));
     }
     if denied(&check) {
-        return Err(ApiError::bad_request("確認のコマンドに push・tag・Release・Actions の操作は入れられません"));
+        return Err(ApiError::bad_request(
+            "確認のコマンドに push・tag・Release・Actions の操作は入れられません",
+        ));
     }
     let mut allow = Vec::new();
-    for c in i.allow_commands.iter().map(|c| c.trim()).filter(|c| !c.is_empty()) {
+    for c in i
+        .allow_commands
+        .iter()
+        .map(|c| c.trim())
+        .filter(|c| !c.is_empty())
+    {
         if c.chars().count() > 100 || c.contains(['\n', '\r', '*', '?']) {
-            return Err(ApiError::bad_request(format!("聞かずに使わせるコマンド「{c}」は、1 行・100 文字まで・* と ? なしにしてください")));
+            return Err(ApiError::bad_request(format!(
+                "聞かずに使わせるコマンド「{c}」は、1 行・100 文字まで・* と ? なしにしてください"
+            )));
         }
         if denied(c) {
-            return Err(ApiError::bad_request(format!("「{c}」は聞かずに使わせられません（push・tag・Release・Actions は Altair がしない操作です）")));
+            return Err(ApiError::bad_request(format!(
+                "「{c}」は聞かずに使わせられません（push・tag・Release・Actions は Altair がしない操作です）"
+            )));
         }
         if !allow.iter().any(|a: &String| a == c) {
             allow.push(c.to_string());
         }
     }
     if allow.len() > 30 {
-        return Err(ApiError::bad_request("聞かずに使わせるコマンドは 30 個までにしてください"));
+        return Err(ApiError::bad_request(
+            "聞かずに使わせるコマンドは 30 個までにしてください",
+        ));
     }
     if !matches!(i.push_mode.as_str(), "auto" | "review") {
-        return Err(ApiError::bad_request("push のしかたは auto か review にしてください"));
+        return Err(ApiError::bad_request(
+            "push のしかたは auto か review にしてください",
+        ));
     }
     if !matches!(i.destination.as_str(), "open" | "no_retention" | "local") {
-        return Err(ApiError::bad_request("送り先は open・no_retention・local のどれかにしてください"));
+        return Err(ApiError::bad_request(
+            "送り先は open・no_retention・local のどれかにしてください",
+        ));
     }
     Ok(Repo {
         id: old.map(|o| o.id.clone()).unwrap_or_default(),
@@ -205,7 +302,10 @@ async fn checked(st: &Shared, i: RepoInput, old: Option<&Repo>) -> ApiResult<Rep
 
 /// Altair がしない操作（git push・gh release など）を含むか。つないだコマンドの途中も見る
 fn denied(command: &str) -> bool {
-    let words: Vec<&str> = command.split(|c: char| c.is_whitespace() || matches!(c, '&' | '|' | ';' | '(' | ')')).filter(|w| !w.is_empty()).collect();
+    let words: Vec<&str> = command
+        .split(|c: char| c.is_whitespace() || matches!(c, '&' | '|' | ';' | '(' | ')'))
+        .filter(|w| !w.is_empty())
+        .collect();
     ALWAYS_DENY.iter().any(|d| {
         let d: Vec<&str> = d.split(' ').collect();
         words.windows(d.len()).any(|w| w == d.as_slice())
@@ -225,7 +325,11 @@ pub fn check_candidates(top: &FsPath) -> Vec<String> {
     {
         for s in ["check", "test", "lint", "build"] {
             if v["scripts"][s].is_string() {
-                push(if s == "test" { "npm test".into() } else { format!("npm run {s}") });
+                push(if s == "test" {
+                    "npm test".into()
+                } else {
+                    format!("npm run {s}")
+                });
             }
         }
     }
@@ -240,7 +344,11 @@ pub fn check_candidates(top: &FsPath) -> Vec<String> {
                 in_code = !in_code;
                 continue;
             }
-            if in_code && ["npm ", "pnpm ", "cargo ", "node "].iter().any(|p| t.starts_with(p)) {
+            if in_code
+                && ["npm ", "pnpm ", "cargo ", "node "]
+                    .iter()
+                    .any(|p| t.starts_with(p))
+            {
                 let c = t.split(" #").next().unwrap_or(t).trim();
                 if c.chars().count() <= 200 {
                     push(c.to_string());
@@ -258,7 +366,12 @@ mod tests {
 
     #[test]
     fn しない操作を見分ける() {
-        for c in ["git push", "npm run check && git push origin main", "gh release create v1", "x;gh workflow run a"] {
+        for c in [
+            "git push",
+            "npm run check && git push origin main",
+            "gh release create v1",
+            "x;gh workflow run a",
+        ] {
             assert!(denied(c), "{c}");
         }
         for c in ["npm run check", "git status", "echo push", "pushd x"] {
@@ -269,8 +382,15 @@ mod tests {
     #[test]
     fn 確認のコマンドの候補を出す() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("package.json"), r#"{"scripts":{"check":"x","test":"y"}}"#).unwrap();
+        std::fs::write(
+            dir.path().join("package.json"),
+            r#"{"scripts":{"check":"x","test":"y"}}"#,
+        )
+        .unwrap();
         std::fs::write(dir.path().join("README.md"), "```sh\nnpm install\nnpm run check        # push の前に回す\ngit push\n```\nnpm run outside\n").unwrap();
-        assert_eq!(check_candidates(dir.path()), ["npm run check", "npm test", "npm install"]);
+        assert_eq!(
+            check_candidates(dir.path()),
+            ["npm run check", "npm test", "npm install"]
+        );
     }
 }

@@ -40,42 +40,77 @@ const SPLIT_SYSTEM: &str = "あなたは、持ち主がコーディングのエ�
 pub fn parse_parts(answer: &str) -> Result<(Vec<Part>, String), String> {
     let start = answer.find('{').ok_or("分け方を読めませんでした")?;
     let end = answer.rfind('}').ok_or("分け方を読めませんでした")?;
-    let v: Value = serde_json::from_str(&answer[start..=end]).map_err(|_| "分け方を読めませんでした".to_string())?;
+    let v: Value = serde_json::from_str(&answer[start..=end])
+        .map_err(|_| "分け方を読めませんでした".to_string())?;
     let parts: Vec<Part> = v["parts"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|p| {
             let goal = p["goal"].as_str()?.trim();
-            let title: String = p["title"].as_str().unwrap_or_default().trim().chars().take(100).collect();
-            let title = if title.is_empty() { goal.chars().take(20).collect() } else { title };
-            (!goal.is_empty()).then(|| Part { title, goal: goal.chars().take(20_000).collect() })
+            let title: String = p["title"]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .chars()
+                .take(100)
+                .collect();
+            let title = if title.is_empty() {
+                goal.chars().take(20).collect()
+            } else {
+                title
+            };
+            (!goal.is_empty()).then(|| Part {
+                title,
+                goal: goal.chars().take(20_000).collect(),
+            })
         })
         .take(PARTS_MAX)
         .collect();
     if parts.is_empty() {
         return Err("作業にできることが見つかりませんでした".into());
     }
-    Ok((parts, v["notes"].as_str().unwrap_or_default().trim().chars().take(2000).collect()))
+    Ok((
+        parts,
+        v["notes"]
+            .as_str()
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(2000)
+            .collect(),
+    ))
 }
 
 /// 頼みを作業に分ける（上のモデルに頼む。使った額は月の上限に数える）
-pub async fn split(app: &AppState, repo: &Repo, goal: &str) -> Result<(Vec<Part>, String), WorkError> {
+pub async fn split(
+    app: &AppState,
+    repo: &Repo,
+    goal: &str,
+) -> Result<(Vec<Part>, String), WorkError> {
     let goal = goal.trim();
     if goal.is_empty() || goal.chars().count() > 20_000 {
-        return Err(WorkError::Refused("頼むことは 1〜20,000 文字で入れてください".into()));
+        return Err(WorkError::Refused(
+            "頼むことは 1〜20,000 文字で入れてください".into(),
+        ));
     }
     // 送り先が「ローカルだけ」などのリポジトリの頼みは、外のモデルに出さない
     let model = check_model(app, repo, super::UPPER_MODEL)?;
     let (provider, model_id) = model.split_once('/').unwrap_or_default();
-    let link = app.chat_link().ok_or_else(|| WorkError::Failed("モデルへの中継が動いていません".into()))?;
+    let link = app
+        .chat_link()
+        .ok_or_else(|| WorkError::Failed("モデルへの中継が動いていません".into()))?;
     let body = json!({
         "model": model_id,
         "stream": false,
         "messages": [{ "role": "system", "content": SPLIT_SYSTEM }, { "role": "user", "content": format!("リポジトリ：{}\n\n# 頼み\n\n{goal}", repo.name) }],
         "response_format": { "type": "json_object" }
     });
-    let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(120)).build().map_err(|e| WorkError::Failed(e.to_string()))?;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|e| WorkError::Failed(e.to_string()))?;
     let resp = client
         .post(format!("{}/{provider}/chat/completions", link.base))
         .bearer_auth(&link.token)
@@ -85,10 +120,21 @@ pub async fn split(app: &AppState, repo: &Repo, goal: &str) -> Result<(Vec<Part>
         .await
         .map_err(|_| WorkError::Failed("モデルにつながりませんでした".into()))?;
     if !resp.status().is_success() {
-        return Err(WorkError::Failed(format!("分けてもらえませんでした（{}）", resp.status().as_u16())));
+        return Err(WorkError::Failed(format!(
+            "分けてもらえませんでした（{}）",
+            resp.status().as_u16()
+        )));
     }
-    let v: Value = resp.json().await.map_err(|_| WorkError::Failed("モデルの答えを読めませんでした".into()))?;
-    parse_parts(v["choices"][0]["message"]["content"].as_str().unwrap_or_default()).map_err(WorkError::Failed)
+    let v: Value = resp
+        .json()
+        .await
+        .map_err(|_| WorkError::Failed("モデルの答えを読めませんでした".into()))?;
+    parse_parts(
+        v["choices"][0]["message"]["content"]
+            .as_str()
+            .unwrap_or_default(),
+    )
+    .map_err(WorkError::Failed)
 }
 
 /// 分けた作業を順に頼む：1 つ目は今すぐ（空きがなければ順番待ち）、残りは前の作業が終わったら始める。
@@ -102,7 +148,9 @@ pub async fn start_batch(
     limits: (Option<i64>, Option<i64>),
 ) -> Result<Vec<Task>, WorkError> {
     if parts.is_empty() || parts.len() > PARTS_MAX {
-        return Err(WorkError::Refused(format!("作業は 1〜{PARTS_MAX} 個にしてください")));
+        return Err(WorkError::Refused(format!(
+            "作業は 1〜{PARTS_MAX} 個にしてください"
+        )));
     }
     let batch_id = crate::new_id();
     if let Some(o) = original.map(str::trim).filter(|o| !o.is_empty()) {
@@ -132,7 +180,17 @@ pub async fn start_batch(
                 break;
             }
         };
-        app.store.add_task_chain(&t.id, &Chain { after_id: after, batch_id: batch_id.clone(), seq: i as i64 + 1, total }).map_err(fail)?;
+        app.store
+            .add_task_chain(
+                &t.id,
+                &Chain {
+                    after_id: after,
+                    batch_id: batch_id.clone(),
+                    seq: i as i64 + 1,
+                    total,
+                },
+            )
+            .map_err(fail)?;
         out.push(t);
     }
     tracing::info!("頼みを {} 個の作業に分けて置きました", out.len());
@@ -141,8 +199,19 @@ pub async fn start_batch(
 
 /// 順番待ちの作業を始めてよいか：分けた作業なら、前の作業が終わっている（done）か、もう無いとき
 pub fn ready(app: &AppState, task_id: &str) -> bool {
-    match app.store.task_chain(task_id).ok().flatten().and_then(|c| c.after_id) {
-        Some(prev) => app.store.task(&prev).ok().flatten().is_none_or(|t| t.status == "done"),
+    match app
+        .store
+        .task_chain(task_id)
+        .ok()
+        .flatten()
+        .and_then(|c| c.after_id)
+    {
+        Some(prev) => app
+            .store
+            .task(&prev)
+            .ok()
+            .flatten()
+            .is_none_or(|t| t.status == "done"),
         None => true,
     }
 }
@@ -156,7 +225,13 @@ mod tests {
         let a = "```json\n{\"parts\":[{\"title\":\"一覧を日にちで分ける\",\"goal\":\"作業の一覧を日にちで分ける\"},{\"title\":\"\",\"goal\":\"行のどこを押しても開くようにする\"},{\"title\":\"空\",\"goal\":\" \"}],\"notes\":\"感想は作業にしていません\"}\n```";
         let (parts, notes) = parse_parts(a).unwrap();
         assert_eq!(parts.len(), 2);
-        assert_eq!(parts[0], Part { title: "一覧を日にちで分ける".into(), goal: "作業の一覧を日にちで分ける".into() });
+        assert_eq!(
+            parts[0],
+            Part {
+                title: "一覧を日にちで分ける".into(),
+                goal: "作業の一覧を日にちで分ける".into()
+            }
+        );
         assert_eq!(parts[1].title, "行のどこを押しても開くようにする");
         assert_eq!(notes, "感想は作業にしていません");
         assert!(parse_parts("{\"parts\":[]}").is_err());

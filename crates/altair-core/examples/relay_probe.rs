@@ -20,16 +20,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = PathBuf::from(args.next().ok_or("データのフォルダーを渡してください")?);
     let upstream = args.next().ok_or("偽の上流の URL を渡してください")?;
     if !upstream.starts_with("http://127.0.0.1:") {
-        return Err("上流は http://127.0.0.1: のものだけにしてください（本物の API へは送らない）".into());
+        return Err(
+            "上流は http://127.0.0.1: のものだけにしてください（本物の API へは送らない）".into(),
+        );
     }
     std::fs::create_dir_all(&dir)?;
     let store = Store::open(&dir.join(DB_FILE))?;
     let settings = Settings::load(&dir.join(SETTINGS_FILE))?;
     let state = AppState::new(store, settings, None, None);
-    let routes = ["deepseek", "moonshotai"].map(|p| Route { provider: p.into(), upstream: upstream.clone(), credential: format!("probe.{p}") }).to_vec();
+    let routes = ["deepseek", "moonshotai"]
+        .map(|p| Route {
+            provider: p.into(),
+            upstream: upstream.clone(),
+            credential: format!("probe.{p}"),
+        })
+        .to_vec();
     let keys: KeySource = Arc::new(|_: &str| Some("fake-upstream-key".to_string()));
     let relay = relay::start(state, RelayConfig { routes, keys }).await?;
-    println!("{}", serde_json::json!({ "port": relay.port(), "token": relay.token() }));
+    println!(
+        "{}",
+        serde_json::json!({ "port": relay.port(), "token": relay.token() })
+    );
     std::future::pending::<()>().await;
     Ok(())
 }

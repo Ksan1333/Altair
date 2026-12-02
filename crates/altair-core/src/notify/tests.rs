@@ -17,34 +17,86 @@ fn at(h: i64) -> i64 {
 }
 
 fn app() -> Shared {
-    AppState::new(Store::open_in_memory().unwrap(), Settings::default(), None, None)
+    AppState::new(
+        Store::open_in_memory().unwrap(),
+        Settings::default(),
+        None,
+        None,
+    )
 }
 
 fn task(st: &Shared, title: &str) -> Task {
-    st.store.insert_task(&Task { title: title.into(), assignee: "altair".into(), status: "running".into(), ..Default::default() }).unwrap()
+    st.store
+        .insert_task(&Task {
+            title: title.into(),
+            assignee: "altair".into(),
+            status: "running".into(),
+            ..Default::default()
+        })
+        .unwrap()
 }
 
 #[test]
 fn 一行にして夜を見分け残高を読む() {
     assert_eq!(one_line("\n  一行目 \n二行目"), "一行目");
     assert_eq!(one_line(&"あ".repeat(90)).chars().count(), 81);
-    assert!(is_night(23, 23, 7) && is_night(3, 23, 7) && !is_night(7, 23, 7) && !is_night(12, 23, 7));
+    assert!(
+        is_night(23, 23, 7) && is_night(3, 23, 7) && !is_night(7, 23, 7) && !is_night(12, 23, 7)
+    );
     assert!(is_night(13, 12, 14) && !is_night(14, 12, 14) && !is_night(5, 5, 5));
     assert_eq!(hour_jst(at(8)), 8);
     let v = serde_json::json!({ "is_available": true, "balance_infos": [{ "currency": "CNY", "total_balance": "30.00" }, { "currency": "USD", "total_balance": "4.20" }] });
     assert_eq!(parse_balance(&v), Some(4.2));
-    assert_eq!(parse_balance(&serde_json::json!({ "balance_infos": [] })), None);
+    assert_eq!(
+        parse_balance(&serde_json::json!({ "balance_infos": [] })),
+        None
+    );
 }
 
 #[test]
 fn 作業の記録を知らせに変える() {
     let body = serde_json::json!({ "why": "time" });
     let n = from_event(7, "t1", "[題名]", "", "stuck", &body).unwrap();
-    assert_eq!((n.kind, n.urgent, n.title.as_str(), n.body.as_str(), n.link.as_str()), ("result", true, "止めて聞いています：[題名]", "時間の上限に達しました", "#/work/t1"));
-    assert!(from_event(8, "t1", "t", "", "plan.ready", &Value::Null).unwrap().urgent);
-    let m = from_event(9, "t1", "t", "", "merged", &serde_json::json!({ "commit": "abcdef0123" })).unwrap();
+    assert_eq!(
+        (
+            n.kind,
+            n.urgent,
+            n.title.as_str(),
+            n.body.as_str(),
+            n.link.as_str()
+        ),
+        (
+            "result",
+            true,
+            "止めて聞いています：[題名]",
+            "時間の上限に達しました",
+            "#/work/t1"
+        )
+    );
+    assert!(
+        from_event(8, "t1", "t", "", "plan.ready", &Value::Null)
+            .unwrap()
+            .urgent
+    );
+    let m = from_event(
+        9,
+        "t1",
+        "t",
+        "",
+        "merged",
+        &serde_json::json!({ "commit": "abcdef0123" }),
+    )
+    .unwrap();
     assert!(!m.urgent && m.body.contains("abcdef0"));
-    let f = from_event(10, "t1", "t", "長い失敗の文\n二行目", "failed", &Value::Null).unwrap();
+    let f = from_event(
+        10,
+        "t1",
+        "t",
+        "長い失敗の文\n二行目",
+        "failed",
+        &Value::Null,
+    )
+    .unwrap();
     assert_eq!(f.body, "長い失敗の文");
     assert!(from_event(11, "t1", "t", "", "check", &Value::Null).is_none());
 }
@@ -58,8 +110,13 @@ async fn うるさくしない決まり() {
     assert!(send(&st, plain("a"), at(13)).await.is_none());
     assert!(send(&st, plain("a"), at(12) + DAY_MS).await.is_some());
     // 止めた種類は出さない
-    st.update_settings(|s| s.notify.muted = vec!["budget".into()]).unwrap();
-    assert!(send(&st, Notice::new("budget", "b", "x", "b1"), at(12)).await.is_none());
+    st.update_settings(|s| s.notify.muted = vec!["budget".into()])
+        .unwrap();
+    assert!(
+        send(&st, Notice::new("budget", "b", "x", "b1"), at(12))
+            .await
+            .is_none()
+    );
     // 夜は取っておく（急ぎは出す）
     send(&st, plain("n1"), at(23)).await.unwrap();
     send(&st, plain("u1").urgent(), at(2)).await.unwrap();
@@ -71,10 +128,29 @@ async fn うるさくしない決まり() {
     assert_eq!(st.store.night_notices().unwrap(), 1);
     ahead::tick(&st, at(8) + DAY_MS).await;
     let items = st.store.notices(10).unwrap();
-    assert_eq!((items[0].kind.as_str(), items[0].title.as_str(), items[0].body.as_str()), ("summary", "朝のまとめ", "夜の知らせ 1 件・昨日 0 円（今月 0 円）"));
+    assert_eq!(
+        (
+            items[0].kind.as_str(),
+            items[0].title.as_str(),
+            items[0].body.as_str()
+        ),
+        (
+            "summary",
+            "朝のまとめ",
+            "夜の知らせ 1 件・昨日 0 円（今月 0 円）"
+        )
+    );
     assert_eq!(st.store.night_notices().unwrap(), 0);
     ahead::tick(&st, at(9) + DAY_MS).await;
-    assert_eq!(st.store.notices(10).unwrap().iter().filter(|n| n.kind == "summary").count(), 1);
+    assert_eq!(
+        st.store
+            .notices(10)
+            .unwrap()
+            .iter()
+            .filter(|n| n.kind == "summary")
+            .count(),
+        1
+    );
     // 1 日の数を超えたら履歴だけ（急ぎは数えない）
     st.update_settings(|s| s.notify.daily_max = 2).unwrap();
     let day = at(12) + 2 * DAY_MS;
@@ -82,7 +158,13 @@ async fn うるさくしない決まり() {
         send(&st, plain(&format!("c{i}")), day).await.unwrap();
     }
     send(&st, plain("c-u").urgent(), day).await.unwrap();
-    let states: Vec<String> = st.store.notices(4).unwrap().into_iter().map(|n| n.state).collect();
+    let states: Vec<String> = st
+        .store
+        .notices(4)
+        .unwrap()
+        .into_iter()
+        .map(|n| n.state)
+        .collect();
     assert_eq!(states, ["sent", "over", "sent", "sent"]);
 }
 
@@ -93,13 +175,20 @@ async fn 見張りは起動前の記録を知らせず_そのあとの記録をp
     let g = got.clone();
     st.on_toast(move |n| g.lock().unwrap().push(n.title.clone()));
     // 朝のまとめはここでは見ない
-    st.update_settings(|s| s.notify.muted = vec!["summary".into()]).unwrap();
+    st.update_settings(|s| s.notify.muted = vec!["summary".into()])
+        .unwrap();
     let t = task(&st, "[題名]");
-    st.store.add_task_event(&t.id, "plan.ready", &Value::Null).unwrap();
+    st.store
+        .add_task_event(&t.id, "plan.ready", &Value::Null)
+        .unwrap();
     scan(&st, at(12)).await;
     assert!(got.lock().unwrap().is_empty(), "起動前の記録");
-    st.store.add_task_event(&t.id, "merge.review", &Value::Null).unwrap();
-    st.store.add_task_event(&t.id, "check", &Value::Null).unwrap();
+    st.store
+        .add_task_event(&t.id, "merge.review", &Value::Null)
+        .unwrap();
+    st.store
+        .add_task_event(&t.id, "check", &Value::Null)
+        .unwrap();
     scan(&st, at(12)).await;
     assert_eq!(*got.lock().unwrap(), ["取り込みの承認待ち：[題名]"]);
     scan(&st, at(12)).await;
@@ -114,13 +203,31 @@ async fn 月の予算の80パーセントは月に1回() {
         s.yen_per_usd = 100.0;
     })
     .unwrap();
-    let r = crate::db::UsageRecord { at_ms: at(10), provider: "deepseek".into(), model: "deepseek-chat".into(), usd: 8.5, status: "ok", ..Default::default() };
+    let r = crate::db::UsageRecord {
+        at_ms: at(10),
+        provider: "deepseek".into(),
+        model: "deepseek-chat".into(),
+        usd: 8.5,
+        status: "ok",
+        ..Default::default()
+    };
     st.store.record_usage(&r).unwrap();
     budget(&st, at(12)).await;
     budget(&st, at(12) + 2 * DAY_MS).await;
     let items = st.store.notices(10).unwrap();
     assert_eq!(items.len(), 1);
-    assert_eq!((items[0].title.as_str(), items[0].body.as_str(), items[0].urgent), ("月の予算の 80% を超えました", "今月 850 円 / 1000 円", false));
+    assert_eq!(
+        (
+            items[0].title.as_str(),
+            items[0].body.as_str(),
+            items[0].urgent
+        ),
+        (
+            "月の予算の 80% を超えました",
+            "今月 850 円 / 1000 円",
+            false
+        )
+    );
 }
 
 /// 配達サービスのまね。受けた中身を覚え、2 回目からは 410（宛先が消えた）を返す
@@ -134,7 +241,11 @@ async fn fake_push() -> (String, std::sync::Arc<Mutex<Vec<(HeaderMap, Bytes)>>>)
             async move {
                 let mut v = g.lock().unwrap();
                 v.push((h, b));
-                if v.len() == 1 { StatusCode::CREATED } else { StatusCode::GONE }
+                if v.len() == 1 {
+                    StatusCode::CREATED
+                } else {
+                    StatusCode::GONE
+                }
             }
         }),
     );
@@ -154,8 +265,12 @@ async fn web_pushは暗号にしてvapidを付け_消えた宛先は消す() {
     push::check_keys(&ua_pub, &URL_SAFE_NO_PAD.encode(auth)).unwrap();
     assert!(push::check_keys("abc", &URL_SAFE_NO_PAD.encode(auth)).is_err());
     let d = st.store.add_device("[端末名]", "h").unwrap();
-    st.store.add_push_target(d, &url, &ua_pub, &URL_SAFE_NO_PAD.encode(auth)).unwrap();
-    let n = Notice::new("approval", "承認待ち：[題名]", "x", "k").urgent().link("#/work/t1");
+    st.store
+        .add_push_target(d, &url, &ua_pub, &URL_SAFE_NO_PAD.encode(auth))
+        .unwrap();
+    let n = Notice::new("approval", "承認待ち：[題名]", "x", "k")
+        .urgent()
+        .link("#/work/t1");
     assert_eq!(push::to_all(&st, &n).await, 1);
     {
         let v = got.lock().unwrap();
@@ -163,8 +278,16 @@ async fn web_pushは暗号にしてvapidを付け_消えた宛先は消す() {
         assert_eq!(h["content-encoding"], "aes128gcm");
         assert_eq!(h["urgency"], "high");
         let vapid = h["authorization"].to_str().unwrap();
-        assert!(vapid.starts_with("vapid t=") && vapid.contains(&format!("k={}", push::public_key(&st).unwrap())));
-        let plain = web_push_native::decrypt(body.to_vec(), &ua, &web_push_native::Auth::clone_from_slice(&auth)).unwrap();
+        assert!(
+            vapid.starts_with("vapid t=")
+                && vapid.contains(&format!("k={}", push::public_key(&st).unwrap()))
+        );
+        let plain = web_push_native::decrypt(
+            body.to_vec(),
+            &ua,
+            &web_push_native::Auth::clone_from_slice(&auth),
+        )
+        .unwrap();
         let j: Value = serde_json::from_slice(&plain).unwrap();
         assert_eq!(j["title"], "承認待ち：[題名]");
         assert_eq!(j["link"], "#/work/t1");
@@ -194,9 +317,17 @@ async fn 残高が少なければ知らせる() {
     // 鍵がなければ聞かない
     balance(&st, at(12)).await;
     assert_eq!(st.store.last_balance("deepseek").unwrap(), None);
-    st.keys().write(&crate::keys::target("deepseek"), "sk-test-0000").unwrap();
+    st.keys()
+        .write(&crate::keys::target("deepseek"), "sk-test-0000")
+        .unwrap();
     balance(&st, at(12)).await;
-    assert_eq!(st.store.last_balance("deepseek").unwrap(), Some((at(12), 3.2)));
+    assert_eq!(
+        st.store.last_balance("deepseek").unwrap(),
+        Some((at(12), 3.2))
+    );
     let n = &st.store.notices(1).unwrap()[0];
-    assert_eq!((n.kind.as_str(), n.body.as_str()), ("balance", "残り $3.20（知らせる額 $5.00）"));
+    assert_eq!(
+        (n.kind.as_str(), n.body.as_str()),
+        ("balance", "残り $3.20（知らせる額 $5.00）")
+    );
 }

@@ -20,9 +20,9 @@ pub use devices::Device;
 pub use memories::{Memory, NewMemory};
 pub use notices::{Notice, PushTarget};
 pub use repos::Repo;
+pub use subscriptions::Subscription;
 pub use tasks::{Chain, Task, TaskUsage};
 pub use uploads::Upload;
-pub use subscriptions::Subscription;
 pub use usage::{ModelSpend, SpendRows, TaskBudget, TaskSpend, UsageRecord};
 
 #[cfg(test)]
@@ -80,7 +80,9 @@ impl Store {
     fn prepare(conn: Connection) -> Result<Self> {
         conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;")?;
         migrate(&conn)?;
-        Ok(Self { conn: Mutex::new(conn) })
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
     }
 
     /// 接続を借りる。前の持ち主が途中で落ちていても使い続ける（SQLite の取り消しは接続の側で済んでいる）
@@ -90,7 +92,9 @@ impl Store {
 
     /// 今の DB の版
     pub fn version(&self) -> Result<i64> {
-        Ok(self.conn().query_row("PRAGMA user_version", [], |r| r.get(0))?)
+        Ok(self
+            .conn()
+            .query_row("PRAGMA user_version", [], |r| r.get(0))?)
     }
 
     /// 画面を新しくする目安。作業か承認が変わると増える（同じ値なら変わっていない）
@@ -107,7 +111,9 @@ impl Store {
 /// 壊れていないかを確かめる（仕様書 14 章。だめなら開かず、呼ぶ側が知らせる）
 fn quick_check(conn: &Connection) -> Result<()> {
     // 壊れ方によっては、確かめる問い合わせそのものが失敗する（ファイルが DB でないなど）
-    let check: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0)).map_err(|e| Error::Corrupt(e.to_string()))?;
+    let check: String = conn
+        .query_row("PRAGMA quick_check", [], |r| r.get(0))
+        .map_err(|e| Error::Corrupt(e.to_string()))?;
     if check != "ok" {
         return Err(Error::Corrupt(check));
     }
@@ -157,7 +163,16 @@ mod tests {
         let v2 = s.live_version().unwrap();
         assert!(v2 > v1, "作業の状態が変わった: {v1} -> {v2}");
 
-        let id = s.add_approval(Some("t1"), None, "req", "permission", &serde_json::json!({})).unwrap().unwrap();
+        let id = s
+            .add_approval(
+                Some("t1"),
+                None,
+                "req",
+                "permission",
+                &serde_json::json!({}),
+            )
+            .unwrap()
+            .unwrap();
         let v3 = s.live_version().unwrap();
         assert!(v3 > v2, "承認が増えた: {v2} -> {v3}");
 
@@ -176,9 +191,15 @@ mod tests {
         }
         let s = Store::open(&path).unwrap();
         assert_eq!(s.version().unwrap(), MIGRATIONS.len() as i64);
-        let mode: String = s.conn().query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+        let mode: String = s
+            .conn()
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(mode, "wal");
-        let n: i64 = s.conn().query_row("SELECT COUNT(*) FROM devices", [], |r| r.get(0)).unwrap();
+        let n: i64 = s
+            .conn()
+            .query_row("SELECT COUNT(*) FROM devices", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(n, 1);
     }
 
@@ -203,7 +224,11 @@ mod tests {
         let err = Store::open(&path).err().unwrap();
         assert!(matches!(err, Error::Corrupt(_)), "{err}");
         assert!(err.to_string().contains("書き込みを止めました"), "{err}");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), junk, "中身を変えない");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            junk,
+            "中身を変えない"
+        );
         assert!(!dir.path().join("altair.db-wal").exists(), "WAL も作らない");
     }
 
@@ -213,9 +238,17 @@ mod tests {
         c.execute_batch("CREATE TABLE devices (x INTEGER)").unwrap(); // 最初の版とぶつかる
         let err = migrate(&c).err().unwrap();
         assert!(matches!(err, Error::Migration(_)), "{err}");
-        let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let v: i64 = c
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(v, 0);
-        let repos: i64 = c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'repos'", [], |r| r.get(0)).unwrap();
+        let repos: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'repos'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!(repos, 0, "途中まで作った表も残さない");
     }
 }

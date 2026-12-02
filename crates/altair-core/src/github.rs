@@ -22,7 +22,13 @@ pub struct GhRepo {
 
 /// 「持ち主/名前」の形か（`gh` に渡す前に確かめる。オプションや場所の文字を入れさせない）
 pub fn valid_full_name(s: &str) -> bool {
-    let ok = |p: &str| !p.is_empty() && p.len() <= 100 && !p.starts_with(['-', '.']) && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    let ok = |p: &str| {
+        !p.is_empty()
+            && p.len() <= 100
+            && !p.starts_with(['-', '.'])
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
     match s.split_once('/') {
         Some((owner, name)) => ok(owner) && ok(name) && !name.contains('/'),
         None => false,
@@ -31,7 +37,8 @@ pub fn valid_full_name(s: &str) -> bool {
 
 /// `gh repo list --json ...` の答えを読む
 pub fn parse_list(json: &str) -> Result<Vec<GhRepo>, String> {
-    let mut v: Vec<GhRepo> = serde_json::from_str(json).map_err(|e| format!("gh の答えを読めません: {e}"))?;
+    let mut v: Vec<GhRepo> =
+        serde_json::from_str(json).map_err(|e| format!("gh の答えを読めません: {e}"))?;
     v.retain(|r| valid_full_name(&r.name_with_owner));
     v.sort_by_key(|r| r.name.to_lowercase());
     Ok(v)
@@ -39,7 +46,11 @@ pub fn parse_list(json: &str) -> Result<Vec<GhRepo>, String> {
 
 /// clone する場所（ホームの下の Documents\Claude\<名前>。scoop-bucket だけは KsanHub）
 pub fn clone_dest(home: &Path, name: &str) -> PathBuf {
-    let folder = if name == "scoop-bucket" { "KsanHub" } else { name };
+    let folder = if name == "scoop-bucket" {
+        "KsanHub"
+    } else {
+        name
+    };
     home.join("Documents").join("Claude").join(folder)
 }
 
@@ -59,7 +70,10 @@ pub async fn list() -> Result<Vec<GhRepo>, String> {
         .await
         .map_err(|e| format!("gh（GitHub CLI）を動かせません。入っていて、ログインしているか確かめてください: {e}"))?;
     if !out.status.success() {
-        return Err(format!("gh repo list が失敗しました: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!(
+            "gh repo list が失敗しました: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
     }
     parse_list(&String::from_utf8_lossy(&out.stdout))
 }
@@ -70,18 +84,30 @@ pub async fn clone(full_name: &str, dest: &Path) -> Result<(), String> {
         return Err("リポジトリの名前は「持ち主/名前」の形で書いてください".into());
     }
     if dest.exists() {
-        return Err(format!("{} はもうあります（そのまま登録できます）", dest.display()));
+        return Err(format!(
+            "{} はもうあります（そのまま登録できます）",
+            dest.display()
+        ));
     }
     if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("{} を作れません: {e}", parent.display()))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("{} を作れません: {e}", parent.display()))?;
     }
-    let run = gh().arg("repo").arg("clone").arg(full_name).arg(dest).output();
+    let run = gh()
+        .arg("repo")
+        .arg("clone")
+        .arg(full_name)
+        .arg(dest)
+        .output();
     let out = tokio::time::timeout(CLONE_TIMEOUT, run)
         .await
         .map_err(|_| "clone が 10 分で終わりませんでした".to_string())?
         .map_err(|e| format!("gh（GitHub CLI）を動かせません: {e}"))?;
     if !out.status.success() {
-        return Err(format!("clone できませんでした: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!(
+            "clone できませんでした: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
     }
     Ok(())
 }
@@ -108,16 +134,35 @@ mod tests {
                        {"name":"Alpha","nameWithOwner":"owner/Alpha","isPrivate":false,"description":null},
                        {"name":"bad","nameWithOwner":"owner/-bad"}]"#;
         let v = parse_list(json).unwrap();
-        assert_eq!(v.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["Alpha", "zeta"]);
+        assert_eq!(
+            v.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            ["Alpha", "zeta"]
+        );
         let home = Path::new("C:/Users/someone");
-        assert_eq!(clone_dest(home, "sample-app"), home.join("Documents").join("Claude").join("sample-app"));
-        assert_eq!(clone_dest(home, "scoop-bucket"), home.join("Documents").join("Claude").join("KsanHub"));
+        assert_eq!(
+            clone_dest(home, "sample-app"),
+            home.join("Documents").join("Claude").join("sample-app")
+        );
+        assert_eq!(
+            clone_dest(home, "scoop-bucket"),
+            home.join("Documents").join("Claude").join("KsanHub")
+        );
     }
 
     #[tokio::test]
     async fn もうある場所や変な名前には_clone_しない() {
         let d = tempfile::tempdir().unwrap();
-        assert!(clone("owner/x", d.path()).await.unwrap_err().contains("もうあります"));
-        assert!(clone("x", &d.path().join("y")).await.unwrap_err().contains("持ち主/名前"));
+        assert!(
+            clone("owner/x", d.path())
+                .await
+                .unwrap_err()
+                .contains("もうあります")
+        );
+        assert!(
+            clone("x", &d.path().join("y"))
+                .await
+                .unwrap_err()
+                .contains("持ち主/名前")
+        );
     }
 }

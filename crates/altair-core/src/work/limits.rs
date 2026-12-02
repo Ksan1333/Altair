@@ -49,10 +49,20 @@ pub const MAX_APPROVALS: usize = 5;
 
 /// 最後に動かし始めて（始めた・再開した・やり直した・計画を承認した）から、承認を聞いた回数
 pub fn approvals_since_go(events: &[(i64, String, serde_json::Value)]) -> usize {
-    let from = events.iter().rposition(|(_, k, _)| matches!(k.as_str(), "started" | "resumed" | "retry" | "plan.approved")).map_or(0, |i| i + 1);
-    events[from..].iter().filter(|(_, k, _)| k == "approval.asked").count()
+    let from = events
+        .iter()
+        .rposition(|(_, k, _)| {
+            matches!(
+                k.as_str(),
+                "started" | "resumed" | "retry" | "plan.approved"
+            )
+        })
+        .map_or(0, |i| i + 1);
+    events[from..]
+        .iter()
+        .filter(|(_, k, _)| k == "approval.asked")
+        .count()
 }
-
 
 /// 承認が多すぎたら止めて聞く（セッションも止め、待っている承認は答えられないものにする）
 pub(crate) fn stop_if_too_many_approvals(app: &Shared, id: &str) {
@@ -106,7 +116,10 @@ impl Why {
 /// 作業の金額の上限（円）と時間の上限（分）。作業に書いていなければ設定の既定
 pub fn limits(app: &AppState, t: &Task) -> (i64, i64) {
     let b = app.settings().budget;
-    (t.limit_yen.unwrap_or(i64::from(b.task_yen)), t.limit_min.unwrap_or(i64::from(b.task_min)))
+    (
+        t.limit_yen.unwrap_or(i64::from(b.task_yen)),
+        t.limit_min.unwrap_or(i64::from(b.task_min)),
+    )
 }
 
 /// 作業で使った金額（円）
@@ -116,7 +129,22 @@ pub fn spent_yen(app: &AppState, t: &Task) -> f64 {
 
 /// モデルが動き出した時刻（時間の上限はここから数える）
 pub fn run_started(events: &[(i64, String, serde_json::Value)], fallback: i64) -> i64 {
-    events.iter().filter(|(_, k, _)| matches!(k.as_str(), "started" | "scheduled.start" | "plan.approved" | "plan.revise" | "retry" | "resumed")).map(|(at, _, _)| *at).max().unwrap_or(fallback)
+    events
+        .iter()
+        .filter(|(_, k, _)| {
+            matches!(
+                k.as_str(),
+                "started"
+                    | "scheduled.start"
+                    | "plan.approved"
+                    | "plan.revise"
+                    | "retry"
+                    | "resumed"
+            )
+        })
+        .map(|(at, _, _)| *at)
+        .max()
+        .unwrap_or(fallback)
 }
 
 /// お金の上限に達して止まったか（OpenCode が止まったときに見る）
@@ -134,11 +162,18 @@ pub fn money_why(app: &AppState, t: &Task, now_ms: i64) -> Option<Why> {
 
 /// 止めて聞く（理由を記録に残す）。from の状態のときだけ変える。変えたら true
 pub fn to_stuck(app: &AppState, id: &str, why: Why, from: &[&str]) -> bool {
-    let Ok(Some(t)) = app.store.task(id) else { return false };
+    let Ok(Some(t)) = app.store.task(id) else {
+        return false;
+    };
     let (y, m) = limits(app, &t);
-    let moved = app.store.set_task_status(id, "stuck", from, Some(&why.message(&t, y, m))).unwrap_or(false);
+    let moved = app
+        .store
+        .set_task_status(id, "stuck", from, Some(&why.message(&t, y, m)))
+        .unwrap_or(false);
     if moved {
-        let _ = app.store.add_task_event(id, "stuck", &json!({ "why": why.as_str() }));
+        let _ = app
+            .store
+            .add_task_event(id, "stuck", &json!({ "why": why.as_str() }));
         tracing::info!("作業 {id} を止めて聞きます（{}）", why.as_str());
     }
     moved
@@ -147,7 +182,11 @@ pub fn to_stuck(app: &AppState, id: &str, why: Why, from: &[&str]) -> bool {
 /// 最後に止めて聞いたわけ
 pub fn last_why(app: &AppState, id: &str) -> Option<String> {
     let events = app.store.task_events(id).ok()?;
-    events.iter().rev().find(|(_, k, _)| k == "stuck").and_then(|(_, _, b)| b["why"].as_str().map(str::to_string))
+    events
+        .iter()
+        .rev()
+        .find(|(_, k, _)| k == "stuck")
+        .and_then(|(_, _, b)| b["why"].as_str().map(str::to_string))
 }
 
 /// OpenCode のセッションを止める（できなくても続ける）
@@ -162,19 +201,37 @@ async fn abort(app: &AppState, t: &Task) {
 
 /// 持ち主が止めた：中断にする（worktree とセッションは残し、再開で続ける）
 pub async fn interrupt(app: &Shared, id: &str) -> Result<Task, WorkError> {
-    let t = app.store.task(id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
+    let t = app
+        .store
+        .task(id)
+        .map_err(fail)?
+        .ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
     if t.assignee != "altair" {
-        return Err(WorkError::Refused("止められるのは Altair の作業だけです".into()));
+        return Err(WorkError::Refused(
+            "止められるのは Altair の作業だけです".into(),
+        ));
     }
     // 順番待ちは、まだ何も始めていないので「やめる」にする
     if t.status == "queued" {
-        if app.store.set_task_status(id, "canceled", &["queued"], Some("予約をやめました")).map_err(fail)? {
-            let _ = app.store.add_task_event(id, "stopped", &json!({ "queued": true }));
+        if app
+            .store
+            .set_task_status(id, "canceled", &["queued"], Some("予約をやめました"))
+            .map_err(fail)?
+        {
+            let _ = app
+                .store
+                .add_task_event(id, "stopped", &json!({ "queued": true }));
         }
-        return app.store.task(id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()));
+        return app
+            .store
+            .task(id)
+            .map_err(fail)?
+            .ok_or_else(|| WorkError::NotFound("その作業はありません".into()));
     }
     if t.status == "merging" {
-        return Err(WorkError::Refused("取り込みの途中なので止められません。終わるまで待ってください".into()));
+        return Err(WorkError::Refused(
+            "取り込みの途中なので止められません。終わるまで待ってください".into(),
+        ));
     }
     if !super::STOPPABLE.contains(&t.status.as_str()) {
         return Err(WorkError::Refused("動いていない作業です".into()));
@@ -182,19 +239,50 @@ pub async fn interrupt(app: &Shared, id: &str) -> Result<Task, WorkError> {
     if ACTIVE.contains(&t.status.as_str()) {
         abort(app, &t).await;
     }
-    if app.store.set_task_status(id, "interrupted", super::STOPPABLE, Some("止めました（再開で続けられます）")).map_err(fail)? {
-        let _ = app.store.add_task_event(id, "interrupted", &json!({ "from": t.status, "by": "owner" }));
+    if app
+        .store
+        .set_task_status(
+            id,
+            "interrupted",
+            super::STOPPABLE,
+            Some("止めました（再開で続けられます）"),
+        )
+        .map_err(fail)?
+    {
+        let _ = app.store.add_task_event(
+            id,
+            "interrupted",
+            &json!({ "from": t.status, "by": "owner" }),
+        );
     }
-    app.store.task(id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))
+    app.store
+        .task(id)
+        .map_err(fail)?
+        .ok_or_else(|| WorkError::NotFound("その作業はありません".into()))
 }
 
 /// Altair が起動したとき：前に動いていた作業を中断にする（OpenCode も一緒に止まっているため）。中断にした数を返す
 pub fn interrupt_orphans(app: &AppState) -> usize {
-    let Ok(tasks) = app.store.tasks(Some("altair"), None) else { return 0 };
+    let Ok(tasks) = app.store.tasks(Some("altair"), None) else {
+        return 0;
+    };
     let mut n = 0;
     for t in tasks.iter().filter(|t| ACTIVE.contains(&t.status.as_str())) {
-        if app.store.set_task_status(&t.id, "interrupted", ACTIVE, Some("Altair が止まったので中断しました（再開で続けられます）")).unwrap_or(false) {
-            let _ = app.store.add_task_event(&t.id, "interrupted", &json!({ "from": t.status, "by": "restart" }));
+        if app
+            .store
+            .set_task_status(
+                &t.id,
+                "interrupted",
+                ACTIVE,
+                Some("Altair が止まったので中断しました（再開で続けられます）"),
+            )
+            .unwrap_or(false)
+        {
+            let _ = app.store.add_task_event(
+                &t.id,
+                "interrupted",
+                &json!({ "from": t.status, "by": "restart" }),
+            );
             n += 1;
         }
     }
@@ -205,35 +293,65 @@ pub fn interrupt_orphans(app: &AppState) -> usize {
 }
 
 /// 中断した作業か、上限で止めて聞いている作業を続ける。上限を上げるときは新しい上限を渡す
-pub async fn resume(app: &Shared, id: &str, limit_yen: Option<i64>, limit_min: Option<i64>) -> Result<Task, WorkError> {
-    let t = app.store.task(id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
+pub async fn resume(
+    app: &Shared,
+    id: &str,
+    limit_yen: Option<i64>,
+    limit_min: Option<i64>,
+) -> Result<Task, WorkError> {
+    let t = app
+        .store
+        .task(id)
+        .map_err(fail)?
+        .ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
     let why = last_why(app, id);
-    let resumable = t.status == "interrupted" || (t.status == "stuck" && matches!(why.as_deref(), Some("money" | "month" | "time" | "approvals")));
+    let resumable = t.status == "interrupted"
+        || (t.status == "stuck"
+            && matches!(
+                why.as_deref(),
+                Some("money" | "month" | "time" | "approvals")
+            ));
     if !resumable {
-        return Err(WorkError::Refused(if t.status == "stuck" { "確認に落ちた作業は「やり直す」、取り込みで止めた作業は「もう一度取り込む」で続けてください".into() } else { "再開できるのは、中断した作業と上限で止めた作業だけです".into() }));
+        return Err(WorkError::Refused(if t.status == "stuck" {
+            "確認に落ちた作業は「やり直す」、取り込みで止めた作業は「もう一度取り込む」で続けてください".into()
+        } else {
+            "再開できるのは、中断した作業と上限で止めた作業だけです".into()
+        }));
     }
     if t.worktree.is_none() || t.oc_session.is_none() {
-        return Err(WorkError::Refused("この作業には worktree とセッションがないので、続けられません".into()));
+        return Err(WorkError::Refused(
+            "この作業には worktree とセッションがないので、続けられません".into(),
+        ));
     }
     if let Some(y) = limit_yen
         && !(1..=100_000).contains(&y)
     {
-        return Err(WorkError::Refused("上限は 1〜100,000 円で入れてください".into()));
+        return Err(WorkError::Refused(
+            "上限は 1〜100,000 円で入れてください".into(),
+        ));
     }
     if let Some(m) = limit_min
         && !(1..=24 * 60).contains(&m)
     {
-        return Err(WorkError::Refused("時間の上限は 1〜1,440 分で入れてください".into()));
+        return Err(WorkError::Refused(
+            "時間の上限は 1〜1,440 分で入れてください".into(),
+        ));
     }
-    app.store.set_task_limits(id, limit_yen.or(t.limit_yen), limit_min.or(t.limit_min)).map_err(fail)?;
+    app.store
+        .set_task_limits(id, limit_yen.or(t.limit_yen), limit_min.or(t.limit_min))
+        .map_err(fail)?;
     let t = app.store.task(id).map_err(fail)?.unwrap_or(t);
     // まだ上限に達しているなら、続けてもすぐ止まるので断る
     let (yen_limit, _) = limits(app, &t);
     if spent_yen(app, &t) >= yen_limit as f64 {
-        return Err(WorkError::Refused(format!("使った金額が上限（{yen_limit} 円）に達しています。上限を上げてから続けてください")));
+        return Err(WorkError::Refused(format!(
+            "使った金額が上限（{yen_limit} 円）に達しています。上限を上げてから続けてください"
+        )));
     }
     if money_why(app, &t, crate::now_ms()) == Some(Why::Month) {
-        return Err(WorkError::Refused("月の上限に達しています。設定の予算を上げてから続けてください".into()));
+        return Err(WorkError::Refused(
+            "月の上限に達しています。設定の予算を上げてから続けてください".into(),
+        ));
     }
     // 中断したときの段階から続ける（上限で止めたものは実行から）
     let from = app
@@ -248,22 +366,44 @@ pub async fn resume(app: &Shared, id: &str, limit_yen: Option<i64>, limit_min: O
         .unwrap_or_else(|| "running".into());
     // 取り込みの途中で止まり、worktree のフォルダーがもうない（後片付けの途中で止まった、など）。
     // push は済んでいるかもしれず、続けても確認のコマンドが動かない（2026-12-02 に「ディレクトリ名が無効です」で失敗した）
-    if from == "merging" && t.worktree.as_deref().is_some_and(|w| !std::path::Path::new(w).is_dir()) {
+    if from == "merging"
+        && t.worktree
+            .as_deref()
+            .is_some_and(|w| !std::path::Path::new(w).is_dir())
+    {
         return Err(WorkError::Refused("作業の場所（worktree）がもうありません。取り込みの後片付けの途中で止まったので、push は済んでいるかもしれません。既定のブランチの履歴を確かめてください".into()));
     }
     let (to, agent, text): (&str, Option<&str>, &str) = match from.as_str() {
-        "planning" => ("planning", Some(PLAN_AGENT), "中断していたので、計画の続きを書いてください。まだファイルは変えません。"),
+        "planning" => (
+            "planning",
+            Some(PLAN_AGENT),
+            "中断していたので、計画の続きを書いてください。まだファイルは変えません。",
+        ),
         "plan" => ("plan", None, ""),
         "checking" => ("checking", None, ""),
         "merging" => ("merging", None, ""),
         "review" => ("review", None, ""),
         "stuck" => ("stuck", None, ""),
-        _ => ("running", Some(AGENT), "中断していた作業を、続きから進めてください。worktree の今の状態を見て、終わったら確認のコマンドを流し、git commit までしてください。"),
+        _ => (
+            "running",
+            Some(AGENT),
+            "中断していた作業を、続きから進めてください。worktree の今の状態を見て、終わったら確認のコマンドを流し、git commit までしてください。",
+        ),
     };
-    if !app.store.set_task_status(id, to, &["interrupted", "stuck"], Some("")).map_err(fail)? {
-        return Err(WorkError::Refused("再開できる状態ではなくなりました".into()));
+    if !app
+        .store
+        .set_task_status(id, to, &["interrupted", "stuck"], Some(""))
+        .map_err(fail)?
+    {
+        return Err(WorkError::Refused(
+            "再開できる状態ではなくなりました".into(),
+        ));
     }
-    let _ = app.store.add_task_event(id, "resumed", &json!({ "to": to, "limitYen": limit_yen, "limitMin": limit_min }));
+    let _ = app.store.add_task_event(
+        id,
+        "resumed",
+        &json!({ "to": to, "limitYen": limit_yen, "limitMin": limit_min }),
+    );
     // 実行の続きは新しいセッションで（前のやりとりを送り直さない）。計画の続きは短いので同じセッションで
     let sent = match agent {
         Some(a) if a == AGENT => super::flow::prompt_fresh(app, &t, a, text, None).await,
@@ -279,15 +419,22 @@ pub async fn resume(app: &Shared, id: &str, limit_yen: Option<i64>, limit_min: O
     }
     if to == "merging" {
         // 取り込みの途中で止まったものは、確かめからやり直す（rebase・push は何度しても同じ結果になる）
-        let _ = app.store.set_task_status(id, "checking", &["merging"], None);
+        let _ = app
+            .store
+            .set_task_status(id, "checking", &["merging"], None);
         tokio::spawn(check_and_next(app.clone(), id.to_string()));
     }
-    app.store.task(id).map_err(fail)?.ok_or_else(|| WorkError::NotFound("その作業はありません".into()))
+    app.store
+        .task(id)
+        .map_err(fail)?
+        .ok_or_else(|| WorkError::NotFound("その作業はありません".into()))
 }
 
 /// 見張りの 1 回：時間の上限を超えた作業を止めて聞く。動いている作業があるかを返す
 pub async fn tick(app: &Shared, now_ms: i64) -> bool {
-    let Ok(tasks) = app.store.tasks(Some("altair"), None) else { return false };
+    let Ok(tasks) = app.store.tasks(Some("altair"), None) else {
+        return false;
+    };
     let mut busy = false;
     for t in tasks.iter().filter(|t| ACTIVE.contains(&t.status.as_str())) {
         busy = true;
@@ -331,7 +478,13 @@ mod approval_tests {
     #[test]
     fn 動かし始めてからの承認だけを数える() {
         let e = |k: &str| (0_i64, k.to_string(), serde_json::Value::Null);
-        let ev = vec![e("started"), e("approval.asked"), e("approval.asked"), e("resumed"), e("approval.asked")];
+        let ev = vec![
+            e("started"),
+            e("approval.asked"),
+            e("approval.asked"),
+            e("resumed"),
+            e("approval.asked"),
+        ];
         assert_eq!(approvals_since_go(&ev), 1);
         assert_eq!(approvals_since_go(&ev[..3]), 2);
         assert_eq!(approvals_since_go(&[]), 0);
