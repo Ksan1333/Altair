@@ -468,7 +468,7 @@ pub async fn accept(app: &Shared, conversation_id: &str, repo_id: Option<String>
     let hub = app.voice();
     let p = hub.proposal(conversation_id).ok_or("答えを待っている作業の提案はありません")?;
     let repo_id = repo_id.or(p.repo_id.clone()).ok_or("どのリポジトリの作業か分からないので、画面で選んでください")?;
-    let task = work::start_edit(app, EditRequest { repo_id, title: p.title.clone(), goal: p.goal.clone(), model: None, limit_yen: None, limit_min: None, start: Start::Now })
+    let task = work::start_edit(app, EditRequest { repo_id, title: p.title.clone(), goal: p.goal.clone(), model: None, limit_yen: None, limit_min: None, start: Start::Now, after: None })
         .await
         .map_err(|e| e.to_string())?;
     hub.set_proposal(conversation_id, None);

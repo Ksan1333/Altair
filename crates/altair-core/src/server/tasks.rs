@@ -23,6 +23,10 @@ fn view(st: &AppState, t: &Task) -> Value {
     if t.status == "stuck" {
         v["stuckWhy"] = json!(work::last_why(st, &t.id).unwrap_or_else(|| "check".into()));
     }
+    // 分けた作業の順番（何番目か・前の作業）
+    if let Ok(Some(c)) = st.store.task_chain(&t.id) {
+        v["chain"] = json!(c);
+    }
     // 計画の 1 行目の「解釈：」（依頼をどう受け取ったか）
     if let Some(i) = work::interpretation_of(&t.plan) {
         v["interpretation"] = json!(i);
@@ -117,7 +121,7 @@ pub async fn create(caller: Caller, State(st): State<Shared>, Json(n): Json<NewT
                 ("at", Some(t)) => work::Start::At(t),
                 _ => return Err(ApiError::bad_request("始める時刻が正しくありません")),
             };
-            work::start_edit(&st, EditRequest { repo_id, title, goal, model, limit_yen, limit_min, start }).await.map_err(work_error)?
+            work::start_edit(&st, EditRequest { repo_id, title, goal, model, limit_yen, limit_min, start, after: None }).await.map_err(work_error)?
         }
         NewTask::Todo { title, priority, due_ms } => {
             let title = checked_title(&title)?;
@@ -304,4 +308,34 @@ pub async fn remove(_caller: Caller, State(st): State<Shared>, Path(id): Path<St
 pub async fn to_claude(caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     let t = work::hand_to_claude(&st, &id, caller.name()).await.map_err(work_error)?;
     Ok(Json(view(&st, &t)))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SplitBody {
+    repo_id: String,
+    goal: String,
+}
+
+/// 大きな頼みを作業に分ける案を作る（まだ頼まない。画面で見て直してから batch で頼む）
+pub async fn split(caller: Caller, State(st): State<Shared>, Json(b): Json<SplitBody>) -> ApiResult<Json<Value>> {
+    let repo = st.store.repo(&b.repo_id)?.ok_or_else(|| ApiError::not_found("そのリポジトリは登録されていません"))?;
+    tracing::info!("{} から頼みの分け方を頼まれました", caller.name());
+    let (parts, notes) = work::split(&st, &repo, &b.goal).await.map_err(work_error)?;
+    Ok(Json(json!({ "parts": parts, "notes": notes })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchBody {
+    repo_id: String,
+    parts: Vec<work::Part>,
+    model: Option<String>,
+}
+
+/// 分けた作業を順に頼む
+pub async fn batch(caller: Caller, State(st): State<Shared>, Json(b): Json<BatchBody>) -> ApiResult<(StatusCode, Json<Value>)> {
+    tracing::info!("{} から分けた作業（{} 個）を頼まれました", caller.name(), b.parts.len());
+    let tasks = work::start_batch(&st, &b.repo_id, &b.parts, b.model.as_deref()).await.map_err(work_error)?;
+    Ok((StatusCode::CREATED, Json(json!({ "tasks": tasks.iter().map(|t| view(&st, t)).collect::<Vec<_>>() }))))
 }

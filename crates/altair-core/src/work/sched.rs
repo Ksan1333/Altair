@@ -70,6 +70,8 @@ pub async fn tick(app: &Shared, now: i64) -> usize {
         .unwrap_or_default()
         .into_iter()
         .filter(|t| t.start_at_ms.is_none_or(|at| at <= now))
+        // 分けた作業は、前の作業が終わってから
+        .filter(|t| super::batch::ready(app, &t.id))
         .collect();
     // 頼んだ順に、同時に動かせる数が空いている分だけ始める
     due.sort_by_key(|t| (t.start_at_ms.unwrap_or(0), t.created_ms));

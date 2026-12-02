@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 
 pub mod claude;
 pub mod deps;
+mod batch;
 mod flow;
+pub use batch::{Part, split, start_batch};
 pub use flow::{INTERPRET_HEAD, UPPER_MODEL, interpretation_of};
 mod limits;
 mod merge;
@@ -39,6 +41,8 @@ pub struct EditRequest {
     pub limit_min: Option<i64>,
     /// 始める時刻（M2-5）
     pub start: Start,
+    /// 分けた作業の、前の作業（これが終わったら始める。batch.rs）
+    pub after: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -218,6 +222,9 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
     // 同時に動かせる数を超えていたら、順番待ちにして空いたら始める（見張りの sched::tick）
     let full = at.is_none() && busy_count(app) >= usize::from(settings.max_running.clamp(1, 4));
     let at = if full { Some(crate::now_ms()) } else { at };
+    // 分けた作業の 2 つ目からは、前の作業が終わるまで順番待ち
+    let chained = req.after.is_some();
+    let at = if chained { Some(at.unwrap_or_else(crate::now_ms)) } else { at };
     if at.is_none() && app.opencode().is_none() {
         return Err(WorkError::Refused("OpenCode を使えません（Altair の起動を確かめてください）".into()));
     }
@@ -238,7 +245,9 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
             limit_yen: Some(req.limit_yen.unwrap_or(i64::from(settings.budget.task_yen))),
             limit_min: Some(req.limit_min.unwrap_or(i64::from(settings.budget.task_min))),
             start_at_ms: at,
-            result: if full {
+            result: if chained {
+                "前の作業が終わって取り込まれたら始めます".to_string()
+            } else if full {
                 format!("同時に動かせるのは {} 本までなので、前の作業が終わったら始めます", settings.max_running.clamp(1, 4))
             } else {
                 at.map(|t| sched::queued_text(t, start == Start::OffPeak)).unwrap_or_default()

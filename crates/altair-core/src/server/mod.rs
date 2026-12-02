@@ -328,6 +328,8 @@ pub fn router(state: Shared) -> Router {
         .route("/api/repos/clone", post(repos::clone))
         .route("/api/repos/{id}", put(repos::update).delete(repos::remove))
         .route("/api/tasks", get(tasks::list).post(tasks::create))
+        .route("/api/tasks/split", post(tasks::split))
+        .route("/api/tasks/batch", post(tasks::batch))
         .route("/api/tasks/{id}", get(tasks::detail).put(tasks::update).delete(tasks::remove))
         .route("/api/tasks/{id}/diff", get(tasks::diff))
         .route("/api/tasks/{id}/stop", post(tasks::stop))

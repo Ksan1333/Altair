@@ -90,6 +90,25 @@ shots.push({ name: "pc-home-sky-listening", vega: false, size: PC, look: { home:
 // ファイル：送ったものを開いたところと、送る欄に付けたところ
 const FILE_OPEN = "document.querySelector('.msg-file > summary').click(); const dt = new DataTransfer(); dt.items.add(new File(['const a = 1;' + String.fromCharCode(10) + 'export default a;'], 'sample.ts')); const inp = document.querySelector('.composer input[type=file]'); inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true }));";
 shots.push({ name: "pc-chat-file", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-file", eval: FILE_OPEN, wait: 800 });
+// 分け方を確かめる枠（分ける API は偽の答えに差し替える。本物のモデルは呼ばない）
+const SPLIT = `(async () => {
+  const of = window.fetch;
+  window.fetch = (u, o) => String(u).includes("/api/tasks/split")
+    ? Promise.resolve(new Response(JSON.stringify({ parts: [
+        { title: "[一覧を日にちで分ける]", goal: "作業の一覧を、最後に動いた日で分ける（今日・昨日・この 7 日）。" },
+        { title: "[行のどこでも開く]", goal: "一覧の行は、題名だけでなく行のどこを押しても開くようにする。" },
+        { title: "[変えた行を出す]", goal: "一覧に、足した行・消した行の数を出す。（要確認：取り込んだあとも残すか）" } ],
+        notes: "感想の部分は作業にしていません" }), { headers: { "content-type": "application/json" } }))
+    : of(u, o);
+  window.dispatchEvent(new Event("altair:new-work"));
+  await new Promise((r) => setTimeout(r, 500));
+  const ta = document.querySelector('form[aria-label="新しい作業"] textarea');
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, "一覧を日にちで分けて、行のどこを押しても開くようにして、変えた行も出して");
+  ta.dispatchEvent(new Event("input", { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 300));
+  [...document.querySelectorAll("button")].find((b) => b.textContent.includes("分けて順に進める"))?.click();
+})()`;
+shots.push({ name: "pc-work-split", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work", eval: SPLIT, wait: 1800 });
 shots.push({ name: "pc-tech-flow", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/tech", eval: "document.getElementById(\"tech-chat\")?.scrollIntoView()", wait: 500 });
 shots.push({ name: "vega-tech-flow", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/tech", eval: "document.getElementById(\"tech-listen\")?.scrollIntoView()", wait: 500 });
 shots.push({ name: "pc-chat-image", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-image", end: true });

@@ -231,3 +231,34 @@ mod tests {
         assert_eq!(s.task_usage(&t.id).unwrap(), TaskUsage::default());
     }
 }
+
+/// 分けた作業の順番（`task_chain`）
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Chain {
+    /// この作業の前に終わっているべき作業（最初の作業にはない）
+    pub after_id: Option<String>,
+    pub batch_id: String,
+    /// 何番目か（1 から）と、全部でいくつか
+    pub seq: i64,
+    pub total: i64,
+}
+
+impl Store {
+    pub fn add_task_chain(&self, task_id: &str, c: &Chain) -> Result<()> {
+        self.conn().execute(
+            "INSERT OR REPLACE INTO task_chain (task_id, after_id, batch_id, seq, total) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![task_id, c.after_id, c.batch_id, c.seq, c.total],
+        )?;
+        Ok(())
+    }
+
+    pub fn task_chain(&self, task_id: &str) -> Result<Option<Chain>> {
+        Ok(self
+            .conn()
+            .query_row("SELECT after_id, batch_id, seq, total FROM task_chain WHERE task_id = ?1", [task_id], |r| {
+                Ok(Chain { after_id: r.get(0)?, batch_id: r.get(1)?, seq: r.get(2)?, total: r.get(3)? })
+            })
+            .optional()?)
+    }
+}

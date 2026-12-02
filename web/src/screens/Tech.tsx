@@ -97,7 +97,7 @@ const FLOWS: Record<string, { name: string; steps: Step[] }[]> = {
     {
       name: "頼んでから取り込むまで",
       steps: [
-        { t: "作業を頼む", s: "PC・Vega・声" },
+        { t: "作業を頼む", s: "PC・Vega・声。大きな頼みは分けて順に" },
         { t: "worktree", s: "元の clone には触れない" },
         { t: "計画", s: "上のモデル（DeepSeek Pro）。解釈を 1 行で見せる", out: true },
         { t: "OpenCode が直す", s: "安いモデル。危ない操作は承認を聞く", out: true },

@@ -136,7 +136,10 @@ export function WorkRows({ tasks, now, grouped = false }: { tasks: Task[]; now: 
                   <a className="strong" href={routeHash({ name: "work-detail", id: t.id })} tabIndex={-1}>
                     {t.title}
                   </a>
-                  <div className="sub">{t.repoName ?? ""}</div>
+                  <div className="sub">
+                    {t.repoName ?? ""}
+                    {t.chain && `　分けた作業 ${t.chain.seq} / ${t.chain.total}`}
+                  </div>
                 </td>
                 <td>
                   <Stage status={t.status} why={t.stuckWhy} />
@@ -319,6 +322,40 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const repo = list.find((r) => r.id === repoId) ?? list[0];
+  // 大きな頼みを分けて順に進める（2026-12-03）。上のモデルが分けた案を見て、直してから頼む
+  const [parts, setParts] = useState<{ title: string; goal: string }[] | null>(null);
+  const [notes, setNotes] = useState("");
+  const [splitting, setSplitting] = useState(false);
+  const closeParts = useCallback(() => setParts(null), []);
+  const split = async () => {
+    if (!repo) return;
+    setSplitting(true);
+    setError("");
+    try {
+      const r = await api<{ parts: { title: string; goal: string }[]; notes: string }>("/api/tasks/split", { method: "POST", body: { repoId: repo.id, goal: goal.trim() } });
+      setParts(r.parts);
+      setNotes(r.notes);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSplitting(false);
+    }
+  };
+  const sendParts = async () => {
+    if (!repo || !parts) return;
+    setBusy(true);
+    try {
+      const r = await api<{ tasks: Task[] }>("/api/tasks/batch", { method: "POST", body: { repoId: repo.id, parts: parts.map((p) => ({ title: p.title.trim(), goal: p.goal.trim() })), model } });
+      toast({ text: `${r.tasks.length} 個の作業に分けて頼みました（上から順に進めます）` });
+      live.reload();
+      setParts(null);
+      onClose();
+    } catch (err) {
+      toast({ text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -339,6 +376,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
   };
 
   return (
+    <>
     <form className="panel form" onSubmit={submit} onKeyDown={(e) => e.key === "Escape" && onClose()} aria-label="新しい作業">
       <h2>新しい作業</h2>
       {repos.data && list.length === 0 ? (
@@ -417,10 +455,51 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
         <button type="submit" className="btn primary" disabled={busy || !repo || !title.trim() || !goal.trim() || (start === "at" && !startAt)}>
           {busy ? "頼んでいます" : start === "now" ? "頼む" : "予約する"}
         </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={busy || splitting || !repo || goal.trim().length < 20}
+          onClick={() => void split()}
+          title="いくつもの頼みを 1 度に書いたとき：上のモデルが作業に分け、1 つずつ確かめて取り込みながら順に進めます"
+        >
+          {splitting ? "分けています…" : "分けて順に進める"}
+        </button>
         <button type="button" className="btn" onClick={onClose}>
           やめる
         </button>
       </div>
     </form>
+      {parts && (
+        <Modal title={`分け方を確かめる（${parts.length} 個）`} onClose={closeParts} wide>
+          <p className="sub">上から順に 1 つずつ進め、確認が通って取り込まれたら次を始めます。題名と中身は直せます。要らないものは外してください。</p>
+          <ol className="parts">
+            {parts.map((p, i) => (
+              <li key={i}>
+                <label className="field">
+                  <span>{i + 1}. 題名</span>
+                  <input value={p.title} maxLength={100} onChange={(e) => setParts(parts.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))} />
+                </label>
+                <label className="field">
+                  <span>頼むこと</span>
+                  <textarea value={p.goal} rows={3} maxLength={20000} onChange={(e) => setParts(parts.map((x, j) => (j === i ? { ...x, goal: e.target.value } : x)))} />
+                </label>
+                <button type="button" className="link" disabled={parts.length <= 1} onClick={() => setParts(parts.filter((_, j) => j !== i))}>
+                  この作業を外す
+                </button>
+              </li>
+            ))}
+          </ol>
+          {notes && <p className="sub">作業にしなかったこと：{notes}</p>}
+          <div className="form-actions">
+            <button type="button" className="btn primary" disabled={busy || parts.some((p) => !p.title.trim() || !p.goal.trim())} onClick={() => void sendParts()}>
+              {busy ? "頼んでいます" : `この分け方で頼む（${parts.length} 個）`}
+            </button>
+            <button type="button" className="btn" onClick={closeParts}>
+              やめる
+            </button>
+          </div>
+        </Modal>
+      )}
+    </>
   );
 }

@@ -12,7 +12,7 @@ fn app_with(dir: &Path, destination: &str) -> (Shared, Repo) {
 }
 
 fn req(repo: &Repo) -> EditRequest {
-    EditRequest { repo_id: repo.id.clone(), title: "[題名]".into(), goal: "README を直す".into(), model: None, limit_yen: None, limit_min: None, start: Start::Now }
+    EditRequest { repo_id: repo.id.clone(), title: "[題名]".into(), goal: "README を直す".into(), model: None, limit_yen: None, limit_min: None, start: Start::Now, after: None }
 }
 
 #[tokio::test]
@@ -512,4 +512,32 @@ async fn 計画を書く頼みは_計画を上のモデルに書かせる() {
     st.update_settings(|s| s.auto_upgrade = false).unwrap();
     let t = start_edit(&st, EditRequest { start: Start::At(later), goal: long.into(), ..req(&repo) }).await.unwrap();
     assert_eq!(t.model, crate::opencode::config::DEFAULT_MODEL);
+}
+
+#[tokio::test]
+async fn 分けた作業は_前の作業が終わってから始める() {
+    use crate::work::{Part, start_batch};
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    // 同時に動かせる数を埋めておく（OpenCode なしで 1 つ目も順番待ちになる）
+    st.update_settings(|s| s.max_running = 1).unwrap();
+    st.store.insert_task(&Task { title: "[動いている作業]".into(), assignee: "altair".into(), status: "running".into(), ..Default::default() }).unwrap();
+    let parts = vec![Part { title: "[1 つ目]".into(), goal: "README を直す".into() }, Part { title: "[2 つ目]".into(), goal: "CHANGELOG を直す".into() }];
+    let tasks = start_batch(&st, &repo.id, &parts, None).await.unwrap();
+    assert_eq!(tasks.len(), 2);
+    assert!(tasks.iter().all(|t| t.status == "queued"));
+    let c1 = st.store.task_chain(&tasks[0].id).unwrap().unwrap();
+    let c2 = st.store.task_chain(&tasks[1].id).unwrap().unwrap();
+    assert_eq!((c1.seq, c1.total, c1.after_id.clone()), (1, 2, None));
+    assert_eq!((c2.seq, c2.batch_id == c1.batch_id, c2.after_id.as_deref()), (2, true, Some(tasks[0].id.as_str())));
+    assert!(tasks[1].result.contains("前の作業が終わって"), "{}", tasks[1].result);
+    // 前の作業が終わるまで、2 つ目は始めてよいことにならない
+    assert!(super::batch::ready(&st, &tasks[0].id));
+    assert!(!super::batch::ready(&st, &tasks[1].id));
+    st.store.set_task_status(&tasks[0].id, "failed", &[], None).unwrap();
+    assert!(!super::batch::ready(&st, &tasks[1].id), "失敗したら次は始めない");
+    st.store.set_task_status(&tasks[0].id, "done", &[], None).unwrap();
+    assert!(super::batch::ready(&st, &tasks[1].id));
+    // 数が多すぎる・空は断る
+    assert!(start_batch(&st, &repo.id, &[], None).await.is_err());
 }

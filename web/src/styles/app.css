@@ -2801,7 +2801,7 @@ details.more li + li {
   display: flex;
   flex-direction: column;
   width: min(560px, 100%);
-  max-height: 100%;
+  max-height: calc(100vh - 32px - 2 * var(--space-6));
   border: 1px solid var(--line);
   border-radius: var(--radius-surface);
   background: var(--surface);
@@ -2825,6 +2825,7 @@ details.more li + li {
   font-size: var(--text-section);
 }
 .modal-body {
+  min-height: 0;
   overflow: auto;
   padding: var(--space-4) var(--space-5) var(--space-5);
 }
@@ -3266,4 +3267,23 @@ details.more li + li {
   border-left: 3px solid var(--accent);
   background: var(--surface);
   border-radius: var(--radius-control);
+}
+
+/* ---------- 分け方を確かめる枠（2026-12-03） ---------- */
+.parts {
+  display: grid;
+  gap: var(--space-4);
+  margin: var(--space-3) 0;
+  padding: 0;
+  list-style: none;
+}
+.parts > li {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-surface);
+}
+.parts .link {
+  justify-self: start;
 }
