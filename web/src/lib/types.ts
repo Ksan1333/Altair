@@ -47,14 +47,16 @@ export interface Task {
 export interface TalkEntry {
   at: number;
   who: "owner" | "model" | "altair";
-  /** text・think（考えたこと）・tool（道具）・note（印） */
-  kind: "text" | "think" | "tool" | "note";
+  /** text・think（考えたこと）・tool（道具）・note（印）・approval（承認待ち） */
+  kind: "text" | "think" | "tool" | "note" | "approval";
   text: string;
   tool?: string;
   /** 道具の状態：pending・running・completed・error */
   status?: string;
   /** 道具がうまくいかなかったときの出力の終わり */
   detail?: string;
+  /** 承認待ち・答えた承認（kind が approval のとき） */
+  approval?: Approval;
 }
 
 export interface TaskEvent {

@@ -1,6 +1,5 @@
 // 作業の詳しい画面（design-system.md「作業の詳しい画面」）。段階・承認待ち・ログの要約・変えたファイルと差分・お金と時間。
 import { useEffect, useState } from "react";
-import { ApprovalCard } from "../components/ApprovalCard";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { Menu, useMenu } from "../components/Menu";
@@ -119,8 +118,6 @@ export function WorkDetail({ id, embedded = false }: { id: string; embedded?: bo
       {t.status === "stuck" && <StuckCard task={t} onDone={reload} />}
       {t.status === "queued" && <QueuedCard task={t} onDone={reload} />}
       {t.status === "review" && <MergeCard task={t} onDone={reload} onFiles={() => setTab("files")} />}
-      {t.status !== "canceled" &&
-        t.approvals.map((a) => <ApprovalCard key={a.id} approval={a} vega={live.vega} hidden={live.hidden.has(a.id)} onHide={live.hide} onDone={reload} openLink={false} />)}
 
       <div className="detail-grid">
         <div>

@@ -151,6 +151,39 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
         return;
     }
 
+    // 声で問いかけた承認（計画・コマンド・取り込み）への答えか（ask.rs）。
+    // 「はい」だけで新しい会話を作らない：明示された会話か、いま続いている PC の声の会話があるときだけ残す（2026-12-02）
+    if let Some(a) = hub.pending_ask()
+        && let Some(yes) = super::ask::yes_no(&text)
+    {
+        hub.clear_ask();
+        let pc = hub.pc_conversation();
+        let conv = req
+            .conversation_id
+            .as_deref()
+            .and_then(|id| app.store.conversation(id).ok().flatten())
+            .or_else(|| pc.and_then(|id| app.store.conversation(&id).ok().flatten()));
+        let mine = conv.as_ref().and_then(|c| {
+            if req.origin == "pc" {
+                hub.set_pc_conversation(&c.id);
+            }
+            app.store.add_message(&c.id, "user", &text, None, None, "ok").ok()
+        });
+        let mine_id = mine.as_ref().map(|m| m.id);
+        let _ = tx.send(Out::Heard { conversation: conv.clone(), message: mine, text: text.clone() }).await;
+        // 画面で先に答えていたら、声では答えない
+        let reply = if super::ask::still_open(app, &a) { super::ask::answer(app, &a, yes).await } else { "それには、もう答えてあります。".to_string() };
+        // 知らせへの答えは、モデルに渡す履歴に入れない
+        if let Some(id) = mine_id {
+            let _ = app.store.set_message_status(id, "notice");
+        }
+        let conversation_id = conv.as_ref().map(|c| c.id.as_str());
+        let message = fixed_reply_with(app, conversation_id, &reply, &tx, started, &mut timing, true, "notice").await;
+        let _ = tx.send(Out::Done { message, proposal: None, task: None, timing }).await;
+        finish(conversation_id, &text, None);
+        return;
+    }
+
     let conv = match conversation(app, req.conversation_id.as_deref(), &text) {
         Ok(c) => c,
         Err(e) => {
@@ -164,25 +197,7 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
         hub.set_pc_conversation(&conv.id);
     }
     let mine = app.store.add_message(&conv.id, "user", &text, None, None, "ok").ok();
-    let mine_id = mine.as_ref().map(|m| m.id);
     let _ = tx.send(Out::Heard { conversation: Some(conv.clone()), message: mine, text: text.clone() }).await;
-
-    // 声で問いかけた承認（計画・コマンド・取り込み）への答えか（ask.rs）
-    if let Some(a) = hub.pending_ask()
-        && let Some(yes) = super::ask::yes_no(&text)
-    {
-        hub.clear_ask();
-        // 画面で先に答えていたら、声では答えない
-        let reply = if super::ask::still_open(app, &a) { super::ask::answer(app, &a, yes).await } else { "それには、もう答えてあります。".to_string() };
-        // 知らせへの答えは、モデルに渡す履歴に入れない
-        if let Some(id) = mine_id {
-            let _ = app.store.set_message_status(id, "notice");
-        }
-        let message = fixed_reply_with(app, Some(&conv.id), &reply, &tx, started, &mut timing, true, "notice").await;
-        let _ = tx.send(Out::Done { message, proposal: None, task: None, timing }).await;
-        finish(Some(&conv.id), &text, None);
-        return;
-    }
 
     // 作業の提案への答えか（問いかけの直後だけ）
     if let Some(p) = hub.proposal(&conv.id)
@@ -376,28 +391,23 @@ fn conversation(app: &Shared, id: Option<&str>, text: &str) -> Result<Conversati
     }
 }
 
-/// 作業の知らせを読み上げる（ask.rs）：PC の声の会話（なければ新しく）に残して、1 文ずつ読み上げる。測った時間には入れない
+/// 作業の知らせを読み上げる（ask.rs）。会話は新しく作らない：いま続いている PC の声の会話があるときだけ残し、1 文ずつ読み上げる。測った時間には入れない
 pub async fn announce_turn(app: &Shared, text: String, tx: mpsc::Sender<Out>) {
     let hub = app.voice();
     let generation = hub.begin_turn();
-    let conv = match hub.pc_conversation().and_then(|id| app.store.conversation(&id).ok().flatten()) {
-        Some(c) => c,
-        None => match app.store.add_conversation(&chat::title_of(&text), "voice") {
-            Ok(c) => c,
-            Err(e) => {
-                tracing::warn!("知らせを残す会話を作れません: {e}");
-                return;
-            }
-        },
-    };
-    hub.set_pc_conversation(&conv.id);
-    let _ = tx.send(Out::Heard { conversation: Some(conv.clone()), message: None, text: String::new() }).await;
+    // 知らせのたびに会話を作ると、一覧が「○○を実行してよいですか？」で埋まる（2026-12-02）
+    let conv = hub.pc_conversation().and_then(|id| app.store.conversation(&id).ok().flatten());
+    if let Some(c) = &conv {
+        hub.set_pc_conversation(&c.id);
+    }
+    let _ = tx.send(Out::Heard { conversation: conv.clone(), message: None, text: String::new() }).await;
     let mut timing = TurnTiming { origin: "announce".into(), at_ms: crate::now_ms(), ..Default::default() };
-    let message = fixed_reply_with(app, Some(&conv.id), &text, &tx, Instant::now(), &mut timing, false, "notice").await;
+    let conversation_id = conv.as_ref().map(|c| c.id.as_str());
+    let message = fixed_reply_with(app, conversation_id, &text, &tx, Instant::now(), &mut timing, false, "notice").await;
     let _ = tx.send(Out::Done { message, proposal: None, task: None, timing }).await;
     if hub.live(generation) {
-        hub.state("idle", Some(&conv.id));
-        hub.emit(super::VoiceEvent::Done { conversation_id: Some(conv.id.clone()), text: String::new(), error: None });
+        hub.state("idle", conversation_id);
+        hub.emit(super::VoiceEvent::Done { conversation_id: conversation_id.map(str::to_string), text: String::new(), error: None });
     }
 }
 

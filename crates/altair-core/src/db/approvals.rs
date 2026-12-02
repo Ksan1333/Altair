@@ -68,6 +68,13 @@ impl Store {
         Ok(c.query_row(&format!("SELECT {COLS} FROM approvals WHERE id = ?1"), [id], row).optional()?)
     }
 
+    /// その作業の承認（古い順。答えたものも含む。作業のやりとりに並べる）
+    pub fn task_approvals(&self, task_id: &str) -> Result<Vec<Approval>> {
+        let c = self.conn();
+        let mut st = c.prepare(&format!("SELECT {COLS} FROM approvals WHERE task_id = ?1 ORDER BY created_ms, id"))?;
+        Ok(st.query_map([task_id], row)?.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// 答えを待っているもの（古い順）
     pub fn pending_approvals(&self) -> Result<Vec<Approval>> {
         let c = self.conn();

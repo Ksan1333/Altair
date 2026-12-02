@@ -855,6 +855,10 @@ a.sb-item:hover {
   justify-content: space-between;
   margin-bottom: var(--space-1);
 }
+/* 作業のやりとりの中に出す承認（2026-12-02） */
+.talk-approval .approval {
+  margin: var(--space-2) 0 0;
+}
 .approval-tag {
   color: var(--accent);
   font-weight: 700;

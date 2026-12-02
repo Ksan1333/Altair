@@ -5,6 +5,8 @@ import { api } from "../lib/api";
 import { clock } from "../lib/format";
 import type { TalkEntry, TaskDetail } from "../lib/types";
 import { useData } from "../lib/useData";
+import { useLive } from "../lib/live";
+import { ApprovalCard } from "./ApprovalCard";
 import { Markdown } from "./Markdown";
 import { useToast } from "./Toast";
 
@@ -90,7 +92,43 @@ function Tools({ list }: { list: TalkEntry[] }) {
   );
 }
 
-function Entry({ e }: { e: TalkEntry }) {
+const DECIDED: Record<string, string> = {
+  once: "1 回だけ許しました",
+  always: "今後も許します",
+  rejected: "断りました",
+  dropped: "答えられなくなりました",
+};
+
+function Entry({
+  e,
+  vega,
+  hidden,
+  onHide,
+  onDone,
+}: {
+  e: TalkEntry;
+  vega: boolean;
+  hidden: boolean;
+  onHide: (id: number, hide: boolean) => void;
+  onDone: () => void;
+}) {
+  if (e.kind === "approval") {
+    const a = e.approval;
+    if (!a) return null;
+    return (
+      <li className="msg talk-approval">
+        <div className="msg-head">
+          <span className="msg-who">Altair</span>
+          <span className="sub">{clock(e.at)}</span>
+        </div>
+        {a.status === "pending" ? (
+          <ApprovalCard approval={a} vega={vega} hidden={hidden} onHide={onHide} onDone={onDone} openLink={false} />
+        ) : (
+          <p className="msg-text sub">{DECIDED[a.status] ?? a.status}</p>
+        )}
+      </li>
+    );
+  }
   if (e.kind === "note") {
     return (
       <li className="msg talk-note sub">
@@ -137,9 +175,11 @@ function Entry({ e }: { e: TalkEntry }) {
 
 export function TaskTalk({ task, live, onSaid }: { task: TaskDetail; live: boolean; onSaid: () => void }) {
   const toast = useToast();
+  const { vega } = useLive();
   const d = useData<{ entries: TalkEntry[]; live: boolean }>(`/api/tasks/${encodeURIComponent(task.id)}/talk`, live ? 3000 : 0);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [answered, setAnswered] = useState<Record<number, boolean>>({});
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const entries = d.data?.entries ?? [];
@@ -190,7 +230,23 @@ export function TaskTalk({ task, live, onSaid }: { task: TaskDetail; live: boole
         {!d.data && !d.error && <p className="sub">読み込んでいます</p>}
         {d.data && entries.length === 0 && <p className="sub">まだやりとりはありません。始まると、モデルの文と道具の使い方がここに流れます。</p>}
         <ol className="messages">
-          {groupRows(entries).map((r, i) => (r.kind === "tools" ? <Tools key={i} list={r.list} /> : <Entry key={i} e={r.e} />))}
+          {groupRows(entries).map((r, i) =>
+            r.kind === "tools" ? (
+              <Tools key={i} list={r.list} />
+            ) : (
+              <Entry
+                key={i}
+                e={r.e}
+                vega={vega}
+                hidden={r.e.approval ? !!answered[r.e.approval.id] : false}
+                onHide={(id, h) => setAnswered((prev) => ({ ...prev, [id]: h }))}
+                onDone={() => {
+                  d.reload();
+                  onSaid();
+                }}
+              />
+            ),
+          )}
         </ol>
       </div>
       {hint ? (

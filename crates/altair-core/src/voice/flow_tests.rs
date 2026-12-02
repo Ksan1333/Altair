@@ -149,6 +149,35 @@ async fn 聞き取れなければそう言い_会話は作らない() {
     assert!(st.store.conversations(10).unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn 知らせの読み上げは会話を作らない() {
+    let (st, _f) = env().await;
+    let (tx, mut rx) = mpsc::channel(256);
+    flow::announce_turn(&st, "作業が終わりました。".into(), tx).await;
+    let mut out = Vec::new();
+    while let Ok(o) = rx.try_recv() {
+        out.push(o);
+    }
+    // 読み上げはするが、一覧に「作業が終わりました。」の会話は増やさない（2026-12-02）
+    assert!(!audios(&out).is_empty());
+    assert!(out.iter().any(|o| matches!(o, Out::Heard { conversation: None, .. })));
+    assert!(st.store.conversations(10).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn 知らせへのはいは会話がなければ作らない() {
+    let (st, f) = env().await;
+    st.voice().on_announce(|_, _| {});
+    st.voice().announce("計画ができました。この計画で進めてよいですか？".into(), Some(super::ask::Ask::Plan { task_id: "none".into() }));
+    assert!(st.voice().pending_ask().is_some());
+    f.heard.lock().unwrap().push_back("はい".into());
+    let out = run(&st, None).await;
+    assert!(!audios(&out).is_empty());
+    assert!(matches!(&out[0], Out::Heard { conversation: None, .. }));
+    assert!(st.store.conversations(10).unwrap().is_empty());
+    done(&out);
+}
+
 fn repo(st: &Shared, name: &str, destination: &str) -> Repo {
     st.store
         .add_repo(&Repo {

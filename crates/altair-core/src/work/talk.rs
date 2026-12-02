@@ -127,6 +127,20 @@ pub fn entries(messages: &Value, dir: &str) -> Vec<Value> {
     out
 }
 
+/// 承認（コマンドの許可など）を、作業のやりとりの行にする（答えたものも残す）
+fn approval_entries(approvals: Vec<crate::db::Approval>) -> Vec<Value> {
+    approvals
+        .into_iter()
+        .map(|a| {
+            let text = match a.body.get("command").and_then(Value::as_str) {
+                Some(cmd) => cut(cmd, 300),
+                None => String::new(),
+            };
+            json!({ "at": a.created_ms, "who": "altair", "kind": "approval", "text": text, "approval": a })
+        })
+        .collect()
+}
+
 /// セッションのやりとりを OpenCode から読み、DB に写す（読めなければ何もしない）
 async fn refresh(app: &AppState, t: &Task) -> bool {
     let (Some(session), Some(dir)) = (&t.oc_session, &t.worktree) else { return false };
@@ -160,6 +174,9 @@ pub async fn transcript(app: &AppState, task_id: &str) -> Result<(Vec<Value>, bo
         }
         out.extend(list);
     }
+    // 承認（「このコマンドを実行してよいですか？」）も、作業のやりとりに並べる
+    out.extend(approval_entries(app.store.task_approvals(task_id).map_err(fail)?));
+    out.sort_by_key(|e| e["at"].as_i64().unwrap_or_default());
     Ok((out, live))
 }
 
@@ -271,5 +288,28 @@ mod tests {
         let long = "あ".repeat(TEXT_MAX + 10);
         let e = entries(&json!([{ "info": { "role": "assistant" }, "parts": [{ "type": "text", "text": long }] }]), "");
         assert_eq!(e[0]["text"].as_str().unwrap().chars().count(), TEXT_MAX + 1);
+    }
+
+    #[test]
+    fn 承認もやりとりの行にする() {
+        let a = crate::db::Approval {
+            id: 7,
+            task_id: Some("t1".into()),
+            oc_session: Some("ses".into()),
+            request_id: "per".into(),
+            kind: "bash".into(),
+            body: json!({ "command": "corepack pnpm install" }),
+            status: "pending".into(),
+            created_ms: 123,
+            decided_ms: None,
+            decided_by: None,
+            rememberable: false,
+        };
+        let e = approval_entries(vec![a]);
+        assert_eq!(e[0]["at"], 123);
+        assert_eq!(e[0]["kind"], "approval");
+        assert_eq!(e[0]["text"], "corepack pnpm install");
+        assert_eq!(e[0]["approval"]["id"], 7);
+        assert_eq!(e[0]["approval"]["status"], "pending");
     }
 }
