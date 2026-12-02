@@ -69,7 +69,7 @@ async fn exeがなければ起こさず_理由を様子に出す() {
         bin_dir: None,
         providers: vec![],
         allow_net: false,
-        webfetch: "ask".into(), run_as: None, source_bin_dir: None,
+        webfetch: "ask".into(), run_as: None, source_bin_dir: None, rust_home: None,
     };
     let oc = OpenCode::new(&st, plan);
     assert_eq!(oc.status(), Status::Stopped);
@@ -92,7 +92,7 @@ fn 作業用ユーザーで起こすときは作業の場所に写した_exe_と
         allow_net: false,
         webfetch: "ask".into(),
         run_as: None,
-        source_bin_dir: None,
+        source_bin_dir: None, rust_home: None,
     }
     .as_work_user("altair-work", work);
     assert_eq!(plan.run_as.as_deref(), Some("altair-work"));
@@ -120,7 +120,7 @@ async fn 確認のコマンドを作業の場所で回し_終了コードと出�
         allow_net: false,
         webfetch: "ask".into(),
         run_as: None,
-        source_bin_dir: None,
+        source_bin_dir: None, rust_home: None,
     };
     let oc = OpenCode::new(&st, plan);
     let ok = oc.run_check(&wt, "echo 通った; pwd").await.unwrap();
@@ -152,7 +152,7 @@ fn exe_の写しは変わったものだけ写す() {
 async fn 動いていないときの答えは_もう答えられないとして記録する() {
     let st = app();
     let dir = tempfile::tempdir().unwrap();
-    let plan = LaunchPlan { bin: dir.path().join("x"), root: dir.path().into(), shell: None, bin_dir: None, providers: vec![], allow_net: false, webfetch: "ask".into(), run_as: None, source_bin_dir: None };
+    let plan = LaunchPlan { bin: dir.path().join("x"), root: dir.path().into(), shell: None, bin_dir: None, providers: vec![], allow_net: false, webfetch: "ask".into(), run_as: None, source_bin_dir: None, rust_home: None };
     let oc = OpenCode::new(&st, plan);
     let id = st.store.add_approval(None, Some("s"), "per_1", "bash", &json!({ "directory": "/w" })).unwrap().unwrap();
     let a = st.store.approval(id).unwrap().unwrap();

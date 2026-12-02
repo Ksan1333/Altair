@@ -76,7 +76,7 @@ async fn opencodeを起こせなければ作業は失敗で残り_worktreeは作
         bin_dir: None,
         providers: vec![],
         allow_net: false,
-        webfetch: "ask".into(), run_as: None, source_bin_dir: None,
+        webfetch: "ask".into(), run_as: None, source_bin_dir: None, rust_home: None,
     };
     st.set_opencode(Some(OpenCode::new(&st, plan)));
     let e = start_edit(&st, req(&repo)).await.unwrap_err();
@@ -255,7 +255,7 @@ async fn 作業用ユーザーで動かすときは写しからworktreeを作る
         allow_net: false,
         webfetch: "ask".into(),
         run_as: None,
-        source_bin_dir: None,
+        source_bin_dir: None, rust_home: None,
     };
     st.set_opencode(Some(OpenCode::new(&st, plan)));
     let _ = start_edit(&st, req(&repo)).await.unwrap_err();
@@ -523,8 +523,9 @@ async fn 分けた作業は_前の作業が終わってから始める() {
     st.update_settings(|s| s.max_running = 1).unwrap();
     st.store.insert_task(&Task { title: "[動いている作業]".into(), assignee: "altair".into(), status: "running".into(), ..Default::default() }).unwrap();
     let parts = vec![Part { title: "[1 つ目]".into(), goal: "README を直す".into() }, Part { title: "[2 つ目]".into(), goal: "CHANGELOG を直す".into() }];
-    let tasks = start_batch(&st, &repo.id, &parts, None).await.unwrap();
+    let tasks = start_batch(&st, &repo.id, &parts, None, (Some(500), Some(60))).await.unwrap();
     assert_eq!(tasks.len(), 2);
+    assert!(tasks.iter().all(|t| t.limit_yen == Some(500) && t.limit_min == Some(60)), "上限は分けた作業すべてに付く");
     assert!(tasks.iter().all(|t| t.status == "queued"));
     let c1 = st.store.task_chain(&tasks[0].id).unwrap().unwrap();
     let c2 = st.store.task_chain(&tasks[1].id).unwrap().unwrap();
@@ -539,5 +540,5 @@ async fn 分けた作業は_前の作業が終わってから始める() {
     st.store.set_task_status(&tasks[0].id, "done", &[], None).unwrap();
     assert!(super::batch::ready(&st, &tasks[1].id));
     // 数が多すぎる・空は断る
-    assert!(start_batch(&st, &repo.id, &[], None).await.is_err());
+    assert!(start_batch(&st, &repo.id, &[], None, (None, None)).await.is_err());
 }

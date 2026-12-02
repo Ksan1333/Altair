@@ -420,6 +420,22 @@ async fn prepare_env(app: &AppState, oc: &crate::opencode::OpenCode, repo: &Repo
             let _ = app.store.add_task_event(&task.id, "deps.failed", &json!({ "message": e }));
         }
     }
+    // 作業用ユーザーで動かすときは、作業の場所の Rust に crate を取っておく（作業用ユーザーはネットに出ないので）
+    if app.work_user().is_some()
+        && let Some(rust) = work_root.parent().map(crate::opencode::work_layout::rust)
+    {
+        match deps::fetch_crates(&wt, &rust).await {
+            Ok(Some(secs)) => {
+                tracing::info!("作業 {} の crate を取りました（{secs} 秒）", task.id);
+                let _ = app.store.add_task_event(&task.id, "deps", &json!({ "secs": secs, "kind": "cargo" }));
+            }
+            Ok(None) => {}
+            Err(e) => {
+                tracing::warn!("作業 {} の crate を取れません: {e}", task.id);
+                let _ = app.store.add_task_event(&task.id, "deps.failed", &json!({ "message": e }));
+            }
+        }
+    }
     // 作業用ユーザーで動かすときは、pnpm をリポジトリが指定する版にそろえる（依存を入れたあとなら、持ち主の置き場にその版がある）
     if app.work_user().is_some()
         && let Some(bin) = work_root.parent().map(crate::opencode::work_layout::bin_dir)
@@ -490,7 +506,7 @@ async fn preflight(app: &AppState, oc: &crate::opencode::OpenCode, repo: &Repo, 
         let env = flow::environment_problem(&out.tail);
         tracing::warn!("作業 {} の健康診断が通りません（{env:?}）", task.id);
         return Err(format!(
-            "エージェントを起こす前の確かめで、作業の場所の git か確認のコマンド（{}）が、手を入れる前のコードのままで通りませんでした。お金は使っていません。Altair の作業の場所を直してから頼み直してください。\n\n{}",
+            "エージェントを起こす前の確かめで、作業の場所の git か確認のコマンド（{}）が、手を入れる前のコードのままで通りませんでした。エージェントにはコードを触らせていません（計画と同時に確かめたときは、計画の分だけお金を使っています）。Altair の作業の場所を直してから頼み直してください。\n\n{}",
             repo.check_command.trim(),
             out.tail.chars().rev().take(1200).collect::<Vec<_>>().into_iter().rev().collect::<String>()
         ));

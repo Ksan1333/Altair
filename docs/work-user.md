@@ -80,6 +80,23 @@ icacls "$env:USERPROFILE"
 うまく起きないときは `C:\AltairWork\opencode\serve.log` と Altair の記録（`%USERPROFILE%\.ksanhub\Altair\logs`）を見る。
 ログオンできないときは「作業用ユーザー（altair-work）でログオンできません」と作業の失敗の理由に出る（合言葉の入れ間違いが多い。鍵の置き場で入れ直す）。
 
+## Rust のリポジトリを任せるとき（2026-12-02）
+
+持ち主の Rust（`%USERPROFILE%\.cargo`・`.rustup`）は作業用ユーザーから読めないので、確認のコマンドの `cargo` が見つからずに作業の前の確かめで落ちる。
+作業の場所に作業用ユーザーの Rust を別に入れる（持ち主のふつうの Git Bash で。管理者は要らない。`C:\AltairWork` の権限を受け継ぐので、作業用ユーザーも書ける）。
+
+```bash
+mkdir -p /c/AltairWork/rust && cd /c/AltairWork/rust
+curl -sSfL -o rustup-init.exe https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe
+RUSTUP_HOME='C:\AltairWork\rust\rustup' CARGO_HOME='C:\AltairWork\rust\cargo' ./rustup-init.exe -y --no-modify-path --profile minimal --default-toolchain stable -c clippy
+rm rustup-init.exe
+```
+
+`C:\AltairWork\rust\cargo\bin` があると、Altair は作業用ユーザーで動かすコマンドに `RUSTUP_HOME`・`CARGO_HOME`・`CARGO_TARGET_DIR`（`rust\target`。作業どうしでビルドの成果物を分け合う）・`CARGO_NET_OFFLINE=true` を渡し、`cargo\bin` を PATH の前に足す。
+crate は作業の前に Altair が持ち主の権限で `cargo fetch --locked` して置き場に取っておく（作業用ユーザーはネットに出ないため）。
+作業の中で新しい crate を足すと、取っていないので確認で落ちる（止めて聞く）。そのときは頼み直すと、作業の前にまた取る。
+版を上げるときは `RUSTUP_HOME`・`CARGO_HOME` を同じにして `rustup update`。ビルドの成果物が大きくなったら `C:\AltairWork\rust\target` を消してよい（次の確認で作り直す）。
+
 ## 元に戻す
 
 1. Altair を終了し、`settings.json` の `workUser` を `""` にする（作業は持ち主のまま、`%USERPROFILE%\.altair-work` で動く）。

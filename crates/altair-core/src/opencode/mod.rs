@@ -69,6 +69,8 @@ pub struct LaunchPlan {
     pub run_as: Option<String>,
     /// 作業用ユーザーで起こすとき、exe と ripgrep を写してくる元のフォルダー（持ち主のフォルダーは作業用ユーザーから読めないため）
     pub source_bin_dir: Option<PathBuf>,
+    /// 作業用ユーザーの Rust の置き場（`<作業の場所>/rust`。持ち主のままなら None で、持ち主の Rust を使う）
+    pub rust_home: Option<PathBuf>,
 }
 
 /// 作業用ユーザーで動かすとき（16 章）の、作業の場所（例 `C:\AltairWork`）の中の置き場
@@ -89,6 +91,10 @@ pub mod work_layout {
     /// リポジトリの写し（bare）。worktree はここから作る
     pub fn mirrors(work: &Path) -> PathBuf {
         work.join("repos")
+    }
+    /// 作業用ユーザーの Rust（rustup・cargo・ビルドの成果物）
+    pub fn rust(work: &Path) -> PathBuf {
+        work.join("rust")
     }
 }
 
@@ -111,6 +117,7 @@ impl LaunchPlan {
             webfetch: "ask".into(),
             run_as: None,
             source_bin_dir: None,
+            rust_home: None,
         };
         match work_user {
             Some((user, work)) => local.as_work_user(user, work),
@@ -132,6 +139,7 @@ impl LaunchPlan {
         self.bin_dir = Some(dir);
         self.root = work_layout::opencode_root(work);
         self.run_as = Some(user.to_string());
+        self.rust_home = Some(work_layout::rust(work));
         self
     }
 }
@@ -442,6 +450,7 @@ impl OpenCode {
             shell: p.shell.as_deref(),
             bin_dir: p.bin_dir.as_deref(),
             allow_net: p.allow_net,
+            rust: p.rust_home.as_deref(),
         };
         let vars = env::child_env(std::env::vars_os(), &env_plan);
 

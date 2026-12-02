@@ -331,11 +331,14 @@ pub struct BatchBody {
     repo_id: String,
     parts: Vec<work::Part>,
     model: Option<String>,
+    /// 作業ごとの上限（なければ設定の既定）
+    limit_yen: Option<i64>,
+    limit_min: Option<i64>,
 }
 
 /// 分けた作業を順に頼む
 pub async fn batch(caller: Caller, State(st): State<Shared>, Json(b): Json<BatchBody>) -> ApiResult<(StatusCode, Json<Value>)> {
     tracing::info!("{} から分けた作業（{} 個）を頼まれました", caller.name(), b.parts.len());
-    let tasks = work::start_batch(&st, &b.repo_id, &b.parts, b.model.as_deref()).await.map_err(work_error)?;
+    let tasks = work::start_batch(&st, &b.repo_id, &b.parts, b.model.as_deref(), (b.limit_yen, b.limit_min)).await.map_err(work_error)?;
     Ok((StatusCode::CREATED, Json(json!({ "tasks": tasks.iter().map(|t| view(&st, t)).collect::<Vec<_>>() }))))
 }

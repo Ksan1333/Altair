@@ -47,7 +47,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         bin_dir: None,
         providers: vec![config::ProviderLink { id: "deepseek".into(), base_url: relay.base_url("deepseek"), api_key: relay.token().into() }],
         allow_net: false,
-        webfetch: "ask".into(), run_as: None, source_bin_dir: None,
+        webfetch: "ask".into(), run_as: None, source_bin_dir: None, rust_home: None,
     };
     let oc = OpenCode::new(&state, plan);
     state.set_opencode(Some(oc.clone()));

@@ -25,6 +25,18 @@ pub struct EnvPlan<'a> {
     pub bin_dir: Option<&'a Path>,
     /// false なら、プロキシーの環境変数で 127.0.0.1 のほかへ出さない（16 章で決めるまでの既定）
     pub allow_net: bool,
+    /// 作業用ユーザーの Rust の置き場（`<作業の場所>\rust`）。中に `cargo\bin` があるときだけ使う（[`rust_vars`]）
+    pub rust: Option<&'a Path>,
+}
+
+/// 作業用ユーザーの Rust（2026-12-02。持ち主の `.cargo`・`.rustup` は作業用ユーザーから読めないので、作業の場所に別に入れる。
+/// 入れ方は `docs/work-user.md`）。crate は作業の前に持ち主が取っておき（`work/deps.rs`）、作業中はネットに出ない。
+/// ビルドの成果物は作業どうしで分け合う（毎回すべてを作り直すと、確認のコマンドが 30 分に収まらないため）
+pub fn rust_vars(rust: &Path) -> Option<Vec<(&'static str, PathBuf)>> {
+    let bin = rust.join("cargo").join("bin");
+    bin.is_dir().then(|| {
+        vec![("RUSTUP_HOME", rust.join("rustup")), ("CARGO_HOME", rust.join("cargo")), ("CARGO_TARGET_DIR", rust.join("target")), ("CARGO_NET_OFFLINE", PathBuf::from("true"))]
+    })
 }
 
 /// 親から渡さない変数か
@@ -125,6 +137,16 @@ pub fn child_env(parent: impl IntoIterator<Item = (OsString, OsString)>, plan: &
     }
     if let Some(dir) = plan.bin_dir {
         prepend_path(&mut env, dir);
+    }
+    if let Some(rust) = plan.rust
+        && let Some(vars) = rust_vars(rust)
+    {
+        // 親（持ち主）の同じ名前の変数は捨てて、作業用ユーザーの置き場だけにする
+        env.retain(|(k, _)| !vars.iter().any(|(n, _)| k.to_string_lossy().eq_ignore_ascii_case(n)));
+        for (k, v) in vars {
+            env.push((k.into(), v.into_os_string()));
+        }
+        prepend_path(&mut env, &rust.join("cargo").join("bin"));
     }
     env
 }
@@ -252,7 +274,7 @@ mod tests {
         let root = Path::new(r"C:\data\opencode");
         let shell = Path::new(r"C:\Git\bin\bash.exe");
         let bin = Path::new(r"C:\data\opencode\bin");
-        let env = child_env(parent, &EnvPlan { root, password: "pw", config_json: "{}", shell: Some(shell), bin_dir: Some(bin), allow_net: false });
+        let env = child_env(parent, &EnvPlan { root, password: "pw", config_json: "{}", shell: Some(shell), bin_dir: Some(bin), allow_net: false, rust: None });
         for k in ["DEEPSEEK_API_KEY", "GH_TOKEN", "Some_Secret", "OPENCODE_CONFIG"] {
             assert!(get(&env, k).is_empty(), "{k}");
         }
@@ -274,8 +296,28 @@ mod tests {
     #[test]
     fn 外へ出してよいときはプロキシーを付けない() {
         let root = Path::new("/data");
-        let env = child_env([], &EnvPlan { root, password: "pw", config_json: "{}", shell: None, bin_dir: None, allow_net: true });
+        let env = child_env([], &EnvPlan { root, password: "pw", config_json: "{}", shell: None, bin_dir: None, allow_net: true, rust: None });
         assert!(get(&env, "HTTPS_PROXY").is_empty());
         assert!(get(&env, "SHELL").is_empty());
+    }
+
+    #[test]
+    fn 作業用ユーザーの_rust_があればその置き場を使い_なければ何も足さない() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rust = tmp.path().join("rust");
+        let parent = [("CARGO_HOME", r"C:\Users\owner\.cargo"), ("Path", r"C:\Windows")].map(|(k, v)| (OsString::from(k), OsString::from(v)));
+        let plan = |r| EnvPlan { root: Path::new("/data"), password: "pw", config_json: "{}", shell: None, bin_dir: None, allow_net: false, rust: r };
+        // まだ入れていない：持ち主の変数をそのまま渡す（ふつうの PATH のまま）
+        let env = child_env(parent.clone(), &plan(Some(&rust)));
+        assert_eq!(get(&env, "CARGO_HOME"), [&OsString::from(r"C:\Users\owner\.cargo")]);
+        assert!(get(&env, "CARGO_NET_OFFLINE").is_empty());
+        std::fs::create_dir_all(rust.join("cargo").join("bin")).unwrap();
+        let env = child_env(parent, &plan(Some(&rust)));
+        assert_eq!(get(&env, "CARGO_HOME"), [&OsString::from(rust.join("cargo"))]);
+        assert_eq!(get(&env, "RUSTUP_HOME"), [&OsString::from(rust.join("rustup"))]);
+        assert_eq!(get(&env, "CARGO_TARGET_DIR"), [&OsString::from(rust.join("target"))]);
+        assert_eq!(get(&env, "CARGO_NET_OFFLINE"), [&OsString::from("true")]);
+        let path = get(&env, "Path")[0].clone();
+        assert_eq!(std::env::split_paths(&path).next().unwrap(), rust.join("cargo").join("bin"));
     }
 }

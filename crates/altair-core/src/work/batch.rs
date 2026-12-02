@@ -30,6 +30,9 @@ const SPLIT_SYSTEM: &str = "あなたは、持ち主がコーディングのエ�
 - 前の作業の結果を使うものは後ろに並べます（上から順に 1 つずつ取り込みます）。\n\
 - goal には、持ち主の言葉をできるだけそのまま残し、「何を・どこを・どうなれば完了か」が分かるように書きます。\
 頼みの中の例・エラーの文・固有の名前は落としません。あいまいなところは、決めつけずに「（要確認：…）」と書き添えます。\n\
+- パス・コマンド・コード・エラーの文は、記号も含めて一字も変えずに写します（JSON の文字列では、\\ を \\\\ と書きます）。\n\
+- 仕様書・CHANGELOG・README を直すことは、別の作業にせず、その変更をする作業の goal に入れます。\n\
+- 「〜は作らない」「〜には触らない」などの条件は、作業にせず、関わる作業すべての goal に書き写します（notes には入れません）。\n\
 - 質問・感想・雑談など、コードを変えない部分は parts に入れず、notes に短く書きます。\n\
 - 作業は 1〜8 個。分ける必要がなければ 1 個で構いません。";
 
@@ -89,7 +92,7 @@ pub async fn split(app: &AppState, repo: &Repo, goal: &str) -> Result<(Vec<Part>
 }
 
 /// 分けた作業を順に頼む：1 つ目は今すぐ（空きがなければ順番待ち）、残りは前の作業が終わったら始める
-pub async fn start_batch(app: &Shared, repo_id: &str, parts: &[Part], model: Option<&str>) -> Result<Vec<Task>, WorkError> {
+pub async fn start_batch(app: &Shared, repo_id: &str, parts: &[Part], model: Option<&str>, limits: (Option<i64>, Option<i64>)) -> Result<Vec<Task>, WorkError> {
     if parts.is_empty() || parts.len() > PARTS_MAX {
         return Err(WorkError::Refused(format!("作業は 1〜{PARTS_MAX} 個にしてください")));
     }
@@ -103,8 +106,8 @@ pub async fn start_batch(app: &Shared, repo_id: &str, parts: &[Part], model: Opt
             title: p.title.clone(),
             goal: p.goal.clone(),
             model: model.map(str::to_string),
-            limit_yen: None,
-            limit_min: None,
+            limit_yen: limits.0,
+            limit_min: limits.1,
             start: Start::Now,
             after: after.clone(),
         };

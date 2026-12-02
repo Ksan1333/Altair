@@ -89,7 +89,7 @@ impl OpenCode {
         let name = format!("check-{}", crate::server::auth::new_secret().chars().filter(char::is_ascii_alphanumeric).take(12).collect::<String>());
         let script_path = checks.join(format!("{name}.sh"));
         std::fs::write(&script_path, script(dir, command)).map_err(|e| format!("確認の台本を書けません: {e}"))?;
-        let env_plan = env::EnvPlan { root: &p.root, password: "", config_json: "{}", shell: Some(&shell), bin_dir: p.bin_dir.as_deref(), allow_net: p.allow_net };
+        let env_plan = env::EnvPlan { root: &p.root, password: "", config_json: "{}", shell: Some(&shell), bin_dir: p.bin_dir.as_deref(), allow_net: p.allow_net, rust: p.rust_home.as_deref() };
         let started = Instant::now();
         let r = match &p.run_as {
             None => run_local(&shell, &script_path, dir, &env_plan).await,

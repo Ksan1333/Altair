@@ -44,7 +44,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         bin_dir: None,
         providers,
         allow_net: false,
-        webfetch: "ask".into(), run_as: None, source_bin_dir: None,
+        webfetch: "ask".into(), run_as: None, source_bin_dir: None, rust_home: None,
     };
     state.set_opencode(Some(OpenCode::new(&state, plan)));
     state.set_work_root(work_root);

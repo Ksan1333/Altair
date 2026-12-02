@@ -99,9 +99,49 @@ pub async fn install(dir: &Path) -> Result<Option<u64>, String> {
     Ok(Some(started.elapsed().as_secs()))
 }
 
+/// 作業用ユーザーの Rust の置き場に、worktree の crate を取っておく（2026-12-02）。作業用ユーザーのコマンドはネットに出ないので、
+/// 持ち主の権限で `cargo fetch --locked` を回す（取るだけで、ビルドスクリプトは動かさない）。
+/// Cargo.lock がない・置き場に Rust がないときは何もしない（Ok(None)）。取ったら Ok(Some(かかった秒))
+pub async fn fetch_crates(dir: &Path, rust: &Path) -> Result<Option<u64>, String> {
+    let Some(vars) = crate::opencode::env::rust_vars(rust) else { return Ok(None) };
+    if !dir.join("Cargo.lock").is_file() {
+        return Ok(None);
+    }
+    let cargo = rust.join("cargo").join("bin").join(if cfg!(windows) { "cargo.exe" } else { "cargo" });
+    let started = std::time::Instant::now();
+    let mut c = tokio::process::Command::new(&cargo);
+    c.args(["fetch", "--locked"]).current_dir(dir).stdin(std::process::Stdio::null()).kill_on_drop(true);
+    for (k, v) in vars.iter().filter(|(k, _)| matches!(*k, "RUSTUP_HOME" | "CARGO_HOME")) {
+        c.env(k, v);
+    }
+    #[cfg(windows)]
+    c.creation_flags(0x0800_0000);
+    let out = tokio::time::timeout(DEPS_TIMEOUT, c.output())
+        .await
+        .map_err(|_| "cargo での crate の取得が 10 分で終わりませんでした".to_string())?
+        .map_err(|e| format!("作業の場所の cargo を動かせません: {e}"))?;
+    if !out.status.success() {
+        let text = crate::opencode::check::decode_output(&out.stderr);
+        return Err(format!("cargo で crate を取れませんでした: {}", crate::opencode::check::tail(text.trim(), 600)));
+    }
+    Ok(Some(started.elapsed().as_secs()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn rust_の置き場か_cargo_lock_がなければ_crate_を取らない() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rust = tmp.path().join("rust");
+        std::fs::write(tmp.path().join("Cargo.lock"), "").unwrap();
+        assert_eq!(fetch_crates(tmp.path(), &rust).await, Ok(None));
+        std::fs::create_dir_all(rust.join("cargo").join("bin")).unwrap();
+        let empty = tmp.path().join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        assert_eq!(fetch_crates(&empty, &rust).await, Ok(None));
+    }
 
     #[test]
     fn packagemanager_から_pnpm_の版を読み_持ち主の置き場から探す() {
