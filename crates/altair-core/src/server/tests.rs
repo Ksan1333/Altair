@@ -604,7 +604,7 @@ async fn 鍵は持ち主だけが入れて消せ_中身は返さない() {
     let (s, _, j) = send(&st, LOOPBACK, req("GET", "/api/keys"), Body::empty()).await;
     assert_eq!(s, StatusCode::OK);
     let names: Vec<&str> = j["keys"].as_array().unwrap().iter().map(|k| k["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["deepseek", "moonshot", "tavily", "work-user"]);
+    assert_eq!(names, ["deepseek", "moonshot", "openrouter", "tavily", "work-user"]);
     assert!(j["keys"].as_array().unwrap().iter().all(|k| k["set"] == false));
 
     let secret = "sk-test-secret-0000";

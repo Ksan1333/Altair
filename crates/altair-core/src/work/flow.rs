@@ -34,10 +34,16 @@ pub fn interpretation_of(plan: &str) -> Option<String> {
 /// 設計と、詰まったときに使う上のモデル（2026-12-03 ユーザーの希望「設計だけ上のモデル・詰まったら格上げ」）
 pub const UPPER_MODEL: &str = "deepseek/deepseek-v4-pro";
 
-/// 計画を頼む文
+/// 計画を頼む文（先回りの下調べなし）
 pub fn plan_request(goal: &str, check_command: &str) -> String {
+    plan_request_with(goal, check_command, "")
+}
+
+/// 計画を頼む文。Altair が先に集めた前提（`context`）があれば、頼みの後ろに添える
+pub fn plan_request_with(goal: &str, check_command: &str, context: &str) -> String {
     let check = if check_command.trim().is_empty() { "確かめ方".to_string() } else { format!("確かめ方（確認のコマンド `{}` が通ること）", check_command.trim()) };
-    format!(
+    let context = context.trim();
+    let request = format!(
         "次の依頼の計画だけを書いてください。まだファイルは変えません（今のあなたは読むことしかできません）。\n\
          持ち主が計画を読んで承認してから、変更に進みます。\n\
          書く前に、このリポジトリの AGENTS.md・README と、AGENTS.md が指す文書（仕様書 docs/APP_SPECIFICATION.md など）があれば読み、\
@@ -47,9 +53,11 @@ pub fn plan_request(goal: &str, check_command: &str) -> String {
          不具合を直す依頼なら、原因の候補を挙げ、コード・記録で確かめて絞ってから書きます（確かめられなかった候補は「未確認」と書く）。\n\n\
          計画の 1 行目は、必ず「{INTERPRET_HEAD}」で始め、依頼をどう受け取ったか（何を・どこを・どうなれば完了か）を 1 文で書きます。\
          依頼があいまいで決められないことは、勝手に決めずに「気になること」に質問として書きます。\n\n\
-         書くこと：\n0. {INTERPRET_HEAD}（1 行目）\n1. 変えるファイル\n2. 手順\n3. {check}\n4. 気になること・持ち主への質問（あれば）\n\n# 依頼\n\n{}",
-        goal.trim()
-    )
+         書くこと：\n0. {INTERPRET_HEAD}（1 行目）\n1. 変えるファイル\n2. 手順\n3. {check}\n4. 気になること・持ち主への質問（あれば）\n\n# 依頼\n\n{}\n\n{}",
+        goal.trim(),
+        context
+    );
+    if context.is_empty() { request.trim_end().to_string() } else { request }
 }
 
 /// 計画の承認のあと、変更を頼む文
@@ -134,13 +142,21 @@ pub fn environment_problem(output: &str) -> Option<&'static str> {
     None
 }
 
-/// 確認の結果と、それまで続けて落ちた回数から、次と新しい回数を決める
+/// 確認の結果と、それまで続けて落ちた回数から、次と新しい回数を決める（前の版と同じ 2 回まで）
 pub fn next_after_check(passed: bool, fails_before: i64) -> (Next, i64) {
+    next_after_check_limit(passed, fails_before, 2)
+}
+
+/// 自分で直して再検証する回数の上限（1〜5）を渡して、次を決める。
+/// 2026-12-02 の改良：既定は 5 回まで（設定の `repair.maxAttempts`）。作業の場所のせいで落ちたときは、
+/// 呼ぶ側が先に止めて聞く（道具・ネット・権限を直そうと探し回らせない）
+pub fn next_after_check_limit(passed: bool, fails_before: i64, max_attempts: u8) -> (Next, i64) {
     if passed {
         return (Next::Done, 0);
     }
     let n = fails_before + 1;
-    (if n >= 2 { Next::Stuck } else { Next::Fix }, n)
+    let max = i64::from(max_attempts.clamp(1, 5));
+    (if n >= max { Next::Stuck } else { Next::Fix }, n)
 }
 
 /// 作業のセッションに頼む（system は毎回入れる）
@@ -322,8 +338,9 @@ pub(super) async fn check_and_next(app: Shared, id: String) {
         ev["skipped"] = json!(true);
     }
     let _ = app.store.add_task_event(&id, "check", &ev);
-    let (next, fails) = next_after_check(out.passed, t.check_fails);
+    let (next, fails) = next_after_check_limit(out.passed, t.check_fails, app.settings().repair.max_attempts);
     let _ = app.store.set_check_fails(&id, fails);
+    let _ = app.store.add_task_event(&id, "repair", &json!({ "attempt": fails, "max": app.settings().repair.max_attempts, "passed": out.passed }));
     match next {
         Next::Done => {
             tracing::info!("作業 {id} の確認が通りました。取り込みます");

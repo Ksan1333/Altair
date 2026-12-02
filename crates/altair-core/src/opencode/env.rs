@@ -290,7 +290,11 @@ mod tests {
         // PATH は 1 つのまま、前に足す
         assert!(get(&env, "PATH").is_empty());
         let path = get(&env, "Path")[0].to_string_lossy().into_owned();
-        assert!(path.starts_with(r"C:\data\opencode\bin;") && path.ends_with(r"C:\Windows"), "{path}");
+        // Windows のパスを Linux の split_paths/join_paths では結合できないので、前への足しは Windows だけで確かめる
+        #[cfg(windows)]
+        assert!(path.starts_with(&format!("{};", bin.display())) && path.ends_with(r"C:\Windows"), "{path}");
+        #[cfg(not(windows))]
+        assert_eq!(path, r"C:\Windows", "{path}");
     }
 
     #[test]

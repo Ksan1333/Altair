@@ -147,11 +147,11 @@ async fn reply_full(app: &Shared, conversation_id: &str, model: Option<&str>, ex
     let history = app.store.messages(conversation_id)?;
     // 渡す範囲に画像があれば、画像を読めるモデルに頼む（DeepSeek は読めない。2026-12-03）
     let start = history.len().saturating_sub(HISTORY);
-    if !model.starts_with("moonshotai/") && history[start..].iter().any(|m| m.role == "user" && m.text.contains("<image id=\"")) {
+    let has_images = history[start..].iter().any(|m| m.role == "user" && m.text.contains("<image id=\""));
+    if !model.starts_with("moonshotai/") && has_images {
         model = crate::upload::VISION_MODEL.to_string();
     }
-    let model = model;
-    let fail = |text: &str| app.store.add_message(conversation_id, "assistant", text, Some(&model), None, "error");
+    let fail = |model: &str, text: &str| app.store.add_message(conversation_id, "assistant", text, Some(model), None, "error");
     let last_user = history.iter().rev().find(|m| m.role == "user").map(|m| m.text.clone()).unwrap_or_default();
     // 「覚えて」「忘れて」はモデルに頼まずに、その場で覚える・消す（MEM-02）
     if let Some(cmd) = crate::memory::command_of(&last_user) {
@@ -168,11 +168,11 @@ async fn reply_full(app: &Shared, conversation_id: &str, model: Option<&str>, ex
     }
     // 固定した記憶と、関係しそうな記憶を添える（MEM-03。送り先が「ローカルだけ」の会話では添えない）
     let used = if crate::memory::local_only(app, conversation_id) { Vec::new() } else { crate::memory::related(app, &last_user) };
-    let Some((provider, model_id)) = model.split_once('/') else {
-        return fail("モデルの名前は「プロバイダー/モデル」の形で選んでください");
+    let Some(_) = model.split_once('/') else {
+        return fail(&model, "モデルの名前は「プロバイダー/モデル」の形で選んでください");
     };
     let Some(link) = app.chat_link() else {
-        return fail("モデルへの中継が動いていないので返事を作れません");
+        return fail(&model, "モデルへの中継が動いていないので返事を作れません");
     };
     let mut system = match extra_system {
         Some(x) => format!("{SYSTEM}\n{}\n{}\n{x}", crate::artifact::SYSTEM, now_line(crate::now_ms())),
@@ -210,7 +210,7 @@ async fn reply_full(app: &Shared, conversation_id: &str, model: Option<&str>, ex
     let search_key = tokio::task::spawn_blocking(move || keys.read(&crate::keys::target(crate::search::KEY_NAME))).await.ok().flatten();
     let search_base = app.search_base();
     if research && search_key.is_none() {
-        return fail("リサーチには Web 検索（Tavily）の鍵が要ります。設定の鍵の置き場で入れてください");
+        return fail(&model, "リサーチには Web 検索（Tavily）の鍵が要ります。設定の鍵の置き場で入れてください");
     }
     let rounds = if research { RESEARCH_ROUNDS } else { SEARCH_ROUNDS };
     // 道具：Web 検索（鍵があるとき）と、作業を扱う道具（リサーチのときは渡さない。2026-12-02）
@@ -226,8 +226,11 @@ async fn reply_full(app: &Shared, conversation_id: &str, model: Option<&str>, ex
     let started = crate::now_ms();
     let client = reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(5)).read_timeout(Duration::from_secs(300)).build();
     let Ok(client) = client else {
-        return fail("中継につなぐ準備ができませんでした");
+        return fail(&model, "中継につなぐ準備ができませんでした");
     };
+    // 0 円フォールバック（2026-12-02 の改良）：429・5xx で断られたら、次の無料のモデルへ切り替える。
+    // 画像を渡した会話は、画像を読めない先へ切り替えない
+    let mut fallbacks: std::collections::VecDeque<String> = if has_images { std::collections::VecDeque::new() } else { crate::router::candidates(&app.settings(), &model).into() };
 
     let mut text = String::new();
     let mut hits: Vec<crate::search::Hit> = Vec::new();
@@ -238,34 +241,65 @@ async fn reply_full(app: &Shared, conversation_id: &str, model: Option<&str>, ex
     let mut stopped = false;
     app.chat_stop_requested(conversation_id, false);
     for round in 0..=rounds {
-        let mut body = json!({ "model": model_id, "stream": true, "stream_options": { "include_usage": true }, "messages": messages });
-        if !tools.is_empty() {
-            body["tools"] = Value::Array(tools.clone());
-            // 最後の回は検索させず、ここまでの結果で答えさせる
-            if round == rounds || searches >= RESEARCH_SEARCHES {
-                body["tool_choice"] = json!("none");
+        let resp = loop {
+            let Some((provider, model_id)) = model.split_once('/') else {
+                return fail(&model, "モデルの名前は「プロバイダー/モデル」の形で選んでください");
+            };
+            let mut body = json!({ "model": model_id, "stream": true, "stream_options": { "include_usage": true }, "messages": messages });
+            if !tools.is_empty() {
+                body["tools"] = Value::Array(tools.clone());
+                // 最後の回は検索させず、ここまでの結果で答えさせる
+                if round == rounds || searches >= RESEARCH_SEARCHES {
+                    body["tool_choice"] = json!("none");
+                }
             }
-        }
-        let resp = client
-            .post(format!("{}/{provider}/chat/completions", link.base))
-            .bearer_auth(&link.token)
-            .header(CONVERSATION_HEADER, conversation_id)
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(body.to_string())
-            .send()
-            .await;
-        let resp = match resp {
-            Ok(r) => r,
-            Err(e) => {
-                tracing::warn!("会話: 中継につながりません: {e}");
-                return fail("モデルへの中継につながりませんでした");
+            let resp = client
+                .post(format!("{}/{provider}/chat/completions", link.base))
+                .bearer_auth(&link.token)
+                .header(CONVERSATION_HEADER, conversation_id)
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body.to_string())
+                .send()
+                .await;
+            let resp = match resp {
+                Ok(r) => r,
+                Err(e) => {
+                    tracing::warn!("会話: 中継につながりません: {e}");
+                    return fail(&model, "モデルへの中継につながりませんでした");
+                }
+            };
+            if resp.status().is_success() {
+                break resp;
             }
-        };
-        if !resp.status().is_success() {
             let status = resp.status().as_u16();
             let body = resp.bytes().await.unwrap_or_default();
-            return fail(&refusal_text(status, &body));
-        }
+            let text = String::from_utf8_lossy(&body);
+            // 鍵のない先は、中継が 402 で止める。それも切り替えてよい（お金の上限の 402 は止める）
+            let no_key = status == 402 && text.contains("鍵が登録されていない");
+            if !(crate::router::retryable(status) || no_key) {
+                return fail(&model, &refusal_text(status, &body));
+            }
+            let mut next = None;
+            while let Some(candidate) = fallbacks.pop_front() {
+                let has_key = match crate::router::credential_for(&candidate) {
+                    Some(target) => {
+                        let keys = app.keys();
+                        tokio::task::spawn_blocking(move || keys.read(&target)).await.ok().flatten().is_some()
+                    }
+                    None => false,
+                };
+                if has_key {
+                    next = Some(candidate);
+                    break;
+                }
+                tracing::warn!("会話: {} の鍵が入っていないので、フォールバックの先から飛ばします", candidate);
+            }
+            let Some(candidate) = next else {
+                return fail(&model, &refusal_text(status, &body));
+            };
+            tracing::warn!("会話: {model} が {status} で断ったので、{candidate} に切り替えます");
+            model = candidate;
+        };
 
         let mut said = String::new();
         let mut thought = String::new();

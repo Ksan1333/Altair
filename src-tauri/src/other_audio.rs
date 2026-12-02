@@ -3,6 +3,7 @@
 //! アプリが音を出していれば、窓に `altair:otheraudio`（true）を知らせる。音が 3 秒止まったら false を知らせる。
 //! 音の中身は読まない（音の大きさの目安だけを見る）。
 
+#[cfg(windows)]
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 

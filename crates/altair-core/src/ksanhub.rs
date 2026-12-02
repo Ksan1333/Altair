@@ -172,9 +172,9 @@ mod tests {
             "ended": [{ "id": "old", "name": "Old" }],
             "apps": [
                 { "id": "instavault", "name": "InstaVault", "tagline": "金庫", "kind": "nsis",
-                  "launch": "%APPDIR%\\InstaVault\\InstaVault.exe", "backup": "x" },
+                  "launch": "%APPDIR%/InstaVault/InstaVault.exe", "backup": "x" },
                 { "id": "altair", "name": "Altair", "tagline": "相棒", "kind": "velopack",
-                  "launch": "%APPDIR%\\Nope\\Nope.exe" },
+                  "launch": "%APPDIR%/Nope/Nope.exe" },
                 { "id": "basho", "name": "Basho", "tagline": "俳句", "kind": "pages", "url": "https://example.com/" },
                 { "id": "weird", "name": "Weird", "kind": "unknown-kind" }
             ]
@@ -207,11 +207,11 @@ mod tests {
         std::fs::write(&exe, b"x").unwrap();
         let catalog = serde_json::json!({
             "apps": [
-                { "id": "instavault", "name": "InstaVault", "kind": "nsis", "launch": "%APPDIR%\\Apps\\InstaVault.exe" },
+                { "id": "instavault", "name": "InstaVault", "kind": "nsis", "launch": "%APPDIR%/Apps/InstaVault.exe" },
                 { "id": "basho", "name": "Basho", "kind": "pages", "url": "https://example.com/" },
-                { "id": "gone", "name": "Gone", "kind": "nsis", "launch": "%APPDIR%\\Apps\\Gone.exe" },
+                { "id": "gone", "name": "Gone", "kind": "nsis", "launch": "%APPDIR%/Apps/Gone.exe" },
                 { "id": "web", "name": "Web", "kind": "web" },
-                { "id": "altair", "name": "Altair", "kind": "velopack", "launch": "%APPDIR%\\Apps\\InstaVault.exe" }
+                { "id": "altair", "name": "Altair", "kind": "velopack", "launch": "%APPDIR%/Apps/InstaVault.exe" }
             ]
         });
         std::fs::write(ksanhub.join("catalog.json"), serde_json::to_vec(&catalog).unwrap()).unwrap();

@@ -4,7 +4,9 @@
 //! - 作業用ユーザーで OpenCode を動かしているときは、確認のコマンドも作業用ユーザーで動かす（エージェントが書いたコードを持ち主の権限で動かさない）
 //! - Job に入れ、時間切れなら子ごと止める。出力は終わりの方だけ残す（モデルに渡すのと、画面に出すため）
 
-use super::{OpenCode, env, job};
+use super::{OpenCode, env};
+#[cfg(windows)]
+use super::job;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -161,12 +163,14 @@ mod tests {
     fn utf8_でない出力はコンソールの文字コードで読む() {
         assert_eq!(decode_output("確認が通りました".as_bytes()), "確認が通りました");
         // Shift_JIS の「内部コマンド」（日本語の Windows のコンソールの文字コードのとき）
-        let sjis = [0x93, 0xe0, 0x95, 0x94, 0x83, 0x52, 0x83, 0x7d, 0x83, 0x93, 0x83, 0x68];
-        let s = decode_output(&sjis);
-        assert!(!s.contains('\u{fffd}'), "{s}");
         #[cfg(windows)]
-        if unsafe { windows_sys::Win32::Globalization::GetOEMCP() } == 932 {
-            assert_eq!(s, "内部コマンド");
+        {
+            let sjis = [0x93, 0xe0, 0x95, 0x94, 0x83, 0x52, 0x83, 0x7d, 0x83, 0x93, 0x83, 0x68];
+            let s = decode_output(&sjis);
+            assert!(!s.contains('\u{fffd}'), "{s}");
+            if unsafe { windows_sys::Win32::Globalization::GetOEMCP() } == 932 {
+                assert_eq!(s, "内部コマンド");
+            }
         }
     }
 

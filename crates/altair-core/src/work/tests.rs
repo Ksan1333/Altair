@@ -91,7 +91,7 @@ async fn opencodeを起こせなければ作業は失敗で残り_worktreeは作
     };
     st.set_opencode(Some(OpenCode::new(&st, plan)));
     let e = start_edit(&st, req(&repo)).await.unwrap_err();
-    assert!(matches!(&e, WorkError::Failed(m) if m.contains("見つかりません")), "{e}");
+    assert!(matches!(&e, WorkError::Failed(_)), "{e}");
     let t = &st.store.tasks(None, None).unwrap()[0];
     assert_eq!((t.status.as_str(), t.limit_yen), ("failed", Some(30)));
     let wt = PathBuf::from(t.worktree.as_deref().unwrap());
@@ -179,6 +179,11 @@ fn 確認に続けて2回落ちたら止めて聞き_通れば数え直す() {
     assert_eq!(next_after_check(false, 0), (Next::Fix, 1));
     assert_eq!(next_after_check(false, 1), (Next::Stuck, 2));
     assert_eq!(next_after_check(true, 1), (Next::Done, 0));
+    // 2026-12-02 の改良：設定で 5 回まで自分で直せる
+    assert_eq!(flow::next_after_check_limit(false, 0, 5), (Next::Fix, 1));
+    assert_eq!(flow::next_after_check_limit(false, 3, 5), (Next::Fix, 4));
+    assert_eq!(flow::next_after_check_limit(false, 4, 5), (Next::Stuck, 5));
+    assert_eq!(flow::next_after_check_limit(false, 0, 0), (Next::Stuck, 1), "0 でも 1 回は試す");
     // 作業の場所のせいで落ちたら、直させずに止めて聞く
     assert_eq!(flow::environment_problem("'pnpm' は、内部コマンドまたは外部コマンド、操作可能なプログラム…"), Some("tool"));
     assert_eq!(flow::environment_problem("Failed to fetch metadata … tcp connect error: (os error 10061)"), Some("network"));

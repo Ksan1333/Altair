@@ -96,6 +96,8 @@ pub fn default_routes() -> Vec<Route> {
         Route { provider: "deepseek".into(), upstream: "https://api.deepseek.com".into(), credential: "altair.deepseek".into() },
         // 中国本土向けの platform.kimi.com の鍵は、api.moonshot.ai では通らない（M0）
         Route { provider: "moonshotai".into(), upstream: "https://api.moonshot.ai/v1".into(), credential: "altair.moonshot".into() },
+        // 0 円フォールバックの先（2026-12-02 の改良）。無料のモデルだけを既定で使う
+        Route { provider: "openrouter".into(), upstream: "https://openrouter.ai/api/v1".into(), credential: "altair.openrouter".into() },
     ]
 }
 
