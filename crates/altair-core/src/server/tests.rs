@@ -360,6 +360,44 @@ async fn リポジトリの登録はpcの窓からだけで_vegaからは見る�
 }
 
 #[tokio::test]
+async fn 登録したリポジトリの名前とフォルダーを変えられる() {
+    let st = state();
+    let dir = tempfile::tempdir().unwrap();
+    let old = crate::git::tests::sample_repo(dir.path());
+    let moved = crate::git::tests::sample_repo(&dir.path().join("moved"));
+    let token = auth::new_secret();
+    st.store.add_device("[端末名]", &auth::hash_secret(&token)).unwrap();
+    let device = format!("{TOKEN_COOKIE}={token}");
+    let body = json!({
+        "path": old.to_string_lossy(), "name": "元の名前", "defaultBranch": "main", "checkCommand": "npm run check",
+        "allowCommands": ["npm install"], "pushMode": "review", "destination": "local", "showDiff": false, "needsRelease": true,
+    });
+    let (s, _, j) = send(&st, LOOPBACK, json_req("POST", "/api/repos", &owner_cookie()), Body::from(body.to_string())).await;
+    assert_eq!(s, StatusCode::CREATED, "{j}");
+    let id = j["id"].as_str().unwrap().to_string();
+
+    let changed = json!({
+        "path": moved.to_string_lossy(), "name": "新しい名前", "defaultBranch": "main", "checkCommand": "npm run check",
+        "allowCommands": ["npm install"], "pushMode": "review", "destination": "local", "showDiff": false, "needsRelease": true,
+    });
+    let (s, _, _) = send(&st, LOOPBACK, json_req("PUT", &format!("/api/repos/{id}"), &device), Body::from(changed.to_string())).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "変更も PC の窓だけ");
+    let (s, _, j) = send(&st, LOOPBACK, json_req("PUT", &format!("/api/repos/{id}"), &owner_cookie()), Body::from(changed.to_string())).await;
+    assert_eq!((s, j["name"].clone()), (StatusCode::OK, json!("新しい名前")));
+    assert!(j["path"].as_str().unwrap().eq_ignore_ascii_case(&moved.to_string_lossy()), "{j}");
+    assert!(st.store.repo_by_path(&old.to_string_lossy()).unwrap().is_none(), "古い場所は空く");
+    assert_eq!(st.store.repo_by_path(&moved.to_string_lossy()).unwrap().unwrap().id, id);
+
+    // 同じ場所を指しているほかの登録があれば変えられない
+    let (s, _, _) = send(&st, LOOPBACK, json_req("POST", "/api/repos", &owner_cookie()), Body::from(body.to_string())).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let mut back = changed.clone();
+    back["path"] = json!(old.to_string_lossy());
+    let (s, _, j) = send(&st, LOOPBACK, json_req("PUT", &format!("/api/repos/{id}"), &owner_cookie()), Body::from(back.to_string())).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+}
+
+#[tokio::test]
 async fn 自分のtodoは足して変えて消せ_作業はローカルだけのリポジトリなら断る() {
     let st = state();
     let todo = json!({ "kind": "todo", "title": " [TODO] " }).to_string();

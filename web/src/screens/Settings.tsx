@@ -436,13 +436,16 @@ export function RepoManager({ onChanged }: { onChanged?: () => void }) {
   const toast = useToast();
   const repos = useData<{ repos: Repo[] }>("/api/repos");
   const [confirm, setConfirm] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const list = repos.data?.repos ?? [];
+  const editingRepo = list.find((r) => r.id === editing);
   const remove = (r: Repo) =>
     api(`/api/repos/${r.id}`, { method: "DELETE" })
       .then(() => toast({ text: `「${r.name}」を外しました（フォルダーはそのままです）` }))
       .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
       .finally(() => {
         setConfirm(null);
+        if (editing === r.id) setEditing(null);
         repos.reload();
         onChanged?.();
       });
@@ -464,26 +467,53 @@ export function RepoManager({ onChanged }: { onChanged?: () => void }) {
                     送り先：{DESTINATIONS.find((d) => d.v === r.destination)?.label}　確認：{r.checkCommand ? <code>{r.checkCommand}</code> : "なし"}
                   </span>
                 </span>
-                {!live.vega &&
-                  (confirm === r.id ? (
-                    <span className="row-actions">
-                      <button type="button" className="btn danger" onClick={() => void remove(r)}>
-                        外す
-                      </button>
-                      <button type="button" className="btn" onClick={() => setConfirm(null)}>
-                        やめる
-                      </button>
-                    </span>
-                  ) : (
-                    <button type="button" className="btn" onClick={() => setConfirm(r.id)}>
-                      外す
-                    </button>
-                  ))}
+                {!live.vega && (
+                  <span className="row-actions">
+                    {confirm === r.id ? (
+                      <>
+                        <button type="button" className="btn danger" onClick={() => void remove(r)}>
+                          外す
+                        </button>
+                        <button type="button" className="btn" onClick={() => setConfirm(null)}>
+                          やめる
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => {
+                            setConfirm(null);
+                            setEditing(r.id);
+                          }}
+                        >
+                          変更
+                        </button>
+                        <button type="button" className="btn" onClick={() => setConfirm(r.id)}>
+                          外す
+                        </button>
+                      </>
+                    )}
+                  </span>
+                )}
               </li>
             ))}
           </ul>
         )}
       </section>
+      {!live.vega && editingRepo && (
+        <EditRepo
+          key={editingRepo.id}
+          repo={editingRepo}
+          onCancel={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            repos.reload();
+            onChanged?.();
+          }}
+        />
+      )}
       {!live.vega && (
         <AddRepo
           onAdded={() => {
@@ -493,6 +523,128 @@ export function RepoManager({ onChanged }: { onChanged?: () => void }) {
         />
       )}
     </>
+  );
+}
+
+/** 登録したリポジトリの名前・フォルダー・ブランチ・確認のコマンド・送り先を変える（持ち主の PC だけ） */
+function EditRepo({ repo, onSaved, onCancel }: { repo: Repo; onSaved: () => void; onCancel: () => void }) {
+  const toast = useToast();
+  const [path, setPath] = useState(repo.path);
+  const [name, setName] = useState(repo.name);
+  const [branch, setBranch] = useState(repo.defaultBranch);
+  const [check, setCheck] = useState(repo.checkCommand);
+  const [dest, setDest] = useState<Repo["destination"]>(repo.destination);
+  const [candidates, setCandidates] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const moved = path.trim() !== repo.path;
+
+  // 別のフォルダーに移すとき：そのフォルダーを調べ、ブランチと確認のコマンドを入れ直す
+  const look = async () => {
+    setError("");
+    try {
+      const r = await api<Inspect>("/api/repos/inspect", { method: "POST", body: { path: path.trim() } });
+      if (r.registered && r.registered !== repo.id) {
+        setError("そのフォルダーはほかの登録で使っています");
+        return;
+      }
+      setPath(r.path);
+      setName(r.name);
+      setBranch(r.defaultBranch);
+      setCheck(r.checkCandidates[0] ?? "");
+      setCandidates(r.checkCandidates);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/api/repos/${repo.id}`, {
+        method: "PUT",
+        body: {
+          path: path.trim(),
+          name: name.trim(),
+          defaultBranch: branch.trim(),
+          checkCommand: check.trim(),
+          allowCommands: repo.allowCommands,
+          pushMode: repo.pushMode,
+          destination: dest,
+          showDiff: repo.showDiff,
+          needsRelease: repo.needsRelease,
+        },
+      });
+      toast({ text: `「${name.trim()}」に変更しました` });
+      onSaved();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="section">
+      <h3>「{repo.name}」を変更する</h3>
+      <form className="form" onSubmit={save}>
+        <div className="field">
+          <span>フォルダー</span>
+          <div className="inline-form">
+            <input aria-label="リポジトリのフォルダー" className="grow mono" value={path} onChange={(e) => setPath(e.target.value)} />
+            <button type="button" className="btn" disabled={!path.trim() || busy} onClick={() => void look()}>
+              調べる
+            </button>
+          </div>
+          {moved && <span className="sub">別のフォルダーに移すときは「調べる」でブランチと確認のコマンドを入れ直せます。</span>}
+        </div>
+        <label className="field">
+          <span>名前</span>
+          <input value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>既定のブランチ</span>
+          <input value={branch} onChange={(e) => setBranch(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>確認のコマンド（作業の終わりに通るか確かめる）</span>
+          <input value={check} list="edit-check-candidates" maxLength={200} onChange={(e) => setCheck(e.target.value)} className="mono" />
+          <datalist id="edit-check-candidates">
+            {candidates.map((c) => (
+              <option key={c} value={c} />
+            ))}
+          </datalist>
+        </label>
+        <fieldset className="field">
+          <legend>コードの送り先</legend>
+          {DESTINATIONS.map((d) => (
+            <label key={d.v} className="radio">
+              <input type="radio" name="edit-dest" checked={dest === d.v} onChange={() => setDest(d.v)} />
+              <span>
+                {d.label}
+                <span className="sub">　{d.note}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+        <div className="form-actions">
+          <button type="submit" className="btn primary" disabled={busy || !path.trim() || !name.trim() || !branch.trim()}>
+            {busy ? "変更しています…" : "変更する"}
+          </button>
+          <button type="button" className="btn" disabled={busy} onClick={onCancel}>
+            やめる
+          </button>
+        </div>
+      </form>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
   );
 }
 

@@ -143,4 +143,6 @@ export interface Repo {
   allowCommands: string[];
   pushMode: "auto" | "review";
   destination: "open" | "no_retention" | "local";
+  showDiff: boolean;
+  needsRelease: boolean;
 }
