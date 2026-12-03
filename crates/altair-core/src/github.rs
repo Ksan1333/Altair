@@ -44,6 +44,60 @@ pub fn parse_list(json: &str) -> Result<Vec<GhRepo>, String> {
     Ok(v)
 }
 
+/// GitHub の比較（base...head）のファイル 1 つ。patch はバイナリや大きすぎるものでは無い
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GhFile {
+    pub filename: String,
+    #[serde(default)]
+    pub additions: u64,
+    #[serde(default)]
+    pub deletions: u64,
+    #[serde(default)]
+    pub patch: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Compare {
+    #[serde(default)]
+    files: Vec<GhFile>,
+}
+
+/// コミットの番号として安全か（7〜40 桁の 16 進だけ。gh に渡す前に確かめる）
+pub fn valid_sha(s: &str) -> bool {
+    (7..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// `gh api .../compare/base...head` の答えを読む
+pub fn parse_compare(json: &str) -> Result<Vec<GhFile>, String> {
+    let c: Compare =
+        serde_json::from_str(json).map_err(|e| format!("GitHub の答えを読めません: {e}"))?;
+    Ok(c.files)
+}
+
+/// 元の clone の場所から、GitHub の base...head の差分を取る（worktree を消したあとの作業を見るため。2026-12-03）。
+/// この PC の `gh`（持ち主がログイン済み）を使う。`{owner}`・`{repo}` は gh が今のリポジトリから埋める
+pub async fn compare(repo: &Path, base: &str, head: &str) -> Result<Vec<GhFile>, String> {
+    if !valid_sha(base) || !valid_sha(head) {
+        return Err("コミットの番号が正しくありません".into());
+    }
+    let out = gh()
+        .current_dir(repo)
+        .args([
+            "api",
+            &format!("repos/{{owner}}/{{repo}}/compare/{base}...{head}"),
+        ])
+        .output()
+        .await
+        .map_err(|e| format!("gh（GitHub CLI）を動かせません: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "GitHub から差分を取れませんでした: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    parse_compare(&String::from_utf8_lossy(&out.stdout))
+}
+
 /// clone する場所（ホームの下の Documents\Claude\<名前>。scoop-bucket だけは KsanHub）
 pub fn clone_dest(home: &Path, name: &str) -> PathBuf {
     let folder = if name == "scoop-bucket" {
@@ -147,6 +201,32 @@ mod tests {
             clone_dest(home, "scoop-bucket"),
             home.join("Documents").join("Claude").join("KsanHub")
         );
+    }
+
+    #[test]
+    fn 比較の答えからファイルと差分を読む() {
+        let json = r#"{"files":[
+          {"filename":"src/a.rs","status":"modified","additions":3,"deletions":1,"patch":"@@ -1 +1,3 @@\n-a\n+b\n+c"},
+          {"filename":"img.png","status":"added","additions":0,"deletions":0}
+        ]}"#;
+        let f = parse_compare(json).unwrap();
+        assert_eq!(f.len(), 2);
+        assert_eq!(
+            (f[0].filename.as_str(), f[0].additions, f[0].deletions),
+            ("src/a.rs", 3, 1)
+        );
+        assert!(f[0].patch.as_deref().unwrap().starts_with("@@"));
+        assert_eq!(f[1].patch, None);
+    }
+
+    #[test]
+    fn コミットの番号は16進だけを受け付ける() {
+        assert!(valid_sha("0ccc80b"));
+        assert!(valid_sha(&"a".repeat(40)));
+        assert!(!valid_sha("HEAD"));
+        assert!(!valid_sha("main"));
+        assert!(!valid_sha(&"a".repeat(41)));
+        assert!(!valid_sha("abc;rm"));
     }
 
     #[tokio::test]

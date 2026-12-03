@@ -5,6 +5,7 @@ use super::auth::Caller;
 use super::{ApiError, ApiResult, AppState, Shared};
 use crate::db::Task;
 use crate::git;
+use crate::github;
 use crate::work::{self, EditRequest, WorkError};
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -220,6 +221,73 @@ fn worktree_of(st: &AppState, t: &Task, wt: &str) -> Option<git::Wt> {
         .ok()
 }
 
+/// 取り込みの記録（merged）の、いちばん新しいコミット
+fn merged_commit(events: &[(i64, String, Value)]) -> Option<String> {
+    events
+        .iter()
+        .rev()
+        .find(|(_, k, _)| k == "merged")
+        .and_then(|(_, _, b)| b.get("commit").and_then(Value::as_str))
+        .filter(|s| github::valid_sha(s))
+        .map(str::to_string)
+}
+
+/// 取り込みの記録（stat）の、GitHub で差分を見る元のコミット（rebase したあとの正しい元）
+fn stat_base(events: &[(i64, String, Value)]) -> Option<String> {
+    events
+        .iter()
+        .rev()
+        .filter(|(_, k, _)| k == "stat")
+        .find_map(|(_, _, b)| b.get("base").and_then(Value::as_str))
+        .filter(|s| github::valid_sha(s))
+        .map(str::to_string)
+}
+
+/// 取り込んで worktree を消した作業を GitHub で見るための、元の clone・元のコミット・取り込んだコミット
+fn github_target(st: &AppState, t: &Task) -> Option<(PathBuf, String, String)> {
+    let repo = t
+        .repo_id
+        .as_deref()
+        .and_then(|id| st.store.repo(id).ok().flatten())?;
+    let events = st.store.task_events(&t.id).ok()?;
+    let head = merged_commit(&events)?;
+    let base = stat_base(&events)
+        .or_else(|| t.base_commit.clone().filter(|s| github::valid_sha(s)))?;
+    Some((PathBuf::from(repo.path), base, head))
+}
+
+/// worktree を消したあとは、取り込みの記録（merged）のコミットから GitHub で差分を取る（2026-12-03）
+async fn github_files(st: &AppState, t: &Task) -> Option<Vec<github::GhFile>> {
+    let (repo, base, head) = github_target(st, t)?;
+    let key = format!("{base}...{head}");
+    if let Some(f) = st.github_compare(&key) {
+        return Some(f);
+    }
+    match github::compare(&repo, &base, &head).await {
+        Ok(f) => {
+            st.remember_github_compare(&key, &f);
+            Some(f)
+        }
+        Err(e) => {
+            tracing::warn!("作業 {} の GitHub の差分: {e}", t.id);
+            None
+        }
+    }
+}
+
+/// GitHub のファイルを、画面が使う「変えたファイル」の形にする
+fn changed_from_github(files: &[github::GhFile]) -> Vec<git::Changed> {
+    files
+        .iter()
+        .map(|f| git::Changed {
+            path: f.filename.clone(),
+            added: Some(f.additions),
+            removed: Some(f.deletions),
+            untracked: false,
+        })
+        .collect()
+}
+
 /// 詳しい画面：作業・使った量とキャッシュの命中率・記録・その作業の承認待ち・変えたファイル
 pub async fn detail(
     _caller: Caller,
@@ -251,7 +319,7 @@ pub async fn detail(
             }
             None => None,
         },
-        _ => None,
+        _ => github_files(&st, &t).await.map(|f| changed_from_github(&f)),
     };
     let mut v = view(&st, &t);
     // 分けた作業の元の文章（分ける前の頼み）
@@ -298,16 +366,28 @@ pub async fn diff(
             "このリポジトリは差分を画面に出さない設定です",
         ));
     }
-    let (Some(wt), Some(base)) = (t.worktree.clone(), t.base_commit.clone()) else {
-        return Err(ApiError::not_found("この作業には worktree がありません"));
-    };
     let path = q.path.clone();
-    let w = worktree_of(&st, &t, &wt)
-        .ok_or_else(|| ApiError::not_found("この作業の worktree を確かめられません"))?;
-    let text = tokio::task::spawn_blocking(move || git::file_diff(&w, &base, &path))
-        .await
-        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string()))?
-        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "git", e.to_string()))?;
+    let text = if let (Some(wt), Some(base)) = (t.worktree.clone(), t.base_commit.clone())
+        && PathBuf::from(&wt).is_dir()
+    {
+        let w = worktree_of(&st, &t, &wt)
+            .ok_or_else(|| ApiError::not_found("この作業の worktree を確かめられません"))?;
+        tokio::task::spawn_blocking(move || git::file_diff(&w, &base, &path))
+            .await
+            .map_err(|e| {
+                ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string())
+            })?
+            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "git", e.to_string()))?
+    } else {
+        let files = github_files(&st, &t).await.ok_or_else(|| {
+            ApiError::not_found("この作業の worktree がなく、GitHub からも差分を取れません")
+        })?;
+        files
+            .iter()
+            .find(|f| f.filename == path)
+            .and_then(|f| f.patch.clone())
+            .unwrap_or_default()
+    };
     // 大きすぎる差分は切る（画面とスマホの通信のため）
     let cut: String = text.chars().take(200_000).collect();
     Ok(Json(
@@ -570,4 +650,64 @@ pub async fn batch(
         StatusCode::CREATED,
         Json(json!({ "tasks": tasks.iter().map(|t| view(&st, t)).collect::<Vec<_>>() })),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 取り込みの記録から最後のコミットを読む() {
+        let head = "0123456789abcdef0123456789abcdef01234567";
+        let base = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let events = vec![
+            (1, "merged".to_string(), json!({ "commit": "aaaaaaaaaaa" })),
+            (
+                2,
+                "stat".to_string(),
+                json!({ "files": 1, "base": base }),
+            ),
+            (3, "merged".to_string(), json!({ "commit": head })),
+        ];
+        assert_eq!(merged_commit(&events).as_deref(), Some(head));
+        assert_eq!(stat_base(&events).as_deref(), Some(base));
+        assert_eq!(merged_commit(&[]), None);
+        assert_eq!(stat_base(&[]), None);
+        assert_eq!(
+            merged_commit(&[(1, "merged".into(), json!({ "commit": "HEAD" }))]),
+            None
+        );
+        assert_eq!(
+            stat_base(&[(1, "stat".into(), json!({ "base": "../x" }))]),
+            None
+        );
+    }
+
+    #[test]
+    fn githubのファイルを画面の形に直す() {
+        let f = changed_from_github(&[
+            github::GhFile {
+                filename: "src/a.rs".into(),
+                additions: 2,
+                deletions: 1,
+                patch: Some("@@".into()),
+            },
+            github::GhFile {
+                filename: "img.png".into(),
+                additions: 0,
+                deletions: 0,
+                patch: None,
+            },
+        ]);
+        assert_eq!(
+            f[0],
+            git::Changed {
+                path: "src/a.rs".into(),
+                added: Some(2),
+                removed: Some(1),
+                untracked: false
+            }
+        );
+        assert_eq!((f[1].added, f[1].removed), (Some(0), Some(0)));
+    }
 }

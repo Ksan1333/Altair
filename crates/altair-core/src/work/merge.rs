@@ -368,14 +368,18 @@ async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Re
     let summary = summary_of(
         &git::run_wt(&wt, &["log", "--format=%s", "FETCH_HEAD..HEAD"]).unwrap_or_default(),
     );
-    // 変えた量を残す（取り込んだあと worktree を消しても、作業の一覧で規模が分かるように。2026-12-03）
+    // 変えた量を残す（取り込んだあと worktree を消しても、作業の一覧で規模が分かるように。2026-12-03）。
+    // 取り込んだあと GitHub で差分を見るための元のコミット（取ってきた先頭。rebase した場合は元の base より新しい）も残す
     let (files, added, removed) = numstat_sum(
         &git::run_wt(&wt, &["diff", "--numstat", "FETCH_HEAD", "HEAD"]).unwrap_or_default(),
     );
+    let from = git::run_wt(&wt, &["rev-parse", "FETCH_HEAD"])
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
     let _ = app.store.add_task_event(
         id,
         "stat",
-        &json!({ "files": files, "added": added, "removed": removed }),
+        &json!({ "files": files, "added": added, "removed": removed, "base": from }),
     );
     // 元が進んでいたら、rebase した中身でもう一度確かめる
     if rebased && !repo.check_command.trim().is_empty() {

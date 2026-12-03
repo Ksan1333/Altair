@@ -239,7 +239,7 @@ function Files({ task }: { task: TaskDetail }) {
   const files = task.files;
   const [sel, setSel] = useState<string | null>(null);
   const path = sel ?? files?.[0]?.path ?? null;
-  if (!files) return <p className="sub">worktree がないので、変えたファイルを出せません。</p>;
+  if (!files) return <p className="sub">worktree も GitHub の記録もないので、変えたファイルを出せません。</p>;
   if (!files.length) return <p className="sub">まだファイルを変えていません。</p>;
   return (
     <div className="files">
@@ -308,6 +308,7 @@ function Diff({ id, path }: { id: string; path: string }) {
   }, [id, path]);
   if (!state) return <p className="sub">差分を読んでいます</p>;
   if ("error" in state) return <p className="error">{state.error}</p>;
+  if (!state.lines.length) return <p className="sub">差分を出せません（バイナリか、大きすぎるファイルです）。</p>;
   return (
     <div className="diff" role="region" aria-label={`${path} の差分`} tabIndex={0}>
       <table>

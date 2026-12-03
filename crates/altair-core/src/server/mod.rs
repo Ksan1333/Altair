@@ -87,6 +87,8 @@ pub struct AppState {
     quit_hook: RwLock<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// 記憶の候補作りを進めているか（1 つの Altair で 1 つだけ。試験ではそれぞれ別に持つ）
     pub(crate) memory_tick_busy: AtomicBool,
+    /// GitHub から取ったコミットの差分（worktree を消したあとの作業。コミットは変わらないので覚えておく）
+    github_compares: std::sync::Mutex<std::collections::HashMap<String, Vec<crate::github::GhFile>>>,
 }
 
 pub type Shared = Arc<AppState>;
@@ -125,6 +127,7 @@ impl AppState {
             update: std::sync::Mutex::default(),
             quit_hook: RwLock::new(None),
             memory_tick_busy: AtomicBool::new(false),
+            github_compares: std::sync::Mutex::default(),
         })
     }
 
@@ -183,6 +186,24 @@ impl AppState {
 
     pub fn set_search_base(&self, base: &str) {
         *self.search_base.write().unwrap_or_else(|e| e.into_inner()) = base.to_string();
+    }
+
+    /// 覚えておいた GitHub の差分（key は「元...先」のコミット）
+    pub(crate) fn github_compare(&self, key: &str) -> Option<Vec<crate::github::GhFile>> {
+        self.github_compares
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key)
+            .cloned()
+    }
+
+    /// GitHub から取った差分を覚えておく（画面は 4 秒ごとに読むので、毎回 gh を動かさない）
+    pub(crate) fn remember_github_compare(&self, key: &str, files: &[crate::github::GhFile]) {
+        let mut g = self.github_compares.lock().unwrap_or_else(|e| e.into_inner());
+        if g.len() >= 50 {
+            g.clear();
+        }
+        g.insert(key.to_string(), files.to_vec());
     }
 
     /// 見た目が変わったら呼んでもらう（PC でも Vega でも、変えたらここに来る）
