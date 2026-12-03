@@ -228,7 +228,7 @@ function LimitCard({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
   );
 }
 
-/** 確認に続けて 2 回落ちた：上のモデルでやり直すか、やめる（捨てる）かを選ぶ。勝手にモデルを上げない */
+/** 確認に続けて落ちた（3+2）：ふだんのモデルで 3 回落ちたら、上のモデルで最大 2 回やり直すか、やめるかを選ぶ。勝手にモデルを上げない */
 function CheckStuckCard({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -244,8 +244,10 @@ function CheckStuckCard({ task, onDone }: { task: TaskDetail; onDone: () => void
         onDone();
       });
   };
-  // 「DeepSeek Pro（難しい作業）」の括弧はボタンでは省く
-  const others = MODELS.filter((m) => m.id !== task.model).map((m) => ({ ...m, label: m.label.replace(/（.*）/, "") }));
+  // 上のモデル（MODELS[1] は DeepSeek Pro）。括弧はボタンでは省く
+  const upper = MODELS[1];
+  const upperName = upper.label.replace(/（.*）/, "");
+  const onUpper = task.model === upper.id;
   // 作業の場所のせいで落ちたときは、モデルを変えても直らない（2026-12-01 に上のモデルでやり直して 0.5 ドル使った）
   const env = last != null && task.events.some((e: TaskEvent) => e.kind === "check.env" && e.atMs >= last.atMs);
   return (
@@ -253,11 +255,11 @@ function CheckStuckCard({ task, onDone }: { task: TaskDetail; onDone: () => void
       <div className="approval-head">
         <span className="approval-tag">止めて聞いています</span>
       </div>
-      <p className="approval-q">確認のコマンドが続けて 2 回落ちました。どうしますか？</p>
+      <p className="approval-q">{onUpper ? "上のモデルでも直りませんでした。どうしますか？" : "確認のコマンドが続けて落ちました。どうしますか？"}</p>
       <p className="sub approval-why">
         {env
           ? "コードではなく作業の場所（道具・ネット・権限）のせいで落ちました。やり直しても直らないので、捨ててから Altair の作業の場所を直してください。"
-          : `今のモデルは ${task.model} です。まず同じモデルでやり直してください（上のモデルは高くつきます）。同じ worktree から続けます。`}
+          : task.result}
       </p>
       {tail && (
         <details className="check-tail">
@@ -266,14 +268,16 @@ function CheckStuckCard({ task, onDone }: { task: TaskDetail; onDone: () => void
         </details>
       )}
       <div className="approval-actions">
-        <button type="button" className={env ? "btn" : "btn primary"} disabled={busy} onClick={() => post(`/api/tasks/${task.id}/retry`, {}, "同じモデルでやり直します")}>
-          同じモデルでもう一度
-        </button>
-        {others.map((m) => (
-          <button key={m.id} type="button" className="btn" disabled={busy} onClick={() => post(`/api/tasks/${task.id}/retry`, { model: m.id }, `${m.label}でやり直します`)}>
-            {m.label}でやり直す
+        {!env && !onUpper && (
+          <button type="button" className="btn primary" disabled={busy} onClick={() => post(`/api/tasks/${task.id}/retry`, { model: upper.id }, `${upperName}でやり直します`)}>
+            {upperName}でやり直す（残り 2 回）
           </button>
-        ))}
+        )}
+        {onUpper && (
+          <button type="button" className="btn" disabled={busy} onClick={() => post(`/api/tasks/${task.id}/retry`, {}, "同じモデルでやり直します")}>
+            同じモデルでもう一度
+          </button>
+        )}
         <button type="button" className="btn" disabled={busy || !task.worktree} onClick={() => post(`/api/tasks/${task.id}/claude`, {}, CLAUDE_OK)}>
           Claude に回す
         </button>

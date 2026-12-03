@@ -101,7 +101,7 @@ const FLOWS: Record<string, { name: string; steps: Step[] }[]> = {
         { t: "worktree", s: "元の clone には触れない" },
         { t: "計画", s: "上のモデル（DeepSeek Pro）。解釈を 1 行で見せる", out: true },
         { t: "OpenCode が直す", s: "安いモデル。危ない操作は承認を聞く", out: true },
-        { t: "確認のコマンド", s: "2 回落ちたら上のモデルに格上げ" },
+        { t: "確認のコマンド", s: "3 回落ちたら承認を得て上のモデルで 2 回まで" },
         { t: "取り込み", s: "rebase して Altair が push", out: true },
         { t: "お知らせ", s: "終わった・止めて聞いている" },
       ],

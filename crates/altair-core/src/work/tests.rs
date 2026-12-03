@@ -334,12 +334,17 @@ fn 出来事で作業の状態を進める() {
 }
 
 #[test]
-fn 確認に続けて5回落ちたら止めて聞き_通れば数え直す() {
-    assert_eq!(next_after_check(false, 0), (Next::Fix, 1));
-    assert_eq!(next_after_check(false, 1), (Next::Fix, 2));
-    assert_eq!(next_after_check(false, 3), (Next::Fix, 4));
-    assert_eq!(next_after_check(false, 4), (Next::Stuck, 5));
-    assert_eq!(next_after_check(true, 4), (Next::Done, 0));
+fn 確認に続けて3回落ちたら止めて聞き_通れば数え直す() {
+    // ふだんのモデルは 3 回で止めて聞く
+    assert_eq!(next_after_check(false, 0, false), (Next::Fix, 1));
+    assert_eq!(next_after_check(false, 1, false), (Next::Fix, 2));
+    assert_eq!(next_after_check(false, 2, false), (Next::Stuck, 3));
+    // 承認して上のモデルに替えたら、そこから 2 回で止めて聞く（3+2）
+    assert_eq!(next_after_check(false, 0, true), (Next::Fix, 1));
+    assert_eq!(next_after_check(false, 1, true), (Next::Stuck, 2));
+    // 通れば数え直す
+    assert_eq!(next_after_check(true, 2, false), (Next::Done, 0));
+    assert_eq!(next_after_check(true, 1, true), (Next::Done, 0));
     // 作業の場所のせいで落ちたら、直させずに止めて聞く
     assert_eq!(
         flow::environment_problem(

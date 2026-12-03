@@ -26,7 +26,7 @@ const TICK: Duration = Duration::from_secs(30);
 /// 止めて聞くわけ
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Why {
-    /// 確認のコマンドに続けて 2 回落ちた
+    /// 確認のコマンドに続けて落ちた（ふだんのモデル 3 回・上のモデル 2 回。3+2）
     Check,
     /// 1 つの作業の金額の上限
     Money,
@@ -86,6 +86,31 @@ pub(crate) fn stop_if_too_many_approvals(app: &Shared, id: &str) {
     });
 }
 
+/// 確認に落ちて止めたときの文（3+2）。ふだんのモデルなら承認制で上のモデルを、上のモデルなら停止を伝える。
+/// 持ち主が決められるように、モデル名・料金・残りの上限を出す（2026-12-03）
+fn check_message(t: &Task, yen_limit: i64, s: &crate::settings::Settings) -> String {
+    use super::flow::{MAX_FIX_ATTEMPTS, MAX_UPPER_ATTEMPTS, UPPER_MODEL};
+    if t.model == UPPER_MODEL {
+        return format!(
+            "確認のコマンドが上のモデル（{UPPER_MODEL}）でも {MAX_UPPER_ATTEMPTS} 回落ちました。やめる（捨てる）か、同じモデルでもう一度やり直すかを選んでください"
+        );
+    }
+    let note = crate::pricing::price_table(&s.prices)
+        .get(UPPER_MODEL)
+        .copied()
+        .map_or_else(String::new, |p| {
+            format!(
+                "。料金は 100 万トークンあたり入力 {:.0} 円・出力 {:.0} 円",
+                p.miss * s.yen_per_usd,
+                p.output * s.yen_per_usd
+            )
+        });
+    let left = (yen_limit as f64 - t.spent_usd * s.yen_per_usd).max(0.0);
+    format!(
+        "確認のコマンドが {MAX_FIX_ATTEMPTS} 回続けて落ちました。上のモデル（{UPPER_MODEL}）で最大 {MAX_UPPER_ATTEMPTS} 回やり直すか、やめる（捨てる）かを選んでください{note}。残りの上限は約 {left:.0} 円です"
+    )
+}
+
 impl Why {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -100,10 +125,15 @@ impl Why {
         }
     }
 
-    fn message(self, t: &Task, yen_limit: i64, min_limit: i64) -> String {
-        let _ = t;
+    fn message(
+        self,
+        t: &Task,
+        yen_limit: i64,
+        min_limit: i64,
+        s: &crate::settings::Settings,
+    ) -> String {
         match self {
-            Why::Check => "確認のコマンドが続けて 2 回落ちました。上のモデルでやり直すか、やめる（捨てる）かを選んでください".into(),
+            Why::Check => check_message(t, yen_limit, s),
             Why::Money => format!("1 つの作業の上限（{yen_limit} 円）に達したので止めました。上限を上げて続けるか、やめるかを選んでください"),
             Why::Month => "月の上限に達したので止めました。設定の予算を上げると続けられます".into(),
             Why::Time => format!("時間の上限（{min_limit} 分）に達したので止めました。上限を延ばして続けるか、やめるかを選んでください"),
@@ -168,7 +198,7 @@ pub fn to_stuck(app: &AppState, id: &str, why: Why, from: &[&str]) -> bool {
     let (y, m) = limits(app, &t);
     let moved = app
         .store
-        .set_task_status(id, "stuck", from, Some(&why.message(&t, y, m)))
+        .set_task_status(id, "stuck", from, Some(&why.message(&t, y, m, &app.settings())))
         .unwrap_or(false);
     if moved {
         let _ = app

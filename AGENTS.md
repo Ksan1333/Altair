@@ -13,6 +13,7 @@
 - API の鍵は Windows の資格情報マネージャー（`altair.<名前>`）に置く。DB・設定ファイル・git には入れない。
 - Claude の契約のログイン（OAuth）を Altair から使わない。Claude は `claude remote-control` を起動するだけで、トークンには触れない。
 - Altair が動かすエージェント（OpenCode）に `git push`・`git tag`・`gh release`・`gh workflow` をさせない。push は確認のコマンドが通ったあと Altair が行う。
+- 作業の確認に落ちたときは、ふだんのモデルで 3 回まで直させ、それでも落ちたら止めて持ち主に聞く。上のモデルでやり直すのは持ち主が承認したときだけ（最大 2 回）。勝手にモデルを上げない。
 - 仕事（SES の現場）のコードは外部の AI に送らない（送り先「ローカルだけ」）。
 - 例やサンプルに実在の人や端末の名前を使わない（「[端末名]」のように書く）。
 - 画面を作る・直すときは `.claude/skills/build-ui/SKILL.md` の手順に従う（先に `docs/design/design-system.md` と `docs/design/avoid-list.md` を読む）。ホームの見た目は星座早見盤が既定で、設定でシンプル（一覧）にも切り替えられる。アプリのアイコンは B が既定で、A・C にも変えられる。書体は BIZ UDPゴシック（コードだけ Cascadia Mono）。色は `docs/design/tokens.css` の CSS 変数だけで使う。見た目と操作の答え合わせは `docs/design/prototype/`（Edge で開ける試作品。コードは写さない）と `docs/design/screens/` で行う。

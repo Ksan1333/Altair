@@ -3,9 +3,9 @@
 //! - 計画中（planning）：読むだけのエージェント（altair-plan）に計画だけを書かせる。終わったら計画を取り出して「計画の承認待ち」（plan）
 //! - 計画の承認：OK なら実行中（running）にして、Altair のエージェントに計画どおり変えさせる。直してほしい点を書けば計画を作り直す
 //! - 実行が終わったら確認中（checking）：登録した確認のコマンドを Altair が自分で回す（`OpenCode::run_check`）
-//! - 通ったら終わり（done。取り込みは M2-3）。落ちたら出力を渡して直させる。続けて 5 回落ちたら止めて聞く（stuck）。
+//! - 通ったら終わり（done。取り込みは M2-3）。落ちたら出力を渡して直させる。ふだんのモデルで続けて 3 回落ちたら止めて聞く（stuck）。
 //!   途中で止まっても `check_fails` が DB に残るので、続きから数え直さずに再開できる（Issue #3）。
-//!   勝手にモデルを上げない。聞かれた持ち主が「上のモデルでやり直す」か「やめる（捨てる）」を選ぶ
+//!   勝手にモデルを上げない。持ち主が承認したときだけ上のモデルで最大 2 回やり直す（3+2）
 
 use super::{WorkError, check_model, fail, read_common_rules, system_text};
 use crate::db::Task;
@@ -18,8 +18,11 @@ use std::path::Path;
 const PLAN_MAX: usize = 20_000;
 /// 直させるときにモデルへ渡す出力の上限（文字）
 const FIX_TAIL: usize = 4000;
-/// 確認に続けて落ちても、自分で直してやり直す回数（Issue #3。2026-12-03 に 2 回から 5 回へ）
-pub const MAX_FIX_ATTEMPTS: i64 = 5;
+/// ふだんのモデルで、確認に続けて落ちても自分で直してやり直す回数（3+2 の「3」）。
+/// ここまで落ちたら止めて聞き、持ち主が承認したときだけ上のモデルでさらに直す（2026-12-03）
+pub const MAX_FIX_ATTEMPTS: i64 = 3;
+/// 上のモデルで、承認のあとさらに直してやり直す回数（3+2 の「2」）
+pub const MAX_UPPER_ATTEMPTS: i64 = 2;
 
 /// 計画の 1 行目に書かせる、依頼の受け取り方の頭（2026-12-03 ユーザーの希望「解釈を 1 行で見せる」）
 pub const INTERPRET_HEAD: &str = "解釈：";
@@ -144,9 +147,9 @@ pub fn last_assistant_text(messages: &Value) -> String {
 pub enum Next {
     /// 通った
     Done,
-    /// 落ちた：出力を渡して直させる（[`MAX_FIX_ATTEMPTS`] 回まで）
+    /// 落ちた：出力を渡して直させる（ふだんのモデルは [`MAX_FIX_ATTEMPTS`] 回、上のモデルは [`MAX_UPPER_ATTEMPTS`] 回まで）
     Fix,
-    /// 続けて [`MAX_FIX_ATTEMPTS`] 回落ちた：止めて聞く
+    /// 続けて上限まで落ちた：止めて聞く（ふだんのモデルなら承認を得て上のモデルへ、上のモデルなら停止）
     Stuck,
 }
 
@@ -187,18 +190,20 @@ pub fn environment_problem(output: &str) -> Option<&'static str> {
     None
 }
 
-/// 確認の結果と、それまで続けて落ちた回数から、次と新しい回数を決める
-pub fn next_after_check(passed: bool, fails_before: i64) -> (Next, i64) {
+/// 確認の結果と、それまで続けて落ちた回数・今のモデルから、次と新しい回数を決める。
+/// ふだんのモデルは [`MAX_FIX_ATTEMPTS`] 回、上のモデルは [`MAX_UPPER_ATTEMPTS`] 回で止めて聞く
+pub fn next_after_check(passed: bool, fails_before: i64, upper: bool) -> (Next, i64) {
     if passed {
         return (Next::Done, 0);
     }
     let n = fails_before + 1;
+    let limit = if upper {
+        MAX_UPPER_ATTEMPTS
+    } else {
+        MAX_FIX_ATTEMPTS
+    };
     (
-        if n >= MAX_FIX_ATTEMPTS {
-            Next::Stuck
-        } else {
-            Next::Fix
-        },
+        if n >= limit { Next::Stuck } else { Next::Fix },
         n,
     )
 }
@@ -527,7 +532,7 @@ pub(super) async fn check_and_next(app: Shared, id: String) {
         ev["skipped"] = json!(true);
     }
     let _ = app.store.add_task_event(&id, "check", &ev);
-    let (next, fails) = next_after_check(out.passed, t.check_fails);
+    let (next, fails) = next_after_check(out.passed, t.check_fails, t.model == UPPER_MODEL);
     let _ = app.store.set_check_fails(&id, fails);
     match next {
         Next::Done => {
@@ -535,10 +540,8 @@ pub(super) async fn check_and_next(app: Shared, id: String) {
             super::merge::start(&app, &id).await;
         }
         Next::Stuck => {
-            // 続けて落ちた：まだ上のモデルを試していなければ、聞かずに上のモデルでやり直す（1 回だけ。それでも落ちたら止めて聞く）
-            if escalate(&app, &t, &out).await {
-                return;
-            }
+            // 続けて上限まで落ちた：勝手にモデルを上げず、止めて聞く。
+            // ふだんのモデルなら、持ち主が承認したときだけ「やり直す」（上のモデル）で続ける（3+2）
             super::limits::to_stuck(&app, &id, super::limits::Why::Check, &["checking"]);
         }
         Next::Fix if let Some(kind) = environment_problem(&out.tail) => {
@@ -565,68 +568,6 @@ pub(super) async fn check_and_next(app: Shared, id: String) {
             }
         }
     }
-}
-
-/// 確認に続けて落ちた作業を、上のモデルに格上げしてやり直す。格上げしたら true。
-/// ふだんのモデルで動いていて、この作業でまだ格上げ・やり直しをしておらず、設定（autoUpgrade）が入っていて、
-/// 作業の場所のせいで落ちたのでないときだけ
-async fn escalate(app: &Shared, t: &Task, out: &CheckOutcome) -> bool {
-    if !app.settings().auto_upgrade
-        || t.model != crate::opencode::config::DEFAULT_MODEL
-        || environment_problem(&out.tail).is_some()
-    {
-        return false;
-    }
-    let tried = app
-        .store
-        .task_events(&t.id)
-        .unwrap_or_default()
-        .iter()
-        .any(|(_, k, _)| k == "escalate" || k == "retry");
-    let Some(repo) = t
-        .repo_id
-        .as_deref()
-        .and_then(|r| app.store.repo(r).ok().flatten())
-    else {
-        return false;
-    };
-    if tried || check_model(app, &repo, UPPER_MODEL).is_err() {
-        return false;
-    }
-    if !app
-        .store
-        .set_task_status(&t.id, "running", &["checking"], None)
-        .unwrap_or(false)
-    {
-        return false;
-    }
-    let _ = app.store.set_task_model(&t.id, UPPER_MODEL);
-    let _ = app.store.set_check_fails(&t.id, 0);
-    let _ = app.store.add_task_event(
-        &t.id,
-        "escalate",
-        &json!({ "from": t.model, "to": UPPER_MODEL }),
-    );
-    tracing::info!(
-        "作業 {} は確認に続けて落ちたので、上のモデル（{UPPER_MODEL}）でやり直します",
-        t.id
-    );
-    let Ok(Some(t2)) = app.store.task(&t.id) else {
-        return true;
-    };
-    let tail = crate::opencode::check::tail(&out.tail, FIX_TAIL);
-    if let Err(e) = prompt_fresh(
-        app,
-        &t2,
-        AGENT,
-        &retry_request(&repo.check_command),
-        Some(&tail),
-    )
-    .await
-    {
-        failed(app, &t.id, &e);
-    }
-    true
 }
 
 /// 文書だけ（.md・.txt など）の変更なら確認のコマンドを省けるか：作業の前の確かめが通っていて（元のコードは通る）、

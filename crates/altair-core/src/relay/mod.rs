@@ -329,10 +329,8 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
         record(&ctx.app, &rec);
         return refuse(StatusCode::BAD_REQUEST, "altair_unreadable", MSG_UNREADABLE);
     };
-    let Some(price) = pricing::price_table(&settings.prices)
-        .get(&format!("{}/{model}", route.provider))
-        .copied()
-    else {
+    let prices = pricing::price_table(&settings.prices);
+    let Some(price) = prices.get(&format!("{}/{model}", route.provider)).copied() else {
         let mut rec = rec_for(&route.provider, &model);
         rec.status = "unpriced";
         record(&ctx.app, &rec);
@@ -404,6 +402,14 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
                 continue;
             }
             if !external_ok && provider != "local" {
+                continue;
+            }
+            // 0 円と確認できないモデルは 0 円として扱わず、フォールバックに使わない（G-5）。
+            // 有料モデルを chain に書いても、支出に数えず上限も無視して使ってしまうのを防ぐ
+            if !is_free_model(provider, fallback_model, &prices) {
+                tracing::warn!(
+                    "中継: 0 円と確認できないモデル（{entry}）はフォールバックに使いません"
+                );
                 continue;
             }
             let Some(fallback_route) = ctx.routes.iter().find(|r| r.provider == provider).cloned()
@@ -619,6 +625,24 @@ fn allow_external_fallback(
         Some(repo) => repo.destination == "open",
         None => true,
     }
+}
+
+/// フォールバックに使ってよい 0 円のモデルか（G-5）。
+/// ローカル、OpenRouter の無料（`:free`）、または設定の料金表で 0 円と分かっているものだけ。
+/// 有料・分からないものは 0 円として扱わない
+fn is_free_model(
+    provider: &str,
+    model: &str,
+    prices: &std::collections::BTreeMap<String, Price>,
+) -> bool {
+    if provider == "local" || model.ends_with(":free") {
+        return true;
+    }
+    prices
+        .get(&format!("{provider}/{model}"))
+        .is_some_and(|p| {
+            p.hit == 0.0 && p.miss == 0.0 && p.output == 0.0 && p.cache_write == 0.0
+        })
 }
 
 /// 上限に達しているか。作業の上限（なければ設定の既定）と、月の上限（日本時間の月。API の分だけで、月額の契約は入れない）

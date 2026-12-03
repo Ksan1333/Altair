@@ -952,14 +952,14 @@ async fn つながらない上流は_502_で返して記録する() {
 #[tokio::test]
 async fn 混雑したら0円のモデルへ切り替えて答えを返す() {
     let mut settings = Settings::default();
-    settings.fallback.chain = vec!["openrouter/free-model".into()];
+    settings.fallback.chain = vec!["openrouter/free-model:free".into()];
     let e = env_with_fallback(settings).await;
     let (s, j) = e.call(&ask("busy"), None).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(j["choices"][0]["message"]["content"], "ok");
     let seen = e.seen();
     assert_eq!(seen.len(), 2, "1 回目は DeepSeek、2 回目は OpenRouter");
-    assert_eq!(seen[1].body["model"], "free-model");
+    assert_eq!(seen[1].body["model"], "free-model:free");
     assert_eq!(seen[1].authorization, format!("Bearer {UPSTREAM_KEY}"));
     let rows = e.wait_rows(2).await;
     let got: Vec<_> = rows
@@ -977,7 +977,7 @@ async fn 混雑したら0円のモデルへ切り替えて答えを返す() {
         got,
         vec![
             ("deepseek", "deepseek-flash", "error", Some("http_429")),
-            ("openrouter", "free-model", "ok", None)
+            ("openrouter", "free-model:free", "ok", None)
         ]
     );
     assert!(
@@ -990,7 +990,7 @@ async fn 混雑したら0円のモデルへ切り替えて答えを返す() {
 async fn 月の上限に達しても0円のモデルで続けられる() {
     let mut settings = Settings::default();
     settings.budget.monthly_yen = 0;
-    settings.fallback.chain = vec!["openrouter/free-model".into()];
+    settings.fallback.chain = vec!["openrouter/free-model:free".into()];
     let e = env_with_fallback(settings).await;
     let (s, _) = e.call(&ask("x"), None).await;
     assert_eq!(s, StatusCode::OK);
@@ -1008,7 +1008,7 @@ async fn 月の上限に達しても0円のモデルで続けられる() {
 #[tokio::test]
 async fn ローカルだけのリポジトリでは外の0円モデルへは切り替えない() {
     let mut settings = Settings::default();
-    settings.fallback.chain = vec!["openrouter/free-open".into(), "local/free-local".into()];
+    settings.fallback.chain = vec!["openrouter/free-open:free".into(), "local/free-local".into()];
     let e = env_with_fallback(settings).await;
     let repo =
         e.st.store
@@ -1043,7 +1043,7 @@ async fn ローカルだけのリポジトリでは外の0円モデルへは切�
 #[tokio::test]
 async fn ローカルだけの会話では外の0円モデルへは切り替えない() {
     let mut settings = Settings::default();
-    settings.fallback.chain = vec!["openrouter/free-open".into(), "local/free-local".into()];
+    settings.fallback.chain = vec!["openrouter/free-open:free".into(), "local/free-local".into()];
     let e = env_with_fallback(settings).await;
     let repo =
         e.st.store
@@ -1077,6 +1077,48 @@ async fn ローカルだけの会話では外の0円モデルへは切り替え�
         seen[1].body["model"], "free-local",
         "外の OpenRouter は飛ばす"
     );
+}
+
+#[test]
+fn ゼロ円と分かるモデルだけをフォールバックに使う() {
+    let mut prices = std::collections::BTreeMap::new();
+    prices.insert(
+        "openrouter/free-zero".to_string(),
+        Price {
+            hit: 0.0,
+            miss: 0.0,
+            output: 0.0,
+            cache_write: 0.0,
+            peak_multiplier: 1.0,
+        },
+    );
+    prices.insert(
+        "openrouter/paid".to_string(),
+        Price {
+            hit: 1.0,
+            miss: 1.0,
+            output: 1.0,
+            cache_write: 0.0,
+            peak_multiplier: 1.0,
+        },
+    );
+    assert!(is_free_model("openrouter", "free-zero", &prices));
+    assert!(is_free_model("openrouter", "some-model:free", &prices));
+    assert!(is_free_model("local", "anything", &prices));
+    assert!(!is_free_model("openrouter", "paid", &prices));
+    assert!(!is_free_model("openrouter", "unknown", &prices));
+}
+
+#[tokio::test]
+async fn 有料のモデルは0円としてフォールバックに使わない() {
+    let mut settings = Settings::default();
+    settings.fallback.chain = vec!["openrouter/paid-model".into()];
+    let e = env_with_fallback(settings).await;
+    let (s, _) = e.call(&ask("busy"), None).await;
+    assert_ne!(s, StatusCode::OK, "有料モデルへは切り替えない");
+    let seen = e.seen();
+    assert_eq!(seen.len(), 1, "DeepSeek の 1 回だけで、有料モデルへは送らない");
+    assert_eq!(seen[0].body["model"], "deepseek-flash");
 }
 
 #[tokio::test]
