@@ -3113,6 +3113,62 @@ details.more li + li {
     grid-template-columns: minmax(0, 1fr) 300px;
   }
 }
+/* 作業の詳しい画面は窓の高さに収める（2026-12-04 ユーザーの希望「頼んだことが上に出ると画面をスクロールしないといけない。
+   頼んだことタブを作って、その中だけを動かして、画面全体はスクロールしない」）。
+   場所・名前・段階・承認待ちの頭は止めておき、その下（タブと中身・お金と時間・この作業）だけを中で動かす */
+.app.pc .work-page {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 32px - 28px - 2 * var(--film-gap) - 2px);
+  min-height: 0;
+  overflow: hidden;
+}
+.app.pc .work-page > .page-head,
+.app.pc .work-page > .repo-dock {
+  flex: none;
+}
+.app.pc .work-page > .work-split {
+  flex: 1 1 0;
+  min-height: 0;
+  align-items: stretch;
+}
+.app.pc .work-page .work-split > .work-list {
+  position: static;
+  max-height: none;
+  height: 100%;
+  overflow-y: auto;
+}
+.app.pc .work-main {
+  height: 100%;
+  min-height: 0;
+}
+.app.pc .work-main > .detail {
+  height: 100%;
+}
+.app.pc .detail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.app.pc .page.detail {
+  height: calc(100vh - 32px - 28px - 2 * var(--film-gap) - 2px);
+  overflow: hidden;
+}
+.app.pc .detail > .page-head,
+.app.pc .detail > .section,
+.app.pc .detail > .approval {
+  flex: none;
+}
+.app.pc .detail > .detail-grid {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+/* やりとりは詳しい画面の中で動かすので、中のもう 1 つのスクロールはやめる */
+.app.pc .detail-grid .talk-scroll {
+  max-height: none;
+  overflow: visible;
+}
 
 /* ---------- 作業の一覧：日にちの見出しと、行のどこでも開く（2026-12-03） ---------- */
 .work-table .day-row th {

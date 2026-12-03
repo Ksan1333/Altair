@@ -15,13 +15,13 @@ import type { ChangedFile, TaskDetail } from "../lib/types";
 import { useData } from "../lib/useData";
 import { taskMenu } from "./Work";
 
-type Tab = "talk" | "files";
+type Tab = "request" | "talk" | "files";
 
 export function WorkDetail({ id, embedded = false }: { id: string; embedded?: boolean }) {
   const live = useLive();
   const toast = useToast();
   const d = useData<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}`, 4000);
-  const [tab, setTab] = useState<Tab>("talk");
+  const [tab, setTab] = useState<Tab>("request");
   const { menu, setMenu } = useMenu();
   const t = d.data;
   const homeName = live.look.home === "sky" ? "今日の空" : "ホーム";
@@ -120,24 +120,11 @@ export function WorkDetail({ id, embedded = false }: { id: string; embedded?: bo
       {t.status === "review" && <MergeCard task={t} onDone={reload} onFiles={() => setTab("files")} />}
 
       <div className="detail-grid">
-        <div>
-          <section className="section request" aria-label="頼んだこと">
-            {t.original && (
-              <>
-                <h2>元の文章（分ける前）</h2>
-                <p className="goal">{t.original}</p>
-              </>
-            )}
-            <h2>{t.original ? "最終的な命令文（この作業に頼んだ文）" : "頼んだこと"}</h2>
-            <p className="goal">{t.goal}</p>
-            {t.plan && t.status !== "plan" && (
-              <details className="plan-more">
-                <summary>計画</summary>
-                <Markdown text={t.plan} />
-              </details>
-            )}
-          </section>
+        <div className="detail-main">
           <div className="tabs-inline" role="tablist">
+            <button type="button" role="tab" aria-selected={tab === "request"} className={tab === "request" ? "on" : ""} onClick={() => setTab("request")}>
+              頼んだこと
+            </button>
             <button type="button" role="tab" aria-selected={tab === "talk"} className={tab === "talk" ? "on" : ""} onClick={() => setTab("talk")}>
               やりとり
             </button>
@@ -145,7 +132,11 @@ export function WorkDetail({ id, embedded = false }: { id: string; embedded?: bo
               変えたファイル{t.files ? `（${t.files.length}）` : ""}
             </button>
           </div>
-          {tab === "talk" ? <TaskTalk task={t} live={running || t.status === "failed"} onSaid={reload} /> : <Files task={t} />}
+          <div className="tab-panel">
+            {tab === "request" && <Request task={t} />}
+            {tab === "talk" && <TaskTalk task={t} live={running || t.status === "failed"} onSaid={reload} />}
+            {tab === "files" && <Files task={t} />}
+          </div>
         </div>
         <aside className="side">
           <section className="section">
@@ -203,6 +194,28 @@ export function stageTimes(t: TaskDetail, started: number): (string | undefined)
     check != null ? `${clock(check)}〜` : undefined,
     merge != null ? `${clock(merge)}〜` : undefined,
   ];
+}
+
+/** 頼んだこと（元の文章・最終的な命令文）と、たたんだ計画 */
+function Request({ task }: { task: TaskDetail }) {
+  return (
+    <section className="section request" aria-label="頼んだこと">
+      {task.original && (
+        <>
+          <h2>元の文章（分ける前）</h2>
+          <p className="goal">{task.original}</p>
+        </>
+      )}
+      <h2>{task.original ? "最終的な命令文（この作業に頼んだ文）" : "頼んだこと"}</h2>
+      <p className="goal">{task.goal}</p>
+      {task.plan && task.status !== "plan" && (
+        <details className="plan-more">
+          <summary>計画</summary>
+          <Markdown text={task.plan} />
+        </details>
+      )}
+    </section>
+  );
 }
 
 function Meter({ label, value, ratio }: { label: string; value: string; ratio: number | null }) {
