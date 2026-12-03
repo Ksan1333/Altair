@@ -14,6 +14,12 @@ export function useData<T>(path: string | null, every = 0): Data<T> {
   const [error, setError] = useState<ApiError>();
   const [tick, setTick] = useState(0);
   const alive = useRef(true);
+  // いまの path。path が変わったら、前の path の応答は捨てる（別の画面のデータを混ぜない）
+  const currentPath = useRef(path);
+  // 最後に反映した要求の番号。遅れて届いた古い応答で、新しい表示を戻さない。
+  // ただし、まだ何も反映していない古い応答は捨てない（読み直しが続いても表示が空のままにならない）
+  const seq = useRef(0);
+  const applied = useRef(0);
   const reload = useCallback(() => setTick((t) => t + 1), []);
 
   useEffect(() => {
@@ -24,21 +30,25 @@ export function useData<T>(path: string | null, every = 0): Data<T> {
   }, []);
 
   useEffect(() => {
+    currentPath.current = path;
+  }, [path]);
+
+  useEffect(() => {
     if (!path) return;
-    let stale = false;
+    const id = ++seq.current;
+    const fresh = () => alive.current && currentPath.current === path && id >= applied.current;
     api<T>(path)
       .then((d) => {
-        if (stale || !alive.current) return;
+        if (!fresh()) return;
+        applied.current = id;
         setData(d);
         setError(undefined);
       })
       .catch((e: unknown) => {
-        if (stale || !alive.current) return;
+        if (!fresh()) return;
+        applied.current = id;
         setError(e instanceof ApiError ? e : new ApiError(0, "error", String(e)));
       });
-    return () => {
-      stale = true;
-    };
   }, [path, tick]);
 
   useEffect(() => {

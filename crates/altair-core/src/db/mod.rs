@@ -51,6 +51,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0011_task_chain.sql"),
     include_str!("../../migrations/0012_task_transcripts.sql"),
     include_str!("../../migrations/0013_task_batch_original.sql"),
+    include_str!("../../migrations/0014_usage_task_index.sql"),
 ];
 
 /// DB。1 つの接続を Mutex で守って使う（Altair の書き込みは少ないので、これで足りる）
@@ -148,6 +149,32 @@ mod tests {
     fn 作ると最後の版まで上がる() {
         let s = Store::open_in_memory().unwrap();
         assert_eq!(s.version().unwrap(), MIGRATIONS.len() as i64);
+    }
+
+    #[test]
+    fn 作業ごとの使用量は索引で探す() {
+        // /api/tasks は作業 1 件ごとに task_usage を呼ぶ。索引が無いと usage 全体を走査し、
+        // 使った量がたまるほど一覧が遅くなる（2026-12-03「一覧への反映が遅い」）
+        let s = Store::open_in_memory().unwrap();
+        let conn = s.conn();
+        let mut st = conn
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT COUNT(*), COALESCE(SUM(input_hit), 0), COALESCE(SUM(input_miss), 0), \
+                 COALESCE(SUM(cache_write), 0), COALESCE(SUM(output), 0) \
+                 FROM usage WHERE task_id = ?1 AND status = 'ok'",
+            )
+            .unwrap();
+        let plan = st
+            .query_map(["t1"], |r| r.get::<_, String>(3))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            plan.contains("usage_task"),
+            "usage を作業の索引で引いていません: {plan}"
+        );
+        assert!(!plan.contains("SCAN usage"), "usage 全体を走査しています: {plan}");
     }
 
     #[test]
