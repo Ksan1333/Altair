@@ -76,7 +76,7 @@ pub async fn list(
 
 /// 作業の規模（2026-12-03 ユーザーの希望「規模感を把握したいので、変更したコードの量とトークン量も見たい」）：
 /// tokens＝使ったトークンの合計（入力＋書いたキャッシュ＋出力）、lines＝変えたファイルの数と足した・消した行。
-/// worktree があればそこから数え、取り込んで消したあとは取り込むときに残した記録（stat）を使う
+/// 未取り込みは worktree から数え、push 済みは rebase 後の取り込み時に残した記録（stat）を使う
 fn scale(st: &AppState, t: &Task, v: &mut Value) {
     if t.assignee != "altair" {
         return;
@@ -84,22 +84,21 @@ fn scale(st: &AppState, t: &Task, v: &mut Value) {
     if let Ok(u) = st.store.task_usage(&t.id) {
         v["tokens"] = json!(u.hit + u.miss + u.cache_write + u.output);
     }
-    let live = match (&t.worktree, &t.base_commit) {
-        (Some(wt), Some(base)) if PathBuf::from(wt).is_dir() => {
-            worktree_of(st, t, wt).and_then(|w| git::changed_files(&w, base).ok())
+    let events = st.store.task_events(&t.id).unwrap_or_default();
+    // push 済みなら rebase 後に記録した stat を使い、上流側の変更を成果に混ぜない。
+    let lines = if merged_commit(&events).is_some() {
+        events.iter().rev().find(|(_, k, _)| k == "stat").map(|(_, _, b)| b.clone())
+    } else {
+        let live = match (&t.worktree, &t.base_commit) {
+            (Some(wt), Some(base)) if PathBuf::from(wt).is_dir() => {
+                worktree_of(st, t, wt).and_then(|w| git::changed_files(&w, base).ok())
+            }
+            _ => None,
+        };
+        match live {
+            Some(f) => Some(json!({ "files": f.len(), "added": f.iter().filter_map(|c| c.added).sum::<u64>(), "removed": f.iter().filter_map(|c| c.removed).sum::<u64>() })),
+            None => events.iter().rev().find(|(_, k, _)| k == "stat").map(|(_, _, b)| b.clone()),
         }
-        _ => None,
-    };
-    let lines = match live {
-        Some(f) => Some(
-            json!({ "files": f.len(), "added": f.iter().filter_map(|c| c.added).sum::<u64>(), "removed": f.iter().filter_map(|c| c.removed).sum::<u64>() }),
-        ),
-        None => st.store.task_events(&t.id).ok().and_then(|ev| {
-            ev.into_iter()
-                .rev()
-                .find(|(_, k, _)| k == "stat")
-                .map(|(_, _, b)| b)
-        }),
     };
     v["lines"] = json!(lines);
 }
@@ -243,7 +242,7 @@ fn stat_base(events: &[(i64, String, Value)]) -> Option<String> {
         .map(str::to_string)
 }
 
-/// 取り込んで worktree を消した作業を GitHub で見るための、元の clone・元のコミット・取り込んだコミット
+/// push 済み作業の差分を正しく見るための、元の clone・rebase 後の元コミット・取り込んだコミット
 fn github_target(st: &AppState, t: &Task) -> Option<(PathBuf, String, String)> {
     let repo = t
         .repo_id
@@ -256,7 +255,7 @@ fn github_target(st: &AppState, t: &Task) -> Option<(PathBuf, String, String)> {
     Some((PathBuf::from(repo.path), base, head))
 }
 
-/// worktree を消したあとは、取り込みの記録（merged）のコミットから GitHub で差分を取る（2026-12-03）
+/// push 済みの差分は、取り込みの記録（stat.base と merged.commit）から取得する
 async fn github_files(st: &AppState, t: &Task) -> Option<Vec<github::GhFile>> {
     let (repo, base, head) = github_target(st, t)?;
     let key = format!("{base}...{head}");
@@ -308,18 +307,24 @@ pub async fn detail(
         .into_iter()
         .filter(|a| a.task_id.as_deref() == Some(id.as_str()))
         .collect();
-    let files = match (&t.worktree, &t.base_commit) {
-        (Some(wt), Some(base)) if PathBuf::from(wt).is_dir() => match worktree_of(&st, &t, wt) {
-            Some(w) => {
-                let base = base.clone();
-                tokio::task::spawn_blocking(move || git::changed_files(&w, &base))
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-            }
-            None => None,
-        },
-        _ => github_files(&st, &t).await.map(|f| changed_from_github(&f)),
+    let task_events = st.store.task_events(&id)?;
+    let already_merged = merged_commit(&task_events).is_some();
+    let files = if already_merged {
+        github_files(&st, &t).await.map(|f| changed_from_github(&f))
+    } else {
+        match (&t.worktree, &t.base_commit) {
+            (Some(wt), Some(base)) if PathBuf::from(wt).is_dir() => match worktree_of(&st, &t, wt) {
+                Some(w) => {
+                    let base = base.clone();
+                    tokio::task::spawn_blocking(move || git::changed_files(&w, &base))
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                }
+                None => None,
+            },
+            _ => github_files(&st, &t).await.map(|f| changed_from_github(&f)),
+        }
     };
     let mut v = view(&st, &t);
     // 分けた作業の元の文章（分ける前の頼み）
@@ -367,26 +372,20 @@ pub async fn diff(
         ));
     }
     let path = q.path.clone();
-    let text = if let (Some(wt), Some(base)) = (t.worktree.clone(), t.base_commit.clone())
+    let already_merged = merged_commit(&st.store.task_events(&id)?).is_some();
+    let text = if !already_merged
+        && let (Some(wt), Some(base)) = (t.worktree.clone(), t.base_commit.clone())
         && PathBuf::from(&wt).is_dir()
     {
         let w = worktree_of(&st, &t, &wt)
             .ok_or_else(|| ApiError::not_found("この作業の worktree を確かめられません"))?;
         tokio::task::spawn_blocking(move || git::file_diff(&w, &base, &path))
             .await
-            .map_err(|e| {
-                ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string())
-            })?
+            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string()))?
             .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "git", e.to_string()))?
     } else {
-        let files = github_files(&st, &t).await.ok_or_else(|| {
-            ApiError::not_found("この作業の worktree がなく、GitHub からも差分を取れません")
-        })?;
-        files
-            .iter()
-            .find(|f| f.filename == path)
-            .and_then(|f| f.patch.clone())
-            .unwrap_or_default()
+        let files = github_files(&st, &t).await.ok_or_else(|| ApiError::not_found("この作業の取り込み記録から差分を取れません"))?;
+        files.iter().find(|f| f.filename == path).and_then(|f| f.patch.clone()).unwrap_or_default()
     };
     // 大きすぎる差分は切る（画面とスマホの通信のため）
     let cut: String = text.chars().take(200_000).collect();
