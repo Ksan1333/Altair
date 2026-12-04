@@ -1160,29 +1160,24 @@ async fn 会話の道具は作業を一覧し_ローカルだけのリポジト�
     );
 }
 
+
 #[test]
-fn 古くなった失敗とやめた作業だけ_worktree_を消してよい() {
-    let day = 24 * 60 * 60 * 1000;
-    let now = 100 * day;
-    let t = |status: &str, age_days: i64, wt: bool| Task {
-        assignee: "altair".into(),
-        status: status.into(),
-        worktree: wt.then(|| "/w".into()),
-        updated_ms: now - age_days * day,
+fn sweepは古い失敗worktreeとDB参照を保持する() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    let wt = dir.path().join("old-failed-worktree");
+    let base = crate::git::add_worktree(Path::new(&repo.path), &repo.default_branch, &wt, "altair/old-failed").unwrap();
+    std::fs::write(wt.join("keep.txt"), "持ち主が確認する内容").unwrap();
+    let old = crate::now_ms() - 10 * 24 * 60 * 60 * 1000;
+    let task = st.store.insert_task(&Task {
+        title: "古い失敗作業".into(), assignee: "altair".into(), status: "failed".into(),
+        repo_id: Some(repo.id), worktree: Some(wt.to_string_lossy().into_owned()),
+        branch: Some("altair/old-failed".into()), base_commit: Some(base), updated_ms: old,
         ..Default::default()
-    };
-    assert!(sweepable(&t("failed", KEEP_FAILED_DAYS, true), now));
-    assert!(sweepable(&t("canceled", 10, true), now));
-    // まだ新しい・worktree がない・中断（再開できる）・取り込まずに終わった done は消さない
-    assert!(!sweepable(&t("failed", KEEP_FAILED_DAYS - 1, true), now));
-    assert!(!sweepable(&t("failed", 10, false), now));
-    assert!(!sweepable(&t("interrupted", 10, true), now));
-    assert!(!sweepable(&t("done", 10, true), now));
-    assert!(!sweepable(
-        &Task {
-            assignee: "me".into(),
-            ..t("failed", 10, true)
-        },
-        now
-    ));
+    }).unwrap();
+    sweep(&st, crate::now_ms());
+    let saved = st.store.task(&task.id).unwrap().unwrap();
+    assert_eq!(saved.worktree.as_deref(), Some(wt.to_string_lossy().as_ref()));
+    assert_eq!(std::fs::read_to_string(wt.join("keep.txt")).unwrap(), "持ち主が確認する内容");
+    assert_eq!(crate::git::run(&wt, &["branch", "--show-current"]).unwrap().trim(), "altair/old-failed");
 }
