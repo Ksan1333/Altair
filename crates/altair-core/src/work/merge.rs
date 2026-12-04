@@ -5,7 +5,7 @@
 //! 3. 既定のブランチの最新（origin）に rebase する。衝突したら rebase をやめて止めて聞く。元が進んでいたら確認のコマンドをもう一度回す
 //! 4. `.github/workflows/` が変わっていたら push せずに止めて聞く（共通ルール：GitHub Actions は使わない）
 //! 5. push のしかたが「見てから」なら、取り込みの承認待ち（review）で止まる。「自動」ならそのまま push する
-//! 6. push のあと、手元の HEAD とリモートがそろったか確かめ、worktree とブランチを消す。元の clone が古くなったこと・Release が要るかを書く
+//! 6. push のあと、手元の HEAD とリモートがそろったか確かめ、worktree とブランチは保持する。元の clone が古くなったこと・Release が要るかを書く
 
 use super::limits::{Why, to_stuck};
 use super::{WorkError, fail};
@@ -13,7 +13,7 @@ use crate::db::{Repo, Task};
 use crate::git;
 use crate::server::{AppState, Shared};
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// 取り込みの途中で止まったわけ
 #[derive(Debug, Clone, PartialEq, Eq)]
