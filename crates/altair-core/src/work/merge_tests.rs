@@ -166,7 +166,7 @@ fn ワークフローが変わっていたらpushしない() {
 }
 
 #[tokio::test]
-async fn 見てからのリポジトリは承認を待ち_承認したらpushしてworktreeを消す() {
+async fn 見てからのリポジトリは承認を待ち_push後もworktreeを保持する() {
     use crate::db::Store;
     use crate::settings::Settings;
     let r = repos();
@@ -226,8 +226,18 @@ async fn 見てからのリポジトリは承認を待ち_承認したらpushし
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    assert_eq!(st.store.task(&t.id).unwrap().unwrap().worktree, None);
-    assert!(!r.wt.exists());
+    let saved = st.store.task(&t.id).unwrap().unwrap();
+    assert_eq!(saved.worktree.as_deref(), Some(r.wt.to_string_lossy().as_ref()));
+    assert!(r.wt.exists());
+    let cleanup_event = st
+        .store
+        .task_events(&t.id)
+        .unwrap()
+        .into_iter()
+        .find(|(_, kind, _)| kind == "cleaned")
+        .unwrap();
+    assert_eq!(cleanup_event.2["worktreeRemoved"], false);
+    assert!(cleanup_event.2["reason"].as_str().is_some());
     assert_ne!(origin_head(&r), before);
     // もう一度は取り込めない
     assert!(matches!(
