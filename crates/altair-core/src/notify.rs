@@ -471,10 +471,13 @@ async fn budget(app: &Shared, now: i64) {
 
 /// 残高の突き合わせの間（1 日前の残高から見る）
 const GAP_SPAN_MS: i64 = 23 * HOUR_MS;
+/// 起点の残高がこれより古ければ比べない（PC を止めていた間の入金などが混ざるため）
+const GAP_MAX_MS: i64 = 30 * HOUR_MS;
 
-/// 残高の減り（前 − 今）と、中継が数えた金額の差が 10% を超えたら、知らせる文（G-8）。
-/// 残高が増えた（入金した）・どちらも小さい（5 セント未満）ときは比べない
-pub fn balance_gap(prev_usd: f64, now_usd: f64, counted_usd: f64) -> Option<String> {
+/// 残高の減り（前 − 今）と、中継が数えた金額の差が 10% を超えたら、知らせる文（G-8）。`hours` は起点からの時間。
+/// 残高が増えた（入金した）・どちらも小さい（5 セント未満）ときは比べない。
+/// 数えた方が多いのは、間に入金があったときにも起きるので、そう書く
+pub fn balance_gap(prev_usd: f64, now_usd: f64, counted_usd: f64, hours: f64) -> Option<String> {
     let drop = prev_usd - now_usd;
     if drop < 0.0 {
         return None;
@@ -484,11 +487,19 @@ pub fn balance_gap(prev_usd: f64, now_usd: f64, counted_usd: f64) -> Option<Stri
         return None;
     }
     let gap = (drop - counted_usd).abs() / base;
-    (gap > 0.10).then(|| {
+    if gap <= 0.10 {
+        return None;
+    }
+    let head = format!(
+        "この {hours:.0} 時間の残高の減りは ${drop:.2}、Altair が数えたのは ${counted_usd:.2}（差 {:.0}%）。",
+        gap * 100.0
+    );
+    Some(if drop > counted_usd {
         format!(
-            "1 日の残高の減りは ${drop:.2}、Altair が数えたのは ${counted_usd:.2}（差 {:.0}%）。数えていない呼び出し（ほかのアプリ・使った量が返らなかったもの）があるかもしれません",
-            gap * 100.0
+            "{head}数えていない呼び出し（ほかのアプリ・使った量が返らなかったもの）があるかもしれません"
         )
+    } else {
+        format!("{head}間に入金したか、Altair の料金表が実際より高いかもしれません")
     })
 }
 
@@ -518,8 +529,10 @@ async fn balance(app: &Shared, now: i64) {
     if let Ok(Some(prev)) = app
         .store
         .balance_at_or_before("deepseek", now - GAP_SPAN_MS)
+        && now - prev.0 <= GAP_MAX_MS
         && let Ok(counted) = app.store.provider_usd_between("deepseek", prev.0, now)
-        && let Some(text) = balance_gap(prev.1, usd, counted)
+        && let Some(text) =
+            balance_gap(prev.1, usd, counted, (now - prev.0) as f64 / HOUR_MS as f64)
     {
         let n = Notice::new(
             "balance",

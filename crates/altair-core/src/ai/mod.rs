@@ -116,14 +116,8 @@ pub fn side_model(app: &AppState, conversation_id: &str) -> String {
     let local_only = used_local.is_some() || crate::memory::local_only(app, conversation_id);
     let d = route(app, router::Kind::Side, local_only, used_local.as_deref());
     record(app, &d, None, Some(conversation_id));
-    d.chosen.or(used_local).unwrap_or_else(|| {
-        if local_only {
-            // ローカルで使えるモデルがなければ、外へ送らずに断らせる（中継の境目で止まる名前にしない）
-            String::new()
-        } else {
-            crate::opencode::config::DEFAULT_MODEL.to_string()
-        }
-    })
+    // 使えるモデルがなければ空（題名・記憶の候補は作らない。ルーターが外したモデルや、外のモデルへは戻さない）
+    d.chosen.unwrap_or_default()
 }
 
 /// 外したわけを 1 つの文にする

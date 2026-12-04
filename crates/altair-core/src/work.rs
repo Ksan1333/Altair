@@ -460,6 +460,22 @@ async fn prepare_and_prompt(
     app.store
         .set_task_work(&task.id, &dir, &branch, &base, None)
         .map_err(|e| e.to_string())?;
+    // 動いている OpenCode が、起こしたあとで準備したローカルのモデルを知らなければ、ほかにセッションを持つ作業がないときだけ起こし直す
+    // （設定は起こすときに渡すため。止めるのは、この作業の依存の取得を始める前。2026-12-04 の見直し）
+    if model.0 == "local" && !oc.offers_local(model.1) {
+        if live_count(app) <= 1 {
+            tracing::info!(
+                "準備したローカルのモデル {} を見せるため、OpenCode を起こし直します",
+                model.1
+            );
+            oc.stop().await;
+        } else {
+            return Err(format!(
+                "ローカルのモデル {} は、OpenCode を起こしたあとに準備したので、まだ使えません。ほかの作業が終わってから頼み直してください",
+                model.1
+            ));
+        }
+    }
     // 依存の取得と作業の前の確かめ。計画のあいだは読むだけなので、計画と同時に進める（1 件 10〜40 秒縮む）。
     // 計画の承認のあと、実行の前にこれを待つ（flow::wait_env）
     if task.status == "planning" {
@@ -479,22 +495,6 @@ async fn prepare_and_prompt(
         });
     } else {
         prepare_env(app, oc, repo, task, &wt, &base, work_root).await?;
-    }
-    // 動いている OpenCode が、起こしたあとで準備したローカルのモデルを知らなければ、ほかに作業がないときだけ起こし直す
-    // （設定は起こすときに渡すため。2026-12-04 の見直し）
-    if model.0 == "local" && !oc.offers_local(model.1) {
-        if busy_count(app) <= 1 {
-            tracing::info!(
-                "準備したローカルのモデル {} を見せるため、OpenCode を起こし直します",
-                model.1
-            );
-            oc.stop().await;
-        } else {
-            return Err(format!(
-                "ローカルのモデル {} は、OpenCode を起こしたあとに準備したので、まだ使えません。動いている作業が終わってから頼み直してください",
-                model.1
-            ));
-        }
     }
     let client = oc.ensure().await?;
     oc.watch(&dir).await?;
@@ -1000,6 +1000,22 @@ pub fn busy_count(app: &AppState) -> usize {
         .filter(|t| BUSY.contains(&t.status.as_str()))
         .count()
 }
+
+/// 終わっていない Altair の作業（OpenCode のセッションや作業の場所を使っている・使うかもしれない）の数。
+/// OpenCode を起こし直してよいかに使う（人の返事を待っている作業も数える）
+pub fn live_count(app: &AppState) -> usize {
+    app.store
+        .tasks(Some("altair"), None)
+        .unwrap_or_default()
+        .iter()
+        .filter(|t| UNFINISHED.contains(&t.status.as_str()))
+        .count()
+}
+
+/// 終わっていない状態（止められる状態と、取り込み中）
+pub const UNFINISHED: &[&str] = &[
+    "planning", "plan", "running", "approval", "checking", "stuck", "review", "merging",
+];
 
 pub const STOPPABLE: &[&str] = &[
     "planning", "plan", "running", "approval", "checking", "stuck", "review",

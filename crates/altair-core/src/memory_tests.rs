@@ -295,7 +295,10 @@ async fn 送り先がローカルだけのリポジトリの会話では_記憶�
         .unwrap();
     // モデルを選ばなければ Model Router が決める：使えるローカルのモデルがないので、外へは送らずに断る
     let (tx, _rx) = mpsc::channel(64);
-    assert!(chat::reply(&st, &conv.id, None, tx).await.is_err());
+    assert_eq!(
+        chat::reply(&st, &conv.id, None, tx).await.unwrap().status,
+        "error"
+    );
     assert!(f.lock().unwrap().is_empty(), "外のモデルに送らない");
     let (tx, _rx) = mpsc::channel(64);
     chat::reply(
@@ -372,4 +375,38 @@ async fn 作業には固定したもの_リポジトリの名前が出るもの_
         .map(|m| m.id)
         .collect();
     assert_eq!(ids, vec![pinned.id, named.id, liked.id]);
+}
+
+#[tokio::test]
+async fn ローカルのモデルで話した会話の続きはモデルを選ばなくても外へ送らず_題名と候補も作らない() {
+    let (st, f) = env().await;
+    let conv = st.store.add_conversation("試し", "pc").unwrap();
+    st.store
+        .add_message(&conv.id, "user", "家の話", None, None, "ok")
+        .unwrap();
+    // 前の返事はローカルのモデル（いまは Ollama から消えていて使えない）
+    st.store
+        .add_message(
+            &conv.id,
+            "assistant",
+            "はい",
+            Some("local/altair-gone:32k"),
+            None,
+            "ok",
+        )
+        .unwrap();
+    st.store
+        .add_message(&conv.id, "user", "続き", None, None, "ok")
+        .unwrap();
+    let (tx, _rx) = mpsc::channel(64);
+    assert_eq!(
+        chat::reply(&st, &conv.id, None, tx).await.unwrap().status,
+        "error"
+    );
+    // 付き物のモデルも選べない（空）ので、題名・記憶の候補は外へ頼まない
+    assert_eq!(crate::ai::side_model(&st, &conv.id), "");
+    crate::memory::tick(&st, crate::now_ms() + crate::memory::IDLE_MS + 1_000).await;
+    assert!(f.lock().unwrap().is_empty(), "外のモデルに 1 回も送らない");
+    let rows = st.store.routing_decisions(10).unwrap();
+    assert!(rows.iter().all(|r| r.1.is_none()), "選べなかったと残す");
 }

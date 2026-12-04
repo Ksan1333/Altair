@@ -760,7 +760,21 @@ async fn ローカルのモデルで話しているときは画像を外のモ�
         "{}",
         msgs[1].text
     );
-    // 題名・記憶の候補も、ローカルのモデルで話した会話ならローカルのモデルで作る
+    // 題名・記憶の候補も、ローカルのモデルで話した会話ならローカルのモデルで作る（能力の表にある＝使えると分かったもの）
+    st.store
+        .put_model_caps(
+            &crate::ai::capability::ModelCaps {
+                context_tokens: crate::ai::capability::Fact::known(
+                    32_768,
+                    crate::ai::capability::Source::Provider,
+                    Some(1),
+                ),
+                ..crate::ai::capability::ModelCaps::new("local/altair-qwen3_8b:32k")
+            },
+            crate::ai::capability::Source::Provider,
+            1,
+        )
+        .unwrap();
     st.store
         .add_message(
             &conv.id,

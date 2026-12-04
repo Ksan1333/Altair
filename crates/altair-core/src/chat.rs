@@ -176,21 +176,48 @@ async fn reply_full(
     tx: mpsc::Sender<Event>,
 ) -> crate::Result<Message> {
     // 持ち主がモデルを選ばなかった会話（声など）は Model Router が決める（外へ出さない会話ならローカルのモデル。2026-12-04）
+    // 使えるモデルがないときの断り（返事の代わりに残す。外のモデルにも送らない）
+    let mut refuse: Option<String> = None;
     let mut model = match model.map(str::trim).filter(|m| !m.is_empty()) {
         Some(m) => m.to_string(),
         None => {
-            let local_only = crate::memory::local_only(app, conversation_id);
-            let d = crate::ai::route(app, crate::ai::router::Kind::Chat, local_only, None);
+            // ローカルのモデルで話していた会話の続き（声など）は、履歴を外へ出さないようローカルのモデルだけから選ぶ
+            let used_local = app
+                .store
+                .messages(conversation_id)?
+                .iter()
+                .rev()
+                .filter_map(|m| m.model.clone())
+                .find(|m| m.starts_with("local/"));
+            let local_only =
+                used_local.is_some() || crate::memory::local_only(app, conversation_id);
+            let d = crate::ai::route(
+                app,
+                crate::ai::router::Kind::Chat,
+                local_only,
+                used_local.as_deref(),
+            );
             crate::ai::record(app, &d, None, Some(conversation_id));
             match d.chosen {
                 Some(m) => m,
-                // 外へ出さない会話で使えるローカルのモデルがなければ、外のモデルには送らずに断る
-                None if local_only => {
-                    return Err(crate::Error::Invalid(
-                        "この会話は外へ出さない設定ですが、使えるローカルのモデルがありません。設定の「モデル」で Ollama のモデルを準備してください".into(),
-                    ));
+                None => {
+                    let why = d
+                        .candidates
+                        .iter()
+                        .map(|c| format!("{}：{}", c.model, c.why))
+                        .collect::<Vec<_>>()
+                        .join("／");
+                    refuse = Some(if local_only {
+                        // 外へ出さない会話で使えるローカルのモデルがなければ、外のモデルには送らずに断る
+                        format!(
+                            "この会話はローカルのモデルで話している（または外へ出さない設定な）ので外へは送りませんが、使えるローカルのモデルがありません。設定の「モデル」で Ollama を確かめてください（{why}）"
+                        )
+                    } else {
+                        // ふだんのモデルが残高切れ・今月の上限などで、代わりもない
+                        format!("いま使えるモデルがありません（{why}）")
+                    });
+                    used_local.unwrap_or_else(|| DEFAULT_MODEL.to_string())
                 }
-                None => DEFAULT_MODEL.to_string(),
             }
         }
     };
@@ -206,7 +233,11 @@ async fn reply_full(
         && crate::ai::models(app)
             .get(&model)
             .is_none_or(|m| m.vision.value != Some(true));
-    if has_image && !model.starts_with("moonshotai/") && !model.starts_with("local/") {
+    if refuse.is_none()
+        && has_image
+        && !model.starts_with("moonshotai/")
+        && !model.starts_with("local/")
+    {
         model = crate::upload::VISION_MODEL.to_string();
     }
     let model = model;
@@ -252,6 +283,9 @@ async fn reply_full(
     let Some((provider, model_id)) = model.split_once('/') else {
         return fail("モデルの名前は「プロバイダー/モデル」の形で選んでください");
     };
+    if let Some(r) = refuse {
+        return fail(&r);
+    }
     if local_without_vision {
         return fail(
             "このローカルのモデルは画像を読めません（画像を外のモデルへは送りません）。画像を読めるローカルのモデルを準備するか、画像を外して話しかけてください",

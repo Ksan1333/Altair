@@ -226,8 +226,17 @@ pub fn decide(req: &Request, world: &World) -> Decision {
     }
 }
 
+/// 待てば直りそうな失敗か（つながらない・混雑・上流の障害）
+fn transient(note: &str) -> bool {
+    note == "network" || note == "http_429" || note.starts_with("http_5")
+}
+
+/// 後ろに回すのに要る、待てば直りそうな失敗の回数（1 回の失敗で作業全体を弱いモデルにしない）
+const DEGRADED_MIN_FAILURES: usize = 2;
+
 /// 中継の記録の直近（新しい順の (モデル, 状態, note)）から、モデルごとの調子を決める。
-/// いちばん新しい記録で決める（答えたあとなら Ok）
+/// いちばん新しい記録で決める（答えたあとなら Ok）。待っても直らない失敗なら使わない。
+/// 待てば直りそうな失敗は、直近に 2 回以上あるときだけ後ろに回す。そのほかの失敗（400 など頼みのせい）は数えない
 pub fn health_of(recent: &[(String, String, Option<String>)]) -> HashMap<String, Health> {
     let mut out = HashMap::new();
     for (model, status, note) in recent {
@@ -241,8 +250,20 @@ pub fn health_of(recent: &[(String, String, Option<String>)]) -> HashMap<String,
                 "nokey" | "balance" | "auth" | "daily_limit" => {
                     Health::Unavailable(super::events::reason_text(note))
                 }
-                "" => Health::Degraded("失敗".into()),
-                n => Health::Degraded(super::events::reason_text(n)),
+                n if transient(n) => {
+                    let failures = recent
+                        .iter()
+                        .filter(|(m, s, x)| {
+                            m == model && s == "error" && transient(x.as_deref().unwrap_or(""))
+                        })
+                        .count();
+                    if failures >= DEGRADED_MIN_FAILURES {
+                        Health::Degraded(super::events::reason_text(n))
+                    } else {
+                        Health::Ok
+                    }
+                }
+                _ => Health::Ok,
             },
             // 上限で断った・料金が分からない、は中継の判断なので調子には数えない
             _ => continue,
@@ -436,8 +457,19 @@ mod tests {
         ];
         let h = health_of(&rows);
         assert_eq!(h[FLASH], Health::Ok);
-        assert_eq!(h["local/q"], Health::Degraded("つながらない".into()));
+        // つながらないが 1 回だけなら、まだ後ろに回さない
+        assert_eq!(h["local/q"], Health::Ok);
         assert_eq!(h["moonshotai/k"], Health::Unavailable("残高切れ".into()));
         assert!(!h.contains_key("x/y"));
+        // 2 回続けば後ろに回す。頼みのせいの失敗（400）は数えない
+        let err = |m: &str, n: &str| (m.to_string(), "error".to_string(), Some(n.to_string()));
+        let h = health_of(&[
+            err("local/q", "network"),
+            err("local/q", "http_503"),
+            err("a/b", "http_400"),
+            err("a/b", "http_400"),
+        ]);
+        assert_eq!(h["local/q"], Health::Degraded("つながらない".into()));
+        assert_eq!(h["a/b"], Health::Ok);
     }
 }

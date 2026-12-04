@@ -806,6 +806,10 @@ fn is_local_model(
     table: &std::collections::BTreeMap<String, crate::ai::capability::ModelCaps>,
     model: &str,
 ) -> bool {
+    // 名前だけで Ollama のクラウドのモデルと分かるものは、古い記録が「ローカル」でも送らない
+    if crate::ai::capability::ollama_remote(model, &serde_json::Value::Null) {
+        return false;
+    }
     table.get(&format!("local/{model}")).is_some_and(|m| {
         m.location == crate::ai::capability::Location::Local
             && m.data == crate::ai::capability::DataPolicy::Local
@@ -834,7 +838,15 @@ fn allow_external_fallback(
             .ok()
             .flatten()
             .and_then(|c| c.repo_id),
-        (None, None, Some(r)) => Some(r.to_string()),
+        // ヘッダーのリポジトリが見つからなければ外へ出さない（印の付け間違いで漏らさない）
+        (None, None, Some(r)) => {
+            return app
+                .store
+                .repo(r)
+                .ok()
+                .flatten()
+                .is_some_and(|repo| repo.destination == "open");
+        }
         (None, None, None) => return !local_only_task_running(app),
     };
     match repo_id.and_then(|id| app.store.repo(&id).ok().flatten()) {
@@ -843,18 +855,14 @@ fn allow_external_fallback(
     }
 }
 
-/// 外へ出さない設定のリポジトリの作業が動いているか（計画中・実行中・承認待ち・確認中）
+/// 外へ出さない設定のリポジトリの作業が終わっていないか（計画の承認待ち・止めて聞いている・取り込み中なども。
+/// その間も OpenCode がセッションを付けずに題名づけなどを頼むことがある）
 fn local_only_task_running(app: &AppState) -> bool {
     app.store
         .tasks(Some("altair"), None)
         .unwrap_or_default()
         .iter()
-        .filter(|t| {
-            matches!(
-                t.status.as_str(),
-                "planning" | "running" | "approval" | "checking"
-            )
-        })
+        .filter(|t| crate::work::UNFINISHED.contains(&t.status.as_str()))
         .filter_map(|t| t.repo_id.as_deref())
         .filter_map(|r| app.store.repo(r).ok().flatten())
         .any(|r| r.destination != "open")

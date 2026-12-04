@@ -358,18 +358,20 @@ fn 予備のモデルへの切り替えは作業ごとに1日1回知らせ_能�
 #[test]
 fn 残高の減りと数えた金額の差が10パーセントを超えたら知らせる() {
     // 減り 1.00、数えた 0.85 → 差 15%
-    let t = balance_gap(10.0, 9.0, 0.85).unwrap();
+    let t = balance_gap(10.0, 9.0, 0.85, 24.0).unwrap();
     assert!(
-        t.contains("$1.00") && t.contains("$0.85") && t.contains("15%"),
+        t.contains("24 時間") && t.contains("$1.00") && t.contains("$0.85") && t.contains("15%"),
         "{t}"
     );
+    assert!(t.contains("数えていない"), "{t}");
     // 差 5% は知らせない
-    assert!(balance_gap(10.0, 9.0, 0.95).is_none());
+    assert!(balance_gap(10.0, 9.0, 0.95, 24.0).is_none());
     // 入金して増えた・少なすぎるときは比べない
-    assert!(balance_gap(5.0, 20.0, 0.3).is_none());
-    assert!(balance_gap(10.0, 9.99, 0.0).is_none());
-    // 数えた方が多い（減りより多く数えた）も知らせる
-    assert!(balance_gap(10.0, 9.5, 1.0).is_some());
+    assert!(balance_gap(5.0, 20.0, 0.3, 24.0).is_none());
+    assert!(balance_gap(10.0, 9.99, 0.0, 24.0).is_none());
+    // 数えた方が多い（少しの入金が混ざったなど）は、向きに合う文で知らせる
+    let t = balance_gap(10.0, 9.5, 1.0, 24.0).unwrap();
+    assert!(t.contains("入金"), "{t}");
 }
 
 #[test]

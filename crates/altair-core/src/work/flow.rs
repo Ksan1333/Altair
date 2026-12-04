@@ -438,7 +438,13 @@ pub async fn answer_plan(
     // 前の版で上のモデルに計画を書かせ、承認を待っていた作業だけ（上のモデルは 1 回が数倍高い）
     // 戻すのは外の高いモデル（前の版で選んだ上のモデル・Kimi）のときだけ。ローカルのモデル（外へ出さないリポジトリ）を外のふだんのモデルに替えない
     // （2026-12-04 の本物の Ollama での確かめで、承認のあと DeepSeek に替わり、作業の中身が外へ送られていた）
+    let open = t
+        .repo_id
+        .as_deref()
+        .and_then(|r| app.store.repo(r).ok().flatten())
+        .is_some_and(|r| r.destination == "open");
     let t = if approve
+        && open
         && t.model != crate::opencode::config::DEFAULT_MODEL
         && !t.model.starts_with("local/")
     {

@@ -218,7 +218,14 @@ pub async fn refresh(app: &AppState, o: &Ollama, now_ms: i64) -> Result<usize, S
                 Ok(()) => n += 1,
                 Err(e) => tracing::warn!("Ollama の {name} の能力を残せません: {e}"),
             },
-            Err(e) => tracing::warn!("Ollama の {name} を読めません: {e}"),
+            // 読めなければ前の記録も消す（前の版で「ローカル」と記録したクラウドのモデルを残さない。安全側）。
+            // 次の読み直しで読めれば戻る
+            Err(e) => {
+                tracing::warn!("Ollama の {name} を読めません（能力の記録を外します）: {e}");
+                for s in [Source::Provider, Source::Probe] {
+                    let _ = app.store.delete_model_caps(&format!("local/{name}"), s);
+                }
+            }
         }
     }
     for old in app

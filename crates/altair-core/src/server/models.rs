@@ -71,7 +71,7 @@ pub async fn prepare(
     let caps = ollama::prepare(&st, &Ollama::local(), base, crate::now_ms())
         .await
         .map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, "ollama", e))?;
-    let restarted = if crate::work::busy_count(&st) == 0
+    let restarted = if crate::work::live_count(&st) == 0
         && let Some(oc) = st.opencode()
     {
         oc.stop().await;

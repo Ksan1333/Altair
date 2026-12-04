@@ -1629,8 +1629,22 @@ async fn 会話で上流が断ったら_中継の文を返事の代わりに残�
     e.st.store
         .add_message(&conv.id, "user", "もう一度", None, None, "ok")
         .unwrap();
+    // モデルを選ばなければ、残高切れのふだんのモデルは Model Router が外す（代わりもないので、送らずに断りを残す）
     let (tx, _rx) = tokio::sync::mpsc::channel(64);
-    crate::chat::reply(&e.st, &conv.id, None, tx).await.unwrap();
+    let m = crate::chat::reply(&e.st, &conv.id, None, tx).await.unwrap();
+    assert_eq!(m.status, "error");
+    assert!(m.text.contains("残高切れ"), "{}", m.text);
+    assert_eq!(e.seen().len(), 1);
+    // 持ち主が選べば送る
+    let (tx, _rx) = tokio::sync::mpsc::channel(64);
+    crate::chat::reply(
+        &e.st,
+        &conv.id,
+        Some(crate::opencode::config::DEFAULT_MODEL),
+        tx,
+    )
+    .await
+    .unwrap();
     let sent = e.seen()[1].body["messages"].as_array().unwrap().clone();
     assert!(sent.iter().all(|m| m["role"] != "assistant"));
 }
@@ -1650,4 +1664,65 @@ async fn 中継がなければ会話は理由を残して終わる() {
         .unwrap();
     assert_eq!(m.status, "error");
     assert!(m.text.contains("中継"));
+}
+
+#[tokio::test]
+async fn 前の版でローカルと記録したollamaのクラウドのモデルも送らない() {
+    let e = env_with_fallback(Settings::default()).await;
+    // 古い記録：名前は -cloud なのに「この PC から出ない」と残っている
+    register_local(&e.st, "local/gpt-oss:120b-cloud");
+    let r = e
+        .post(
+            "local",
+            &json!({ "model": "gpt-oss:120b-cloud", "messages": [{ "role": "user", "content": "x" }] }),
+            None,
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+    assert!(e.seen().is_empty());
+}
+
+#[tokio::test]
+async fn 見つからないリポジトリの印の頼みと計画の承認待ちの間の出どころの分からない頼みは外へ送らない()
+ {
+    let e = env_with_fallback(Settings::default()).await;
+    let send = |repo: &'static str| {
+        let (http, url, token) = (
+            e.http.clone(),
+            e.relay.base_url("deepseek"),
+            e.relay.token(),
+        );
+        async move {
+            http.post(format!("{url}/chat/completions"))
+                .bearer_auth(token)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(crate::relay::REPO_HEADER, repo)
+                .body(serde_json::to_vec(&ask("x")).unwrap())
+                .send()
+                .await
+                .unwrap()
+                .status()
+        }
+    };
+    assert_eq!(send("no-such-repo").await, StatusCode::PAYMENT_REQUIRED);
+    let repo =
+        e.st.store
+            .add_repo(&crate::db::Repo {
+                destination: "local".into(),
+                ..crate::db::sample_repo("/tmp/[repo]")
+            })
+            .unwrap();
+    e.st.store
+        .insert_task(&crate::db::Task {
+            title: "[作業]".into(),
+            assignee: "altair".into(),
+            status: "plan".into(),
+            repo_id: Some(repo.id.clone()),
+            model: "local/altair-x:32k".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let (s, _) = e.call(&ask("x"), None).await;
+    assert_eq!(s, StatusCode::PAYMENT_REQUIRED);
+    assert!(e.seen().is_empty(), "外へは 1 回も送らない");
 }
