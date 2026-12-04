@@ -46,6 +46,8 @@ use tokio::sync::oneshot;
 pub const SESSION_HEADER: &str = "x-opencode-session-id";
 /// Altair の会話（内蔵サーバーの会話の API）が付ける、会話の ID。上流には送らない
 pub const CONVERSATION_HEADER: &str = "x-altair-conversation";
+/// Altair が作業の前にリポジトリのことで頼むとき（長い頼みを分ける）の、リポジトリの ID。送り先を見るのに使う
+pub const REPO_HEADER: &str = "x-altair-repo";
 /// 頼みの本文の上限（長い会話でも収まる大きさ）
 const BODY_LIMIT: usize = 32 * 1024 * 1024;
 /// 流す答えは、使った量のある最後の部分だけを残す
@@ -69,6 +71,8 @@ const MSG_MONTH_CAP: &str =
 const MSG_BAD_RATE: &str =
     "設定の円のレートが正しくないので、使った額を上限と比べられず、呼び出しを止めました";
 const MSG_LEDGER: &str = "支出の記録が読めないので、呼び出しを止めました";
+/// ローカルの道に、この PC から出ないと確かめていないモデルが来たときの断り
+const MSG_NOT_LOCAL: &str = "このモデルはこの PC のモデルとして確かめていないので送りません。設定のモデルで読み直してください";
 /// 外へ出さない作業・会話を、外のモデルに送らないときの断り（数字と英語の語は入れない。OpenCode がやり直さないように）
 const MSG_LOCAL_ONLY: &str = "このリポジトリは外へ出さない設定なので、外のモデルには送りません。ローカルのモデルを使ってください";
 const MSG_NO_KEY: &str =
@@ -334,7 +338,16 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
     // 外へ出さない作業・会話（送り先が「制限なし」でないリポジトリ）は、外のモデルへ送らない（境目で止める。2026-12-04）。
     // 作業がローカルのモデルで動いているなら、OpenCode が題名などのために外のモデル（small_model）を呼んでも、そのローカルのモデルに回す。
     // 本物の Ollama での確かめで、ローカルだけの作業の中身（約 8,000 トークン）が DeepSeek に送られていた
-    let external_ok = allow_external_fallback(&ctx.app, task.as_ref(), conversation.as_deref());
+    let repo_header = headers
+        .get(REPO_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.chars().take(64).collect::<String>());
+    let external_ok = allow_external_fallback(
+        &ctx.app,
+        task.as_ref(),
+        conversation.as_deref(),
+        repo_header.as_deref(),
+    );
     let local_route;
     let (route, model) = if !external_ok && route.provider != "local" {
         let local_model = task
@@ -364,9 +377,24 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
     } else {
         (route, model)
     };
-    let prices = pricing::price_table(&settings.prices);
-    // ローカルのモデル（Ollama）は 0 円（料金表に載せない。2026-12-04）
+    let table = crate::ai::models(&ctx.app);
+    // ローカルの道に送ってよいのは、能力の表で「この PC から出ない」と確かめたモデルだけ
+    // （Ollama のクラウドのモデルは ollama.com へ中継する。0 円扱いで予算もすり抜けるので通さない。2026-12-04 の見直し）
     let local_primary = route.provider == "local";
+    if local_primary && !is_local_model(&table, &model) {
+        let mut rec = rec_for(&route.provider, &model);
+        rec.status = "refused";
+        rec.note = Some("not_local".into());
+        record(&ctx.app, &rec);
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            "altair_unknown_local",
+            MSG_NOT_LOCAL,
+        );
+    }
+    // ローカルのモデルで話している・作業しているなら、外の予備のモデルへは切り替えない（2026-12-04 の見直し）
+    let external_ok = external_ok && !local_primary;
+    let prices = pricing::price_table(&settings.prices);
     let Some(price) = (if local_primary {
         Some(ZERO_PRICE)
     } else {
@@ -453,7 +481,6 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
     }
     if settings.fallback.enabled && settings.fallback.max_attempts > 0 {
         let max = usize::from(settings.fallback.max_attempts.min(5));
-        let table = crate::ai::models(&ctx.app);
         let mut needs = needs_of(&json, body.len());
         // 作業（OpenCode）のやりとりは長くなっていくので、この 1 回が小さくても、作業に要る道具と窓（32k）を求める
         if task.is_some() {
@@ -486,6 +513,9 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
                 continue;
             }
             if !external_ok && provider != "local" {
+                continue;
+            }
+            if provider == "local" && !is_local_model(&table, fallback_model) {
                 continue;
             }
             // 能力の表で、この頼みに要るもの（道具・窓の長さ）を満たすモデルだけに切り替える（G-6）。
@@ -771,34 +801,63 @@ fn retryable_status(status: StatusCode) -> bool {
         || status.is_server_error()
 }
 
-/// 送り先が「ローカルだけ」でなければ、外の 0 円モデルも試してよい。
-/// 会話は、結びついたリポジトリ（あれば）の送り先で決める
+/// 能力の表で「この PC から出ない」と確かめたローカルのモデルか（`model` は `local/` を除いた名前）
+fn is_local_model(
+    table: &std::collections::BTreeMap<String, crate::ai::capability::ModelCaps>,
+    model: &str,
+) -> bool {
+    table.get(&format!("local/{model}")).is_some_and(|m| {
+        m.location == crate::ai::capability::Location::Local
+            && m.data == crate::ai::capability::DataPolicy::Local
+    })
+}
+
+/// 外のモデル（いつものモデル・外の 0 円モデル）に送ってよいか。送り先が「制限なし」のときだけ。
+/// 作業はそのリポジトリ、会話は結びついたリポジトリ（あれば）、Altair の作業の前の頼み（分ける）はヘッダーのリポジトリで決める。
+/// どれでもない頼み（OpenCode がセッションを付けなかったなど）は、外へ出さない作業が動いている間は外へ送らない（2026-12-04 の見直し）
 fn allow_external_fallback(
     app: &AppState,
     task: Option<&TaskBudget>,
     conversation: Option<&str>,
+    repo_header: Option<&str>,
 ) -> bool {
-    let repo_id = match task {
-        Some(task) => app
+    let repo_id = match (task, conversation, repo_header) {
+        (Some(task), _, _) => app
             .store
             .task(&task.id)
             .ok()
             .flatten()
             .and_then(|t| t.repo_id),
-        None => match conversation {
-            Some(id) => app
-                .store
-                .conversation(id)
-                .ok()
-                .flatten()
-                .and_then(|c| c.repo_id),
-            None => None,
-        },
+        (None, Some(id), _) => app
+            .store
+            .conversation(id)
+            .ok()
+            .flatten()
+            .and_then(|c| c.repo_id),
+        (None, None, Some(r)) => Some(r.to_string()),
+        (None, None, None) => return !local_only_task_running(app),
     };
     match repo_id.and_then(|id| app.store.repo(&id).ok().flatten()) {
         Some(repo) => repo.destination == "open",
         None => true,
     }
+}
+
+/// 外へ出さない設定のリポジトリの作業が動いているか（計画中・実行中・承認待ち・確認中）
+fn local_only_task_running(app: &AppState) -> bool {
+    app.store
+        .tasks(Some("altair"), None)
+        .unwrap_or_default()
+        .iter()
+        .filter(|t| {
+            matches!(
+                t.status.as_str(),
+                "planning" | "running" | "approval" | "checking"
+            )
+        })
+        .filter_map(|t| t.repo_id.as_deref())
+        .filter_map(|r| app.store.repo(r).ok().flatten())
+        .any(|r| r.destination != "open")
 }
 
 /// フォールバックに使ってよい 0 円のモデルか（G-5）。

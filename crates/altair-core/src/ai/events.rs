@@ -165,7 +165,7 @@ mod tests {
         let (st, id) = app();
         let b = fallback_body(
             "deepseek/deepseek-flash",
-            "local/altair-qwen3-8b:32k",
+            "local/altair-qwen3_8b:32k",
             "balance",
         );
         assert!(record(&st, &id, FALLBACK, b.clone(), 1_000));
@@ -173,7 +173,7 @@ mod tests {
         // わけが違えば残す
         let other = fallback_body(
             "deepseek/deepseek-flash",
-            "local/altair-qwen3-8b:32k",
+            "local/altair-qwen3_8b:32k",
             "http_429",
         );
         assert!(record(&st, &id, FALLBACK, other, 2_000));

@@ -1670,3 +1670,56 @@ async fn ksanhub_の_open_は_catalog_の値だけで開き_危ないものは�
         StatusCode::FORBIDDEN
     );
 }
+
+#[tokio::test]
+async fn モデルの表はvegaからも見られ_ollamaの読み直しと準備はpcの窓からだけ() {
+    let st = state();
+    st.set_tailscale_login(Some(LOGIN.into()));
+    let token = auth::new_secret();
+    st.store
+        .add_device("[端末名]", &auth::hash_secret(&token))
+        .unwrap();
+    let device = format!("{TOKEN_COOKIE}={token}");
+    // 見るのは Vega からもできる（既定の表のクラウドのモデルが並ぶ）
+    let (s, _, j) = send(
+        &st,
+        LOOPBACK,
+        json_req("GET", "/api/models", &device).header(TS_LOGIN_HEADER, LOGIN),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let ids: Vec<&str> = j["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["id"].as_str())
+        .collect();
+    assert!(ids.contains(&"deepseek/deepseek-flash"), "{ids:?}");
+    // 読み直す・準備するは Vega からは断る（Ollama には触れない）
+    for (path, body) in [
+        ("/api/models/refresh", String::new()),
+        (
+            "/api/models/local",
+            json!({ "model": "qwen3:8b" }).to_string(),
+        ),
+    ] {
+        let (s, _, _) = send(
+            &st,
+            LOOPBACK,
+            json_req("POST", path, &device).header(TS_LOGIN_HEADER, LOGIN),
+            Body::from(body),
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{path}");
+    }
+    // PC の窓からでも、名前の形が正しくなければ Ollama に送らずに断る
+    let (s, _, _) = send(
+        &st,
+        LOOPBACK,
+        json_req("POST", "/api/models/local", &owner_cookie()),
+        Body::from(json!({ "model": "../x" }).to_string()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}

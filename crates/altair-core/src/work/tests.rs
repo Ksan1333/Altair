@@ -132,7 +132,7 @@ async fn 送り先がローカルだけなら準備したローカルのモデ�
     // 窓の足りないもの（Ollama の既定 4096）と、準備した派生モデル（道具を試して通った・32k）
     for (id, ctx, tools) in [
         ("local/qwen3:8b", 4096, Source::Provider),
-        ("local/altair-qwen3-8b:32k", 32_768, Source::Probe),
+        ("local/altair-qwen3_8b:32k", 32_768, Source::Probe),
     ] {
         let m = ModelCaps {
             tool_calling: Fact::known(true, tools, Some(1)),
@@ -150,13 +150,13 @@ async fn 送り先がローカルだけなら準備したローカルのモデ�
     )
     .await
     .unwrap();
-    assert_eq!(t.model, "local/altair-qwen3-8b:32k");
+    assert_eq!(t.model, "local/altair-qwen3_8b:32k");
     let ev = st.store.task_events(&t.id).unwrap();
     let (_, _, b) = ev
         .iter()
         .find(|(_, k, _)| k == "model.selected")
         .expect("選んだわけを残す");
-    assert_eq!(b["model"], "local/altair-qwen3-8b:32k");
+    assert_eq!(b["model"], "local/altair-qwen3_8b:32k");
     assert!(b["why"].as_str().unwrap().contains("ローカル"));
     // 窓の足りないローカルのモデルは、名指ししても作業に使わない
     let e = super::check_model(&st, &repo, "local/qwen3:8b").unwrap_err();
@@ -1447,7 +1447,7 @@ async fn 格上げを聞いたことと答えを出来事に残し_外へ出さ�
             assignee: "altair".into(),
             status: "checking".into(),
             repo_id: Some(local_repo.id.clone()),
-            model: "local/altair-qwen3-8b:32k".into(),
+            model: "local/altair-qwen3_8b:32k".into(),
             ..Default::default()
         })
         .unwrap();
@@ -1518,7 +1518,7 @@ async fn 計画を承認してもローカルのモデルを外のふだんの�
             assignee: "altair".into(),
             status: "plan".into(),
             repo_id: Some(repo.id.clone()),
-            model: "local/altair-qwen3-8b:32k".into(),
+            model: "local/altair-qwen3_8b:32k".into(),
             plan: "1. 変える".into(),
             ..Default::default()
         })
@@ -1527,7 +1527,7 @@ async fn 計画を承認してもローカルのモデルを外のふだんの�
     let _ = answer_plan(&st, &t.id, true, None).await;
     assert_eq!(
         st.store.task(&t.id).unwrap().unwrap().model,
-        "local/altair-qwen3-8b:32k"
+        "local/altair-qwen3_8b:32k"
     );
     assert!(
         !st.store

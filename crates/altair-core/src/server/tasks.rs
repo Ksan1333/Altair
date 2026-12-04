@@ -26,6 +26,8 @@ fn view(st: &AppState, t: &Task) -> Value {
     // 止めて聞いているわけ（check・money・month・time）と、既定を入れた上限
     if t.status == "stuck" {
         v["stuckWhy"] = json!(work::last_why(st, &t.id).unwrap_or_else(|| "check".into()));
+        // 上のモデルでのやり直しを勧めているか（3+2。画面のボタンはこれで出す）
+        v["upgradeOffered"] = json!(work::escalation_offered(st, &t.id));
     }
     // 分けた作業の順番（何番目か・前の作業）
     if let Ok(Some(c)) = st.store.task_chain(&t.id) {

@@ -436,9 +436,12 @@ pub async fn answer_plan(
     );
     // 手を動かすのは普段の安いモデル。2026-12-04 から作業のモデルは選べず計画もふだんのモデルなので、ここを通るのは
     // 前の版で上のモデルに計画を書かせ、承認を待っていた作業だけ（上のモデルは 1 回が数倍高い）
-    // 戻すのは上のモデルのときだけ。ローカルのモデル（外へ出さないリポジトリ）を外のふだんのモデルに替えない
+    // 戻すのは外の高いモデル（前の版で選んだ上のモデル・Kimi）のときだけ。ローカルのモデル（外へ出さないリポジトリ）を外のふだんのモデルに替えない
     // （2026-12-04 の本物の Ollama での確かめで、承認のあと DeepSeek に替わり、作業の中身が外へ送られていた）
-    let t = if approve && t.model == UPPER_MODEL {
+    let t = if approve
+        && t.model != crate::opencode::config::DEFAULT_MODEL
+        && !t.model.starts_with("local/")
+    {
         let cheap = crate::opencode::config::DEFAULT_MODEL;
         app.store.set_task_model(id, cheap).map_err(fail)?;
         let _ =
@@ -677,7 +680,12 @@ pub async fn retry(app: &Shared, id: &str, model: Option<&str>) -> Result<Task, 
         .filter(|m| !m.is_empty())
         .unwrap_or(&t.model);
     // やり直せるのは、同じモデルか、Altair が勧めた上のモデル（3+2）だけ。ほかのモデルは選べない（2026-12-04）
-    if wanted != t.model && !(wanted == UPPER_MODEL && super::limits::upgradable(app, &t)) {
+    let events = app.store.task_events(id).unwrap_or_default();
+    if wanted != t.model
+        && !(wanted == UPPER_MODEL
+            && super::limits::upgradable(app, &t)
+            && super::limits::escalation_pending(&events))
+    {
         return Err(WorkError::Refused(
             "やり直せるのは、同じモデルか、勧めた上のモデルだけです".into(),
         ));

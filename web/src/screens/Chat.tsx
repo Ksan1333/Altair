@@ -16,11 +16,10 @@ import { binaryKind, dayGroups, FILE_MAX, fileParts, FILES_MAX, IMAGE_MAX, image
 import { ago, clock, yen } from "../lib/format";
 import { useLive } from "../lib/live";
 import { go } from "../lib/route";
-import type { Repo } from "../lib/types";
+import type { ModelInfo, Repo } from "../lib/types";
 import { useData } from "../lib/useData";
 import { answerProposal, creditOf, focusConversation, STATE_LABEL, useVoice, type VoiceProposal } from "../lib/voice";
 import { MODELS, requestNewWork } from "./Work";
-import type { ModelInfo } from "../lib/types";
 
 const MODEL_KEY = "altair.chat.model";
 /** 返事の最初の言葉がこれより遅いと謝る（本体の chat::SLOW_AFTER と同じ） */

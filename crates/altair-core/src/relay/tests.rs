@@ -96,9 +96,10 @@ async fn fake_handler(
             .into_response();
     }
     // 0 円のモデル（free-…）と、Altair が作るローカルの派生モデル（altair-…）は、筋書きの失敗を返さない
-    let free = req["model"]
-        .as_str()
-        .is_some_and(|m| m.starts_with("free-") || m.starts_with("altair-"));
+    // （altair-down… だけは、ローカルのモデルが失敗するときを試すために筋書きどおり失敗する）
+    let free = req["model"].as_str().is_some_and(|m| {
+        m.starts_with("free-") || (m.starts_with("altair-") && !m.starts_with("altair-down"))
+    });
     let fail = if free {
         None
     } else {
@@ -203,6 +204,26 @@ struct Env {
 /// 偽の上流と、鍵が deepseek だけにある中継
 async fn env() -> Env {
     env_full(Settings::default(), None, &["altair.deepseek"]).await
+}
+
+/// 準備したローカルのモデル（この PC から出ない・道具を試した・窓 32k）を能力の表に入れる
+fn register_local(st: &AppState, id: &str) {
+    let caps = crate::ai::capability::ModelCaps {
+        tool_calling: crate::ai::capability::Fact::known(
+            true,
+            crate::ai::capability::Source::Probe,
+            Some(1),
+        ),
+        context_tokens: crate::ai::capability::Fact::known(
+            32_768,
+            crate::ai::capability::Source::Provider,
+            Some(1),
+        ),
+        ..crate::ai::capability::ModelCaps::new(id)
+    };
+    st.store
+        .put_model_caps(&caps, crate::ai::capability::Source::Probe, 1)
+        .unwrap();
 }
 
 /// 0 円のモデルの道も付けた中継（偽の上流は同じ）
@@ -1137,7 +1158,7 @@ async fn 作業は準備した派生モデル_窓32kならローカルへ切り�
             crate::ai::capability::Source::Provider,
             Some(1),
         ),
-        ..crate::ai::capability::ModelCaps::new("local/altair-qwen3-8b:32k")
+        ..crate::ai::capability::ModelCaps::new("local/altair-qwen3_8b:32k")
     };
     e.st.store
         .put_model_caps(&derived, crate::ai::capability::Source::Probe, 1)
@@ -1156,12 +1177,12 @@ async fn 作業は準備した派生モデル_窓32kならローカルへ切り�
     assert_eq!(s, StatusCode::OK);
     let seen = e.seen();
     assert_eq!(seen.len(), 2);
-    assert_eq!(seen[1].body["model"], "altair-qwen3-8b:32k");
+    assert_eq!(seen[1].body["model"], "altair-qwen3_8b:32k");
     assert_eq!(seen[1].authorization, "", "ローカルには鍵を付けない");
     let ev = e.st.store.task_events(&t.id).unwrap();
     assert!(
         ev.iter()
-            .any(|(_, k, b)| k == "model.fallback" && b["to"] == "local/altair-qwen3-8b:32k")
+            .any(|(_, k, b)| k == "model.fallback" && b["to"] == "local/altair-qwen3_8b:32k")
     );
 }
 
@@ -1169,6 +1190,7 @@ async fn 作業は準備した派生モデル_窓32kならローカルへ切り�
 async fn 外へ出さない作業は外のモデルを名指しされてもローカルのモデルに回し_ローカルがなければ断る()
 {
     let e = env_with_fallback(Settings::default()).await;
+    register_local(&e.st, "local/altair-qwen3_8b:32k");
     let repo =
         e.st.store
             .add_repo(&crate::db::Repo {
@@ -1183,7 +1205,7 @@ async fn 外へ出さない作業は外のモデルを名指しされてもロ�
             assignee: "altair".into(),
             status: "running".into(),
             repo_id: Some(repo.id.clone()),
-            model: "local/altair-qwen3-8b:32k".into(),
+            model: "local/altair-qwen3_8b:32k".into(),
             oc_session: Some("ses_l".into()),
             ..Default::default()
         })
@@ -1192,7 +1214,7 @@ async fn 外へ出さない作業は外のモデルを名指しされてもロ�
     assert_eq!(s, StatusCode::OK);
     let seen = e.seen();
     assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].body["model"], "altair-qwen3-8b:32k");
+    assert_eq!(seen[0].body["model"], "altair-qwen3_8b:32k");
     assert_eq!(seen[0].authorization, "", "外の鍵を付けない");
     // ローカルのモデルを持たない（古い）作業は、外へ送らずに断る
     e.st.store
@@ -1218,10 +1240,11 @@ async fn ローカルのモデルを直接使うときは鍵も予算も見ず�
     let mut settings = Settings::default();
     settings.budget.monthly_yen = 0;
     let e = env_with_fallback(settings).await;
+    register_local(&e.st, "local/altair-qwen3_8b:32k");
     let r = e
         .post(
             "local",
-            &json!({ "model": "altair-qwen3-8b:32k", "messages": [{ "role": "user", "content": "x" }] }),
+            &json!({ "model": "altair-qwen3_8b:32k", "messages": [{ "role": "user", "content": "x" }] }),
             None,
         )
         .await;
@@ -1229,7 +1252,112 @@ async fn ローカルのモデルを直接使うときは鍵も予算も見ず�
     let seen = e.seen();
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].authorization, "");
-    assert_eq!(seen[0].body["model"], "altair-qwen3-8b:32k");
+    assert_eq!(seen[0].body["model"], "altair-qwen3_8b:32k");
+}
+
+#[tokio::test]
+async fn ローカルの道でも確かめていないモデルとollamaのクラウドのモデルは送らない() {
+    let e = env_with_fallback(Settings::default()).await;
+    // Ollama のクラウドのモデル（外へ中継する）：名前が local/ でも、能力の表では外
+    let cloud = crate::ai::capability::from_ollama_show(
+        "gpt-oss:120b-cloud",
+        &json!({ "capabilities": ["tools"], "remote_host": "https://ollama.com:443" }),
+        Some(32_768),
+        1,
+    )
+    .unwrap();
+    e.st.store
+        .put_model_caps(&cloud, crate::ai::capability::Source::Provider, 1)
+        .unwrap();
+    for model in ["gpt-oss:120b-cloud", "never-seen:7b"] {
+        let r = e
+            .post(
+                "local",
+                &json!({ "model": model, "messages": [{ "role": "user", "content": "x" }] }),
+                None,
+            )
+            .await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{model}");
+    }
+    assert!(e.seen().is_empty(), "どこにも送らない");
+}
+
+#[tokio::test]
+async fn ローカルのモデルの会話は失敗しても外の予備へ切り替えない() {
+    let mut settings = Settings::default();
+    settings.fallback.chain = vec!["openrouter/free-open:free".into()];
+    let e = env_with_fallback(settings).await;
+    register_local(&e.st, "local/altair-down:32k");
+    // ローカルのモデルが混雑を返しても、外の OpenRouter には回さない（ローカルで話した中身を外へ出さない）
+    let r = e
+        .post(
+            "local",
+            &json!({ "model": "altair-down:32k", "messages": [{ "role": "user", "content": "busy" }] }),
+            None,
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS);
+    let seen = e.seen();
+    assert_eq!(seen.len(), 1, "外の予備には送らない");
+    assert_eq!(seen[0].body["model"], "altair-down:32k");
+}
+
+#[tokio::test]
+async fn 出どころの分からない頼みは外へ出さない作業が動いている間は外へ送らない() {
+    let e = env_with_fallback(Settings::default()).await;
+    let repo =
+        e.st.store
+            .add_repo(&crate::db::Repo {
+                destination: "local".into(),
+                ..crate::db::sample_repo("/tmp/[repo]")
+            })
+            .unwrap();
+    // 動いていなければ、出どころの分からない頼み（会話・作業・リポジトリの印なし）は今までどおり
+    let (s, _) = e.call(&ask("x"), None).await;
+    assert_eq!(s, StatusCode::OK);
+    e.st.store
+        .insert_task(&crate::db::Task {
+            title: "[作業]".into(),
+            assignee: "altair".into(),
+            status: "running".into(),
+            repo_id: Some(repo.id.clone()),
+            model: "local/altair-x:32k".into(),
+            oc_session: Some("ses_k".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let (s, _) = e.call(&ask("x"), None).await;
+    assert_eq!(s, StatusCode::PAYMENT_REQUIRED);
+    // 分ける頼みはリポジトリの印で決める：外へ出さないリポジトリなら外へ送らない
+    let r = e
+        .http
+        .post(format!("{}/chat/completions", e.relay.base_url("deepseek")))
+        .bearer_auth(e.relay.token())
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(crate::relay::REPO_HEADER, &repo.id)
+        .body(serde_json::to_vec(&ask("x")).unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::PAYMENT_REQUIRED);
+    assert_eq!(e.seen().len(), 1, "外へは最初の 1 回だけ");
+}
+
+#[tokio::test]
+async fn 本番どおり能力を記録していない予備は使わない() {
+    // 試験用に能力を書き込まない形（本番の既定の chain の OpenRouter と同じ）
+    let mut settings = Settings::default();
+    settings.fallback.chain = vec!["openrouter/free-open:free".into()];
+    let e = env_with_fallback(settings).await;
+    e.st.store
+        .delete_model_caps(
+            "openrouter/free-open:free",
+            crate::ai::capability::Source::Probe,
+        )
+        .unwrap();
+    let (s, _) = e.call(&ask("busy"), None).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(e.seen().len(), 1, "能力が分からない予備には送らない");
 }
 
 #[tokio::test]

@@ -316,7 +316,8 @@ pub fn system_block(list: &[Memory]) -> Option<String> {
     Some(s.trim_end().to_string())
 }
 
-/// 会話のリポジトリが「ローカルだけ」なら、外部のモデルで候補を作らない・記憶を添えない
+/// 会話のリポジトリが外へ出さない設定（「ローカルだけ」「記録を残さない経路だけ」）なら、外部のモデルで候補を作らない・記憶を添えない
+/// （2026-12-04 の見直しで「記録を残さない経路だけ」も入れた）
 pub fn local_only(app: &AppState, conversation_id: &str) -> bool {
     app.store
         .conversation(conversation_id)
@@ -324,7 +325,7 @@ pub fn local_only(app: &AppState, conversation_id: &str) -> bool {
         .flatten()
         .and_then(|c| c.repo_id)
         .and_then(|r| app.store.repo(&r).ok().flatten())
-        .is_some_and(|r| r.destination == "local")
+        .is_some_and(|r| r.destination != "open")
 }
 
 /// 「覚えて」：覚えて、返事の文を返す（返事の id は呼ぶ側が付ける）

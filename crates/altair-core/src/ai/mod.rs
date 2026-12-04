@@ -3,6 +3,7 @@
 pub mod capability;
 pub mod events;
 pub mod ollama;
+pub mod router;
 
 use crate::server::AppState;
 use capability::{ModelCaps, Needs, Reject};
@@ -40,6 +41,63 @@ pub fn local_for_task(table: &BTreeMap<String, ModelCaps>) -> Option<String> {
             .then_with(|| a.id.cmp(&b.id))
     });
     ok.first().map(|m| m.id.clone())
+}
+
+/// 調子を見る長さ（中継の記録のこの間の分）
+const HEALTH_WINDOW_MS: i64 = 10 * 60 * 1000;
+
+/// Model Router に頼む（今の能力の表・料金表・今月の残り・モデルの調子を集めて決める）。記録はしない（[`record`]）
+pub fn route(
+    app: &AppState,
+    kind: router::Kind,
+    local_only: bool,
+    preferred: Option<&str>,
+) -> router::Decision {
+    let now = crate::now_ms();
+    let table = models(app);
+    let s = app.settings();
+    let prices = crate::pricing::price_table(&s.prices);
+    let (y, m) = crate::clock::month_jst(now);
+    let (from, to) = crate::clock::month_range_jst(y, m);
+    // 円の換算が正しくなければ、今月の残りは分からない（有料のモデルを使わない）
+    let month_left_yen = (s.yen_per_usd.is_finite() && s.yen_per_usd > 0.0)
+        .then(|| app.store.api_usd_between(from, to).ok())
+        .flatten()
+        .map(|usd| f64::from(s.budget.monthly_yen) - usd * s.yen_per_usd);
+    let health = router::health_of(
+        &app.store
+            .recent_calls(now - HEALTH_WINDOW_MS)
+            .unwrap_or_default(),
+    );
+    router::decide(
+        &router::Request {
+            kind,
+            local_only,
+            preferred,
+        },
+        &router::World {
+            table: &table,
+            prices: &prices,
+            month_left_yen,
+            health: &health,
+            default_model: crate::opencode::config::DEFAULT_MODEL,
+        },
+    )
+}
+
+/// 判断を残す（分析のため。中身は持たない）
+pub fn record(
+    app: &AppState,
+    d: &router::Decision,
+    task_id: Option<&str>,
+    conversation_id: Option<&str>,
+) {
+    if let Err(e) = app
+        .store
+        .add_routing_decision(crate::now_ms(), d, task_id, conversation_id)
+    {
+        tracing::warn!("モデルの判断を残せません: {e}");
+    }
 }
 
 /// 会話の付き物（題名・記憶の候補）を作るモデル。会話でローカルのモデルを使ったなら、そのローカルのモデル

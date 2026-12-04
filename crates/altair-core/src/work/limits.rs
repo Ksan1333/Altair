@@ -228,8 +228,18 @@ pub fn to_stuck(app: &AppState, id: &str, why: Why, from: &[&str]) -> bool {
         let _ = app
             .store
             .add_task_event(id, "stuck", &json!({ "why": why.as_str() }));
-        // 上のモデルへの格上げを持ち主に聞いた（3+2。G-7）。料金も残す
-        if why == Why::Check && upgradable {
+        // 上のモデルへの格上げを持ち主に聞いた（3+2。G-7）。料金も残す。
+        // 作業の場所のせいで落ちた（check.env）ときは、モデルを替えても直らないので勧めない（画面もボタンを出さない）
+        let env = {
+            let ev = app.store.task_events(id).unwrap_or_default();
+            let last_check = ev
+                .iter()
+                .rev()
+                .find(|(_, k, _)| k == "check")
+                .map(|(at, _, _)| *at);
+            last_check.is_some_and(|c| ev.iter().any(|(at, k, _)| k == "check.env" && *at >= c))
+        };
+        if why == Why::Check && upgradable && !env {
             let s = app.settings();
             let price = crate::pricing::price_table(&s.prices)
                 .get(super::flow::UPPER_MODEL)

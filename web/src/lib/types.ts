@@ -21,6 +21,8 @@ export interface Task {
   startedMs?: number;
   /** 止めて聞いているわけ（check・money・month・time） */
   stuckWhy?: string;
+  /** 上のモデルでのやり直しを勧めていて、まだ答えていない（3+2。本体が決める） */
+  upgradeOffered?: boolean;
   worktree: string | null;
   branch: string | null;
   baseCommit: string | null;

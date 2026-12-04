@@ -310,11 +310,23 @@ async fn reply_full(
     };
     // 道具：Web 検索（鍵があるとき）と、作業を扱う道具（リサーチのときは渡さない。2026-12-02）
     let local_chat = crate::memory::local_only(app, conversation_id);
+    // ローカルのモデルの会話・外へ出さない会話では、Web 検索を渡さない（検索の言葉が外の検索へ出るため。2026-12-04 の見直し）。
+    // 道具を呼べると確かめていないローカルのモデルには、道具を渡さない（Ollama が断る）
+    let local_model = model.starts_with("local/");
+    let model_tools = !local_model
+        || crate::ai::models(app)
+            .get(&model)
+            .is_some_and(|m| m.tool_calling.value == Some(true));
+    if research && (local_model || local_chat) {
+        return fail(
+            "リサーチは外の Web 検索を使うので、この PC のモデルの会話・外へ出さない会話ではできません",
+        );
+    }
     let mut tools: Vec<Value> = Vec::new();
-    if search_key.is_some() {
+    if search_key.is_some() && !local_model && !local_chat {
         tools.push(crate::search::tool_spec());
     }
-    if !research {
+    if !research && model_tools {
         tools.extend(crate::work::assist::tool_specs());
     }
     let mut searches = 0usize;

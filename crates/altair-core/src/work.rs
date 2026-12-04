@@ -479,6 +479,22 @@ async fn prepare_and_prompt(
     } else {
         prepare_env(app, oc, repo, task, &wt, &base, work_root).await?;
     }
+    // 動いている OpenCode が、起こしたあとで準備したローカルのモデルを知らなければ、ほかに作業がないときだけ起こし直す
+    // （設定は起こすときに渡すため。2026-12-04 の見直し）
+    if model.0 == "local" && !oc.offers_local(model.1) {
+        if busy_count(app) <= 1 {
+            tracing::info!(
+                "準備したローカルのモデル {} を見せるため、OpenCode を起こし直します",
+                model.1
+            );
+            oc.stop().await;
+        } else {
+            return Err(format!(
+                "ローカルのモデル {} は、OpenCode を起こしたあとに準備したので、まだ使えません。動いている作業が終わってから頼み直してください",
+                model.1
+            ));
+        }
+    }
     let client = oc.ensure().await?;
     oc.watch(&dir).await?;
     let session = client
@@ -726,6 +742,15 @@ async fn preflight(
         v.push(key);
     }
     Ok(())
+}
+
+/// 上のモデルでのやり直しを勧めていて、まだ答えていないか（勧めてよい作業か＝送り先が「制限なし」も見る）
+pub fn escalation_offered(app: &AppState, task_id: &str) -> bool {
+    let Ok(Some(t)) = app.store.task(task_id) else {
+        return false;
+    };
+    limits::upgradable(app, &t)
+        && limits::escalation_pending(&app.store.task_events(task_id).unwrap_or_default())
 }
 
 /// 作業のモデルを決める（持ち主は選ばない。2026-12-04）。送り先が「制限なし」ならふだんのモデル、

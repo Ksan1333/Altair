@@ -746,7 +746,7 @@ async fn ローカルのモデルで話しているときは画像を外のモ�
     let b64 = base64::engine::general_purpose::STANDARD.encode(png);
     let body = json!({
         "text": "これは何の画面？",
-        "model": "local/altair-qwen3-8b:32k",
+        "model": "local/altair-qwen3_8b:32k",
         "files": [{ "name": "画面.png", "data": b64 }]
     });
     let (s, _, _) = call(&st, "POST", "/api/chat", &owner, false, Some(body)).await;
@@ -766,14 +766,14 @@ async fn ローカルのモデルで話しているときは画像を外のモ�
             &conv.id,
             "assistant",
             "ok",
-            Some("local/altair-qwen3-8b:32k"),
+            Some("local/altair-qwen3_8b:32k"),
             None,
             "ok",
         )
         .unwrap();
     assert_eq!(
         crate::ai::side_model(&st, &conv.id),
-        "local/altair-qwen3-8b:32k"
+        "local/altair-qwen3_8b:32k"
     );
     let other = st.store.add_conversation("[題名]", "chat").unwrap();
     assert_eq!(

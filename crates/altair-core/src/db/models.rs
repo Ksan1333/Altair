@@ -41,6 +41,55 @@ impl Store {
         Ok(rows.into_iter().map(|(_, m)| m).collect())
     }
 
+    /// Model Router の判断を残す（中身は持たない。モデルの名前とわけだけ）
+    pub fn add_routing_decision(
+        &self,
+        at_ms: i64,
+        d: &crate::ai::router::Decision,
+        task_id: Option<&str>,
+        conversation_id: Option<&str>,
+    ) -> Result<()> {
+        let kind = serde_json::to_value(d.kind)?;
+        self.conn().execute(
+            "INSERT INTO routing_decisions (at_ms, kind, task_id, conversation_id, chosen, why, candidates)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                at_ms,
+                kind.as_str().unwrap_or_default(),
+                task_id,
+                conversation_id,
+                d.chosen,
+                d.why,
+                serde_json::to_string(&d.candidates)?
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// 判断の記録（新しい順。数を数える試験と、分析のスクリプトが読む）
+    pub fn routing_decisions(&self, limit: u32) -> Result<Vec<(String, Option<String>, String)>> {
+        let c = self.conn();
+        let mut st =
+            c.prepare("SELECT kind, chosen, why FROM routing_decisions ORDER BY id DESC LIMIT ?1")?;
+        let rows = st
+            .query_map([limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// 中継の記録の直近（since_ms 以降、新しい順の「プロバイダー/モデル」・状態・note）。モデルの調子を見る
+    pub fn recent_calls(&self, since_ms: i64) -> Result<Vec<(String, String, Option<String>)>> {
+        let c = self.conn();
+        let mut st = c.prepare(
+            "SELECT provider || '/' || model, status, note FROM usage
+             WHERE at_ms >= ?1 ORDER BY at_ms DESC, id DESC LIMIT 500",
+        )?;
+        let rows = st
+            .query_map([since_ms], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
     /// あるモデルの、ある出どころの記録を消す（Ollama から消えたモデルなど）
     pub fn delete_model_caps(&self, model: &str, source: Source) -> Result<()> {
         let src = serde_json::to_value(source)?;

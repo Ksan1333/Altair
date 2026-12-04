@@ -357,6 +357,8 @@ pub struct OpenCode {
     running: Mutex<Option<Running>>,
     status: RwLock<Status>,
     events: broadcast::Sender<Event>,
+    /// 起こしたときに見せたローカルのモデル（`local/` を除いた名前）
+    local_models: RwLock<Vec<String>>,
 }
 
 impl OpenCode {
@@ -368,7 +370,20 @@ impl OpenCode {
             running: Mutex::new(None),
             status: RwLock::new(Status::Stopped),
             events,
+            local_models: RwLock::new(Vec::new()),
         })
+    }
+
+    /// 動いている OpenCode が、このローカルのモデル（`local/` を除いた名前）を知っているか。
+    /// 起こしたあとで準備したモデルは知らない（設定は起こすときに渡すため）。止まっていれば、次に起こすとき入るので true
+    pub fn offers_local(&self, name: &str) -> bool {
+        !matches!(self.status(), Status::Running { .. })
+            || self
+                .local_models
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .any(|m| m == name)
     }
 
     pub fn status(&self) -> Status {
@@ -584,6 +599,8 @@ impl OpenCode {
             .upgrade()
             .map(|app| local_task_models(&crate::ai::models(&app)))
             .unwrap_or_default();
+        *self.local_models.write().unwrap_or_else(|e| e.into_inner()) =
+            local_models.iter().map(|(m, _)| m.clone()).collect();
         let config_json = config::opencode_config(
             &p.providers,
             config::DEFAULT_MODEL,

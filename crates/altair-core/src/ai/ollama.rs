@@ -18,7 +18,8 @@ pub const LOCAL_CTX: u32 = 32_768;
 /// Altair が作った派生モデルの名前の頭
 pub const PREFIX: &str = "altair-";
 
-/// 元のモデルの名前から、Altair 専用の派生モデルの名前（`qwen3:8b` → `altair-qwen3-8b:32k`）
+/// 元のモデルの名前から、Altair 専用の派生モデルの名前（`qwen3:8b` → `altair-qwen3_8b:32k`）。
+/// `:` と `/` は `_` にし、`-` はそのまま残す（`qwen3:8b` と `qwen3-8b` が同じ名前にならないように）。長い名前は 100 文字で切る
 pub fn derived_name(base: &str) -> String {
     let stem: String = base
         .to_lowercase()
@@ -27,11 +28,16 @@ pub fn derived_name(base: &str) -> String {
             if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
                 c
             } else {
-                '-'
+                '_'
             }
         })
+        .take(100)
         .collect();
-    format!("{PREFIX}{}:{}k", stem.trim_matches('-'), LOCAL_CTX / 1024)
+    format!(
+        "{PREFIX}{}:{}k",
+        stem.trim_matches(['-', '_']),
+        LOCAL_CTX / 1024
+    )
 }
 
 /// Ollama のモデルの名前として安全か（Altair が組む URL や本文に入れる前に確かめる）
@@ -193,19 +199,25 @@ fn called_add(v: &Value) -> bool {
         })
 }
 
+/// 読み直しと準備を 1 つずつにする（読み直しが、準備の途中で作った派生モデルの記録を消さないように）
+static BUSY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// 一覧と能力を読み直し、能力の表に「提供元」として残す。Ollama から消えたモデルの記録は消す。読めたモデルの数を返す
 pub async fn refresh(app: &AppState, o: &Ollama, now_ms: i64) -> Result<usize, String> {
+    let _one = BUSY.lock().await;
     let names = o.tags().await?;
     let mut n = 0;
     for name in &names {
-        match o.show(name).await {
-            Ok(show) => {
-                let caps = from_ollama_show(name, &show, Some(run_ctx_of(&show)), now_ms)?;
-                app.store
-                    .put_model_caps(&caps, Source::Provider, now_ms)
-                    .map_err(|e| e.to_string())?;
-                n += 1;
-            }
+        // 1 つ読めなくても、ほかのモデルと消えたモデルの片付けは続ける
+        let caps = o
+            .show(name)
+            .await
+            .and_then(|show| from_ollama_show(name, &show, Some(run_ctx_of(&show)), now_ms));
+        match caps {
+            Ok(caps) => match app.store.put_model_caps(&caps, Source::Provider, now_ms) {
+                Ok(()) => n += 1,
+                Err(e) => tracing::warn!("Ollama の {name} の能力を残せません: {e}"),
+            },
             Err(e) => tracing::warn!("Ollama の {name} を読めません: {e}"),
         }
     }
@@ -231,8 +243,15 @@ pub async fn prepare(
     base: &str,
     now_ms: i64,
 ) -> Result<ModelCaps, String> {
+    let _one = BUSY.lock().await;
     if !o.tags().await?.iter().any(|n| n == base) {
         return Err(format!("Ollama に {base} が入っていません"));
+    }
+    // クラウドのモデル（ollama.com へ中継する）は、この PC のモデルとして準備しない
+    if super::capability::ollama_remote(base, &o.show(base).await?) {
+        return Err(format!(
+            "{base} は Ollama のクラウドのモデル（外へ送る）なので、この PC のモデルとしては使いません"
+        ));
     }
     let name = o.create_derived(base).await?;
     let show = o.show(&name).await?;
@@ -275,16 +294,19 @@ mod tests {
 
     #[test]
     fn 派生モデルの名前() {
-        assert_eq!(derived_name("qwen3:8b"), "altair-qwen3-8b:32k");
+        assert_eq!(derived_name("qwen3:8b"), "altair-qwen3_8b:32k");
         assert_eq!(
             derived_name("qwen2.5-coder:7b"),
-            "altair-qwen2.5-coder-7b:32k"
+            "altair-qwen2.5-coder_7b:32k"
         );
         assert_eq!(
             derived_name("hf.co/someone/Model-GGUF:Q5_K_M"),
-            "altair-hf.co-someone-model-gguf-q5_k_m:32k"
+            "altair-hf.co_someone_model-gguf_q5_k_m:32k"
         );
+        // 似た名前が同じ派生モデルにならない
+        assert_ne!(derived_name("qwen3:8b"), derived_name("qwen3-8b"));
         assert!(valid_name(&derived_name("qwen3:8b")));
+        assert!(valid_name(&derived_name(&"a".repeat(190))));
     }
 
     #[test]
@@ -386,19 +408,19 @@ mod tests {
         );
         // 準備：派生モデルを作り、道具を試す
         let caps = prepare(&st, &o, "qwen3:8b", 20).await.unwrap();
-        assert_eq!(caps.id, "local/altair-qwen3-8b:32k");
+        assert_eq!(caps.id, "local/altair-qwen3_8b:32k");
         assert_eq!(caps.context_tokens.value, Some(32_768));
         assert_eq!(caps.tool_calling.source, Source::Probe);
         let t = crate::ai::models(&st);
         assert_eq!(
             crate::ai::local_for_task(&t).as_deref(),
-            Some("local/altair-qwen3-8b:32k")
+            Some("local/altair-qwen3_8b:32k")
         );
         assert!(
             names
                 .lock()
                 .unwrap()
-                .contains(&"altair-qwen3-8b:32k".to_string())
+                .contains(&"altair-qwen3_8b:32k".to_string())
         );
         // Ollama から消えたモデルの記録は、読み直すと消える
         names.lock().unwrap().retain(|n| n == "qwen3:8b");

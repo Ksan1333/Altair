@@ -1,0 +1,391 @@
+//! Model Router（段階 5。`docs/AI_SYSTEM.md` 5 章）。頼みの種類と、能力の表・料金表・今月の残り・モデルの調子から、
+//! 決定論的にモデルを選ぶ。モデル自身に選ばせない。選んだモデルだけでなく、候補ごとに通した・外したわけを返す（記録に残す）。
+//!
+//! 守り：
+//! - 高いモデル（上のモデル・Kimi）は自動の候補に入れない。使うのは持ち主が承認したやり直し（3+2）だけ（2026-12-04 持ち主の決定）
+//! - 送り先が外へ出さない設定なら、外のモデルは候補から外す（中継の境目でも止める）
+//! - 能力が分からない・料金が分からないモデルは使わない。今月の上限に達したら有料のモデルは使わない
+
+use super::capability::{self, Location, ModelCaps, Needs};
+use crate::pricing::Price;
+use serde::Serialize;
+use std::collections::{BTreeMap, HashMap};
+
+/// 頼みの種類
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// 作業（OpenCode。計画・実装・修正を同じモデルで）
+    Task,
+    /// 長い頼みを作業に分ける
+    Split,
+    /// 会話（持ち主がモデルを選ばなかったとき）
+    Chat,
+    /// 会話の付き物（題名・記憶の候補）
+    Side,
+}
+
+/// モデルの調子（中継の記録の直近から）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Health {
+    Ok,
+    /// 待てば直りそうな失敗が続いている（混雑・上流の障害・つながらない）。順番を後ろにする
+    Degraded(String),
+    /// 待っても直らない（鍵がない・残高切れ・鍵が通らない・一日の上限）。使わない
+    Unavailable(String),
+}
+
+/// 選ぶのに使う世界の様子
+pub struct World<'a> {
+    pub table: &'a BTreeMap<String, ModelCaps>,
+    pub prices: &'a BTreeMap<String, Price>,
+    /// 今月の残り（円）。None なら分からない（有料のモデルを使わない）
+    pub month_left_yen: Option<f64>,
+    pub health: &'a HashMap<String, Health>,
+    /// ふだんのモデル（料金の基準。これより高いモデルは承認なしに使わない）
+    pub default_model: &'a str,
+}
+
+/// 頼み
+pub struct Request<'a> {
+    pub kind: Kind,
+    /// 送り先が外へ出さない設定（ローカルだけ・記録を残さない経路だけ）
+    pub local_only: bool,
+    /// 先に試してほしいモデル（会話でローカルのモデルを使っていたなら、そのモデルで題名を作る、など）
+    pub preferred: Option<&'a str>,
+}
+
+/// 候補 1 つの判定
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Candidate {
+    pub model: String,
+    pub ok: bool,
+    /// 通した・外したわけ（日本語）
+    pub why: String,
+}
+
+/// 選んだ結果
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Decision {
+    pub kind: Kind,
+    /// 選んだモデル（使えるモデルがなければ None）
+    pub chosen: Option<String>,
+    /// 選んだわけ・選べなかったわけ
+    pub why: String,
+    pub candidates: Vec<Candidate>,
+}
+
+/// 頼みに要るもの
+pub fn needs_of(kind: Kind, local_only: bool) -> Needs {
+    match kind {
+        Kind::Task => capability::task_needs(local_only),
+        // 分けるのは JSON で返させるが、形は Altair が読んで確かめるので、JSON の能力は求めない（分からないモデルも多い）
+        Kind::Split | Kind::Chat | Kind::Side => Needs {
+            context_tokens: Some(capability::OLLAMA_DEFAULT_CTX),
+            local_only,
+            ..Needs::default()
+        },
+    }
+}
+
+/// 料金の比べ（出力の 100 万トークンあたり）。料金表になければ None
+fn output_price(prices: &BTreeMap<String, Price>, id: &str) -> Option<f64> {
+    prices.get(id).map(|p| p.output)
+}
+
+/// 候補の並び（決まり）：ふだんのモデル、その次にローカルのモデル（窓の長い順・同じなら名前の順）。
+/// 外へ出さない設定ならローカルだけ。先に試してほしいモデルがあれば先頭に
+fn order(req: &Request, world: &World) -> Vec<String> {
+    let mut local: Vec<&ModelCaps> = world
+        .table
+        .values()
+        .filter(|m| m.location == Location::Local)
+        .collect();
+    local.sort_by(|a, b| {
+        b.context_tokens
+            .value
+            .cmp(&a.context_tokens.value)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    let mut out: Vec<String> = Vec::new();
+    if let Some(p) = req.preferred {
+        out.push(p.to_string());
+    }
+    if !req.local_only {
+        out.push(world.default_model.to_string());
+    }
+    out.extend(local.into_iter().map(|m| m.id.clone()));
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|m| seen.insert(m.clone()));
+    out
+}
+
+/// モデルを選ぶ
+pub fn decide(req: &Request, world: &World) -> Decision {
+    let needs = needs_of(req.kind, req.local_only);
+    let base_price = output_price(world.prices, world.default_model);
+    let mut candidates: Vec<(Candidate, bool)> = Vec::new();
+    for id in order(req, world) {
+        let local = capability::provider_of(&id) == "local";
+        let reject = |why: String| (Candidate { model: id.clone(), ok: false, why }, false);
+        // 1. 送り先（外へ出さない設定なら外のモデルは使わない）
+        if req.local_only && !local {
+            candidates.push(reject("外へ出さない設定なので使いません".into()));
+            continue;
+        }
+        // 2. 能力（分からないものは使わない）
+        let rejected = super::judge_in(world.table, &id, &needs);
+        if !rejected.is_empty() {
+            candidates.push(reject(format!("能力：{}", super::reasons(&rejected))));
+            continue;
+        }
+        // 3. 料金と予算（ローカルは 0 円）
+        if !local {
+            let Some(price) = output_price(world.prices, &id) else {
+                candidates.push(reject("料金が分からないので使いません".into()));
+                continue;
+            };
+            if base_price.is_none_or(|b| price > b * 1.5) {
+                candidates.push(reject(
+                    "ふだんのモデルより高いので、承認なしには使いません".into(),
+                ));
+                continue;
+            }
+            let free = world
+                .prices
+                .get(&id)
+                .is_some_and(|p| p.hit == 0.0 && p.miss == 0.0 && p.output == 0.0 && p.cache_write == 0.0);
+            if !free && world.month_left_yen.is_none_or(|left| left <= 0.0) {
+                candidates.push(reject(match world.month_left_yen {
+                    Some(_) => "今月の上限に達したので有料のモデルは使いません".into(),
+                    None => "今月の支出が分からないので有料のモデルは使いません".into(),
+                }));
+                continue;
+            }
+        }
+        // 4. 調子
+        match world.health.get(&id).unwrap_or(&Health::Ok) {
+            Health::Unavailable(r) => {
+                candidates.push(reject(format!("使えません（{r}）")));
+            }
+            Health::Degraded(r) => candidates.push((
+                Candidate {
+                    model: id.clone(),
+                    ok: true,
+                    why: format!("使えますが、直近に失敗があります（{r}）"),
+                },
+                true,
+            )),
+            Health::Ok => candidates.push((
+                Candidate {
+                    model: id.clone(),
+                    ok: true,
+                    why: "使えます".into(),
+                },
+                false,
+            )),
+        }
+    }
+    // 調子の悪いものは後ろへ（並びの決まりはそのまま）
+    let chosen = candidates
+        .iter()
+        .filter(|(c, degraded)| c.ok && !degraded)
+        .chain(candidates.iter().filter(|(c, degraded)| c.ok && *degraded))
+        .map(|(c, _)| c.model.clone())
+        .next();
+    let why = match &chosen {
+        Some(m) if Some(m.as_str()) == req.preferred => "会話で使っていたモデル".to_string(),
+        Some(m) if m == world.default_model => "ふだんのモデル".to_string(),
+        Some(_) if req.local_only => "送り先が外へ出さない設定なので、ローカルのモデル".to_string(),
+        Some(_) => {
+            // ふだんのモデルを外したわけを書く
+            let d = candidates
+                .iter()
+                .find(|(c, _)| c.model == world.default_model)
+                .map(|(c, _)| c.why.clone())
+                .unwrap_or_default();
+            format!("ふだんのモデルが使えない（{d}）ので、ローカルのモデル")
+        }
+        None => "使えるモデルがありません".to_string(),
+    };
+    Decision {
+        kind: req.kind,
+        chosen,
+        why,
+        candidates: candidates.into_iter().map(|(c, _)| c).collect(),
+    }
+}
+
+/// 中継の記録の直近（新しい順の (モデル, 状態, note)）から、モデルごとの調子を決める。
+/// いちばん新しい記録で決める（答えたあとなら Ok）
+pub fn health_of(recent: &[(String, String, Option<String>)]) -> HashMap<String, Health> {
+    let mut out = HashMap::new();
+    for (model, status, note) in recent {
+        if out.contains_key(model) {
+            continue;
+        }
+        let note = note.as_deref().unwrap_or_default();
+        let h = match status.as_str() {
+            "ok" | "uncounted" => Health::Ok,
+            "error" => match note {
+                "nokey" | "balance" | "auth" | "daily_limit" => {
+                    Health::Unavailable(super::events::reason_text(note))
+                }
+                "" => Health::Degraded("失敗".into()),
+                n => Health::Degraded(super::events::reason_text(n)),
+            },
+            // 上限で断った・料金が分からない、は中継の判断なので調子には数えない
+            _ => continue,
+        };
+        out.insert(model.clone(), h);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai::capability::{Fact, Source, registry};
+
+    const FLASH: &str = "deepseek/deepseek-flash";
+
+    fn local(id: &str, ctx: u32) -> ModelCaps {
+        ModelCaps {
+            tool_calling: Fact::known(true, Source::Probe, Some(1)),
+            context_tokens: Fact::known(ctx, Source::Provider, Some(1)),
+            ..ModelCaps::new(&format!("local/{id}"))
+        }
+    }
+
+    fn world<'a>(
+        table: &'a BTreeMap<String, ModelCaps>,
+        prices: &'a BTreeMap<String, Price>,
+        left: Option<f64>,
+        health: &'a HashMap<String, Health>,
+    ) -> World<'a> {
+        World {
+            table,
+            prices,
+            month_left_yen: left,
+            health,
+            default_model: FLASH,
+        }
+    }
+
+    fn req(kind: Kind, local_only: bool) -> Request<'static> {
+        Request {
+            kind,
+            local_only,
+            preferred: None,
+        }
+    }
+
+    #[test]
+    fn ふだんはふだんのモデルを選び_高いモデルは候補に入れない() {
+        let table = registry(&[local("altair-q:32k", 32_768)], 1);
+        let prices = crate::pricing::default_prices();
+        let h = HashMap::new();
+        let d = decide(&req(Kind::Task, false), &world(&table, &prices, Some(1000.0), &h));
+        assert_eq!(d.chosen.as_deref(), Some(FLASH));
+        assert_eq!(d.why, "ふだんのモデル");
+        assert!(
+            !d.candidates
+                .iter()
+                .any(|c| c.model.contains("v4-pro") || c.model.contains("kimi")),
+            "{:?}",
+            d.candidates
+        );
+    }
+
+    #[test]
+    fn 外へ出さない設定ならローカルだけ_なければ選ばない() {
+        let prices = crate::pricing::default_prices();
+        let h = HashMap::new();
+        let table = registry(&[local("altair-q:32k", 32_768), local("q:8b", 4096)], 1);
+        let d = decide(&req(Kind::Task, true), &world(&table, &prices, Some(1000.0), &h));
+        assert_eq!(d.chosen.as_deref(), Some("local/altair-q:32k"));
+        let small = d.candidates.iter().find(|c| c.model == "local/q:8b").unwrap();
+        assert!(!small.ok && small.why.contains("窓の長さ"), "{small:?}");
+        assert!(d.candidates.iter().all(|c| c.model.starts_with("local/")));
+        // 会話は窓 4096 でもよい
+        let d = decide(&req(Kind::Chat, true), &world(&table, &prices, Some(1000.0), &h));
+        assert_eq!(d.chosen.as_deref(), Some("local/altair-q:32k"));
+        let empty = registry(&[], 1);
+        let d = decide(&req(Kind::Task, true), &world(&empty, &prices, Some(1000.0), &h));
+        assert_eq!(d.chosen, None);
+        assert_eq!(d.why, "使えるモデルがありません");
+    }
+
+    #[test]
+    fn 今月の上限や支出が分からなければ有料を外してローカルにする() {
+        let table = registry(&[local("altair-q:32k", 32_768)], 1);
+        let prices = crate::pricing::default_prices();
+        let h = HashMap::new();
+        for left in [Some(0.0), Some(-5.0), None] {
+            let d = decide(&req(Kind::Task, false), &world(&table, &prices, left, &h));
+            assert_eq!(d.chosen.as_deref(), Some("local/altair-q:32k"), "{left:?}");
+            assert!(d.why.contains("ふだんのモデルが使えない"), "{}", d.why);
+        }
+    }
+
+    #[test]
+    fn 使えないモデルは外し_調子の悪いモデルは後ろへ回す() {
+        let table = registry(&[local("altair-q:32k", 32_768)], 1);
+        let prices = crate::pricing::default_prices();
+        let mut h = HashMap::new();
+        h.insert(FLASH.to_string(), Health::Unavailable("残高切れ".into()));
+        let d = decide(&req(Kind::Task, false), &world(&table, &prices, Some(1000.0), &h));
+        assert_eq!(d.chosen.as_deref(), Some("local/altair-q:32k"));
+        assert!(d.why.contains("残高切れ"), "{}", d.why);
+        h.insert(FLASH.to_string(), Health::Degraded("混雑".into()));
+        let d = decide(&req(Kind::Task, false), &world(&table, &prices, Some(1000.0), &h));
+        assert_eq!(d.chosen.as_deref(), Some("local/altair-q:32k"));
+        // ほかに使えるものがなければ、調子の悪いものでも選ぶ
+        let empty = registry(&[], 1);
+        let d = decide(&req(Kind::Task, false), &world(&empty, &prices, Some(1000.0), &h));
+        assert_eq!(d.chosen.as_deref(), Some(FLASH));
+    }
+
+    #[test]
+    fn 料金の分からないふだんのモデルや高いふだんのモデルは使わない() {
+        let table = registry(&[], 1);
+        let h = HashMap::new();
+        let empty = BTreeMap::new();
+        let d = decide(&req(Kind::Task, false), &world(&table, &empty, Some(1000.0), &h));
+        assert_eq!(d.chosen, None);
+        assert!(d.candidates[0].why.contains("料金が分からない"));
+    }
+
+    #[test]
+    fn 会話で使っていたローカルのモデルを付き物に使う() {
+        let table = registry(&[local("altair-q:32k", 32_768), local("q:8b", 4096)], 1);
+        let prices = crate::pricing::default_prices();
+        let h = HashMap::new();
+        let r = Request {
+            kind: Kind::Side,
+            local_only: false,
+            preferred: Some("local/q:8b"),
+        };
+        let d = decide(&r, &world(&table, &prices, Some(1000.0), &h));
+        assert_eq!(d.chosen.as_deref(), Some("local/q:8b"));
+        assert_eq!(d.why, "会話で使っていたモデル");
+    }
+
+    #[test]
+    fn 調子は中継のいちばん新しい記録で決める() {
+        let rows = vec![
+            (FLASH.to_string(), "ok".to_string(), None),
+            (FLASH.to_string(), "error".to_string(), Some("http_429".to_string())),
+            ("local/q".to_string(), "error".to_string(), Some("network".to_string())),
+            ("moonshotai/k".to_string(), "error".to_string(), Some("balance".to_string())),
+            ("x/y".to_string(), "refused".to_string(), Some("month_cap".to_string())),
+        ];
+        let h = health_of(&rows);
+        assert_eq!(h[FLASH], Health::Ok);
+        assert_eq!(h["local/q"], Health::Degraded("つながらない".into()));
+        assert_eq!(h["moonshotai/k"], Health::Unavailable("残高切れ".into()));
+        assert!(!h.contains_key("x/y"));
+    }
+}

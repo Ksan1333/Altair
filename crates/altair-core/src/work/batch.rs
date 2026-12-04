@@ -116,6 +116,8 @@ pub async fn split(
         .post(format!("{}/{provider}/chat/completions", link.base))
         .bearer_auth(&link.token)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
+        // どのリポジトリの頼みか（中継が送り先を見て、外へ出さない設定なら外のモデルに送らない）
+        .header(crate::relay::REPO_HEADER, &repo.id)
         .body(body.to_string())
         .send()
         .await

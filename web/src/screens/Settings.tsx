@@ -933,7 +933,11 @@ function ModelSettings() {
             disabled={busy !== null}
             onClick={() =>
               void run(m.id, "/api/models/local", { model: m.id.replace(/^local\//, "") }, (r: { model: ModelInfo; openCodeRestarted: boolean }) =>
-                r.model.task.ok ? `${r.model.id} を作業に使えるようにしました` : `${r.model.id} を作りましたが、作業には使えません（${r.model.task.reasons}）`,
+                !r.model.task.ok
+                  ? `${r.model.id} を作りましたが、作業には使えません（${r.model.task.reasons}）`
+                  : r.openCodeRestarted
+                    ? `${r.model.id} を作業に使えるようにしました`
+                    : `${r.model.id} を作業に使えるようにしました（動いている作業が終わってから使えます）`,
               )
             }
           >

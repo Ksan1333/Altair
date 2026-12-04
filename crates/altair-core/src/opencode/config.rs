@@ -491,10 +491,10 @@ mod tests {
             DEFAULT_MODEL,
             &[],
             "ask",
-            &[("altair-qwen3-8b:32k".into(), 32_768)],
+            &[("altair-qwen3_8b:32k".into(), 32_768)],
         );
         assert_eq!(c["enabled_providers"], json!(["deepseek", "local"]));
-        let m = &c["provider"]["local"]["models"]["altair-qwen3-8b:32k"]["limit"];
+        let m = &c["provider"]["local"]["models"]["altair-qwen3_8b:32k"]["limit"];
         assert_eq!(m["context"], 32_768);
         assert_eq!(m["output"], LOCAL_OUTPUT_LIMIT);
         assert_eq!(c["provider"]["local"]["options"]["apiKey"], "token");

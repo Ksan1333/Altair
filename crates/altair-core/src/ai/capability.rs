@@ -190,10 +190,21 @@ impl ModelCaps {
 
     /// 別の出どころの能力を重ねる（項目ごとに強いほう。分からないものでは上書きしない）
     pub fn overlay(self, o: &ModelCaps) -> Self {
+        // 外へ出るかは安全側に倒す（どれかの出どころが外と言えば外。Ollama のクラウドのモデルなど）
+        let location = if self.location == Location::Cloud || o.location == Location::Cloud {
+            Location::Cloud
+        } else {
+            Location::Local
+        };
+        let data = match (self.data, o.data) {
+            (DataPolicy::External, _) | (_, DataPolicy::External) => DataPolicy::External,
+            (DataPolicy::Unknown, _) | (_, DataPolicy::Unknown) => DataPolicy::Unknown,
+            _ => DataPolicy::Local,
+        };
         Self {
             id: self.id,
-            location: self.location,
-            data: self.data,
+            location,
+            data,
             tool_calling: self.tool_calling.over(o.tool_calling.clone()),
             vision: self.vision.over(o.vision.clone()),
             structured_output: self.structured_output.over(o.structured_output.clone()),
@@ -379,6 +390,17 @@ pub fn registry(layers: &[ModelCaps], now_ms: i64) -> BTreeMap<String, ModelCaps
     t.into_iter().map(|(k, v)| (k, v.aged(now_ms))).collect()
 }
 
+/// Ollama のモデルが外（ollama.com など）へ中継するものか。`/api/show` の `remote_host`・`remote_model`、
+/// または名前の `-cloud`・`:cloud`（Ollama 0.12 からのクラウドのモデル）。分からないものは外へ出るとみなさないが、
+/// 名前か応答のどちらかに印があれば外とする（安全側）
+pub fn ollama_remote(name: &str, show: &Value) -> bool {
+    let n = name.to_lowercase();
+    show.get("remote_host").is_some_and(|v| !v.is_null())
+        || show.get("remote_model").is_some_and(|v| !v.is_null())
+        || n.contains("-cloud")
+        || n.contains(":cloud")
+}
+
 /// Ollama の `/api/show` の parameters（`num_ctx 32768` のような行）から、そのモデルを動かす窓の長さ。
 /// 書いていなければ Ollama の既定（[`OLLAMA_DEFAULT_CTX`]）で動く
 pub fn run_ctx_of(show: &Value) -> u32 {
@@ -410,6 +432,11 @@ pub fn from_ollama_show(
     let at = Some(now_ms);
     let fact = |v: bool| Fact::known(v, Source::Provider, at);
     let mut m = ModelCaps::new(&format!("local/{name}"));
+    // Ollama のクラウドのモデル（`-cloud` など。ollama.com へ中継する）は、この PC から外へ出る。ローカルとして扱わない
+    if ollama_remote(name, show) {
+        m.location = Location::Cloud;
+        m.data = DataPolicy::External;
+    }
     if let Some(caps) = show.get("capabilities").and_then(Value::as_array) {
         let has = |c: &str| caps.iter().any(|x| x.as_str() == Some(c));
         m.tool_calling = fact(has("tools"));
@@ -649,6 +676,27 @@ mod tests {
             judge(&m, &task_needs(false)),
             vec![Reject::Lacks(Cap::Context)]
         );
+    }
+
+    #[test]
+    fn ollamaのクラウドのモデルはローカルとして扱わない() {
+        let show = json!({ "capabilities": ["tools"], "model_info": { "x.context_length": 131072 }, "parameters": "num_ctx 32768" });
+        for (name, s) in [
+            ("gpt-oss:120b-cloud", show.clone()),
+            ("qwen3-coder:480b-cloud", show.clone()),
+            ("some:cloud", show.clone()),
+            (
+                "plain:7b",
+                json!({ "remote_host": "https://ollama.com:443", "remote_model": "x", "capabilities": ["tools"] }),
+            ),
+        ] {
+            let m = from_ollama_show(name, &s, Some(32_768), 1).unwrap();
+            assert_eq!(m.location, Location::Cloud, "{name}");
+            assert_eq!(m.data, DataPolicy::External, "{name}");
+            assert!(judge(&m, &task_needs(true)).contains(&Reject::Lacks(Cap::LocalData)));
+        }
+        let m = from_ollama_show("qwen3:8b", &show, Some(32_768), 1).unwrap();
+        assert_eq!(m.location, Location::Local);
     }
 
     #[test]

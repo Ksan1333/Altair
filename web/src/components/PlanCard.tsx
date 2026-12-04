@@ -248,8 +248,8 @@ function CheckStuckCard({ task, onDone }: { task: TaskDetail; onDone: () => void
   const upper = MODELS[1];
   const upperName = upper.label.replace(/（.*）/, "");
   const onUpper = task.model === upper.id;
-  // ローカルのモデルの作業（外へ出さないリポジトリ）は、外の上のモデルを勧めない（2026-12-04）
-  const local = task.model.startsWith("local/");
+  // 上のモデルを勧めるかは本体が決める（外へ出さないリポジトリ・作業の場所のせいの失敗では勧めない。2026-12-04）
+  const noUpgrade = !task.upgradeOffered && !onUpper;
   // 作業の場所のせいで落ちたときは、モデルを変えても直らない（2026-12-01 に上のモデルでやり直して 0.5 ドル使った）
   const env = last != null && task.events.some((e: TaskEvent) => e.kind === "check.env" && e.atMs >= last.atMs);
   return (
@@ -270,12 +270,12 @@ function CheckStuckCard({ task, onDone }: { task: TaskDetail; onDone: () => void
         </details>
       )}
       <div className="approval-actions">
-        {!env && !onUpper && !local && (
+        {!env && !onUpper && !noUpgrade && (
           <button type="button" className="btn primary" disabled={busy} onClick={() => post(`/api/tasks/${task.id}/retry`, { model: upper.id }, `${upperName}でやり直します`)}>
             {upperName}でやり直す（残り 2 回）
           </button>
         )}
-        {(onUpper || (local && !env)) && (
+        {(onUpper || (noUpgrade && !env)) && (
           <button type="button" className="btn" disabled={busy} onClick={() => post(`/api/tasks/${task.id}/retry`, {}, "同じモデルでやり直します")}>
             同じモデルでもう一度
           </button>
