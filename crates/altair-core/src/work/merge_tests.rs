@@ -122,6 +122,9 @@ fn originが進んでいたらrebaseしてからpushする() {
     let head = push(&r.w, "main").unwrap();
     assert_eq!(origin_head(&r), head);
     assert!(r.wt.join("other.txt").is_file() && r.wt.join("mine.txt").is_file());
+    // rebase 後の基点（FETCH_HEAD）から見ると、上流の other.txt は成果に含まれない。
+    let task_only = git::run_wt(&r.w, &["diff", "--name-only", "FETCH_HEAD", "HEAD"]).unwrap();
+    assert_eq!(task_only.lines().collect::<Vec<_>>(), vec!["mine.txt"]);
     let task_only = git::run_wt(&r.w, &["diff", "--name-only", "FETCH_HEAD", "HEAD"]).unwrap();
     assert_eq!(task_only.lines().collect::<Vec<_>>(), vec!["mine.txt"]);
 }
@@ -225,6 +228,8 @@ async fn 見てからのリポジトリは承認を待ち_push後もworktreeを�
     let discarded = super::super::discard(&st, &t.id).await.unwrap();
     assert!(discarded.worktree.is_none());
     assert!(!r.wt.exists());
+    let remaining_branch = git::run(&repo_path, &["branch", "--list", "altair/m1"]).unwrap();
+    assert!(remaining_branch.trim().is_empty(), "discard 後もブランチが残っています: {remaining_branch}");
     // もう一度は取り込めない
     assert!(matches!(
         approve(&st, &t.id).await,
