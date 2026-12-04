@@ -27,7 +27,6 @@ fn req(repo: &Repo) -> EditRequest {
         repo_id: repo.id.clone(),
         title: "[題名]".into(),
         goal: "README を直す".into(),
-        model: None,
         limit_yen: None,
         limit_min: None,
         start: Start::Now,
@@ -125,20 +124,13 @@ async fn 送り先がローカルだけのリポジトリは外部のモデル�
 async fn 料金表にないモデル_知らないプロバイダー_長すぎる題名は断る() {
     let dir = tempfile::tempdir().unwrap();
     let (st, repo) = app_with(dir.path(), "open");
+    // 作業のモデルは選べない（2026-12-04）が、承認つきのやり直し（retry）で渡すモデルは同じ確かめを通る
     for (model, word) in [
         ("deepseek/unknown", "料金表"),
         ("ollama/x", "まだ使えません"),
         ("flash", "プロバイダー/モデル"),
     ] {
-        let e = start_edit(
-            &st,
-            EditRequest {
-                model: Some(model.into()),
-                ..req(&repo)
-            },
-        )
-        .await
-        .unwrap_err();
+        let e = super::check_model(&st, &repo, model).unwrap_err();
         assert!(e.to_string().contains(word), "{model}: {e}");
     }
     let e = start_edit(
@@ -882,7 +874,7 @@ fn 計画の_1_行目から解釈を取り出す() {
 
 #[tokio::test]
 async fn 計画を書く頼みも_承認なしに上のモデルへ切り替えない() {
-    // 2026-12-04 持ち主の決定：計画もふだんのモデルで書く。上のモデルは選んだときか、承認つきのやり直しだけ
+    // 2026-12-04 持ち主の決定：作業のモデルは選べず、計画もふだんのモデルで書く。上のモデルは承認つきのやり直しだけ
     let dir = tempfile::tempdir().unwrap();
     let (st, repo) = app_with(dir.path(), "open");
     let later = crate::now_ms() + 3_600_000;
@@ -898,19 +890,6 @@ async fn 計画を書く頼みも_承認なしに上のモデルへ切り替え�
     .await
     .unwrap();
     assert_eq!(t.model, crate::opencode::config::DEFAULT_MODEL);
-    // 持ち主が上のモデルを選んだときだけ、上のモデルで計画を書く
-    let t = start_edit(
-        &st,
-        EditRequest {
-            start: Start::At(later),
-            goal: long.into(),
-            model: Some(super::UPPER_MODEL.into()),
-            ..req(&repo)
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(t.model, super::UPPER_MODEL);
 }
 
 #[tokio::test]
@@ -943,7 +922,6 @@ async fn 分けた作業は_前の作業が終わってから始める() {
         &repo.id,
         &parts,
         Some("元の頼み"),
-        None,
         (Some(500), Some(60)),
     )
     .await
@@ -989,7 +967,7 @@ async fn 分けた作業は_前の作業が終わってから始める() {
     assert!(super::batch::ready(&st, &tasks[1].id));
     // 数が多すぎる・空は断る
     assert!(
-        start_batch(&st, &repo.id, &[], None, None, (None, None))
+        start_batch(&st, &repo.id, &[], None, (None, None))
             .await
             .is_err()
     );

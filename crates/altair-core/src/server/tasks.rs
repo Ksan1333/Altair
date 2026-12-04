@@ -116,13 +116,12 @@ fn scale(st: &AppState, t: &Task, v: &mut Value) {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum NewTask {
-    /// Altair に編集を頼む
+    /// Altair に編集を頼む。モデルは受け取らない（Altair が決める。2026-12-04。前の画面が `model` を送っても使わない）
     #[serde(rename = "edit", rename_all = "camelCase")]
     Edit {
         repo_id: String,
         title: String,
         goal: String,
-        model: Option<String>,
         limit_yen: Option<i64>,
         limit_min: Option<i64>,
         /// now（既定）・offpeak・at（startAtMs と一緒に）
@@ -157,7 +156,6 @@ pub async fn create(
             repo_id,
             title,
             goal,
-            model,
             limit_yen,
             limit_min,
             start,
@@ -176,7 +174,6 @@ pub async fn create(
                     repo_id,
                     title,
                     goal,
-                    model,
                     limit_yen,
                     limit_min,
                     start,
@@ -664,8 +661,7 @@ pub struct BatchBody {
     /// 分ける前の頼み（作業の詳しい画面で見せる。なければ残さない）
     #[serde(default)]
     original: Option<String>,
-    model: Option<String>,
-    /// 作業ごとの上限（なければ設定の既定）
+    /// 作業ごとの上限（なければ設定の既定）。モデルは受け取らない（Altair が決める。前の画面が送っても使わない）
     limit_yen: Option<i64>,
     limit_min: Option<i64>,
 }
@@ -686,7 +682,6 @@ pub async fn batch(
         &b.repo_id,
         &b.parts,
         b.original.as_deref(),
-        b.model.as_deref(),
         (b.limit_yen, b.limit_min),
     )
     .await
@@ -803,6 +798,22 @@ mod tests {
         crate::git::run(&wt, &["add", "later.txt"]).unwrap();
         crate::git::run(&wt, &["commit", "-q", "-m", "あと"]).unwrap();
         assert!(local_target(&app, &task, &events).is_none());
+    }
+
+    #[test]
+    fn 前の画面が作業のモデルを送っても受け付けて使わない() {
+        // 2026-12-04 から作業のモデルは Altair が決める。送られた model は読み捨てる（断ると前の画面から頼めなくなる）
+        let n: NewTask = serde_json::from_value(json!({
+            "kind": "edit", "repoId": "r", "title": "t", "goal": "g",
+            "model": "moonshotai/kimi-k3.1-pro"
+        }))
+        .unwrap();
+        assert!(matches!(n, NewTask::Edit { .. }));
+        let b: BatchBody = serde_json::from_value(json!({
+            "repoId": "r", "parts": [], "model": "deepseek/deepseek-v4-pro"
+        }))
+        .unwrap();
+        assert!(b.parts.is_empty());
     }
 
     #[test]

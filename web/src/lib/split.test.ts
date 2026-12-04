@@ -5,7 +5,6 @@ const input = {
   repoId: "repo-1",
   goal: "いくつもの頼みを一度に書いた",
   title: "分けて頼む",
-  model: "deepseek/deepseek-flash",
   limitYen: "",
   limitMin: "",
 };

@@ -19,7 +19,6 @@ export interface SplitSnapshot {
   error: string;
   /** 送るときに使う、頼んだときの設定（戻ったときに入れ直す） */
   repoId: string;
-  model: string;
   limitYen: string;
   limitMin: string;
   title: string;
@@ -30,7 +29,6 @@ export interface SplitInput {
   repoId: string;
   goal: string;
   title: string;
-  model: string;
   limitYen: string;
   limitMin: string;
 }
@@ -42,7 +40,6 @@ const EMPTY: SplitSnapshot = {
   notes: "",
   error: "",
   repoId: "",
-  model: "",
   limitYen: "",
   limitMin: "",
   title: "",
@@ -74,8 +71,8 @@ export function splitSnapshot(): SplitSnapshot {
   return snap;
 }
 
-/** 「頼む」で、先に上のモデルに分けさせるか（2026-12-03 ユーザーの希望：ボタンは「頼む」1 つにし、長い頼みだけ自動で分ける）。
- * 短い頼みは分けずにそのまま頼む（分けるのに上のモデルを 1 回使うため）。長い・何行もある頼みは、いくつもの頼みを書いたことが多い */
+/** 「頼む」で、先に分けさせるか（2026-12-03 ユーザーの希望：ボタンは「頼む」1 つにし、長い頼みだけ自動で分ける）。
+ * 短い頼みは分けずにそのまま頼む（分けるのにモデルを 1 回使うため）。長い・何行もある頼みは、いくつもの頼みを書いたことが多い */
 export const SPLIT_MIN_CHARS = 60;
 export function shouldSplit(goal: string): boolean {
   const g = goal.trim();

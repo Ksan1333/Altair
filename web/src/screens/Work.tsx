@@ -411,8 +411,8 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
     prefill = null;
     return g;
   });
-  const [model, setModel] = useState(() => (s.active && s.model ? s.model : MODELS[0].id));
-  // 1 つの作業の上限（2026-12-02）。空なら設定の既定。計画を上のモデルで書くと、計画だけで 30 円ほどかかる
+  // 作業のモデルは選べない（Altair が決める。2026-12-04 持ち主の決定）。
+  // 1 つの作業の上限（2026-12-02）。空なら設定の既定
   const spend = useData<Spend>("/api/spend");
   const [limitYen, setLimitYen] = useState(() => (s.active ? s.limitYen : ""));
   const [limitMin, setLimitMin] = useState(() => (s.active ? s.limitMin : ""));
@@ -422,7 +422,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const repo = list.find((r) => r.id === repoId) ?? list[0];
-  // 大きな頼みを分けて順に進める（2026-12-03）。上のモデルが分けた案を見て、直してから頼む。
+  // 大きな頼みを分けて順に進める（2026-12-03）。Altair が分けた案を見て、直してから頼む。
   // 分ける途中は lib/split で持つので、画面を移っても分けた結果は消えない（2026-12-03）
   const parts = s.parts;
   const notes = s.notes;
@@ -432,7 +432,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
     if (!repo || !parts) return;
     setBusy(true);
     try {
-      const r = await api<{ tasks: Task[] }>("/api/tasks/batch", { method: "POST", body: { repoId: repo.id, original: s.goal, parts: parts.map((p) => ({ title: p.title.trim(), goal: p.goal.trim() })), model, ...limitBody() } });
+      const r = await api<{ tasks: Task[] }>("/api/tasks/batch", { method: "POST", body: { repoId: repo.id, original: s.goal, parts: parts.map((p) => ({ title: p.title.trim(), goal: p.goal.trim() })), ...limitBody() } });
       toast({ text: `${r.tasks.length} 個の作業に分けて頼みました（上から順に進めます）` });
       live.reload();
       clearSplit();
@@ -448,11 +448,11 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
     e.preventDefault();
     if (!repo || s.splitting) return;
     setError("");
-    // ボタンは「頼む」1 つ。今すぐ頼む長い頼みは、先に上のモデルに分けさせる（2026-12-03 ユーザーの希望）。
+    // ボタンは「頼む」1 つ。今すぐ頼む長い頼みは、先に分けさせる（2026-12-03 ユーザーの希望。2026-12-04 から分けるのもふだんのモデル）。
     // 2 つ以上に分かれたら分け方を見せて確かめ、1 つならそのまま頼む。分けられなかったときも、そのまま 1 つで頼む
     let fallback = "";
     if (start === "now" && shouldSplit(goal)) {
-      await runSplit({ repoId: repo.id, goal: goal.trim(), title: title.trim(), model, limitYen, limitMin });
+      await runSplit({ repoId: repo.id, goal: goal.trim(), title: title.trim(), limitYen, limitMin });
       const r = splitSnapshot();
       if (!r.active) return; // 分けている間に閉じた
       if (r.parts && r.parts.length > 1) return; // 分け方を確かめる枠に替わる
@@ -461,7 +461,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
     }
     setBusy(true);
     try {
-      const t = await api<Task>("/api/tasks", { method: "POST", body: { kind: "edit", repoId: repo.id, title: title.trim(), goal: goal.trim(), model, ...limitBody(), start, startAtMs: start === "at" ? new Date(startAt).getTime() : undefined } });
+      const t = await api<Task>("/api/tasks", { method: "POST", body: { kind: "edit", repoId: repo.id, title: title.trim(), goal: goal.trim(), ...limitBody(), start, startAtMs: start === "at" ? new Date(startAt).getTime() : undefined } });
       toast({ text: t.status === "queued" ? `「${t.title}」を予約しました` : `「${t.title}」を頼みました${fallback}` });
       live.reload();
       onClose();
@@ -548,17 +548,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
               <label className="field">
                 <span>頼むこと</span>
                 <textarea value={goal} rows={4} maxLength={4000} onChange={(e) => setGoal(e.target.value)} placeholder="何をしてほしいか、終わりの形（どうなったら終わりか）" />
-                <span className="sub">長い頼みや何行もある頼みは、今すぐ頼むとき、上のモデルが作業に分けます（分けるのに上のモデルを 1 回使います）。2 つ以上に分かれたら分け方を見せ、上から順に進めます。</span>
-              </label>
-              <label className="field">
-                <span>モデル</span>
-                <select value={model} onChange={(e) => setModel(e.target.value)}>
-                  {MODELS.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
+                <span className="sub">長い頼みや何行もある頼みは、今すぐ頼むとき、Altair が作業に分けます（分けるのにモデルを 1 回使います）。2 つ以上に分かれたら分け方を見せ、上から順に進めます。</span>
               </label>
               <fieldset className="field">
                 <legend>1 つの作業の上限</legend>
@@ -572,7 +562,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
                     分
                   </label>
                 </div>
-                <span className="sub">空なら設定の既定（{yen(spend.data?.budget.taskYen ?? 30)}・{spend.data?.budget.taskMin ?? 30} 分）。計画を上のモデルで書くと、計画だけで 30 円ほどかかります。分けて頼むときは、分けた作業それぞれの上限です。</span>
+                <span className="sub">空なら設定の既定（{yen(spend.data?.budget.taskYen ?? 30)}・{spend.data?.budget.taskMin ?? 30} 分）。分けて頼むときは、分けた作業それぞれの上限です。</span>
               </fieldset>
               <fieldset className="field">
                 <legend>始める時刻</legend>

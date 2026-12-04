@@ -437,7 +437,8 @@ pub async fn answer_plan(
         },
         &json!({ "note": note }),
     );
-    // 上のモデルは計画だけ。手を動かすのは普段の安いモデル（計画が詳しければ足りる。上のモデルは 1 回が数倍高い）
+    // 手を動かすのは普段の安いモデル。2026-12-04 から作業のモデルは選べず計画もふだんのモデルなので、ここを通るのは
+    // 前の版で上のモデルに計画を書かせ、承認を待っていた作業だけ（上のモデルは 1 回が数倍高い）
     let t = if approve && t.model != crate::opencode::config::DEFAULT_MODEL {
         let cheap = crate::opencode::config::DEFAULT_MODEL;
         app.store.set_task_model(id, cheap).map_err(fail)?;

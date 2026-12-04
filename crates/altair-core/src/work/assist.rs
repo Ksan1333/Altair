@@ -307,7 +307,6 @@ pub async fn run(app: &Shared, name: &str, arguments: &str, local_chat: bool) ->
                         .take(100)
                         .collect(),
                     goal: args["goal"].as_str().unwrap_or_default().to_string(),
-                    model: None,
                     limit_yen: None,
                     limit_min: None,
                     start: super::Start::Now,

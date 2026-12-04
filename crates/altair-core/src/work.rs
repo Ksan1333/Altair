@@ -43,8 +43,6 @@ pub struct EditRequest {
     pub repo_id: String,
     pub title: String,
     pub goal: String,
-    /// 「プロバイダー/モデル」。None なら普段のモデル（DeepSeek）
-    pub model: Option<String>,
     /// None なら設定の 1 つの作業の上限
     pub limit_yen: Option<i64>,
     /// 時間の上限（分）。None なら設定の既定
@@ -238,17 +236,9 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
         return Err(WorkError::Refused(why));
     }
     let settings = app.settings();
-    // 計画もふだんのモデルで書く（2026-12-04 持ち主の決定。承認なしに上のモデルへ切り替えない）。
-    // 上のモデルを使うのは、持ち主が選んだときと、確認に落ちたあとの承認つきのやり直し（flow::retry）だけ
-    let model = check_model(
-        app,
-        &repo,
-        req.model
-            .as_deref()
-            .map(str::trim)
-            .filter(|m| !m.is_empty())
-            .unwrap_or(config::DEFAULT_MODEL),
-    )?;
+    // 作業のモデルは持ち主が選ばず、Altair が決める（2026-12-04 持ち主の決定）。計画も実装もふだんのモデルで、
+    // 上のモデルを使うのは、確認に落ちたあとの承認つきのやり直し（3+2。flow::retry）だけ
+    let model = check_model(app, &repo, config::DEFAULT_MODEL)?;
     if let Some(y) = req.limit_yen
         && !(1..=100_000).contains(&y)
     {

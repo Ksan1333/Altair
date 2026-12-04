@@ -798,7 +798,6 @@ pub async fn accept(
             repo_id,
             title: p.title.clone(),
             goal: p.goal.clone(),
-            model: None,
             limit_yen: None,
             limit_min: None,
             start: Start::Now,

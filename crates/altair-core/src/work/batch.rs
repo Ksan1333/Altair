@@ -1,6 +1,6 @@
 //! 大きな頼みを分けて順に進める（2026-12-03 ユーザーの希望）。
 //!
-//! - 分ける：上のモデル（[`super::UPPER_MODEL`]）に、頼みの文だけを渡して、1 つずつ確かめて取り込める作業に分けさせる
+//! - 分ける：ふだんのモデル（2026-12-04 から。前は上のモデル）に、頼みの文だけを渡して、1 つずつ確かめて取り込める作業に分けさせる
 //!   （リポジトリの中身は渡さない。中身を読むのは、作業ごとの計画の段）。持ち主が分け方を見て、直してから頼む
 //! - 進める：分けた作業は 1 つ目だけを始め、残りは順番待ちで置く。前の作業が終わって取り込まれたら（done）、見張りが次を始める。
 //!   前の作業が止まっている・失敗した間は、次は始めない（「今すぐ始める」で飛ばせる）
@@ -94,8 +94,9 @@ pub async fn split(
             "頼むことは 1〜20,000 文字で入れてください".into(),
         ));
     }
-    // 送り先が「ローカルだけ」などのリポジトリの頼みは、外のモデルに出さない
-    let model = check_model(app, repo, super::UPPER_MODEL)?;
+    // 送り先が「ローカルだけ」などのリポジトリの頼みは、外のモデルに出さない。
+    // 分けるのもふだんのモデル（2026-12-04 持ち主の決定：承認なしに上のモデルを使わない。G-10）
+    let model = check_model(app, repo, crate::opencode::config::DEFAULT_MODEL)?;
     let (provider, model_id) = model.split_once('/').unwrap_or_default();
     let link = app
         .chat_link()
@@ -144,7 +145,6 @@ pub async fn start_batch(
     repo_id: &str,
     parts: &[Part],
     original: Option<&str>,
-    model: Option<&str>,
     limits: (Option<i64>, Option<i64>),
 ) -> Result<Vec<Task>, WorkError> {
     if parts.is_empty() || parts.len() > PARTS_MAX {
@@ -165,7 +165,6 @@ pub async fn start_batch(
             repo_id: repo_id.to_string(),
             title: p.title.clone(),
             goal: p.goal.clone(),
-            model: model.map(str::to_string),
             limit_yen: limits.0,
             limit_min: limits.1,
             start: Start::Now,
