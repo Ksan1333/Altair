@@ -166,11 +166,18 @@ try {
     { worktree: merged.json.worktree, exists: fs.existsSync(t.worktree), result: merged.json.result },
   );
   const retainedBranch = git(t.worktree, "branch", "--show-current");
-  check("push 後も作業ブランチを保持する", retainedBranch.length > 0, retainedBranch);
+  check("push 後もタスク記録どおりの作業ブランチを保持する",
+    retainedBranch === t.branch && merged.json.branch === t.branch,
+    { expected: t.branch, worktree: retainedBranch, task: merged.json.branch });
+  const branchRef = `refs/heads/${t.branch}`;
+  check("push 後も元リポジトリの作業ブランチ参照を保持する",
+    git(repo, "show-ref", "--verify", "--hash", branchRef).length === 40, branchRef);
   const discarded = await api("vega", "POST", `/api/tasks/${id}/discard`);
-  check("明示的な discard を選んだ場合だけ worktree と DB のパスを削除する",
-    discarded.status === 200 && discarded.json.worktree === null && !fs.existsSync(t.worktree),
-    { status: discarded.status, worktree: discarded.json?.worktree, exists: fs.existsSync(t.worktree) });
+  let branchStillExists = true;
+  try { git(repo, "show-ref", "--verify", "--quiet", branchRef); } catch { branchStillExists = false; }
+  check("明示的な discard だけが worktree・DB パス・ブランチ参照を削除する",
+    discarded.status === 200 && discarded.json.worktree === null && !fs.existsSync(t.worktree) && !branchStillExists,
+    { status: discarded.status, worktree: discarded.json?.worktree, exists: fs.existsSync(t.worktree), branchStillExists });
   check("使った金額が円で出て、上限より下", merged.json.yen > 0 && merged.json.yen < 200, { yen: merged.json.yen });
   const n3 = await waitNotice("終わりました");
   check("終わったことが Vega の知らせの履歴に出る", n3?.body.includes("push しました"), n3?.body);
