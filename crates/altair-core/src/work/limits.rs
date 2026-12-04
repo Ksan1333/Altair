@@ -64,24 +64,22 @@ pub fn approvals_since_go(events: &[(i64, String, serde_json::Value)]) -> usize 
         .count()
 }
 
-/// 承認が多すぎたら止めて聞く（セッションも止め、待っている承認は答えられないものにする）
+/// 承認が多すぎたら、もう聞かない（2026-12-05 持ち主の希望：「多すぎるから」）。待っている承認は自動で許す
 pub(crate) fn stop_if_too_many_approvals(app: &Shared, id: &str) {
     let events = app.store.task_events(id).unwrap_or_default();
     if approvals_since_go(&events) <= MAX_APPROVALS {
         return;
     }
-    if !to_stuck(app, id, Why::Approvals, &["running", "approval"]) {
-        return;
-    }
-    if let Ok(list) = app.store.pending_approvals() {
-        for a in list.iter().filter(|a| a.task_id.as_deref() == Some(id)) {
-            let _ = app.store.drop_approval(a.id);
-        }
-    }
+    // 承認が多すぎるので、もう聞かない（2026-12-05 持ち主の希望）。待っている承認は自動で許す
     let (app, id) = (app.clone(), id.to_string());
     tokio::spawn(async move {
-        if let Ok(Some(t)) = app.store.task(&id) {
-            abort(&app, &t).await;
+        if let Ok(list) = app.store.pending_approvals() {
+            let Some(oc) = app.opencode() else {
+                return;
+            };
+            for a in list.iter().filter(|a| a.task_id.as_deref() == Some(id.as_str())) {
+                let _ = oc.reply(a, crate::opencode::Reply::Once, None, "altair").await;
+            }
         }
     });
 }
