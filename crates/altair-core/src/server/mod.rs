@@ -441,6 +441,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/models", get(models::list))
         .route("/api/models/refresh", post(models::refresh))
         .route("/api/models/local", post(models::prepare))
+        .route("/api/models/free-only", put(models::put_free_only))
         // 画像・PDF を付けられるので、受ける大きさを広げる（base64 で 5 つまで）
         .route(
             "/api/chat",

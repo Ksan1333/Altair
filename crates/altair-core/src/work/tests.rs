@@ -1602,6 +1602,33 @@ async fn 作業のモデルはルーターが決めて判断を残し_ふだん�
 }
 
 #[tokio::test]
+async fn ゼロ円だけの設定なら送り先が制限なしでも準備したローカルで作業する() {
+    use crate::ai::capability::{Fact, ModelCaps, Source};
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    let later = || EditRequest {
+        start: Start::At(crate::now_ms() + 3_600_000),
+        ..req(&repo)
+    };
+    // ふだんは有料のふだんのモデルで作業する
+    let t = start_edit(&st, later()).await.unwrap();
+    assert_eq!(t.model, crate::opencode::config::DEFAULT_MODEL);
+    // 0 円だけの設定にすると、送り先が「制限なし」でも準備したローカルで作業する
+    st.update_settings(|s| s.free_only = true).unwrap();
+    let m = ModelCaps {
+        tool_calling: Fact::known(true, Source::Probe, Some(1)),
+        context_tokens: Fact::known(32_768, Source::Provider, Some(1)),
+        ..ModelCaps::new("local/altair-q:32k")
+    };
+    st.store.put_model_caps(&m, Source::Probe, 1).unwrap();
+    let t = start_edit(&st, later()).await.unwrap();
+    assert_eq!(t.model, "local/altair-q:32k");
+    let rows = st.store.routing_decisions(10).unwrap();
+    assert_eq!(rows[0].1.as_deref(), Some("local/altair-q:32k"));
+    assert!(rows[0].2.contains("ローカルのモデル"), "{}", rows[0].2);
+}
+
+#[tokio::test]
 async fn 今月の上限に達したら有料のモデルでは作業を作らない() {
     let dir = tempfile::tempdir().unwrap();
     let (st, repo) = app_with(dir.path(), "open");

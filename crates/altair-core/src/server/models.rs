@@ -38,7 +38,29 @@ pub fn view(m: &ModelCaps) -> Value {
 pub async fn list(_caller: Caller, State(st): State<Shared>) -> Json<Value> {
     let table = crate::ai::models(&st);
     let models: Vec<Value> = table.values().map(view).collect();
-    Json(json!({ "models": models, "localContext": ollama::LOCAL_CTX }))
+    Json(json!({
+        "models": models,
+        "localContext": ollama::LOCAL_CTX,
+        "freeOnly": st.settings().free_only,
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FreeOnlyInput {
+    free_only: bool,
+}
+
+/// 作業・会話を 0 円のモデルだけで行うかを変える（PC の窓からだけ）
+pub async fn put_free_only(
+    _owner: Owner,
+    State(st): State<Shared>,
+    Json(p): Json<FreeOnlyInput>,
+) -> ApiResult<Json<Value>> {
+    let s = st
+        .update_settings(|s| s.free_only = p.free_only)
+        .map_err(ApiError::internal)?;
+    Ok(Json(json!({ "freeOnly": s.free_only })))
 }
 
 pub async fn refresh(_owner: Owner, State(st): State<Shared>) -> ApiResult<Json<Value>> {

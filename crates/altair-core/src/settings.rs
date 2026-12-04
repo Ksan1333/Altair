@@ -297,6 +297,9 @@ pub struct Settings {
     pub work_root: String,
     /// 作業を頼んだら、先に計画を書かせて承認を待つか（7 章。慣れたら false で省ける）
     pub plan_first: bool,
+    /// 作業・会話・付き物を、0 円のモデル（主に準備したローカルのモデル）だけで行うか。
+    /// ルーターが決めるものだけに効き、持ち主が選んだモデルは変えない
+    pub free_only: bool,
     /// いつものモデルが使えないときに、0 円のモデルへ切り替える（Issue #3）
     pub fallback: Fallback,
     /// 「見てから」のリポジトリでも、変えたのがテストと文書だけなら、確認が通ったら聞かずに取り込むか（2026-12-01 から既定で取り込む）
@@ -321,6 +324,7 @@ impl Default for Settings {
             work_user: String::new(),
             work_root: r"C:\AltairWork".into(),
             plan_first: true,
+            free_only: false,
             fallback: Fallback::default(),
             auto_merge_safe: !cfg!(test),
             max_running: 2,
@@ -423,6 +427,18 @@ mod tests {
         );
         assert_eq!(old.port, 8790);
         assert!(old.prices.is_empty() && old.cn_holidays.is_empty());
+        assert!(!old.free_only);
+    }
+
+    #[test]
+    fn ゼロ円だけの設定はfree_onlyで読み書きする() {
+        let s: Settings = serde_json::from_str(r#"{"freeOnly":true}"#).unwrap();
+        assert!(s.free_only);
+        assert!(!Settings::default().free_only);
+        assert_eq!(
+            serde_json::to_value(&s).unwrap()["freeOnly"],
+            serde_json::json!(true)
+        );
     }
 
     #[test]

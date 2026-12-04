@@ -59,11 +59,16 @@ pub fn route(
     let prices = crate::pricing::price_table(&s.prices);
     let (y, m) = crate::clock::month_jst(now);
     let (from, to) = crate::clock::month_range_jst(y, m);
+    // 0 円のモデルだけの設定なら、有料のモデルを使わない（今月の残りを 0 円として扱う）
     // 円の換算が正しくなければ、今月の残りは分からない（有料のモデルを使わない）
-    let month_left_yen = (s.yen_per_usd.is_finite() && s.yen_per_usd > 0.0)
-        .then(|| app.store.api_usd_between(from, to).ok())
-        .flatten()
-        .map(|usd| f64::from(s.budget.monthly_yen) - usd * s.yen_per_usd);
+    let month_left_yen = if s.free_only {
+        Some(0.0)
+    } else {
+        (s.yen_per_usd.is_finite() && s.yen_per_usd > 0.0)
+            .then(|| app.store.api_usd_between(from, to).ok())
+            .flatten()
+            .map(|usd| f64::from(s.budget.monthly_yen) - usd * s.yen_per_usd)
+    };
     let health = router::health_of(
         &app.store
             .recent_calls(now - HEALTH_WINDOW_MS)

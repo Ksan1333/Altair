@@ -898,7 +898,7 @@ function toolText(f: Fact<boolean>): string {
 function ModelSettings() {
   const live = useLive();
   const toast = useToast();
-  const list = useData<{ models: ModelInfo[]; localContext: number }>("/api/models");
+  const list = useData<{ models: ModelInfo[]; localContext: number; freeOnly: boolean }>("/api/models");
   const [busy, setBusy] = useState<string | null>(null);
   const models = list.data?.models ?? [];
   const cloud = models.filter((m) => m.caps.location === "cloud");
@@ -908,6 +908,18 @@ function ModelSettings() {
     try {
       const r = await api<never>(path, { method: "POST", body });
       toast({ text: done(r) });
+    } catch (e) {
+      toast({ text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(null);
+      list.reload();
+    }
+  };
+  const saveFreeOnly = async (v: boolean) => {
+    setBusy("free-only");
+    try {
+      await api<{ freeOnly: boolean }>("/api/models/free-only", { method: "PUT", body: { freeOnly: v } });
+      toast({ text: v ? "0 円のモデルだけで行うようにしました" : "0 円のモデルだけにするのをやめました" });
     } catch (e) {
       toast({ text: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -952,6 +964,18 @@ function ModelSettings() {
       <section className="section">
         <h3>外のモデル</h3>
         <p className="sub">作業のモデルは Altair が決めます。分からない能力は使える扱いにしません。</p>
+        {!live.vega && (
+          <label className="radio">
+            <input
+              type="checkbox"
+              checked={list.data?.freeOnly ?? false}
+              disabled={busy !== null}
+              onChange={(e) => void saveFreeOnly(e.target.checked)}
+            />
+            作業は 0 円のモデルだけで行う（ローカルのモデルを準備してください）
+          </label>
+        )}
+        <p className="sub">入れると、送り先が「制限なし」のリポジトリでも、準備したローカルのモデルで作業します。使えるローカルのモデルがなければ作業は頼めません。</p>
         {cloud.length > 0 && <ul className="rows">{cloud.map(row)}</ul>}
       </section>
       <section className="section">

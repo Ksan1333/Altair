@@ -270,6 +270,52 @@ async fn 見た目を変えたら設定のファイルに書く() {
 }
 
 #[tokio::test]
+async fn モデルの設定でゼロ円だけの切り替えを保存する() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let st = AppState::new(
+        Store::open_in_memory().unwrap(),
+        Settings::default(),
+        Some(path.clone()),
+        Some(OWNER.into()),
+    );
+    st.set_tailscale_login(Some(LOGIN.into()));
+    let token = auth::new_secret();
+    st.store
+        .add_device("[端末名]", &auth::hash_secret(&token))
+        .unwrap();
+    let device = format!("{TOKEN_COOKIE}={token}");
+    // Vega からは変えられない
+    let (s, _, _) = send(
+        &st,
+        LOOPBACK,
+        json_req("PUT", "/api/models/free-only", &device).header(TS_LOGIN_HEADER, LOGIN),
+        Body::from(r#"{"freeOnly":true}"#),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert!(!st.settings().free_only);
+    // PC の窓から変えると、返り値・設定・一覧に出る
+    let (s, _, j) = send(
+        &st,
+        LOOPBACK,
+        json_req("PUT", "/api/models/free-only", &owner_cookie()),
+        Body::from(r#"{"freeOnly":true}"#),
+    )
+    .await;
+    assert_eq!((s, j["freeOnly"].clone()), (StatusCode::OK, json!(true)));
+    assert!(Settings::load(&path).unwrap().free_only);
+    let (s, _, j) = send(
+        &st,
+        LOOPBACK,
+        get("/api/models").header(header::COOKIE, owner_cookie()),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!((s, j["freeOnly"].clone()), (StatusCode::OK, json!(true)));
+}
+
+#[tokio::test]
 async fn ない_api_は_json_の_404() {
     let (s, _, j) = send(&state(), LOOPBACK, get("/api/nothing/here"), Body::empty()).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
