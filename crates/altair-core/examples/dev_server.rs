@@ -412,7 +412,11 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
         None,
         "sample-request-1",
         "bash",
-        &json!({ "command": "npm install date-fns", "patterns": ["npm install date-fns"] }),
+        &json!({
+            "command": "npm install date-fns",
+            "patterns": ["npm install date-fns"],
+            "danger": altair_core::opencode::config::danger_of("npm install date-fns"),
+        }),
     )?;
     s.conn().execute(
         "UPDATE approvals SET created_ms = ?1",

@@ -263,7 +263,10 @@ pub fn from_event(
         "approval.asked" => Notice::new(
             "approval",
             format!("承認待ち：{title}"),
-            "エージェントがコマンドの許可を求めています",
+            body["danger"].as_str().map_or_else(
+                || "エージェントがコマンドの許可を求めています".to_string(),
+                |d| format!("エージェントが危ないかもしれないコマンドの許可を求めています：{d}"),
+            ),
             key,
         )
         .urgent(),

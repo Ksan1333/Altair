@@ -39,6 +39,8 @@ pub enum Prepared {
         rebased: bool,
     },
     Blocked(Blocked),
+    /// 最新と衝突したので、衝突の印つきの merge の途中で残した（エージェントに直させる）。衝突したファイル
+    Resolve(Vec<String>),
 }
 
 fn g(wt: &git::Wt, args: &[&str]) -> Result<String, String> {
@@ -52,7 +54,92 @@ pub fn is_workflow(path: &str) -> bool {
         .starts_with(".github/workflows/")
 }
 
-/// コミットし、origin の既定のブランチに rebase し、ワークフローを確かめる（push はしない）
+/// Altair の名前でコミットする（作業用ユーザーの git に名前がなくても通るように）
+fn commit_as_altair(wt: &git::Wt, msg: &str) -> Result<String, String> {
+    g(
+        wt,
+        &[
+            "-c",
+            "user.name=Altair",
+            "-c",
+            "user.email=altair@localhost.invalid",
+            "commit",
+            "--quiet",
+            "--no-verify",
+            "-m",
+            msg,
+        ],
+    )
+    .or_else(|_| g(wt, &["commit", "--quiet", "--no-verify", "-m", msg]))
+}
+
+/// 衝突の印（`<<<<<<< `・`>>>>>>> `）が残っているファイル（今の変更と、まだ解いていないファイルから探す）
+pub fn conflict_markers(wt: &git::Wt) -> Vec<String> {
+    let mut files: Vec<String> = Vec::new();
+    for args in [
+        &["diff", "--name-only", "--diff-filter=U"][..],
+        &["diff", "--name-only", "HEAD"][..],
+    ] {
+        for f in g(wt, args).unwrap_or_default().lines().map(str::trim) {
+            if !f.is_empty() && !files.iter().any(|x| x == f) {
+                files.push(f.to_string());
+            }
+        }
+    }
+    files
+        .into_iter()
+        .filter(|f| {
+            std::fs::read(wt.dir.join(f)).is_ok_and(|b| {
+                String::from_utf8_lossy(&b).lines().any(|l| {
+                    l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ") || l == "<<<<<<<"
+                })
+            })
+        })
+        .collect()
+}
+
+/// 取り込みの途中（merge の途中）か
+fn merging(wt: &git::Wt) -> bool {
+    g(wt, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok()
+}
+
+/// `onto` からの作業の変更を、1 つのコミットにまとめる（merge のコミットを含む履歴を、rebase で衝突させずに積み直すため）。
+/// 件名は作業の commit の件名から（いちばん古い件名。ほかにもあれば「ほか N 件」）
+fn squash_onto(wt: &git::Wt, onto: &str, title: &str, task_id: &str) -> Result<(), String> {
+    let subjects = g(
+        wt,
+        &[
+            "log",
+            "--no-merges",
+            "--format=%s",
+            &format!("{onto}..HEAD"),
+        ],
+    )?;
+    let head = summary_of(&subjects);
+    let head = if head.is_empty() {
+        title.to_string()
+    } else {
+        head
+    };
+    let list: Vec<String> = subjects
+        .lines()
+        .rev()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|l| format!("- {l}"))
+        .collect();
+    let msg = format!(
+        "{head}\n\nAltair の作業 {task_id}（最新の既定のブランチとの衝突を直し、1 つにまとめた）\n\n{}",
+        list.join("\n")
+    );
+    g(wt, &["reset", "--soft", onto])?;
+    commit_as_altair(wt, &msg)?;
+    Ok(())
+}
+
+/// コミットし、origin の既定のブランチに rebase し、ワークフローを確かめる（push はしない）。
+/// `keep_conflict` なら、衝突したとき最新を merge した途中の形（衝突の印つき）で残し、[`Prepared::Resolve`] を返す
+/// （エージェントに直させる。2026-12-04「コンフリクトしたときに頼み直さないといけないので自動でできるように」）
 pub fn prepare(
     wt: &git::Wt,
     default_branch: &str,
@@ -60,26 +147,29 @@ pub fn prepare(
     title: &str,
     task_id: &str,
     allow_workflow: bool,
+    keep_conflict: bool,
 ) -> Result<Prepared, String> {
-    // 2. まだコミットしていない変更
-    if !g(wt, &["status", "--porcelain"])?.trim().is_empty() {
+    // 前の衝突を直している途中なら、印が残っていないかを先に見る（印ごとコミットしない）
+    let mid_merge = merging(wt);
+    if mid_merge {
+        let left = conflict_markers(wt);
+        if !left.is_empty() {
+            return Ok(if keep_conflict {
+                Prepared::Resolve(left)
+            } else {
+                Prepared::Blocked(Blocked::Conflict(left))
+            });
+        }
+    }
+    // 2. まだコミットしていない変更（merge の途中なら、直した中身で merge を終える）
+    if !g(wt, &["status", "--porcelain"])?.trim().is_empty() || mid_merge {
         g(wt, &["add", "-A"])?;
-        let msg =
-            format!("{title}\n\nAltair の作業 {task_id}（モデルがコミットしていなかった変更）");
-        g(
-            wt,
-            &[
-                "-c",
-                "user.name=Altair",
-                "-c",
-                "user.email=altair@localhost.invalid",
-                "commit",
-                "--quiet",
-                "-m",
-                &msg,
-            ],
-        )
-        .or_else(|_| g(wt, &["commit", "--quiet", "-m", &msg]))?;
+        let msg = if mid_merge {
+            format!("最新の {default_branch} を取り込み、衝突を直した\n\nAltair の作業 {task_id}")
+        } else {
+            format!("{title}\n\nAltair の作業 {task_id}（モデルがコミットしていなかった変更）")
+        };
+        commit_as_altair(wt, &msg)?;
     }
     if g(wt, &["rev-list", "--count", &format!("{base}..HEAD")])?.trim() == "0" {
         return Ok(Prepared::Nothing);
@@ -102,6 +192,22 @@ pub fn prepare(
         wt,
         &["update-ref", &format!("refs/remotes/{remote}"), &target],
     );
+    // 作業の履歴に merge のコミット（前に衝突を直したときのもの・エージェントが取り込んだもの）があれば、
+    // 分かれた所から 1 つにまとめる。rebase は merge を捨てて元のコミットを積み直すので、同じ衝突をくり返すため
+    let mb = g(wt, &["merge-base", "HEAD", &target])?.trim().to_string();
+    if !g(wt, &["rev-list", "--merges", &format!("{mb}..HEAD")])?
+        .trim()
+        .is_empty()
+    {
+        squash_onto(wt, &mb, title, task_id)?;
+    }
+    let unmerged = |wt: &git::Wt| -> Vec<String> {
+        g(wt, &["diff", "--name-only", "--diff-filter=U"])
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    };
     let rebased = g(wt, &["merge-base", "--is-ancestor", &target, "HEAD"]).is_err();
     if rebased
         && g(
@@ -118,13 +224,39 @@ pub fn prepare(
         )
         .is_err()
     {
-        let files: Vec<String> = g(wt, &["diff", "--name-only", "--diff-filter=U"])
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_string)
-            .collect();
+        let files = unmerged(wt);
         let _ = g(wt, &["rebase", "--abort"]);
-        return Ok(Prepared::Blocked(Blocked::Conflict(files)));
+        // コミットを 1 つずつ積むと衝突しても、まとめて merge すれば衝突しないことがある（途中の形だけがぶつかる）。
+        // merge で通れば、1 つにまとめて最新の上に置く（履歴はまっすぐのまま）
+        let merged = g(
+            wt,
+            &[
+                "-c",
+                "user.name=Altair",
+                "-c",
+                "user.email=altair@localhost.invalid",
+                "merge",
+                "--no-ff",
+                "--no-edit",
+                "--quiet",
+                &target,
+            ],
+        )
+        .is_ok();
+        if merged {
+            squash_onto(wt, &target, title, task_id)?;
+        } else {
+            let files = {
+                let f = unmerged(wt);
+                if f.is_empty() { files } else { f }
+            };
+            if keep_conflict {
+                // 衝突の印つきの merge の途中で残し、エージェントに直させる
+                return Ok(Prepared::Resolve(files));
+            }
+            let _ = g(wt, &["merge", "--abort"]);
+            return Ok(Prepared::Blocked(Blocked::Conflict(files)));
+        }
     }
     // 4. ワークフロー（足した・変えた・消したもの全部）
     let changed = g(
@@ -191,7 +323,7 @@ fn blocked_text(b: &Blocked) -> (Why, String) {
         Blocked::Conflict(files) => (
             Why::Conflict,
             format!(
-                "既定のブランチの最新に rebase すると衝突します（{}）。直してからもう一度取り込むか、やめるかを選んでください",
+                "既定のブランチの最新と衝突します（{}）。エージェントに直させる回数（{MAX_CONFLICT_FIXES} 回）を使い切ったか、直させられませんでした。直してからもう一度取り込むか、やめるかを選んでください",
                 list(files)
             ),
         ),
@@ -313,6 +445,71 @@ pub fn safe_change(paths: &[String]) -> bool {
 }
 
 /// 準備して、「自動」か承認済みなら push まで進める
+/// 最新との衝突を、エージェントに直させる回数（作業ごと。超えたら今までどおり止めて聞く）
+pub const MAX_CONFLICT_FIXES: usize = 3;
+
+/// これまでに衝突を直させた回数
+pub fn autofix_count(app: &AppState, id: &str) -> usize {
+    app.store
+        .task_events(id)
+        .unwrap_or_default()
+        .iter()
+        .filter(|(_, k, _)| k == "merge.autofix")
+        .count()
+}
+
+/// 衝突を直させる頼み（git は使わせない。仕上げ・取り込みは Altair が行う）
+pub fn resolve_request(default_branch: &str, files: &[String]) -> String {
+    format!(
+        "既定のブランチ（{default_branch}）が進んでいたので、Altair が最新の {default_branch} をこの作業に取り込みましたが、次のファイルが衝突しました：\n{}\n\n\
+         それぞれのファイルの `<<<<<<<`・`=======`・`>>>>>>>` の印の所を、両方の変更の意図が生きるように直し、印を全部消してください。\
+         最新の {default_branch} の変更を消したり、この作業で変えたことを捨てたりしないでください。\n\
+         git のコマンド（pull・fetch・merge・rebase・commit・checkout・reset・stash など）は使わないでください。最新の取り込みと仕上げは Altair が行います。\
+         直し終わったら、手短に何をどう合わせたかを書いて終えてください。そのあと Altair が確認のコマンドを回して取り込みます。",
+        files
+            .iter()
+            .map(|f| format!("- {f}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    )
+}
+
+/// 衝突の印つきで残した worktree を、作業のセッションのエージェントに直させる（終わると確認→取り込みに戻る）
+async fn resolve_conflict(app: &Shared, t: &Task, default_branch: &str, files: &[String]) {
+    let id = &t.id;
+    if !app
+        .store
+        .set_task_status(id, "running", &["merging"], None)
+        .unwrap_or(false)
+    {
+        return;
+    }
+    let attempt = autofix_count(app, id) + 1;
+    tracing::info!("作業 {id} が最新と衝突したので、エージェントに直させます（{attempt} 回目）");
+    let _ = app.store.add_task_event(
+        id,
+        "merge.autofix",
+        &json!({ "attempt": attempt, "files": files }),
+    );
+    if let Err(e) = super::flow::prompt(
+        app,
+        t,
+        crate::opencode::AGENT,
+        &resolve_request(default_branch, files),
+    )
+    .await
+    {
+        tracing::warn!("作業 {id} の衝突を直させられません: {e}");
+        if app
+            .store
+            .set_task_status(id, "merging", &["running"], None)
+            .unwrap_or(false)
+        {
+            stuck(app, id, &Blocked::Conflict(files.to_vec()));
+        }
+    }
+}
+
 /// 取り込み（rebase・確かめ・push）は 1 件ずつ（同時に取り込むと、あとの push が先の push に追い越されて断られる）
 static MERGE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -342,8 +539,20 @@ async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Re
             .unwrap_or_default()
             .iter()
             .any(|(_, k, _)| k == "merge.workflow_ok");
+    // 衝突したら、エージェントに直させる（決まった回数まで。セッションがある作業だけ）
+    let keep_conflict = t.oc_session.is_some()
+        && app.opencode().is_some()
+        && autofix_count(app, id) < MAX_CONFLICT_FIXES;
     let prepared = tokio::task::spawn_blocking(move || {
-        prepare(&wt2, &branch2, &base, &title, &tid, allow_workflow)
+        prepare(
+            &wt2,
+            &branch2,
+            &base,
+            &title,
+            &tid,
+            allow_workflow,
+            keep_conflict,
+        )
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -360,6 +569,10 @@ async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Re
         }
         Prepared::Blocked(b) => {
             stuck(app, id, &b);
+            return Ok(());
+        }
+        Prepared::Resolve(files) => {
+            resolve_conflict(app, &t, &branch, &files).await;
             return Ok(());
         }
         Prepared::Ready { rebased } => rebased,

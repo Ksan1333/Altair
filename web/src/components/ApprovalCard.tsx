@@ -72,6 +72,7 @@ export function ApprovalCard({
           {where} <code className="approval-cmd">{detail}</code> を{approval.kind === "bash" ? "実行して" : "使って"}よいですか？
         </p>
       )}
+      {typeof approval.body.danger === "string" && <p className="approval-danger">{approval.body.danger}</p>}
       {taskTitle && <p className="sub approval-why">作業「{taskTitle}」が求めています。</p>}
       {rejecting && (
         <label className="approval-reason">

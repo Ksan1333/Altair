@@ -122,6 +122,20 @@ pub fn text(kind: &str, body: &Value) -> Option<String> {
             "上のモデルでのやり直しは選ばれませんでした（{}）",
             s("choice")
         ),
+        // 取り込みの出来事のうち、自動で衝突を直させたもの（2026-12-04）
+        "merge.autofix" => format!(
+            "既定のブランチの最新と衝突したので、最新を取り込んでエージェントに直させています（{} 回目。{}）",
+            body["attempt"].as_i64().unwrap_or(1),
+            body["files"]
+                .as_array()
+                .map(|a| a
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .take(5)
+                    .collect::<Vec<_>>()
+                    .join("・"))
+                .unwrap_or_default()
+        ),
         _ => return None,
     })
 }

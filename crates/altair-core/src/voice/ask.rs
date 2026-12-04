@@ -75,8 +75,13 @@ pub fn announcement(
         "approval.asked" => {
             let (id, cmd) = command?;
             // 字幕にはコマンドを出し、読み上げでは「このコマンド」と言う（reading.rs）
+            // 危ないコマンドなら、どういう処理かを先に言う（2026-12-04）
+            let why = body["danger"]
+                .as_str()
+                .map(|d| format!("{d}。"))
+                .unwrap_or_default();
             Some((
-                format!("`{}` を実行してよいですか？", short_command(cmd)),
+                format!("{why}`{}` を実行してよいですか？", short_command(cmd)),
                 Some(Ask::Command { approval_id: id }),
             ))
         }

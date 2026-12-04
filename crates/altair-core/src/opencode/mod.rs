@@ -921,16 +921,36 @@ pub(crate) fn handle_event(app: &Shared, ev: &Event) {
                     body[key] = json!(cut(v, 2000));
                 }
             }
+            // 危ないコマンドなら、どういう処理かを添える（2026-12-04。承認のカード・知らせ・声に出す）
+            if kind == "bash" {
+                let text = p["metadata"]["command"].as_str().map_or_else(
+                    || {
+                        p["patterns"]
+                            .as_array()
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(Value::as_str)
+                                    .collect::<Vec<_>>()
+                                    .join(" && ")
+                            })
+                            .unwrap_or_default()
+                    },
+                    str::to_string,
+                );
+                if let Some(d) = config::danger_of(&text) {
+                    body["danger"] = json!(d);
+                }
+            }
             app.store
                 .add_approval(task.as_deref(), session, request_id, kind, &body)
                 .and_then(|id| match (id, &task) {
                     (Some(id), Some(t)) => {
                         tracing::info!("承認を待っています（{kind}。作業 {t}）");
-                        app.store.add_task_event(
-                            t,
-                            "approval.asked",
-                            &json!({ "approvalId": id, "kind": kind }),
-                        )
+                        let mut ev = json!({ "approvalId": id, "kind": kind });
+                        if let Some(d) = body.get("danger") {
+                            ev["danger"] = d.clone();
+                        }
+                        app.store.add_task_event(t, "approval.asked", &ev)
                     }
                     _ => Ok(()),
                 })

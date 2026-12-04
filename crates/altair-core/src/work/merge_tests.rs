@@ -86,7 +86,7 @@ fn コミットしてpushし_originとそろう() {
     // モデルがコミットしなかった変更は Altair がコミットする
     std::fs::write(r.wt.join("new.txt"), "a\n").unwrap();
     assert_eq!(
-        prepare(&r.w, "main", &r.base, "[題名]", "t1", false).unwrap(),
+        prepare(&r.w, "main", &r.base, "[題名]", "t1", false, false).unwrap(),
         Prepared::Ready { rebased: false }
     );
     assert!(
@@ -103,7 +103,7 @@ fn コミットしてpushし_originとそろう() {
 fn 変更がなければ取り込まない() {
     let r = repos();
     assert_eq!(
-        prepare(&r.w, "main", &r.base, "t", "t1", false).unwrap(),
+        prepare(&r.w, "main", &r.base, "t", "t1", false, false).unwrap(),
         Prepared::Nothing
     );
 }
@@ -117,7 +117,7 @@ fn originが進んでいたらrebaseしてからpushする() {
     std::fs::write(r.wt.join("mine.txt"), "m\n").unwrap();
     commit(&r.wt, "作業の変更");
     assert_eq!(
-        prepare(&r.w, "main", &r.base, "t", "t1", false).unwrap(),
+        prepare(&r.w, "main", &r.base, "t", "t1", false, false).unwrap(),
         Prepared::Ready { rebased: true }
     );
     let head = push(&r.w, "main").unwrap();
@@ -138,7 +138,7 @@ fn 衝突したらrebaseをやめて止める() {
     std::fs::write(r.wt.join("README.md"), "# 作業\n").unwrap();
     commit(&r.wt, "作業の変更");
     assert_eq!(
-        prepare(&r.w, "main", &r.base, "t", "t1", false).unwrap(),
+        prepare(&r.w, "main", &r.base, "t", "t1", false, false).unwrap(),
         Prepared::Blocked(Blocked::Conflict(vec!["README.md".into()]))
     );
     // rebase の途中で残さない
@@ -158,12 +158,12 @@ fn ワークフローが変わっていたらpushしない() {
     std::fs::write(r.wt.join(".github/workflows/ci.yml"), "on: push\n").unwrap();
     commit(&r.wt, "ワークフロー");
     assert_eq!(
-        prepare(&r.w, "main", &r.base, "t", "t1", false).unwrap(),
+        prepare(&r.w, "main", &r.base, "t", "t1", false, false).unwrap(),
         Prepared::Blocked(Blocked::Workflow(vec![".github/workflows/ci.yml".into()]))
     );
     // 持ち主が見て取り込むと決めたら通す
     assert_eq!(
-        prepare(&r.w, "main", &r.base, "t", "t1", true).unwrap(),
+        prepare(&r.w, "main", &r.base, "t", "t1", true, false).unwrap(),
         Prepared::Ready { rebased: false }
     );
     assert!(is_workflow(".GitHub/Workflows/x.yml") && !is_workflow("docs/.github/workflows/x.yml"));
@@ -303,7 +303,7 @@ fn ワークフローを名前を変えて外へ出しても拾う() {
     git::run(&r.wt, &["mv", ".github/workflows/ci.yml", "old-ci.yml"]).unwrap();
     commit(&r.wt, "外へ出す");
     assert!(matches!(
-        prepare(&r.w, "main", &base, "t", "t1", false).unwrap(),
+        prepare(&r.w, "main", &base, "t", "t1", false, false).unwrap(),
         Prepared::Blocked(Blocked::Workflow(_))
     ));
 }
@@ -368,7 +368,7 @@ fn originがなければ止める() {
     std::fs::write(wt.join("x.txt"), "x").unwrap();
     let wt = git::worktree(&git::common_dir(&repo).unwrap(), &wt).unwrap();
     assert!(matches!(
-        prepare(&wt, "main", &base, "t", "t1", false).unwrap(),
+        prepare(&wt, "main", &base, "t", "t1", false, false).unwrap(),
         Prepared::Blocked(Blocked::Push(_))
     ));
 }
@@ -460,4 +460,145 @@ fn 変えた量を数える() {
         (3, 13, 1)
     );
     assert_eq!(super::numstat_sum(""), (0, 0, 0));
+}
+
+/// 作業の履歴（origin の main から先）に merge のコミットがないか
+fn linear(r: &Repos) -> bool {
+    git::run_wt(&r.w, &["rev-list", "--merges", "FETCH_HEAD..HEAD"])
+        .unwrap()
+        .trim()
+        .is_empty()
+}
+
+#[test]
+fn 衝突したら印つきで残してエージェントに直させ_直したら1つにまとめて最新の上に置く() {
+    let r = repos();
+    std::fs::write(r.other.join("README.md"), "# ほかの人\n").unwrap();
+    commit(&r.other, "ほかの人の変更");
+    git::run(&r.other, &["push", "--quiet", "origin", "main"]).unwrap();
+    std::fs::write(r.wt.join("README.md"), "# 作業\n").unwrap();
+    commit(&r.wt, "作業の変更");
+    std::fs::write(r.wt.join("mine.txt"), "m\n").unwrap();
+    commit(&r.wt, "作業の変更 2");
+    // 直させる形：最新を merge した途中で、印つきで残る
+    assert_eq!(
+        prepare(&r.w, "main", &r.base, "t", "t1", false, true).unwrap(),
+        Prepared::Resolve(vec!["README.md".into()])
+    );
+    let text = std::fs::read_to_string(r.wt.join("README.md")).unwrap();
+    assert!(
+        text.contains("<<<<<<< ") && text.contains(">>>>>>> "),
+        "{text}"
+    );
+    assert_eq!(conflict_markers(&r.w), vec!["README.md".to_string()]);
+    // 印が残っている間は、もう一度取り込もうとしても、印ごとコミットしない
+    assert_eq!(
+        prepare(&r.w, "main", &r.base, "t", "t1", false, true).unwrap(),
+        Prepared::Resolve(vec!["README.md".into()])
+    );
+    assert_eq!(
+        prepare(&r.w, "main", &r.base, "t", "t1", false, false).unwrap(),
+        Prepared::Blocked(Blocked::Conflict(vec!["README.md".into()]))
+    );
+    // エージェントが直した（git は使わない）
+    std::fs::write(r.wt.join("README.md"), "# ほかの人と作業\n").unwrap();
+    assert_eq!(
+        prepare(&r.w, "main", &r.base, "t", "t1", false, true).unwrap(),
+        Prepared::Ready { rebased: false }
+    );
+    assert!(linear(&r), "merge のコミットを残さない");
+    let parent = git::run_wt(&r.w, &["rev-parse", "HEAD^"]).unwrap();
+    assert_eq!(
+        parent.trim(),
+        origin_head(&r),
+        "最新の main の上の 1 つのコミット"
+    );
+    let msg = git::run_wt(&r.w, &["log", "-1", "--format=%B"]).unwrap();
+    assert!(msg.starts_with("作業の変更（ほか 1 件）"), "{msg}");
+    let head = push(&r.w, "main").unwrap();
+    assert_eq!(origin_head(&r), head);
+    assert_eq!(
+        std::fs::read_to_string(r.wt.join("README.md")).unwrap(),
+        "# ほかの人と作業\n"
+    );
+    assert!(r.wt.join("mine.txt").is_file());
+}
+
+#[test]
+fn 直したあとでmainがまた進んでも_同じ衝突をくり返さない() {
+    let r = repos();
+    std::fs::write(r.other.join("README.md"), "# ほかの人\n").unwrap();
+    commit(&r.other, "ほかの人の変更");
+    git::run(&r.other, &["push", "--quiet", "origin", "main"]).unwrap();
+    std::fs::write(r.wt.join("README.md"), "# 作業\n").unwrap();
+    commit(&r.wt, "作業の変更");
+    assert!(matches!(
+        prepare(&r.w, "main", &r.base, "t", "t1", false, true).unwrap(),
+        Prepared::Resolve(_)
+    ));
+    std::fs::write(r.wt.join("README.md"), "# 合わせた\n").unwrap();
+    // 直したものを Altair がコミットした（merge のコミット）あとで、ほかの人がさらに別のファイルを進めた
+    git::run(&r.wt, &["add", "-A"]).unwrap();
+    let mut a: Vec<&str> = WHO.to_vec();
+    a.extend(["commit", "--quiet", "--no-edit"]);
+    git::run(&r.wt, &a).unwrap();
+    std::fs::write(r.other.join("other.txt"), "o\n").unwrap();
+    commit(&r.other, "ほかの人の変更 2");
+    git::run(&r.other, &["push", "--quiet", "origin", "main"]).unwrap();
+    // 前は rebase が merge を捨てて元のコミットを積み直し、README でまた衝突していた
+    assert_eq!(
+        prepare(&r.w, "main", &r.base, "t", "t1", false, true).unwrap(),
+        Prepared::Ready { rebased: true }
+    );
+    assert!(linear(&r));
+    assert_eq!(
+        std::fs::read_to_string(r.wt.join("README.md"))
+            .unwrap()
+            .replace('\r', ""),
+        "# 合わせた\n"
+    );
+    assert!(r.wt.join("other.txt").is_file());
+    let head = push(&r.w, "main").unwrap();
+    assert_eq!(origin_head(&r), head);
+}
+
+#[test]
+fn コミットを1つずつ積むと衝突してもまとめれば通るなら_止めずに1つにまとめる() {
+    let r = repos();
+    let original = std::fs::read_to_string(r.wt.join("README.md")).unwrap();
+    std::fs::write(r.other.join("README.md"), "# ほかの人\n").unwrap();
+    commit(&r.other, "ほかの人の変更");
+    git::run(&r.other, &["push", "--quiet", "origin", "main"]).unwrap();
+    // 途中で README を変えて、あとで元に戻した（最後の形は README を変えていない）
+    std::fs::write(r.wt.join("README.md"), "# 途中\n").unwrap();
+    commit(&r.wt, "途中の変更");
+    std::fs::write(r.wt.join("README.md"), &original).unwrap();
+    std::fs::write(r.wt.join("mine.txt"), "m\n").unwrap();
+    commit(&r.wt, "元に戻して別のファイル");
+    assert_eq!(
+        prepare(&r.w, "main", &r.base, "t", "t1", false, false).unwrap(),
+        Prepared::Ready { rebased: true }
+    );
+    assert!(linear(&r));
+    assert_eq!(
+        std::fs::read_to_string(r.wt.join("README.md"))
+            .unwrap()
+            .replace('\r', ""),
+        "# ほかの人\n"
+    );
+    assert!(r.wt.join("mine.txt").is_file());
+}
+
+#[test]
+fn 衝突を直させる頼みは_ファイルを並べてgitを使わせない() {
+    let t = resolve_request("main", &["web/a.css".into(), "web/b.tsx".into()]);
+    assert!(
+        t.contains("- web/a.css") && t.contains("- web/b.tsx"),
+        "{t}"
+    );
+    assert!(
+        t.contains("git のコマンド") && t.contains("使わないでください"),
+        "{t}"
+    );
+    assert!(t.contains("<<<<<<<"), "{t}");
 }

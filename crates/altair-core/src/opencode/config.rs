@@ -102,6 +102,234 @@ pub const SAFE_ALLOW: &[&str] = &[
     "cargo build",
     "cargo fmt",
 ];
+/// 聞くもの（2026-12-04 持ち主の決定：「よほど危険なコマンドだけ、どういう処理なのかも添えて許可を取る。ほかは全部自動」）。
+/// コマンドの頭の道具（とその後ろ）で合わせる。わけは承認のカード・知らせ・声にそのまま出す
+pub struct Danger {
+    pub tools: &'static [&'static str],
+    pub why: &'static str,
+}
+
+pub const DANGERS: &[Danger] = &[
+    Danger {
+        tools: &[
+            "rm",
+            "rmdir",
+            "rd",
+            "del",
+            "erase",
+            "Remove-Item",
+            "remove-item",
+            "ri",
+            "shred",
+            "unlink",
+        ],
+        why: "ファイルやフォルダーを消します。git が知らないファイルや worktree の外のものは戻せません",
+    },
+    Danger {
+        tools: &[
+            "icacls", "cacls", "takeown", "chmod", "chown", "attrib", "setx", "reg", "runas",
+            "sudo", "Set-Acl", "set-acl",
+        ],
+        why: "ファイルの持ち主・権限か、Windows の設定（環境変数・レジストリ）を変えます",
+    },
+    Danger {
+        tools: &[
+            "git reset --hard",
+            "git clean",
+            "git checkout --",
+            "git checkout .",
+            "git stash drop",
+            "git stash clear",
+            "git branch -D",
+            "git branch -d",
+            "git branch --delete",
+            "git worktree",
+            "git config",
+            "git remote",
+            "git rebase",
+            "git merge",
+            "git cherry-pick",
+            "git revert",
+            "git filter-branch",
+            "git filter-repo",
+            "git update-ref",
+            "git gc",
+            "git prune",
+            "git reflog expire",
+            "git reflog delete",
+            "git submodule",
+        ],
+        why: "git の履歴か作業中の変更を消す・書き換える、または git の設定を変えます（最新の取り込みと衝突の解消は Altair が行うので、ふつうは要りません）",
+    },
+    Danger {
+        tools: &["git fetch", "git pull", "git clone", "git ls-remote", "gh"],
+        why: "GitHub など外のリポジトリとやりとりします",
+    },
+    Danger {
+        tools: &[
+            "curl",
+            "wget",
+            "Invoke-WebRequest",
+            "invoke-webrequest",
+            "iwr",
+            "Invoke-RestMethod",
+            "invoke-restmethod",
+            "irm",
+            "ssh",
+            "scp",
+            "sftp",
+            "ftp",
+            "nc",
+            "ncat",
+            "telnet",
+            "npm publish",
+            "pnpm publish",
+            "cargo publish",
+        ],
+        why: "ネットにつないで、データを取ってくる・送ります",
+    },
+    Danger {
+        tools: &[
+            "npm install -g",
+            "npm i -g",
+            "npm install --global",
+            "pnpm add -g",
+            "winget",
+            "choco",
+            "scoop",
+            "pip install",
+            "pip3 install",
+            "cargo install",
+            "npm install",
+            "npm i",
+            "npm add",
+            "pnpm add",
+            "pnpm install",
+            "yarn add",
+            "cargo add",
+            "npx --yes",
+            "npx -y",
+        ],
+        why: "パッケージをネットから入れます（入れるときに中のスクリプトが動きます。依存の取得は Altair が作業の前に済ませています）",
+    },
+    Danger {
+        tools: &[
+            "powershell",
+            "pwsh",
+            "cmd",
+            "bash -c",
+            "sh -c",
+            "wsl",
+            "Start-Process",
+            "start-process",
+            "Invoke-Expression",
+            "iex",
+        ],
+        why: "別のシェルに文字列で命令を渡します（中で何をするかを Altair が確かめられません）",
+    },
+    Danger {
+        tools: &[
+            "shutdown",
+            "Stop-Computer",
+            "Restart-Computer",
+            "taskkill",
+            "kill",
+            "Stop-Process",
+            "stop-process",
+            "schtasks",
+            "sc",
+            "net",
+            "netsh",
+            "bcdedit",
+            "diskpart",
+            "format",
+            "wmic",
+            "Set-ExecutionPolicy",
+        ],
+        why: "ほかのプロセスか PC 全体（終了・サービス・予定の処理・ネットワークの設定など）に触れます",
+    },
+];
+
+/// worktree の外を指しているらしい書き方（どの道具でも聞く）
+pub const OUTSIDE_MARKS: &[&str] = &[
+    "../",
+    "..\\",
+    ":/",
+    ":\\",
+    "~/",
+    "~\\",
+    "$HOME",
+    "$env:",
+    "%USERPROFILE%",
+    "%APPDATA%",
+];
+const OUTSIDE_WHY: &str = "worktree の外の場所（絶対パス・..・ホームのフォルダー）を使います";
+
+/// `FOO=1 rm …` のような環境変数の前置きを除いた、1 つのコマンド
+fn strip_env(cmd: &str) -> &str {
+    let mut rest = cmd.trim();
+    while let Some((head, tail)) = rest.split_once(char::is_whitespace)
+        && head.contains('=')
+        && !head.starts_with('-')
+        && !head.contains('/')
+    {
+        rest = tail.trim_start();
+    }
+    rest
+}
+
+/// つないだコマンドを 1 つずつに分ける（&&・||・|・;・改行）
+fn pieces(cmd: &str) -> impl Iterator<Item = &str> {
+    cmd.split(['\n', ';', '|', '&'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+/// 危ないコマンドなら、どういう処理か（日本語）。聞く規則（[`permission`]）と同じ決まりで判定する
+pub fn danger_of(cmd: &str) -> Option<String> {
+    let mut whys: Vec<&str> = Vec::new();
+    for p in pieces(cmd) {
+        let c = strip_env(p);
+        for d in DANGERS {
+            if d.tools
+                .iter()
+                .any(|t| c == *t || c.starts_with(&format!("{t} ")))
+                && !whys.contains(&d.why)
+            {
+                whys.push(d.why);
+            }
+        }
+    }
+    if OUTSIDE_MARKS.iter().any(|m| cmd.contains(m))
+        || cmd.split_whitespace().any(|w| w == ".." || w == "~")
+    {
+        whys.push(OUTSIDE_WHY);
+    }
+    (!whys.is_empty()).then(|| whys.join("。"))
+}
+
+/// 聞く規則（OpenCode の bash の規則。後に書いたものが勝つ）
+fn ask_rules() -> Vec<String> {
+    let mut out = Vec::new();
+    for d in DANGERS {
+        for t in d.tools {
+            out.push((*t).to_string());
+            out.push(format!("{t} *"));
+            // 環境変数を前に付けても聞く
+            out.push(format!("*=* {t}"));
+            out.push(format!("*=* {t} *"));
+        }
+    }
+    for m in OUTSIDE_MARKS {
+        out.push(format!("*{m}*"));
+    }
+    out.push("* ..".into());
+    out.push("* .. *".into());
+    out.push("* ~".into());
+    out.push("* ~ *".into());
+    out
+}
+
 /// どんなときも断るもの（共通ルール・仕様書 11 章）
 pub const ALWAYS_DENY: &[&str] = &[
     "git push",
@@ -133,11 +361,15 @@ pub struct ProviderLink {
 
 /// エージェントの規則（全体と Altair のエージェントで同じもの）。webfetch は "ask"・"allow"・"deny"
 pub fn permission(webfetch: &str) -> Value {
+    // 2026-12-04 から、ふだんは聞かずに許し（作業は worktree の中）、危ないものだけ聞き、push などは断る
     let mut bash = Map::new();
-    bash.insert("*".into(), json!("ask"));
+    bash.insert("*".into(), json!("allow"));
     for c in GIT_ALLOW.iter().chain(SAFE_ALLOW) {
         bash.insert((*c).into(), json!("allow"));
         bash.insert(format!("{c} *"), json!("allow"));
+    }
+    for r in ask_rules() {
+        bash.insert(r, json!("ask"));
     }
     for c in ALWAYS_DENY {
         bash.insert((*c).into(), json!("deny"));
@@ -277,6 +509,10 @@ pub fn session_rules(allow_commands: &[String]) -> Value {
         rules.push(rule("bash", c.clone(), "allow"));
         rules.push(rule("bash", format!("{c} *"), "allow"));
     }
+    // 登録したコマンドが広くても（`git *` など）、危ないものは聞き直す
+    for r in ask_rules() {
+        rules.push(rule("bash", r, "ask"));
+    }
     for c in ALWAYS_DENY {
         rules.push(rule("bash", (*c).into(), "deny"));
         rules.push(rule("bash", format!("{c} *"), "deny"));
@@ -415,6 +651,21 @@ mod tests {
             .position(|k| p["bash"][k.as_str()] == "deny")
             .unwrap();
         assert!(last_allow < first_deny);
+        // ふだんは聞かずに許し（2026-12-04）、危ないものは許すの後ろで聞き、push などは最後で断る
+        assert_eq!(p["bash"]["*"], "allow");
+        assert_eq!(p["bash"]["rm *"], "ask");
+        assert_eq!(p["bash"]["*=* rm *"], "ask");
+        assert_eq!(p["bash"]["git reset --hard *"], "ask");
+        assert_eq!(p["bash"]["*../*"], "ask");
+        let first_ask = keys
+            .iter()
+            .position(|k| p["bash"][k.as_str()] == "ask")
+            .unwrap();
+        let last_ask = keys
+            .iter()
+            .rposition(|k| p["bash"][k.as_str()] == "ask")
+            .unwrap();
+        assert!(last_allow < first_ask && last_ask < first_deny);
         assert_eq!(p["bash"]["git push *"], "deny");
         assert_eq!(p["bash"]["git commit *"], "allow");
         assert_eq!(p["edit"]["*/.git/*"], "deny");
@@ -423,6 +674,41 @@ mod tests {
         let text = p["bash"].to_string();
         assert!(text.find("\"*\"").unwrap() < text.find("\"git push\"").unwrap());
         assert!(text.find("\"git rev-parse *\"").unwrap() < text.find("\"git push\"").unwrap());
+    }
+
+    #[test]
+    fn 危ないコマンドだけ_どういう処理かを返す() {
+        // 2026-12-04 の実際の承認（3 件の作業で 74 回）のうち、ふつうのものは危なくない
+        for ok in [
+            "git status && git branch && git log --oneline -10",
+            "git log --oneline main..HEAD",
+            "SHOTS=pc-work-talk,pc-wide-work-talk node tools/ui-shots.mjs tools/out/x 2>&1 | tail -30",
+            "npx tsc && npx vitest run",
+            "CARGO_TARGET_DIR=target cargo build -p altair-core --example dev_server",
+            "find . -path ./node_modules -prune -o -name \"dev_server*\" -print",
+            "node -e \"console.log(require('./package.json').scripts)\"",
+            "git diff --check; git stash list",
+            "ls web/src/screens | head -80",
+        ] {
+            assert_eq!(danger_of(ok), None, "{ok}");
+        }
+        let d = |c: &str| danger_of(c).unwrap_or_default();
+        assert!(d("rm -rf dist").contains("消します"));
+        assert!(d("FOO=1 rm -rf dist").contains("消します"));
+        assert!(d("git rebase origin/main 2>&1 | head -40").contains("git の履歴"));
+        assert!(d("git fetch origin").contains("外のリポジトリ"));
+        assert!(d("curl https://example.com").contains("ネット"));
+        assert!(d("npm install left-pad").contains("パッケージ"));
+        assert!(d("powershell -c Get-ChildItem").contains("別のシェル"));
+        assert!(d("cat ../secret.txt").contains("worktree の外"));
+        assert!(d("type C:\\Users\\x\\.ssh\\id_rsa").contains("worktree の外"));
+        assert!(d("cd ..").contains("worktree の外"));
+        // 2 つ当てはまれば両方書く
+        let both = d("rm -rf ../x");
+        assert!(
+            both.contains("消します") && both.contains("worktree の外"),
+            "{both}"
+        );
     }
 
     #[test]
