@@ -353,16 +353,18 @@ pub fn ensure_mirror(src: &Path, mirror: &Path) -> GitResult<()> {
     Ok(())
 }
 
-/// worktree とそのブランチを消す（作業を捨てる）
+/// Altair 内で同じ worktree を同時に破棄・自動整理しないためのロック。
+static WORKTREE_CLEANUP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// worktree とそのブランチを明示的に捨てる（ユーザーが discard を選んだ場合だけ）。
+/// 自動整理からは呼ばない。従来の明示的な破棄動作を維持する。
 pub fn remove_worktree(repo: &Path, path: &Path, branch: &str) -> GitResult<()> {
+    let _guard = WORKTREE_CLEANUP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let p = path.to_string_lossy();
     if path.exists() && run(repo, &["worktree", "remove", "--force", &p]).is_err() {
-        // .git ファイルが書き換えられていると git は消さないので、フォルダーを消してから git に忘れさせる
-        // （remove_dir_all はリンクの先へは入らない）
         std::fs::remove_dir_all(path)
             .map_err(|e| GitError::Spawn(format!("{} を消せません: {e}", path.display())))?;
     }
-    // git が消したと言っても、深い node_modules などが残ることがある（2026-12-01 に捨てた作業のフォルダーが 9 個残っていた）
     if path.exists()
         && let Err(e) = std::fs::remove_dir_all(path)
     {
@@ -372,6 +374,93 @@ pub fn remove_worktree(repo: &Path, path: &Path, branch: &str) -> GitResult<()> 
         let _ = run(repo, &["worktree", "prune"]);
     }
     let _ = run(repo, &["branch", "-D", branch]);
+    Ok(())
+}
+
+/// 自動整理専用。少しでも利用者のファイル・変更・Git の特殊状態があれば削除せず、ブランチも消さない。
+/// Git の status は ignored files も含めて確認し、削除は --force なしの worktree remove だけに限定する。
+/// このロックは Altair プロセス内の discard / 自動整理を直列化するが、外部プロセスによる同時書き込みは防げない。
+pub fn remove_worktree_if_clean(repo: &Path, path: &Path, expected_branch: &str) -> GitResult<()> {
+    let _guard = WORKTREE_CLEANUP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let refuse = |message: &str| GitError::Failed {
+        args: "worktree remove (automatic)".into(),
+        message: message.to_string(),
+    };
+
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|e| refuse(&format!("worktree の場所を確認できません: {e}")))?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(refuse("worktree の場所が通常のフォルダーではありません"));
+    }
+    let canonical = std::fs::canonicalize(path)
+        .map_err(|e| refuse(&format!("worktree の場所を確かめられません: {e}")))?;
+    let dot_git = path.join(".git");
+    let dot_git_meta = std::fs::symlink_metadata(&dot_git)
+        .map_err(|e| refuse(&format!(".git の参照を確認できません: {e}")))?;
+    if !dot_git_meta.is_file() || dot_git_meta.file_type().is_symlink() {
+        return Err(refuse(".git が通常の worktree 参照ファイルではありません"));
+    }
+
+    let common = common_dir(repo).map_err(|e| refuse(&format!("共通の Git フォルダーを確認できません: {e}")))?;
+    let wt = worktree(&common, &canonical)
+        .map_err(|e| refuse(&format!("worktree の Git メタデータが一致しません: {e}")))?;
+    if !valid_branch(repo, expected_branch) {
+        return Err(refuse("ブランチ名が正しくありません"));
+    }
+    let actual_branch = run_wt(&wt, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .map_err(|e| refuse(&format!("worktree のブランチを確認できません: {e}")))?;
+    if actual_branch.trim() != expected_branch {
+        return Err(refuse("worktree のブランチが作業記録と一致しません"));
+    }
+
+    let listed = run(repo, &["worktree", "list", "--porcelain"])
+        .map_err(|e| refuse(&format!("登録済み worktree を確認できません: {e}")))?;
+    let registered = listed.split("\n\n").any(|block| {
+        let listed_path = block.lines().find_map(|line| line.strip_prefix("worktree "));
+        let listed_branch = block.lines().find_map(|line| line.strip_prefix("branch refs/heads/"));
+        listed_path.is_some_and(|p| same_path(p, &canonical))
+            && listed_branch == Some(expected_branch)
+    });
+    if !registered {
+        return Err(refuse("Git に登録された worktree と作業記録が一致しません"));
+    }
+
+    let status = run_wt(
+        &wt,
+        &["status", "--porcelain=v1", "--ignored=matching", "--untracked-files=all"],
+    )
+    .map_err(|e| refuse(&format!("変更・未追跡・無視ファイルを確認できません: {e}")))?;
+    if !status.trim().is_empty() {
+        return Err(refuse("変更済み・未追跡・無視対象のファイルが残っています"));
+    }
+    let index_flags = run_wt(&wt, &["ls-files", "-v"])
+        .map_err(|e| refuse(&format!("index の特殊フラグを確認できません: {e}")))?;
+    if index_flags.lines().any(|line| {
+        line.as_bytes()
+            .first()
+            .is_some_and(|flag| flag.is_ascii_lowercase() || *flag == b'S')
+    }) {
+        return Err(refuse("assume-unchanged または skip-worktree のファイルがあります"));
+    }
+    if wt.git_dir.join("index.lock").exists() {
+        return Err(refuse("Git の index.lock が残っています"));
+    }
+
+    let p = canonical.to_string_lossy();
+    run(repo, &["worktree", "remove", &p])
+        .map_err(|e| refuse(&format!("安全な worktree remove に失敗しました: {e}")))?;
+    if canonical.exists() {
+        return Err(refuse("Git は成功を返しましたが worktree のフォルダーが残っています"));
+    }
+    let remaining = run(repo, &["worktree", "list", "--porcelain"])
+        .map_err(|e| refuse(&format!("削除後の worktree 登録を確認できません: {e}")))?;
+    if remaining.split("\n\n").any(|block| {
+        block.lines().find_map(|line| line.strip_prefix("worktree "))
+            .is_some_and(|p| same_path(p, &canonical))
+    }) {
+        return Err(refuse("フォルダーは消えましたが Git の登録が残っています"));
+    }
+    // ブランチは意図的に残す。失敗・中止した作業のコミットを自動削除しない。
     Ok(())
 }
 
@@ -559,6 +648,49 @@ pub(crate) mod tests {
         remove_worktree(&repo, &wt, "altair/t1").unwrap();
         assert!(!wt.exists());
         assert!(run(&repo, &["rev-parse", "--verify", "--quiet", "altair/t1"]).is_err());
+    }
+
+    #[test]
+    fn 自動整理は空のworktreeだけを消しブランチを残す() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = sample_repo(dir.path());
+        let wt = dir.path().join("work").join("clean");
+        add_worktree(&repo, "main", &wt, "altair/auto-clean").unwrap();
+        remove_worktree_if_clean(&repo, &wt, "altair/auto-clean").unwrap();
+        assert!(!wt.exists());
+        assert!(run(&repo, &["rev-parse", "--verify", "altair/auto-clean"]).is_ok());
+    }
+
+    #[test]
+    fn 自動整理は変更済み_未追跡_無視ファイルを残す() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = sample_repo(dir.path());
+        let wt = dir.path().join("work").join("dirty");
+        add_worktree(&repo, "main", &wt, "altair/auto-dirty").unwrap();
+        std::fs::write(wt.join("README.md"), "変更\n").unwrap();
+        assert!(remove_worktree_if_clean(&repo, &wt, "altair/auto-dirty").is_err());
+        assert!(wt.join("README.md").exists());
+
+        std::fs::write(wt.join("README.md"), "# 試し\n\n```sh\nnpm run check\n```\n").unwrap();
+        std::fs::write(wt.join("new.txt"), "未追跡").unwrap();
+        assert!(remove_worktree_if_clean(&repo, &wt, "altair/auto-dirty").is_err());
+        assert!(wt.join("new.txt").exists());
+
+        std::fs::remove_file(wt.join("new.txt")).unwrap();
+        std::fs::write(repo.join(".git").join("info").join("exclude"), "*.cache\n").unwrap();
+        std::fs::write(wt.join("ignored.cache"), "ignored").unwrap();
+        assert!(remove_worktree_if_clean(&repo, &wt, "altair/auto-dirty").is_err());
+        assert!(wt.join("ignored.cache").exists());
+    }
+
+    #[test]
+    fn 自動整理はブランチ不一致なら削除しない() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = sample_repo(dir.path());
+        let wt = dir.path().join("work").join("wrong-branch");
+        add_worktree(&repo, "main", &wt, "altair/actual").unwrap();
+        assert!(remove_worktree_if_clean(&repo, &wt, "altair/expected").is_err());
+        assert!(wt.exists());
     }
 
     #[test]
