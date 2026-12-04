@@ -9,12 +9,15 @@ use serde_json::{Value, json};
 
 /// 今の様子・版・clone があるか
 pub async fn status(_caller: Caller, State(st): State<Shared>) -> ApiResult<Json<Value>> {
-    let clone = st.home().and_then(|h| crate::selfupdate::clone_dir(&h));
+    let home = st.home();
+    let clone = home.as_deref().and_then(crate::selfupdate::clone_dir);
+    let stash_note = home.as_deref().and_then(crate::selfupdate::load_stash_note);
     Ok(Json(json!({
         "version": crate::VERSION,
         "available": clone.is_some(),
         "clone": clone.map(|c| c.to_string_lossy().into_owned()),
         "status": st.update_status(),
+        "stashNote": stash_note,
     })))
 }
 
@@ -23,6 +26,8 @@ pub async fn status(_caller: Caller, State(st): State<Shared>) -> ApiResult<Json
 pub struct StartBody {
     #[serde(default)]
     force: bool,
+    #[serde(default)]
+    stash: bool,
 }
 
 pub async fn start(
@@ -30,7 +35,24 @@ pub async fn start(
     State(st): State<Shared>,
     body: Option<Json<StartBody>>,
 ) -> ApiResult<Json<Value>> {
-    let force = body.map(|b| b.0.force).unwrap_or(false);
-    let s = crate::selfupdate::start(&st, force).map_err(ApiError::bad_request)?;
+    let (force, stash) = body
+        .map(|b| (b.0.force, b.0.stash))
+        .unwrap_or((false, false));
+    let s = crate::selfupdate::start(&st, force, stash).map_err(ApiError::bad_request)?;
     Ok(Json(json!({ "status": s })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn たのみの_stash_は既定で切() {
+        let b: StartBody = serde_json::from_str("{}").unwrap();
+        assert!(!b.force);
+        assert!(!b.stash);
+        let b: StartBody = serde_json::from_str(r#"{"force":true,"stash":true}"#).unwrap();
+        assert!(b.force);
+        assert!(b.stash);
+    }
 }

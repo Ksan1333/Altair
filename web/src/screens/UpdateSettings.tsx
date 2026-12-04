@@ -23,6 +23,8 @@ interface UpdateStatus {
   finishedMs: number | null;
   from: string | null;
   to: string | null;
+  dirty: boolean;
+  stashed: boolean;
 }
 
 interface UpdateInfo {
@@ -30,6 +32,7 @@ interface UpdateInfo {
   available: boolean;
   clone: string | null;
   status: UpdateStatus;
+  stashNote: string | null;
 }
 
 const BUSY = ["pulling", "deps", "checking", "building", "restarting"];
@@ -45,7 +48,7 @@ export function UpdateSettings() {
   const toast = useToast();
   const [info, setInfo] = useState<UpdateInfo | null>(null);
   const [lost, setLost] = useState(false);
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<null | "start" | "stash">(null);
   const [busy, setBusy] = useState(false);
   const restarting = useRef(false);
 
@@ -55,7 +58,8 @@ export function UpdateSettings() {
       // 起動し直したあとの Altair は、様子が空から始まる
       if (restarting.current && !BUSY.includes(i.status.state)) {
         restarting.current = false;
-        toast({ text: `Altair を起動し直しました（版 ${i.version}）` });
+        const note = i.stashNote ? `。${i.stashNote}` : "";
+        toast({ text: `Altair を起動し直しました（版 ${i.version}）${note}` });
       }
       setInfo(i);
       setLost(false);
@@ -78,11 +82,11 @@ export function UpdateSettings() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running, state]);
 
-  const start = async (force: boolean) => {
+  const start = async (force: boolean, stash = false) => {
     setBusy(true);
-    setAsking(false);
+    setAsking(null);
     try {
-      await api("/api/update", { method: "POST", body: { force } });
+      await api("/api/update", { method: "POST", body: { force, stash } });
       await load();
     } catch (e) {
       toast({ text: e instanceof Error ? e.message : String(e) });
@@ -133,6 +137,11 @@ export function UpdateSettings() {
               </>
             )}
           </dl>
+          {info?.stashNote && !s?.stashed && (
+            <p className="sub" role="status">
+              {info.stashNote}
+            </p>
+          )}
           {running && stepAt >= 0 && (
             <ol className="update-steps" aria-label="進み具合">
               {STEPS.map(([k, label], i) => (
@@ -156,19 +165,21 @@ export function UpdateSettings() {
           {asking ? (
             <div className="form-actions">
               <span className="sub">
-                起動し直すので、1 分ほど Altair が止まります。始めますか？
+                {asking === "stash"
+                  ? "clone の変更を git stash によけてから最新にします。変更は消えません（戻すときは、clone で git stash list を確かめて git stash pop）。起動し直すので、1 分ほど Altair が止まります。始めますか？"
+                  : "起動し直すので、1 分ほど Altair が止まります。始めますか？"}
               </span>
               <button
                 type="button"
                 className="btn primary"
-                onClick={() => void start(false)}
+                onClick={() => void start(false, asking === "stash")}
               >
-                始める
+                {asking === "stash" ? "よけて最新にする" : "始める"}
               </button>
               <button
                 type="button"
                 className="btn"
-                onClick={() => setAsking(false)}
+                onClick={() => setAsking(null)}
               >
                 やめる
               </button>
@@ -179,10 +190,20 @@ export function UpdateSettings() {
                 type="button"
                 className="btn primary"
                 disabled={busy || running || !info}
-                onClick={() => setAsking(true)}
+                onClick={() => setAsking("start")}
               >
                 {running ? "最新にしています" : "最新にする"}
               </button>
+              {state === "failed" && s?.dirty && (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy || running}
+                  onClick={() => setAsking("stash")}
+                >
+                  変更をよけて最新にする
+                </button>
+              )}
               {state === "uptodate" && (
                 <button
                   type="button"

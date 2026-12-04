@@ -18,6 +18,10 @@ use std::time::Duration;
 const STEP_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// 画面に出す出力の末尾
 const TAIL_CHARS: usize = 3000;
+/// よけた変更の知らせを残すファイル（起動し直すと Status は空になるため）
+const STASH_NOTE_FILE: &str = "update-stash.txt";
+/// stash の名前の頭（日時は cmd の %DATE% / %TIME% で足す）
+const STASH_MESSAGE_PREFIX: &str = "Altairを最新にする前の変更";
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -33,6 +37,10 @@ pub struct Status {
     /// 取り込んだコミット（前 → 後、短い形）
     pub from: Option<String>,
     pub to: Option<String>,
+    /// clone に直していない変更があるか
+    pub dirty: bool,
+    /// この更新で変更を git stash によけたか
+    pub stashed: bool,
 }
 
 impl Status {
@@ -133,6 +141,47 @@ fn tail(s: &str) -> String {
     }
 }
 
+/// 変更をよけるときの git の行。cmd の中で日時を入れ、空白を残さないので引用符が要らない
+fn stash_command_line() -> String {
+    format!("git stash push -u -m {STASH_MESSAGE_PREFIX}（%DATE: =_%T%TIME::=-%）")
+}
+
+/// 変更をよけたことを画面に出す文
+fn stash_note() -> String {
+    "clone の変更を git stash によけました。戻すときは clone で git stash list を確かめ、git stash pop を実行してください。".into()
+}
+
+fn with_stash_note(message: &str, stashed: bool) -> String {
+    if stashed {
+        format!("{message}。{}", stash_note())
+    } else {
+        message.into()
+    }
+}
+
+fn stash_note_path(home: &Path) -> PathBuf {
+    crate::home::data_dir(home).join(STASH_NOTE_FILE)
+}
+
+/// よけた変更の知らせを残す（起動し直すと Status は空になるため）
+pub fn save_stash_note(home: &Path, note: &str) -> std::io::Result<()> {
+    let path = stash_note_path(home);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, note)
+}
+
+pub fn load_stash_note(home: &Path) -> Option<String> {
+    let note = std::fs::read_to_string(stash_note_path(home)).ok()?;
+    let note = note.trim().to_string();
+    (!note.is_empty()).then_some(note)
+}
+
+pub fn clear_stash_note(home: &Path) {
+    let _ = std::fs::remove_file(stash_note_path(home));
+}
+
 fn set(app: &Shared, f: impl FnOnce(&mut Status)) {
     app.update_status_mut(f);
 }
@@ -186,8 +235,9 @@ async fn head(dir: &Path) -> Option<String> {
     ok.then(|| out.trim().to_string())
 }
 
-/// 最新にする（裏で動かす）。`force` なら新しいコミットがなくても作り直す
-pub fn start(app: &Shared, force: bool) -> Result<Status, String> {
+/// 最新にする（裏で動かす）。`force` なら新しいコミットがなくても作り直す。
+/// `stash` なら clone の直していない変更を git stash によけてから続ける
+pub fn start(app: &Shared, force: bool, stash: bool) -> Result<Status, String> {
     let home = app.home().ok_or("ホームのフォルダーが分かりません")?;
     let clone = clone_dir(&home).ok_or_else(|| {
         format!(
@@ -216,22 +266,55 @@ pub fn start(app: &Shared, force: bool) -> Result<Status, String> {
         };
     });
     let app2 = app.clone();
-    tokio::spawn(async move { flow(&app2, &clone, &exe, force).await });
+    let home2 = home.clone();
+    tokio::spawn(async move { flow(&app2, &home2, &clone, &exe, force, stash).await });
     Ok(app.update_status())
 }
 
-async fn flow(app: &Shared, clone: &Path, exe: &Path, force: bool) {
+async fn flow(app: &Shared, home: &Path, clone: &Path, exe: &Path, force: bool, stash: bool) {
     let (ok, out) = run(clone, "git status --porcelain --untracked-files=no").await;
-    if !ok || !out.trim().is_empty() {
-        return fail(app, "clone に直していない変更があるので、最新にしません（変更を commit するか戻してから、もう一度押してください）".into(), &out);
+    if !ok {
+        return fail(app, "clone の様子を確かめられませんでした".into(), &out);
+    }
+    let dirty = !out.trim().is_empty();
+    let mut stashed = false;
+    if dirty {
+        if !stash {
+            set(app, |s| s.dirty = true);
+            return fail(
+                app,
+                "clone に直していない変更があるので、最新にしません（「変更をよけて最新にする」で git stash によけてから続けられます）".into(),
+                &out,
+            );
+        }
+        set(app, |s| {
+            s.dirty = true;
+            s.message = "変更を git stash によけています".into();
+        });
+        let (ok, out) = run(clone, &stash_command_line()).await;
+        if !ok {
+            return fail(app, "変更を git stash によけられませんでした".into(), &out);
+        }
+        stashed = true;
+        set(app, |s| {
+            s.dirty = false;
+            s.stashed = true;
+            s.message =
+                with_stash_note("変更を git stash によけて、最新のコミットを取っています", true);
+        });
+        if let Err(e) = save_stash_note(home, &stash_note()) {
+            tracing::warn!("git stash の知らせを残せません: {e}");
+        }
     }
     let before = head(clone).await;
     let (ok, out) = run(clone, "git pull --ff-only").await;
     if !ok {
         return fail(
             app,
-            "git pull ができませんでした（手元とリモートが分かれている・ネットにつながらないなど）"
-                .into(),
+            with_stash_note(
+                "git pull ができませんでした（手元とリモートが分かれている・ネットにつながらないなど）",
+                stashed,
+            ),
             &out,
         );
     }
@@ -241,11 +324,34 @@ async fn flow(app: &Shared, clone: &Path, exe: &Path, force: bool) {
         s.to = after.clone();
     });
     if before == after && !force {
-        set(app, |s| {
-            s.state = "uptodate".into();
-            s.message = "新しいコミットはありません。作り直すときは「作り直して入れ替える」を押してください".into();
-            s.finished_ms = Some(crate::now_ms());
-        });
+        if stashed {
+            let (ok, out) = run(clone, "git stash pop").await;
+            set(app, |s| {
+                s.finished_ms = Some(crate::now_ms());
+                if ok {
+                    s.state = "uptodate".into();
+                    s.dirty = false;
+                    s.stashed = false;
+                    s.message = "新しいコミットはありません。よけた変更は元に戻しました".into();
+                } else {
+                    s.state = "failed".into();
+                    s.message = with_stash_note(
+                        "新しいコミットはありません。よけた変更は git stash に残っています（元に戻せませんでした）",
+                        true,
+                    );
+                    s.tail = tail(&out);
+                }
+            });
+            if ok {
+                clear_stash_note(home);
+            }
+        } else {
+            set(app, |s| {
+                s.state = "uptodate".into();
+                s.message = "新しいコミットはありません。作り直すときは「作り直して入れ替える」を押してください".into();
+                s.finished_ms = Some(crate::now_ms());
+            });
+        }
         return;
     }
     let lock_changed = match (&before, &after) {
@@ -262,36 +368,44 @@ async fn flow(app: &Shared, clone: &Path, exe: &Path, force: bool) {
     if lock_changed || !clone.join("node_modules").exists() {
         set(app, |s| {
             s.state = "deps".into();
-            s.message = "部品を入れています（npm ci）".into();
+            s.message = with_stash_note("部品を入れています（npm ci）", stashed);
         });
         let (ok, out) = run(clone, "npm ci").await;
         if !ok {
-            return fail(app, "npm ci が落ちました".into(), &out);
+            return fail(app, with_stash_note("npm ci が落ちました", stashed), &out);
         }
     }
     set(app, |s| {
         s.state = "checking".into();
-        s.message = "確かめています（npm run check。数分かかります）".into();
+        s.message = with_stash_note("確かめています（npm run check。数分かかります）", stashed);
     });
     let (ok, out) = run(clone, "npm run check").await;
     if !ok {
         return fail(
             app,
-            "npm run check が落ちたので、入れ替えません".into(),
+            with_stash_note("npm run check が落ちたので、入れ替えません", stashed),
             &out,
         );
     }
     set(app, |s| {
         s.state = "building".into();
-        s.message = "インストーラーを作っています（数分かかります）".into();
+        s.message = with_stash_note("インストーラーを作っています（数分かかります）", stashed);
     });
     let (ok, out) = run(clone, "npx --yes @tauri-apps/cli@2 build --bundles nsis").await;
     let Some(installer) = newest_installer(clone).filter(|_| ok) else {
-        return fail(app, "インストーラーを作れませんでした".into(), &out);
+        return fail(
+            app,
+            with_stash_note("インストーラーを作れませんでした", stashed),
+            &out,
+        );
     };
     let script = std::env::temp_dir().join(format!("altair-update-{}.cmd", std::process::id()));
     if let Err(e) = std::fs::write(&script, helper_script(std::process::id(), &installer, exe)) {
-        return fail(app, format!("入れ替えの台本を書けません: {e}"), "");
+        return fail(
+            app,
+            with_stash_note(&format!("入れ替えの台本を書けません: {e}"), stashed),
+            "",
+        );
     }
     let mut c = std::process::Command::new(
         std::env::var("SystemRoot")
@@ -311,11 +425,18 @@ async fn flow(app: &Shared, clone: &Path, exe: &Path, force: bool) {
         c.creation_flags(0x0800_0000 | 0x0000_0200);
     }
     if let Err(e) = c.spawn() {
-        return fail(app, format!("入れ替えを始められません: {e}"), "");
+        return fail(
+            app,
+            with_stash_note(&format!("入れ替えを始められません: {e}"), stashed),
+            "",
+        );
     }
     set(app, |s| {
         s.state = "restarting".into();
-        s.message = "入れ替えて起動し直します（1 分ほど Altair につながりません）".into();
+        s.message = with_stash_note(
+            "入れ替えて起動し直します（1 分ほど Altair につながりません）",
+            stashed,
+        );
     });
     tracing::info!("最新にする: {} を入れて起動し直します", installer.display());
     // 画面に「起動し直します」を届けてから終える
@@ -426,5 +547,34 @@ mod tests {
             newest_installer(&dir),
             Some(nsis.join("Altair_0.4.0_x64-setup.exe"))
         );
+    }
+
+    #[test]
+    fn 変更をよけるときは_stash_の知らせを残す() {
+        let line = stash_command_line();
+        assert!(line.starts_with("git stash push -u -m "));
+        assert!(line.contains(STASH_MESSAGE_PREFIX));
+        assert!(line.contains("%DATE"));
+        assert!(line.contains("%TIME"));
+        let note = stash_note();
+        assert!(note.contains("git stash list"));
+        assert!(note.contains("git stash pop"));
+        let message = with_stash_note("入れ替えて起動し直します", true);
+        assert!(message.contains("入れ替えて起動し直します"));
+        assert!(message.contains("git stash list"));
+        assert_eq!(with_stash_note("そのまま", false), "そのまま");
+    }
+
+    #[test]
+    fn stash_の知らせをデータの場所に残して消せる() {
+        let home = tempfile::tempdir().unwrap();
+        assert_eq!(load_stash_note(home.path()), None);
+        save_stash_note(home.path(), "git stash list で確かめる").unwrap();
+        assert_eq!(
+            load_stash_note(home.path()).as_deref(),
+            Some("git stash list で確かめる")
+        );
+        clear_stash_note(home.path());
+        assert_eq!(load_stash_note(home.path()), None);
     }
 }
