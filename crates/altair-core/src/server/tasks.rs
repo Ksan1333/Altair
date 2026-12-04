@@ -755,13 +755,13 @@ mod tests {
     fn push済み作業のファイル一覧と差分はローカルコミット比較で上流変更を除く() {
         let dir = tempfile::tempdir().unwrap();
         let repo_path = crate::git::tests::sample_repo(dir.path());
-        let base = crate::git::run(&repo_path, &["rev-parse", "HEAD"]).unwrap().trim().to_string();
         crate::git::run(&repo_path, &["config", "user.name", "altair-test"]).unwrap();
         crate::git::run(&repo_path, &["config", "user.email", "altair-test@example.invalid"]).unwrap();
 
         std::fs::write(repo_path.join("upstream.txt"), "上流の変更\\n").unwrap();
         crate::git::run(&repo_path, &["add", "upstream.txt"]).unwrap();
         crate::git::run(&repo_path, &["commit", "--quiet", "-m", "upstream"]).unwrap();
+        let base = crate::git::run(&repo_path, &["rev-parse", "HEAD"]).unwrap().trim().to_string();
         std::fs::write(repo_path.join("task.txt"), "作業の変更\\n").unwrap();
         crate::git::run(&repo_path, &["add", "task.txt"]).unwrap();
         crate::git::run(&repo_path, &["commit", "--quiet", "-m", "task"]).unwrap();
@@ -777,11 +777,11 @@ mod tests {
         let app = AppState::new(store, crate::settings::Settings::default(), None, None);
 
         let files = local_merged_files(&app, &task).unwrap();
-        assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["task.txt", "upstream.txt"]);
+        assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["task.txt"]);
         let diff = local_merged_diff(&app, &task, "task.txt").unwrap();
         assert!(diff.contains("作業の変更"));
         let upstream_diff = local_merged_diff(&app, &task, "upstream.txt").unwrap();
-        assert!(upstream_diff.contains("上流の変更"));
+        assert!(upstream_diff.is_empty());
     }
 
     #[test]
