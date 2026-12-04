@@ -147,6 +147,17 @@ shots.push({ name: "pc-settings-models-end", vega: false, size: PC, look: { home
 shots.push({ name: "vega-settings-models", vega: true, size: PHONE, look: { home: "simple", icon: "C", theme: "light" }, hash: "#/settings/models", wait: 1500 });
 // 詳しい画面の「変えたファイル」タブ（2026-12-04：push 済みなら上に「GitHub で差分を見る」を出す）
 shots.push({ name: "pc-work-files", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work-detail", eval: "[...document.querySelectorAll('[role=tab]')].find((b) => b.textContent.includes('変えたファイル'))?.click()", wait: 1200 });
+// 詳しい画面は、画面全体ではなく選んでいるタブの中身だけを動かす（2026-12-04：概要では頼んだことだけをスクロールし、右の列は止める）
+const SCROLL_CHECK = `(async () => {
+  const at = (sel) => { const el = document.querySelector(sel); if (!el) return null; return { scrolls: el.scrollHeight > el.clientHeight + 1, overflowY: getComputedStyle(el).overflowY }; };
+  const tab = () => document.querySelector('[role=tab][aria-selected=true]')?.textContent.trim();
+  const request = { tab: tab(), grid: at(".detail > .detail-grid"), panel: at(".detail .tab-panel"), side: at(".detail .side") };
+  [...document.querySelectorAll('[role=tab]')].find((b) => b.textContent.includes('やりとり'))?.click();
+  await new Promise((r) => setTimeout(r, 800));
+  const talk = { tab: tab(), grid: at(".detail > .detail-grid"), panel: at(".detail .tab-panel"), talk: at(".detail .talk-scroll") };
+  return JSON.stringify({ request, talk });
+})()`;
+shots.push({ name: "pc-wide-work-detail-scroll", vega: false, size: WIDE, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work-talk", wait: 1200, check: SCROLL_CHECK });
 shots.push({ name: "pc-work-plan", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/work-plan" });
 shots.push({ name: "vega-work-plan", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/work-plan" });
 shots.push({ name: "pc-work-stuck", vega: false, size: PC, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/work-stuck" });

@@ -3129,8 +3129,8 @@ details.more li + li {
 }
 /* 作業の詳しい画面は窓の高さに収める（2026-12-04 ユーザーの希望「頼んだことが上に出ると画面をスクロールしないといけない。
    概要タブを作って、その中だけを動かして、画面全体はスクロールしない」）。
-   場所・名前・段階・承認待ちの頭は止めておき、その下（タブと中身・お金と時間・この作業）だけを中で動かす。
-   お金と時間・この作業は概要のタブにだけ置き、ほかのタブでは右の列を出さない */
+   場所・名前・段階・承認待ちの頭、タブ、右の列（お金と時間・この作業）は止めておく。
+   2026-12-04：概要では頼んだことだけを動かす。お金と時間・この作業は概要のタブにだけ置き、ほかのタブでは右の列を出さない */
 .app.pc .work-page {
   display: flex;
   flex-direction: column;
@@ -3177,9 +3177,35 @@ details.more li + li {
 .app.pc .detail > .detail-grid {
   flex: 1 1 0;
   min-height: 0;
+  overflow: hidden;
+  grid-template-rows: minmax(0, 1fr);
+}
+/* タブは上に止め、選んだタブの中身だけを動かす */
+.app.pc .detail-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.app.pc .detail-main > .tabs-inline {
+  flex: none;
+}
+.app.pc .detail-main > .tab-panel {
+  flex: 1 1 0;
+  min-height: 0;
   overflow-y: auto;
 }
-/* やりとりは詳しい画面の中で動かすので、中のもう 1 つのスクロールはやめる */
+/* 作業の一覧の右に出す幅で、右の列が下に回るとき（1500px 未満）は、右の列が高くて
+   タブの中身が潰れるので、今までどおり画面全体（タブの中身と右の列）を動かす */
+@media (max-width: 1499px) {
+  .app.pc .work-main .detail > .detail-grid {
+    overflow-y: auto;
+    grid-template-rows: auto;
+  }
+  .app.pc .work-main .detail-main > .tab-panel {
+    overflow-y: visible;
+  }
+}
+/* やりとりはタブの中身を動かすので、中のもう 1 つのスクロールはやめる */
 .app.pc .detail-grid .talk-scroll {
   max-height: none;
   overflow: visible;
