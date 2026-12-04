@@ -992,7 +992,7 @@ pub fn sweepable(t: &Task, now_ms: i64) -> bool {
 static SWEEPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static LAST_SWEEP: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
-/// 見張りから：古くなった失敗・やめた作業の worktree とブランチを消す（1 時間に 1 回、裏で。消せなかったものは次の回にまた試す）
+/// 見張りから：古くなった失敗・やめた作業の worktree を安全確認して整理する（1 時間に 1 回、裏で。消せなかったものは次の回にまた試す）
 pub fn sweep(app: &Shared, now_ms: i64) {
     use std::sync::atomic::Ordering;
     if now_ms - LAST_SWEEP.load(Ordering::SeqCst) < 60 * 60 * 1000 {
@@ -1022,7 +1022,10 @@ pub fn sweep(app: &Shared, now_ms: i64) {
                 continue;
             };
             let Some(repo) = app.store.repo(repo_id).ok().flatten() else {
-                tracing::warn!("作業 {} のリポジトリを確認できないため worktree を残します", current.id);
+                tracing::warn!(
+                    "作業 {} のリポジトリを確認できないため worktree を残します",
+                    current.id
+                );
                 continue;
             };
             talk::snapshot(&app, &current).await;
@@ -1036,7 +1039,10 @@ pub fn sweep(app: &Shared, now_ms: i64) {
             let source = match checked_source(&app, &repo) {
                 Ok(path) => path,
                 Err(e) => {
-                    tracing::warn!("作業 {} の Git 参照元を確認できないため worktree を残します: {e}", current.id);
+                    tracing::warn!(
+                        "作業 {} の Git 参照元を確認できないため worktree を残します: {e}",
+                        current.id
+                    );
                     continue;
                 }
             };
@@ -1066,7 +1072,10 @@ pub fn sweep(app: &Shared, now_ms: i64) {
                     "cleaned",
                     &json!({ "worktreeRemoved": false, "why": "old", "reason": "安全確認に失敗したか削除できませんでした" }),
                 );
-                tracing::warn!("作業 {} の古い worktree（{wt}）は安全確認に失敗したため残しました", current.id);
+                tracing::warn!(
+                    "作業 {} の古い worktree（{wt}）は安全確認に失敗したため残しました",
+                    current.id
+                );
             }
         }
         SWEEPING.store(false, Ordering::SeqCst);
