@@ -484,9 +484,11 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
         let mut needs = needs_of(&json, body.len());
         // 作業（OpenCode）のやりとりは長くなっていくので、この 1 回が小さくても、作業に要る道具と窓（32k）を求める
         if task.is_some() {
+            // 予備（0 円モデル）には、作業が要る分だけを要求する。会話 1 往復の見積りで小さく見積って、
+            // 長くなってた作業を 32k のローカルモデルが入れられずに外していた（2026-12-05）
             let t = crate::ai::capability::task_needs(false);
-            needs.tools = true;
-            needs.context_tokens = needs.context_tokens.max(t.context_tokens);
+            needs.tools = t.tools;
+            needs.context_tokens = t.context_tokens;
         }
         let mut added = 0;
         for entry in &settings.fallback.chain {
