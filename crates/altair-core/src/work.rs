@@ -1008,41 +1008,65 @@ pub fn sweep(app: &Shared, now_ms: i64) {
     }
     let app = app.clone();
     tokio::spawn(async move {
-        for t in old {
-            let repo = t
-                .repo_id
-                .as_deref()
-                .and_then(|id| app.store.repo(id).ok().flatten());
-            let (Some(repo), Some(wt)) = (repo, t.worktree.clone()) else {
-                let _ = app.store.clear_task_worktree(&t.id);
+        for candidate in old {
+            // 候補抽出後に状態が変わっていないか、snapshot の前後で読み直す。
+            let Some(current) = app.store.task(&candidate.id).ok().flatten() else {
                 continue;
             };
-            talk::snapshot(&app, &t).await;
-            let (source, branch) = (
-                source_repo(&app, &repo),
-                t.branch.clone().unwrap_or_default(),
-            );
-            let wt2 = PathBuf::from(&wt);
+            if !sweepable(&current, now_ms) {
+                continue;
+            }
+            let (Some(repo_id), Some(wt)) =
+                (current.repo_id.as_deref(), current.worktree.clone())
+            else {
+                continue;
+            };
+            let Some(repo) = app.store.repo(repo_id).ok().flatten() else {
+                tracing::warn!("作業 {} のリポジトリを確認できないため worktree を残します", current.id);
+                continue;
+            };
+            talk::snapshot(&app, &current).await;
+
+            let Some(latest) = app.store.task(&current.id).ok().flatten() else {
+                continue;
+            };
+            if !sweepable(&latest, now_ms) || latest.worktree.as_deref() != Some(wt.as_str()) {
+                continue;
+            }
+            let source = match checked_source(&app, &repo) {
+                Ok(path) => path,
+                Err(e) => {
+                    tracing::warn!("作業 {} の Git 参照元を確認できないため worktree を残します: {e}", current.id);
+                    continue;
+                }
+            };
+            let branch = latest.branch.clone().unwrap_or_default();
+            let wt_path = PathBuf::from(&wt);
             let removed = tokio::task::spawn_blocking(move || {
-                crate::git::remove_worktree(&source, &wt2, &branch)
+                crate::git::remove_worktree_if_clean(&source, &wt_path, &branch)
             })
             .await
             .ok()
             .and_then(Result::ok)
             .is_some();
             if removed && !Path::new(&wt).exists() {
-                let _ = app.store.clear_task_worktree(&t.id);
+                let _ = app.store.clear_task_worktree(&current.id);
                 let _ = app.store.add_task_event(
-                    &t.id,
+                    &current.id,
                     "cleaned",
                     &json!({ "worktreeRemoved": true, "why": "old" }),
                 );
                 tracing::info!(
-                    "作業 {} の worktree を消しました（{KEEP_FAILED_DAYS} 日たった失敗・やめた作業）",
-                    t.id
+                    "作業 {} の worktree を整理しました（{KEEP_FAILED_DAYS} 日たった失敗・やめた作業）",
+                    current.id
                 );
             } else {
-                tracing::warn!("作業 {} の古い worktree（{wt}）を消せませんでした", t.id);
+                let _ = app.store.add_task_event(
+                    &current.id,
+                    "cleaned",
+                    &json!({ "worktreeRemoved": false, "why": "old", "reason": "安全確認に失敗したか削除できませんでした" }),
+                );
+                tracing::warn!("作業 {} の古い worktree（{wt}）は安全確認に失敗したため残しました", current.id);
             }
         }
         SWEEPING.store(false, Ordering::SeqCst);
