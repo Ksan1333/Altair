@@ -61,7 +61,7 @@ fn header_text(h: &HeaderMap, name: &str) -> Option<String> {
     h.get(name).and_then(|v| v.to_str().ok()).map(String::from)
 }
 
-/// 最後の発言で筋書きを選ぶ：busy・broke・quota・tpd・badkey・toolong は失敗、slow はゆっくり流す、nousage は使った量を返さない
+/// モデルが gone なら 404。最後の発言で筋書きを選ぶ：busy・broke・quota・tpd・badkey・toolong は失敗、slow はゆっくり流す、nousage は使った量を返さない
 async fn fake_handler(
     UpState(seen): UpState<SeenLog>,
     uri: Uri,
@@ -87,6 +87,14 @@ async fn fake_handler(
         .and_then(|m| m["content"].as_str())
         .unwrap_or_default()
         .to_string();
+    // 入っていないローカルのモデル（Ollama の 404）
+    if req["model"].as_str() == Some("gone") {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "message": "model 'gone' not found" } })),
+        )
+            .into_response();
+    }
     let free = req["model"]
         .as_str()
         .is_some_and(|m| m.starts_with("free-"));
@@ -1006,9 +1014,13 @@ async fn 月の上限に達しても0円のモデルで続けられる() {
 }
 
 #[tokio::test]
-async fn ローカルだけのリポジトリでは外の0円モデルへは切り替えない() {
+async fn 作業はローカルの0円モデルへ切り替えない() {
+    // 送り先が「ローカルだけ」のリポジトリの作業は、外へもローカルへも切り替えず、最初の失敗を返す
     let mut settings = Settings::default();
-    settings.fallback.chain = vec!["openrouter/free-open:free".into(), "local/free-local".into()];
+    settings.fallback.chain = vec![
+        "openrouter/free-open:free".into(),
+        "local/free-local".into(),
+    ];
     let e = env_with_fallback(settings).await;
     let repo =
         e.st.store
@@ -1030,20 +1042,70 @@ async fn ローカルだけのリポジトリでは外の0円モデルへは切�
             .unwrap();
     assert!(!t.id.is_empty());
     let (s, _) = e.call(&ask("busy"), Some("ses_local")).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(e.seen().len(), 1, "0 円のモデルには送らない");
+}
+
+#[tokio::test]
+async fn 作業は外の0円モデルには切り替えてもローカルは飛ばす() {
+    let mut settings = Settings::default();
+    settings.fallback.chain = vec![
+        "local/free-local".into(),
+        "openrouter/free-open:free".into(),
+    ];
+    let e = env_with_fallback(settings).await;
+    let t =
+        e.st.store
+            .insert_task(&crate::db::Task {
+                title: "[作業]".into(),
+                assignee: "altair".into(),
+                status: "running".into(),
+                oc_session: Some("ses_open".into()),
+                ..Default::default()
+            })
+            .unwrap();
+    assert!(!t.id.is_empty());
+    let (s, _) = e.call(&ask("busy"), Some("ses_open")).await;
     assert_eq!(s, StatusCode::OK);
     let seen = e.seen();
     assert_eq!(seen.len(), 2);
+    assert_eq!(seen[1].body["model"], "free-open:free");
+}
+
+#[tokio::test]
+async fn 残高切れで0円のモデルも入っていなければ残高切れを返して知らせる() {
+    let mut settings = Settings::default();
+    settings.fallback.chain = vec!["local/gone".into()];
+    let e = env_with_fallback(settings).await;
+    let (s, j) = e.call(&ask("broke"), None).await;
+    assert_eq!(s, StatusCode::PAYMENT_REQUIRED, "{j}");
     assert_eq!(
-        seen[1].body["model"], "free-local",
-        "外の OpenRouter は飛ばす"
+        j["error"]["type"], "altair_stop",
+        "model not found ではなく残高切れを返す"
     );
-    assert_eq!(seen[1].authorization, "", "ローカルには鍵を付けない");
+    assert_eq!(e.seen().len(), 2);
+    let mut found = false;
+    for _ in 0..50 {
+        if e.st
+            .store
+            .notice_key_since("balance-empty:deepseek", 0)
+            .unwrap()
+        {
+            found = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(found, "残高がなくなった知らせを出す");
 }
 
 #[tokio::test]
 async fn ローカルだけの会話では外の0円モデルへは切り替えない() {
     let mut settings = Settings::default();
-    settings.fallback.chain = vec!["openrouter/free-open:free".into(), "local/free-local".into()];
+    settings.fallback.chain = vec![
+        "openrouter/free-open:free".into(),
+        "local/free-local".into(),
+    ];
     let e = env_with_fallback(settings).await;
     let repo =
         e.st.store
@@ -1117,7 +1179,11 @@ async fn 有料のモデルは0円としてフォールバックに使わない(
     let (s, _) = e.call(&ask("busy"), None).await;
     assert_ne!(s, StatusCode::OK, "有料モデルへは切り替えない");
     let seen = e.seen();
-    assert_eq!(seen.len(), 1, "DeepSeek の 1 回だけで、有料モデルへは送らない");
+    assert_eq!(
+        seen.len(),
+        1,
+        "DeepSeek の 1 回だけで、有料モデルへは送らない"
+    );
     assert_eq!(seen[0].body["model"], "deepseek-flash");
 }
 

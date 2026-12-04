@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::git::tests::sample_repo;
+use std::path::Path;
 
 const WHO: [&str; 4] = [
     "-c",
@@ -125,8 +126,6 @@ fn originが進んでいたらrebaseしてからpushする() {
     // rebase 後の基点（FETCH_HEAD）から見ると、上流の other.txt は成果に含まれない。
     let task_only = git::run_wt(&r.w, &["diff", "--name-only", "FETCH_HEAD", "HEAD"]).unwrap();
     assert_eq!(task_only.lines().collect::<Vec<_>>(), vec!["mine.txt"]);
-    let task_only = git::run_wt(&r.w, &["diff", "--name-only", "FETCH_HEAD", "HEAD"]).unwrap();
-    assert_eq!(task_only.lines().collect::<Vec<_>>(), vec!["mine.txt"]);
 }
 
 #[test]
@@ -220,16 +219,44 @@ async fn 見てからのリポジトリは承認を待ち_push後もworktreeを�
     );
     // push 後も worktree・ブランチ・DB 参照を保持する。自動整理イベントは発生させない。
     let saved = st.store.task(&t.id).unwrap().unwrap();
-    assert_eq!(saved.worktree.as_deref(), Some(r.wt.to_string_lossy().as_ref()));
+    assert_eq!(
+        saved.worktree.as_deref(),
+        Some(r.wt.to_string_lossy().as_ref())
+    );
     assert!(r.wt.exists());
-    assert_eq!(git::run(&r.wt, &["branch", "--show-current"]).unwrap().trim(), "altair/m1");
-    assert!(!st.store.task_events(&t.id).unwrap().iter().any(|(_, kind, _)| kind == "cleaned"));
+    assert_eq!(
+        git::run(&r.wt, &["branch", "--show-current"])
+            .unwrap()
+            .trim(),
+        "altair/m1"
+    );
+    assert!(
+        !st.store
+            .task_events(&t.id)
+            .unwrap()
+            .iter()
+            .any(|(_, kind, _)| kind == "cleaned")
+    );
     assert_ne!(origin_head(&r), before);
     let discarded = super::super::discard(&st, &t.id).await.unwrap();
     assert!(discarded.worktree.is_none());
     assert!(!r.wt.exists());
     let remaining_branch = git::run(&repo_path, &["branch", "--list", "altair/m1"]).unwrap();
-    assert!(remaining_branch.trim().is_empty(), "discard 後もブランチが残っています: {remaining_branch}");
+    assert!(
+        remaining_branch.trim().is_empty(),
+        "discard 後もブランチが残っています: {remaining_branch}"
+    );
+    // 取り込んだ作業は、捨てても「終わり」のままで、push の結果の文も残る
+    assert_eq!(discarded.status, "done");
+    assert!(
+        discarded.result.contains("push しました"),
+        "{}",
+        discarded.result
+    );
+    let ev = st.store.task_events(&t.id).unwrap();
+    let (_, _, body) = ev.iter().rev().find(|(_, k, _)| k == "discarded").unwrap();
+    assert_eq!(body["worktreeRemoved"], true);
+    assert_eq!(body["after"], "done");
     // もう一度は取り込めない
     assert!(matches!(
         approve(&st, &t.id).await,

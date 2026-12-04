@@ -443,8 +443,7 @@ async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Re
     Ok(())
 }
 
-/// push のあと：結果の文を先に確定し、データ保護のため worktree は自動削除せず保持する。
-/// push の成否を先に確定し、worktree は削除せず保持する。push 成功と作業場所の保持は別の状態として扱う。
+/// push のあと：結果の文を書いて終わりにする。worktree とブランチは消さずに残す（消すのは持ち主の「捨てる」だけ。2026-12-04）
 async fn finish(app: &Shared, t: &Task, repo: &Repo, head: &str, summary: &str) {
     let short: String = head.chars().take(7).collect();
     let mut text = format!(
@@ -477,9 +476,9 @@ async fn finish(app: &Shared, t: &Task, repo: &Repo, head: &str, summary: &str) 
         &json!({ "commit": head, "summary": summary }),
     );
     tracing::info!("作業 {} を取り込みました（{short}）", t.id);
-    // worktree は残すが、会話の記録は push 完了時点で保存する。
-    super::talk::snapshot(app, t).await;
-
+    // やりとりの写しは裏で取る（OpenCode を待つ間、次の取り込みや分けた作業の続きを止めない）
+    let (app, t) = (app.clone(), t.clone());
+    tokio::spawn(async move { super::talk::snapshot(&app, &t).await });
 }
 
 /// 「見てから」の作業を取り込む（承認）か、止めて聞いている取り込みをもう一度試す

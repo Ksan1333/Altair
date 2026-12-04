@@ -195,6 +195,9 @@ try {
   check("明示的な discard を選んだ場合だけ worktree と DB のパスを削除する",
     discarded.status === 200 && discarded.json.worktree === null && !fs.existsSync(t.worktree),
     { status: discarded.status, worktree: discarded.json?.worktree, exists: fs.existsSync(t.worktree) });
+  check("取り込んだ作業は捨てても「終わり」のままで、push の結果の文が残る",
+    discarded.json?.status === "done" && discarded.json.result.includes("push しました"),
+    { status: discarded.json?.status });
   check("使った金額が円で出て、上限より下", merged.json.yen > 0 && merged.json.yen < 200, { yen: merged.json.yen });
   const n3 = await waitNotice("終わりました");
   check("終わったことが Vega の知らせの履歴に出る", n3?.body.includes("push しました"), n3?.body);

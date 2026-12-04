@@ -297,9 +297,6 @@ pub struct Settings {
     pub work_root: String,
     /// 作業を頼んだら、先に計画を書かせて承認を待つか（7 章。慣れたら false で省ける）
     pub plan_first: bool,
-    /// 計画（設計）を上のモデルに書かせるか（既定は入。2026-12-03）。
-    /// 確認に落ちたときの上のモデルへの切替は、これとは別に毎回持ち主の承認を挟む（勝手に格上げしない）
-    pub auto_upgrade: bool,
     /// いつものモデルが使えないときに、0 円のモデルへ切り替える（Issue #3）
     pub fallback: Fallback,
     /// 「見てから」のリポジトリでも、変えたのがテストと文書だけなら、確認が通ったら聞かずに取り込むか（2026-12-01 から既定で取り込む）
@@ -324,7 +321,6 @@ impl Default for Settings {
             work_user: String::new(),
             work_root: r"C:\AltairWork".into(),
             plan_first: true,
-            auto_upgrade: true,
             fallback: Fallback::default(),
             auto_merge_safe: !cfg!(test),
             max_running: 2,
@@ -427,6 +423,14 @@ mod tests {
         );
         assert_eq!(old.port, 8790);
         assert!(old.prices.is_empty() && old.cn_holidays.is_empty());
+    }
+
+    #[test]
+    fn やめた設定のauto_upgradeが残っていても読める() {
+        // 2026-12-04 に「計画も普段のモデル」にしてやめた。前の settings.json に残っていても読み、書くときは落とす
+        let s: Settings = serde_json::from_str(r#"{"autoUpgrade":true,"planFirst":true}"#).unwrap();
+        assert!(s.plan_first);
+        assert!(!serde_json::to_string(&s).unwrap().contains("autoUpgrade"));
     }
 
     #[test]

@@ -881,47 +881,36 @@ fn 計画の_1_行目から解釈を取り出す() {
 }
 
 #[tokio::test]
-async fn 計画を書く頼みは_計画を上のモデルに書かせる() {
+async fn 計画を書く頼みも_承認なしに上のモデルへ切り替えない() {
+    // 2026-12-04 持ち主の決定：計画もふだんのモデルで書く。上のモデルは選んだときか、承認つきのやり直しだけ
     let dir = tempfile::tempdir().unwrap();
     let (st, repo) = app_with(dir.path(), "open");
     let later = crate::now_ms() + 3_600_000;
     let long = "設定の画面に書き出しのボタンを足して、押したら設定を JSON で保存できるようにする。\n保存先は選べるようにし、失敗したら理由を出す。\nテストも足す。";
-    // 長い頼み：ふだんのモデルを選んでも、計画は上のモデル
     let t = start_edit(
         &st,
         EditRequest {
             start: Start::At(later),
             goal: long.into(),
+            ..req(&repo)
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(t.model, crate::opencode::config::DEFAULT_MODEL);
+    // 持ち主が上のモデルを選んだときだけ、上のモデルで計画を書く
+    let t = start_edit(
+        &st,
+        EditRequest {
+            start: Start::At(later),
+            goal: long.into(),
+            model: Some(super::UPPER_MODEL.into()),
             ..req(&repo)
         },
     )
     .await
     .unwrap();
     assert_eq!(t.model, super::UPPER_MODEL);
-    // 短い頼みは計画を省くので、ふだんのモデルのまま
-    let t = start_edit(
-        &st,
-        EditRequest {
-            start: Start::At(later),
-            ..req(&repo)
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(t.model, crate::opencode::config::DEFAULT_MODEL);
-    // 設定で切れる
-    st.update_settings(|s| s.auto_upgrade = false).unwrap();
-    let t = start_edit(
-        &st,
-        EditRequest {
-            start: Start::At(later),
-            goal: long.into(),
-            ..req(&repo)
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(t.model, crate::opencode::config::DEFAULT_MODEL);
 }
 
 #[tokio::test]
@@ -1160,37 +1149,172 @@ async fn 会話の道具は作業を一覧し_ローカルだけのリポジト�
     );
 }
 
-
-#[test]
-fn sweepは古い失敗worktreeとDB参照を保持する() {
+#[tokio::test]
+async fn 見張りは古い失敗やpush済みのworktreeとdbの参照を残す() {
+    // 2026-12-04 から、worktree を消すのは持ち主の「捨てる」だけ（見張りは消さない）
     let dir = tempfile::tempdir().unwrap();
     let (st, repo) = app_with(dir.path(), "open");
-    let wt = dir.path().join("old-failed-worktree");
-    let base = crate::git::add_worktree(Path::new(&repo.path), &repo.default_branch, &wt, "altair/old-failed").unwrap();
-    std::fs::write(wt.join("keep.txt"), "持ち主が確認する内容").unwrap();
     let old = crate::now_ms() - 10 * 24 * 60 * 60 * 1000;
-    let task = st.store.insert_task(&Task {
-        title: "古い失敗作業".into(), assignee: "altair".into(), status: "failed".into(),
-        repo_id: Some(repo.id), worktree: Some(wt.to_string_lossy().into_owned()),
-        branch: Some("altair/old-failed".into()), base_commit: Some(base), updated_ms: old,
-        ..Default::default()
-    }).unwrap();
-    sweep(&st, crate::now_ms());
-    let saved = st.store.task(&task.id).unwrap().unwrap();
-    assert_eq!(saved.worktree.as_deref(), Some(wt.to_string_lossy().as_ref()));
-    assert_eq!(std::fs::read_to_string(wt.join("keep.txt")).unwrap(), "持ち主が確認する内容");
-    assert_eq!(crate::git::run(&wt, &["branch", "--show-current"]).unwrap().trim(), "altair/old-failed");
-
-    // リポジトリ参照を解決できない古い作業も、worktree パスを解除しない。
-    let orphan = st.store.insert_task(&Task {
-        title: "参照元不明の失敗作業".into(), assignee: "altair".into(), status: "failed".into(),
-        worktree: Some(wt.to_string_lossy().into_owned()), updated_ms: old,
-        ..Default::default()
-    }).unwrap();
-    sweep(&st, crate::now_ms());
-    assert_eq!(
-        st.store.task(&orphan.id).unwrap().unwrap().worktree.as_deref(),
-        Some(wt.to_string_lossy().as_ref())
+    let mut kept = Vec::new();
+    for (status, name) in [
+        ("failed", "old-failed"),
+        ("canceled", "old-canceled"),
+        ("done", "old-done"),
+    ] {
+        let wt = dir.path().join(name);
+        let branch = format!("altair/{name}");
+        let base =
+            crate::git::add_worktree(Path::new(&repo.path), &repo.default_branch, &wt, &branch)
+                .unwrap();
+        std::fs::write(wt.join("keep.txt"), "持ち主が確認する内容").unwrap();
+        let t = st
+            .store
+            .insert_task(&Task {
+                title: format!("[{name}]"),
+                assignee: "altair".into(),
+                status: status.into(),
+                repo_id: Some(repo.id.clone()),
+                worktree: Some(wt.to_string_lossy().into_owned()),
+                branch: Some(branch.clone()),
+                base_commit: Some(base),
+                updated_ms: old,
+                ..Default::default()
+            })
+            .unwrap();
+        kept.push((t.id, wt, branch));
+    }
+    // リポジトリが引けない古い作業も、参照を外さない
+    let orphan_wt = dir.path().join("orphan");
+    std::fs::create_dir_all(&orphan_wt).unwrap();
+    let orphan = st
+        .store
+        .insert_task(&Task {
+            title: "[参照元のない作業]".into(),
+            assignee: "altair".into(),
+            status: "failed".into(),
+            worktree: Some(orphan_wt.to_string_lossy().into_owned()),
+            updated_ms: old,
+            ..Default::default()
+        })
+        .unwrap();
+    super::limits::tick(&st, crate::now_ms()).await;
+    for (id, wt, branch) in kept {
+        let saved = st.store.task(&id).unwrap().unwrap();
+        assert_eq!(
+            saved.worktree.as_deref(),
+            Some(wt.to_string_lossy().as_ref())
+        );
+        assert!(wt.join("keep.txt").exists());
+        assert_eq!(
+            crate::git::run(&wt, &["branch", "--show-current"])
+                .unwrap()
+                .trim(),
+            branch
+        );
+    }
+    assert!(
+        st.store
+            .task(&orphan.id)
+            .unwrap()
+            .unwrap()
+            .worktree
+            .is_some()
     );
+    assert!(orphan_wt.exists());
+}
+
+#[tokio::test]
+async fn リポジトリが引けない作業はworktreeを消したと言わずに断る() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, _repo) = app_with(dir.path(), "open");
+    let wt = dir.path().join("orphan");
+    std::fs::create_dir_all(&wt).unwrap();
+    std::fs::write(wt.join("keep.txt"), "残す").unwrap();
+    let t = st
+        .store
+        .insert_task(&Task {
+            title: "[参照元のない作業]".into(),
+            assignee: "altair".into(),
+            status: "failed".into(),
+            worktree: Some(wt.to_string_lossy().into_owned()),
+            branch: Some("altair/orphan".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(matches!(
+        discard(&st, &t.id).await,
+        Err(WorkError::Refused(_))
+    ));
+    let saved = st.store.task(&t.id).unwrap().unwrap();
+    assert_eq!(saved.status, "failed", "捨てていないので状態を変えない");
+    assert!(saved.worktree.is_some());
     assert!(wt.join("keep.txt").exists());
+    // フォルダーがもうなければ、参照だけの作業として捨てられる
+    std::fs::remove_dir_all(&wt).unwrap();
+    let gone = discard(&st, &t.id).await.unwrap();
+    assert_eq!(gone.status, "canceled");
+}
+
+#[tokio::test]
+async fn 失敗した作業を捨てるとworktreeとブランチを消してやめたにする() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    let wt = dir.path().join("failed-wt");
+    let base = crate::git::add_worktree(
+        Path::new(&repo.path),
+        &repo.default_branch,
+        &wt,
+        "altair/f1",
+    )
+    .unwrap();
+    let t = st
+        .store
+        .insert_task(&Task {
+            title: "[失敗した作業]".into(),
+            assignee: "altair".into(),
+            status: "failed".into(),
+            repo_id: Some(repo.id.clone()),
+            worktree: Some(wt.to_string_lossy().into_owned()),
+            branch: Some("altair/f1".into()),
+            base_commit: Some(base),
+            ..Default::default()
+        })
+        .unwrap();
+    let got = discard(&st, &t.id).await.unwrap();
+    assert_eq!(got.status, "canceled");
+    assert!(got.worktree.is_none());
+    assert!(!wt.exists());
+    let left = crate::git::run(Path::new(&repo.path), &["branch", "--list", "altair/f1"]).unwrap();
+    assert!(left.trim().is_empty(), "{left}");
+}
+
+fn call(provider: &str, model: &str, status: &str, note: Option<&str>) -> crate::db::CallRow {
+    crate::db::CallRow {
+        provider: provider.into(),
+        model: model.into(),
+        status: status.into(),
+        note: note.map(Into::into),
+    }
+}
+
+#[test]
+fn ゼロ円のモデルで動いたら失敗の文に理由を書く() {
+    // 新しい順：DeepSeek が残高切れで断り、ローカルが答えた
+    let calls = vec![
+        call("local", "free-local", "ok", None),
+        call("deepseek", "deepseek-flash", "error", Some("balance")),
+    ];
+    let note = fallback_note("deepseek/deepseek-flash", &calls).unwrap();
+    assert!(note.contains("残高切れ"), "{note}");
+    assert!(note.contains("local/free-local"), "{note}");
+}
+
+#[test]
+fn いつものモデルが答えていれば失敗の文は変えない() {
+    let calls = vec![
+        call("deepseek", "deepseek-flash", "ok", None),
+        call("deepseek", "deepseek-flash", "error", Some("http_429")),
+    ];
+    assert_eq!(fallback_note("deepseek/deepseek-flash", &calls), None);
+    assert_eq!(fallback_note("deepseek/deepseek-flash", &[]), None);
 }

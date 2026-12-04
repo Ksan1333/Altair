@@ -483,7 +483,9 @@ async fn balance(app: &Shared, now: i64) {
     };
     let _ = app.store.add_balance("deepseek", now, usd);
     let floor = app.settings().notify.balance_floor_usd;
-    if usd < floor {
+    if usd <= 0.0 {
+        balance_empty(app, now).await;
+    } else if usd < floor {
         let n = Notice::new(
             "balance",
             "DeepSeek の残高が少なくなりました",
@@ -492,6 +494,20 @@ async fn balance(app: &Shared, now: i64) {
         );
         send(app, n.link("#/spend"), now).await;
     }
+}
+
+/// DeepSeek の残高がなくなった（中継が残高切れの 402 を受けた・聞いた残高が 0 以下）。急ぎで、1 日 1 回。
+/// 「少なくなりました」とは別のキーにする（その日に出したあとでも、なくなったことは知らせる）
+pub async fn balance_empty(app: &Shared, now: i64) {
+    let n = Notice::new(
+        "balance",
+        "DeepSeek の残高がなくなりました",
+        "DeepSeek のモデルを使う作業と会話は止まります。入金すると続けられます",
+        "balance-empty:deepseek",
+    )
+    .urgent()
+    .link("#/spend");
+    send(app, n, now).await;
 }
 
 /// 残高（ドル）。ドルの残高がなければ None

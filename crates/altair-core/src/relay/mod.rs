@@ -404,6 +404,12 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
             if !external_ok && provider != "local" {
                 continue;
             }
+            // 作業（OpenCode）はローカルの小さいモデルに切り替えない。OpenCode の指示とツールの一覧が
+            // Ollama の窓（既定 4096）に入りきらず、モデルがツールを呼べないまま「何も変えずに終わる」ため
+            // （2026-12-03：DeepSeek の残高切れで qwen2.5-coder:7b に回り、入力が約 2048 で切られていた）
+            if task.is_some() && provider == "local" {
+                continue;
+            }
             // 0 円と確認できないモデルは 0 円として扱わず、フォールバックに使わない（G-5）。
             // 有料モデルを chain に書いても、支出に数えず上限も無視して使ってしまうのを防ぐ
             if !is_free_model(provider, fallback_model, &prices) {
@@ -524,6 +530,12 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
             );
             if let Some(kind) = kind {
                 call.fail(kind);
+                if kind == "balance" && cand.route.provider == "deepseek" {
+                    let app = ctx.app.clone();
+                    tokio::spawn(async move {
+                        crate::notify::balance_empty(&app, crate::now_ms()).await;
+                    });
+                }
                 // 残高・鍵・一日の上限は、OpenCode がやり直し続けないよう 402 にする。
                 // 0 円のモデルがあれば先にそちらを試す
                 if first_fail.is_none() {
@@ -549,6 +561,17 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
                     continue;
                 }
                 return fail_response(first_fail.take().unwrap());
+            }
+            // 0 円のモデルの失敗（モデルが入っていない 404 など）では、いつものモデルが使えなかった理由を隠さないよう、
+            // 最初の失敗を返す（2026-12-03：残高切れなのに「model not found」と出ていた）
+            if i > 0
+                && let Some(fail) = first_fail.take()
+            {
+                if more {
+                    first_fail = Some(fail);
+                    continue;
+                }
+                return fail_response(fail);
             }
             return (status, pass, Body::from(text)).into_response();
         }

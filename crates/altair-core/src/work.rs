@@ -238,6 +238,8 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
         return Err(WorkError::Refused(why));
     }
     let settings = app.settings();
+    // 計画もふだんのモデルで書く（2026-12-04 持ち主の決定。承認なしに上のモデルへ切り替えない）。
+    // 上のモデルを使うのは、持ち主が選んだときと、確認に落ちたあとの承認つきのやり直し（flow::retry）だけ
     let model = check_model(
         app,
         &repo,
@@ -247,16 +249,6 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
             .filter(|m| !m.is_empty())
             .unwrap_or(config::DEFAULT_MODEL),
     )?;
-    // 設計だけ上のモデル（2026-12-03）：ふだんのモデルで計画を書く頼みなら、計画は上のモデルに書かせる
-    // （承認のあとは、ふだんのモデルに戻して実装する。flow::answer_plan）
-    let model = if settings.auto_upgrade
-        && model == config::DEFAULT_MODEL
-        && needs_plan(settings.plan_first, goal, &model)
-    {
-        check_model(app, &repo, flow::UPPER_MODEL).unwrap_or(model)
-    } else {
-        model
-    };
     if let Some(y) = req.limit_yen
         && !(1..=100_000).contains(&y)
     {
@@ -839,9 +831,18 @@ fn on_idle(app: &Shared, task_id: &str) -> crate::Result<bool> {
                 _ => false,
             };
             if unchanged {
-                let msg = "モデルは何も変えずに終わりました（頼んだ場所がこのリポジトリにない・もうできている、など）。作業の詳しい画面でモデルの返事を見て、頼み直してください";
+                // 0 円のモデルで動いていたなら、そう書く（2026-12-03：残高切れで小さいモデルに回ったのに、理由が見えなかった）
+                let calls = s
+                    .task_calls_since(task_id, t.updated_ms, 8)
+                    .unwrap_or_default();
+                let msg = match fallback_note(&t.model, &calls) {
+                    Some(note) => format!(
+                        "{note}が、何も変えずに終わりました。0 円のモデルでは作業をこなせないことがあります。いつものモデルが使えるようにしてから頼み直してください"
+                    ),
+                    None => "モデルは何も変えずに終わりました（頼んだ場所がこのリポジトリにない・もうできている、など）。作業の詳しい画面でモデルの返事を見て、頼み直してください".to_string(),
+                };
                 let moved =
-                    s.set_task_status(task_id, "failed", &["running", "approval"], Some(msg))?;
+                    s.set_task_status(task_id, "failed", &["running", "approval"], Some(&msg))?;
                 if moved {
                     let _ = s.add_task_event(
                         task_id,
@@ -873,6 +874,38 @@ fn on_idle(app: &Shared, task_id: &str) -> crate::Result<bool> {
         }
         _ => Ok(false),
     }
+}
+
+/// 作業のモデル（`deepseek/deepseek-flash`）ではなく 0 円のモデルが答えていたら、その説明。
+/// calls は新しい順。最後に答えたモデルと、いつものモデルが断られた理由を見る
+pub(crate) fn fallback_note(task_model: &str, calls: &[crate::db::CallRow]) -> Option<String> {
+    let answered = |c: &crate::db::CallRow| c.status == "ok" || c.status == "uncounted";
+    let ok_at = calls.iter().position(answered)?;
+    let ok = &calls[ok_at];
+    let used = format!("{}/{}", ok.provider, ok.model);
+    if used == task_model {
+        return None;
+    }
+    let own_provider = task_model.split('/').next().unwrap_or_default();
+    let reason = calls[ok_at..]
+        .iter()
+        .find(|c| c.provider == own_provider && !answered(c))
+        .map(|c| match c.note.as_deref().unwrap_or_default() {
+            "balance" => "残高切れ".to_string(),
+            "auth" => "鍵が通らない".to_string(),
+            "daily_limit" => "一日の上限".to_string(),
+            "nokey" => "鍵が登録されていない".to_string(),
+            "month_cap" => "今月の上限".to_string(),
+            "task_cap" => "この作業の上限".to_string(),
+            "network" => "つながらない".to_string(),
+            "http_429" => "混雑".to_string(),
+            "" => c.status.clone(),
+            other => other.to_string(),
+        });
+    Some(match reason {
+        Some(r) => format!("いつものモデル（{task_model}）が使えなかった（{r}）ので、0 円のモデル（{used}）で動かしました"),
+        None => format!("いつものモデル（{task_model}）ではなく、0 円のモデル（{used}）で動かしました"),
+    })
 }
 
 /// 止められる状態（計画中・計画の承認待ち・実行中・承認待ち・確認中・止めて聞いている）
@@ -955,29 +988,46 @@ pub async fn discard(app: &Shared, task_id: &str) -> Result<Task, WorkError> {
         .repo_id
         .as_deref()
         .and_then(|id| app.store.repo(id).ok().flatten());
-    if let (Some(repo), Some(wt), Some(branch)) = (repo, t.worktree.clone(), t.branch.clone()) {
-        let path = checked_source(app, &repo).map_err(WorkError::Failed)?;
-        tokio::task::spawn_blocking(move || {
-            crate::git::remove_worktree(&path, Path::new(&wt), &branch)
-        })
-        .await
-        .map_err(|e| WorkError::Failed(e.to_string()))?
-        .map_err(|e| WorkError::Failed(format!("worktree を消せません: {e}")))?;
-        app.store.clear_task_worktree(task_id).map_err(fail)?;
+    let mut removed = false;
+    match (repo, t.worktree.clone(), t.branch.clone()) {
+        (Some(repo), Some(wt), Some(branch)) => {
+            let path = checked_source(app, &repo).map_err(WorkError::Failed)?;
+            tokio::task::spawn_blocking(move || {
+                crate::git::remove_worktree(&path, Path::new(&wt), &branch)
+            })
+            .await
+            .map_err(|e| WorkError::Failed(e.to_string()))?
+            .map_err(|e| WorkError::Failed(format!("worktree を消せません: {e}")))?;
+            app.store.clear_task_worktree(task_id).map_err(fail)?;
+            removed = true;
+        }
+        // リポジトリが引けないと、どの git から消すか決められない。消えていないのに「捨てた」と言わない
+        (None, Some(wt), _) if Path::new(&wt).exists() => {
+            return Err(WorkError::Refused(format!(
+                "この作業のリポジトリが登録されていないので、worktree（{wt}）を消せません。フォルダーを確かめてから手で消してください"
+            )));
+        }
+        _ => {}
     }
+    // push 済み（done）の作業は、捨てても「終わり」のまま（取り込んだ事実を「やめた」に書き換えない）
+    let status = if t.status == "done" {
+        "done"
+    } else {
+        "canceled"
+    };
     app.store
-        .set_task_status(task_id, "canceled", &[], None)
+        .set_task_status(task_id, status, &[], None)
         .map_err(fail)?;
-    let _ = app.store.add_task_event(task_id, "discarded", &json!({}));
+    let _ = app.store.add_task_event(
+        task_id,
+        "discarded",
+        &json!({ "worktreeRemoved": removed, "after": t.status }),
+    );
     app.store
         .task(task_id)
         .map_err(fail)?
         .ok_or_else(|| WorkError::NotFound("その作業はありません".into()))
 }
-
-/// 自動整理は無効。失敗・中止・push 済みを含め、worktree は明示的な discard まで保持する。
-/// 定期処理から削除関数、DB 参照解除、警告・履歴の追加を行わない。
-pub fn sweep(_app: &Shared, _now_ms: i64) {}
 
 #[cfg(test)]
 mod tests;

@@ -23,7 +23,7 @@ pub use repos::Repo;
 pub use subscriptions::Subscription;
 pub use tasks::{Chain, Task, TaskUsage};
 pub use uploads::Upload;
-pub use usage::{ModelSpend, SpendRows, TaskBudget, TaskSpend, UsageRecord};
+pub use usage::{CallRow, ModelSpend, SpendRows, TaskBudget, TaskSpend, UsageRecord};
 
 #[cfg(test)]
 pub(crate) use repos::sample as sample_repo;

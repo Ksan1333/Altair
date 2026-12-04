@@ -87,7 +87,11 @@ fn scale(st: &AppState, t: &Task, v: &mut Value) {
     let events = st.store.task_events(&t.id).unwrap_or_default();
     // push 済みなら rebase 後に記録した stat を使い、上流側の変更を成果に混ぜない。
     let lines = if merged_commit(&events).is_some() {
-        events.iter().rev().find(|(_, k, _)| k == "stat").map(|(_, _, b)| b.clone())
+        events
+            .iter()
+            .rev()
+            .find(|(_, k, _)| k == "stat")
+            .map(|(_, _, b)| b.clone())
     } else {
         let live = match (&t.worktree, &t.base_commit) {
             (Some(wt), Some(base)) if PathBuf::from(wt).is_dir() => {
@@ -96,8 +100,14 @@ fn scale(st: &AppState, t: &Task, v: &mut Value) {
             _ => None,
         };
         match live {
-            Some(f) => Some(json!({ "files": f.len(), "added": f.iter().filter_map(|c| c.added).sum::<u64>(), "removed": f.iter().filter_map(|c| c.removed).sum::<u64>() })),
-            None => events.iter().rev().find(|(_, k, _)| k == "stat").map(|(_, _, b)| b.clone()),
+            Some(f) => Some(
+                json!({ "files": f.len(), "added": f.iter().filter_map(|c| c.added).sum::<u64>(), "removed": f.iter().filter_map(|c| c.removed).sum::<u64>() }),
+            ),
+            None => events
+                .iter()
+                .rev()
+                .find(|(_, k, _)| k == "stat")
+                .map(|(_, _, b)| b.clone()),
         }
     };
     v["lines"] = json!(lines);
@@ -250,8 +260,8 @@ fn github_target(st: &AppState, t: &Task) -> Option<(PathBuf, String, String)> {
         .and_then(|id| st.store.repo(id).ok().flatten())?;
     let events = st.store.task_events(&t.id).ok()?;
     let head = merged_commit(&events)?;
-    let base = stat_base(&events)
-        .or_else(|| t.base_commit.clone().filter(|s| github::valid_sha(s)))?;
+    let base =
+        stat_base(&events).or_else(|| t.base_commit.clone().filter(|s| github::valid_sha(s)))?;
     Some((PathBuf::from(repo.path), base, head))
 }
 
@@ -270,6 +280,29 @@ async fn github_files(st: &AppState, t: &Task) -> Option<Vec<github::GhFile>> {
         Err(e) => {
             tracing::warn!("作業 {} の GitHub の差分: {e}", t.id);
             None
+        }
+    }
+}
+
+/// 手元の worktree で差分を取るときの worktree と元のコミット。まだ取り込んでいなければ作業の元（base_commit）。
+/// push 済みなら取り込みの記録（stat の rebase 後の元）で、worktree の HEAD が push したコミットのままのときだけ
+/// （上流の変更を成果に混ぜない。2026-12-04 から push のあとも worktree を残すので、GitHub でない origin でも見られる）
+fn local_target(
+    st: &AppState,
+    t: &Task,
+    events: &[(i64, String, Value)],
+) -> Option<(git::Wt, String)> {
+    let wt = t
+        .worktree
+        .as_deref()
+        .filter(|w| PathBuf::from(w).is_dir())?;
+    let w = worktree_of(st, t, wt)?;
+    match merged_commit(events) {
+        None => Some((w, t.base_commit.clone()?)),
+        Some(head) => {
+            let now = git::run_wt(&w, &["rev-parse", "HEAD"]).ok()?;
+            (now.trim() == head).then_some(())?;
+            Some((w, stat_base(events)?))
         }
     }
 }
@@ -308,23 +341,21 @@ pub async fn detail(
         .filter(|a| a.task_id.as_deref() == Some(id.as_str()))
         .collect();
     let task_events = st.store.task_events(&id)?;
-    let already_merged = merged_commit(&task_events).is_some();
-    let files = if already_merged {
+    // push 済みは GitHub の比較を先に見る（取れなければ、残した worktree から数える）。まだなら worktree から
+    let from_github = if merged_commit(&task_events).is_some() {
         github_files(&st, &t).await.map(|f| changed_from_github(&f))
     } else {
-        match (&t.worktree, &t.base_commit) {
-            (Some(wt), Some(base)) if PathBuf::from(wt).is_dir() => match worktree_of(&st, &t, wt) {
-                Some(w) => {
-                    let base = base.clone();
-                    tokio::task::spawn_blocking(move || git::changed_files(&w, &base))
-                        .await
-                        .ok()
-                        .and_then(Result::ok)
-                }
-                None => None,
-            },
-            _ => github_files(&st, &t).await.map(|f| changed_from_github(&f)),
-        }
+        None
+    };
+    let files = match from_github {
+        Some(f) => Some(f),
+        None => match local_target(&st, &t, &task_events) {
+            Some((w, base)) => tokio::task::spawn_blocking(move || git::changed_files(&w, &base))
+                .await
+                .ok()
+                .and_then(Result::ok),
+            None => None,
+        },
     };
     let mut v = view(&st, &t);
     // 分けた作業の元の文章（分ける前の頼み）
@@ -371,21 +402,36 @@ pub async fn diff(
             "このリポジトリは差分を画面に出さない設定です",
         ));
     }
-    let path = q.path.clone();
-    let already_merged = merged_commit(&st.store.task_events(&id)?).is_some();
-    let text = if !already_merged
-        && let (Some(wt), Some(base)) = (t.worktree.clone(), t.base_commit.clone())
-        && PathBuf::from(&wt).is_dir()
-    {
-        let w = worktree_of(&st, &t, &wt)
-            .ok_or_else(|| ApiError::not_found("この作業の worktree を確かめられません"))?;
-        tokio::task::spawn_blocking(move || git::file_diff(&w, &base, &path))
-            .await
-            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string()))?
-            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "git", e.to_string()))?
+    let events = st.store.task_events(&id)?;
+    let merged = merged_commit(&events).is_some();
+    // push 済みは GitHub の比較を先に見る（GitHub でない origin なら、残した worktree から読む）
+    let from_github = if merged {
+        github_files(&st, &t).await
     } else {
-        let files = github_files(&st, &t).await.ok_or_else(|| ApiError::not_found("この作業の取り込み記録から差分を取れません"))?;
-        files.iter().find(|f| f.filename == path).and_then(|f| f.patch.clone()).unwrap_or_default()
+        None
+    };
+    let text = match (from_github, local_target(&st, &t, &events)) {
+        (Some(files), _) => files
+            .iter()
+            .find(|f| f.filename == q.path)
+            .and_then(|f| f.patch.clone())
+            .unwrap_or_default(),
+        (None, Some((w, base))) => {
+            let path = q.path.clone();
+            tokio::task::spawn_blocking(move || git::file_diff(&w, &base, &path))
+                .await
+                .map_err(|e| {
+                    ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string())
+                })?
+                .map_err(|e| {
+                    ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "git", e.to_string())
+                })?
+        }
+        (None, None) => {
+            return Err(ApiError::not_found(
+                "この作業の worktree がなく、GitHub からも差分を取れません",
+            ));
+        }
     };
     // 大きすぎる差分は切る（画面とスマホの通信のため）
     let cut: String = text.chars().take(200_000).collect();
@@ -661,11 +707,7 @@ mod tests {
         let base = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
         let events = vec![
             (1, "merged".to_string(), json!({ "commit": "aaaaaaaaaaa" })),
-            (
-                2,
-                "stat".to_string(),
-                json!({ "files": 1, "base": base }),
-            ),
+            (2, "stat".to_string(), json!({ "files": 1, "base": base })),
             (3, "merged".to_string(), json!({ "commit": head })),
         ];
         assert_eq!(merged_commit(&events).as_deref(), Some(head));
@@ -700,19 +742,67 @@ mod tests {
             .unwrap();
         let recorded_base = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
         let pushed_head = "cccccccccccccccccccccccccccccccccccccccc";
-        store.add_task_event(&task.id, "stat", &json!({ "base": recorded_base })).unwrap();
-        store.add_task_event(&task.id, "merged", &json!({ "commit": pushed_head })).unwrap();
-        let app = AppState::new(
-            store,
-            crate::settings::Settings::default(),
-            None,
-            None,
-        );
+        store
+            .add_task_event(&task.id, "stat", &json!({ "base": recorded_base }))
+            .unwrap();
+        store
+            .add_task_event(&task.id, "merged", &json!({ "commit": pushed_head }))
+            .unwrap();
+        let app = AppState::new(store, crate::settings::Settings::default(), None, None);
 
         let (path, base, head) = github_target(&app, &task).unwrap();
         assert_eq!(path, repo_path);
         assert_eq!(base, recorded_base);
         assert_eq!(head, pushed_head);
+    }
+
+    #[test]
+    fn push済みでもgithubでなければ残したworktreeから差分を取り_先へ進んでいたら取らない() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo_path = crate::git::tests::sample_repo(dir.path());
+        let wt = dir.path().join("work").join("t1");
+        let base = crate::git::add_worktree(&repo_path, "main", &wt, "altair/t1").unwrap();
+        std::fs::write(wt.join("mine.txt"), "a\n").unwrap();
+        crate::git::run(&wt, &["add", "mine.txt"]).unwrap();
+        crate::git::run(&wt, &["commit", "-q", "-m", "足す"]).unwrap();
+        let head = crate::git::run(&wt, &["rev-parse", "HEAD"])
+            .unwrap()
+            .trim()
+            .to_string();
+        let store = crate::db::Store::open_in_memory().unwrap();
+        let repo = store
+            .add_repo(&crate::db::sample_repo(&repo_path.to_string_lossy()))
+            .unwrap();
+        let task = store
+            .insert_task(&Task {
+                assignee: "altair".into(),
+                status: "done".into(),
+                repo_id: Some(repo.id),
+                worktree: Some(wt.to_string_lossy().into_owned()),
+                base_commit: Some(base.clone()),
+                ..Default::default()
+            })
+            .unwrap();
+        store
+            .add_task_event(&task.id, "stat", &json!({ "base": base }))
+            .unwrap();
+        store
+            .add_task_event(&task.id, "merged", &json!({ "commit": head }))
+            .unwrap();
+        let app = AppState::new(store, crate::settings::Settings::default(), None, None);
+        let events = app.store.task_events(&task.id).unwrap();
+        let (w, from) = local_target(&app, &task, &events).expect("残した worktree から取る");
+        assert_eq!(from, base);
+        let files = git::changed_files(&w, &from).unwrap();
+        assert_eq!(
+            files.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(),
+            vec!["mine.txt"]
+        );
+        // push したあとに worktree で commit が進んでいたら、push した中身とは違うので手元からは取らない
+        std::fs::write(wt.join("later.txt"), "b\n").unwrap();
+        crate::git::run(&wt, &["add", "later.txt"]).unwrap();
+        crate::git::run(&wt, &["commit", "-q", "-m", "あと"]).unwrap();
+        assert!(local_target(&app, &task, &events).is_none());
     }
 
     #[test]

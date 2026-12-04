@@ -353,18 +353,23 @@ pub fn ensure_mirror(src: &Path, mirror: &Path) -> GitResult<()> {
     Ok(())
 }
 
-/// Altair 内で同じ worktree を同時に破棄・自動整理しないためのロック。
+/// 同じ worktree を 2 か所から同時に消さないためのロック
 static WORKTREE_CLEANUP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// worktree とそのブランチを明示的に捨てる（ユーザーが discard を選んだ場合だけ）。
-/// 自動整理からは呼ばない。従来の明示的な破棄動作を維持する。
+/// worktree とそのブランチを消す。持ち主が「捨てる」を選んだときだけ呼ぶ
+/// （push のあとも、失敗・中止のあとも、Altair は自動では消さない。2026-12-04）
 pub fn remove_worktree(repo: &Path, path: &Path, branch: &str) -> GitResult<()> {
-    let _guard = WORKTREE_CLEANUP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = WORKTREE_CLEANUP_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let p = path.to_string_lossy();
     if path.exists() && run(repo, &["worktree", "remove", "--force", &p]).is_err() {
+        // .git ファイルが書き換えられていると git は消さないので、フォルダーを消してから git に忘れさせる
+        // （remove_dir_all はリンクの先へは入らない）
         std::fs::remove_dir_all(path)
             .map_err(|e| GitError::Spawn(format!("{} を消せません: {e}", path.display())))?;
     }
+    // git が消したと言っても、深い node_modules などが残ることがある（2026-12-01 に捨てた作業のフォルダーが 9 個残っていた）
     if path.exists()
         && let Err(e) = std::fs::remove_dir_all(path)
     {
@@ -375,20 +380,6 @@ pub fn remove_worktree(repo: &Path, path: &Path, branch: &str) -> GitResult<()> 
     }
     let _ = run(repo, &["branch", "-D", branch]);
     Ok(())
-}
-
-/// 自動整理は現在無効。外部プロセスによる同時書き込みを排除できないため、
-/// status の確認後に作られた ignored file などを通常の worktree remove が消す危険がある。
-/// 自動処理からは削除せず、明示的な discard のみが破棄を行う。
-pub fn remove_worktree_if_clean(
-    _repo: &Path,
-    _path: &Path,
-    _expected_branch: &str,
-) -> GitResult<()> {
-    Err(GitError::Failed {
-        args: "worktree remove (automatic)".into(),
-        message: "自動削除は無効です。worktree は保持し、明示的な discard を待ちます".into(),
-    })
 }
 
 /// 変えたファイル（元にしたコミットからの差。まだコミットしていない変更と、git が知らない新しいファイルも入れる）
@@ -575,73 +566,6 @@ pub(crate) mod tests {
         remove_worktree(&repo, &wt, "altair/t1").unwrap();
         assert!(!wt.exists());
         assert!(run(&repo, &["rev-parse", "--verify", "--quiet", "altair/t1"]).is_err());
-    }
-
-    #[test]
-    fn 自動整理は空のworktreeも削除せずブランチを保持する() {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = sample_repo(dir.path());
-        let wt = dir.path().join("work").join("clean");
-        add_worktree(&repo, "main", &wt, "altair/auto-clean").unwrap();
-        assert!(remove_worktree_if_clean(&repo, &wt, "altair/auto-clean").is_err());
-        assert!(wt.exists());
-        assert!(run(&repo, &["rev-parse", "--verify", "altair/auto-clean"]).is_ok());
-    }
-
-    #[test]
-    fn 自動整理は変更済み_未追跡_無視ファイルを残す() {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = sample_repo(dir.path());
-        let wt = dir.path().join("work").join("dirty");
-        add_worktree(&repo, "main", &wt, "altair/auto-dirty").unwrap();
-        std::fs::write(wt.join("README.md"), "変更\n").unwrap();
-        assert!(remove_worktree_if_clean(&repo, &wt, "altair/auto-dirty").is_err());
-        assert!(wt.join("README.md").exists());
-
-        std::fs::write(wt.join("README.md"), "# 試し\n\n```sh\nnpm run check\n```\n").unwrap();
-        std::fs::write(wt.join("new.txt"), "未追跡").unwrap();
-        assert!(remove_worktree_if_clean(&repo, &wt, "altair/auto-dirty").is_err());
-        assert!(wt.join("new.txt").exists());
-
-        std::fs::remove_file(wt.join("new.txt")).unwrap();
-        std::fs::write(repo.join(".git").join("info").join("exclude"), "*.cache\n").unwrap();
-        std::fs::write(wt.join("ignored.cache"), "ignored").unwrap();
-        assert!(remove_worktree_if_clean(&repo, &wt, "altair/auto-dirty").is_err());
-        assert!(wt.join("ignored.cache").exists());
-    }
-
-    #[test]
-    fn 自動整理はindexの特殊状態やlockがあれば削除しない() {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = sample_repo(dir.path());
-        let wt = dir.path().join("work").join("special-index");
-        add_worktree(&repo, "main", &wt, "altair/special-index").unwrap();
-        let w = worktree(&common_dir(&repo).unwrap(), &wt).unwrap();
-
-        run_wt(&w, &["update-index", "--assume-unchanged", "README.md"]).unwrap();
-        assert!(remove_worktree_if_clean(&repo, &wt, "altair/special-index").is_err());
-        run_wt(&w, &["update-index", "--no-assume-unchanged", "README.md"]).unwrap();
-
-        run_wt(&w, &["update-index", "--skip-worktree", "README.md"]).unwrap();
-        assert!(remove_worktree_if_clean(&repo, &wt, "altair/special-index").is_err());
-        run_wt(&w, &["update-index", "--no-skip-worktree", "README.md"]).unwrap();
-
-        std::fs::write(w.git_dir.join("index.lock"), "in progress").unwrap();
-        assert!(remove_worktree_if_clean(&repo, &wt, "altair/special-index").is_err());
-        std::fs::remove_file(w.git_dir.join("index.lock")).unwrap();
-
-        assert!(remove_worktree_if_clean(&repo, &wt, "altair/special-index").is_err());
-        assert!(wt.exists());
-    }
-
-    #[test]
-    fn 自動整理はブランチ不一致なら削除しない() {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = sample_repo(dir.path());
-        let wt = dir.path().join("work").join("wrong-branch");
-        add_worktree(&repo, "main", &wt, "altair/actual").unwrap();
-        assert!(remove_worktree_if_clean(&repo, &wt, "altair/expected").is_err());
-        assert!(wt.exists());
     }
 
     #[test]

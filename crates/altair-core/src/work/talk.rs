@@ -319,8 +319,10 @@ pub async fn say(app: &Shared, id: &str, text: &str) -> Result<Task, WorkError> 
     // 計画がまだできていない（計画の途中で止まった）なら計画から、そうでなければ実行から続ける
     let events = app.store.task_events(id).map_err(fail)?;
     let planned = !t.plan.trim().is_empty() || events.iter().any(|(_, k, _)| k == "plan.approved");
-    let was_planning =
-        !planned && events.iter().any(|(_, k, _)| k == "started") && t.model == super::UPPER_MODEL;
+    // 計画もふだんのモデルで書く（2026-12-04）ので、モデルではなく計画の段を置く頼みかで見る
+    let was_planning = !planned
+        && events.iter().any(|(_, k, _)| k == "started")
+        && super::needs_plan(app.settings().plan_first, &t.goal, &t.model);
     let (to, agent) = if was_planning {
         ("planning", PLAN_AGENT)
     } else {

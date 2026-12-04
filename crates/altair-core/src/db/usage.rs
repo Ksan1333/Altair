@@ -25,6 +25,15 @@ pub struct UsageRecord {
     pub ms: i64,
 }
 
+/// 記録した 1 回の呼び出し（どのモデルに送り、どうなったか）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallRow {
+    pub provider: String,
+    pub model: String,
+    pub status: String,
+    pub note: Option<String>,
+}
+
 /// 作業の上限を見るための値
 #[derive(Debug, Clone, PartialEq)]
 pub struct TaskBudget {
@@ -131,6 +140,31 @@ impl Store {
                 },
             )
             .optional()?)
+    }
+
+    /// 作業の from_ms 以降の呼び出し（新しい順に limit 件）。失敗の文面で、どのモデルで動いたかを見る
+    pub fn task_calls_since(
+        &self,
+        task_id: &str,
+        from_ms: i64,
+        limit: u32,
+    ) -> Result<Vec<CallRow>> {
+        let c = self.conn();
+        let mut st = c.prepare(
+            "SELECT provider, model, status, note FROM usage
+             WHERE task_id = ?1 AND at_ms >= ?2 ORDER BY at_ms DESC, id DESC LIMIT ?3",
+        )?;
+        let rows = st
+            .query_map(params![task_id, from_ms, limit], |r| {
+                Ok(CallRow {
+                    provider: r.get(0)?,
+                    model: r.get(1)?,
+                    status: r.get(2)?,
+                    note: r.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     /// 期間 [from, to) の API の金額（ドル）
