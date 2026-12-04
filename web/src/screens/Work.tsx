@@ -236,7 +236,7 @@ function WorkSideList({ tasks, now, selected, grouped = false }: { tasks: Task[]
                     <span className="strong">{t.title}</span>
                   </span>
                   <span className="sub">
-                    <span className={isWaiting(t.status) ? "wait" : t.status === "failed" ? "bad" : ""}>{statusLabel(t.status)}</span>
+                    <span className={isWaiting(t.status) ? "wait" : t.status === "failed" ? "bad" : t.status === "done" ? "good" : ""}>{statusLabel(t.status)}</span>
                     {t.repoName ? ` · ${t.repoName}` : ""}
                     {t.chain ? ` · ${t.chain.seq}/${t.chain.total}` : ""}
                   </span>

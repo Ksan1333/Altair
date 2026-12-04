@@ -68,6 +68,9 @@ code.block {
   color: var(--accent);
   font-weight: 700;
 }
+.good {
+  color: var(--good);
+}
 .path {
   word-break: break-all;
 }
@@ -798,6 +801,9 @@ a.sb-item:hover {
   color: var(--accent);
   font-weight: 700;
 }
+.stage-label.good {
+  color: var(--good);
+}
 .stage-box {
   display: flex;
   flex-direction: column;
@@ -832,6 +838,9 @@ a.sb-item:hover {
 }
 .stage-now.bad {
   color: var(--bad);
+}
+.stage-now.good {
+  color: var(--good);
 }
 
 /* ---------- 承認待ち（画面で唯一目立たせるもの） ---------- */

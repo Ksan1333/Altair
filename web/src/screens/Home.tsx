@@ -93,7 +93,7 @@ function SimpleHome() {
                   <li key={t.id} className="news">
                     <span className="sub time">{clock(t.updatedMs)}</span>
                     <a href={routeHash({ name: "work-detail", id: t.id })}>{t.title}</a>
-                    <span className={`sub${t.status === "failed" ? " bad" : ""}`}>{statusLabel(t.status)}</span>
+                    <span className={`sub${t.status === "failed" ? " bad" : t.status === "done" ? " good" : ""}`}>{statusLabel(t.status)}</span>
                   </li>
                 ))}
               </ul>

@@ -104,7 +104,7 @@ export function WorkDetail({ id, embedded = false }: { id: string; embedded?: bo
       <section className="section stage-box" aria-label="段階">
         <Stage status={t.status} why={t.stuckWhy} big showLabel={false} />
         <StageNames status={t.status} why={t.stuckWhy} times={times} />
-        <p className={`stage-now${isWaiting(t.status) ? " wait" : t.status === "failed" ? " bad" : ""}`}>
+        <p className={`stage-now${isWaiting(t.status) ? " wait" : t.status === "failed" ? " bad" : t.status === "done" ? " good" : ""}`}>
           {statusLabel(t.status)}
           {t.result && t.status !== "stuck" && t.status !== "review" && t.status !== "queued" && <span className="sub">　{t.result}</span>}
         </p>

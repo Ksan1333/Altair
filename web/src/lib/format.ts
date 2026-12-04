@@ -100,7 +100,7 @@ export function statusLabel(status: string): string {
       checking: "確認中",
       merging: "取り込み中",
       review: "取り込みの承認待ち",
-      done: "終わり",
+      done: "完了",
       failed: "失敗",
       canceled: "止めました",
       stuck: "止めて聞いています",

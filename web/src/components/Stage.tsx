@@ -41,7 +41,7 @@ export function Stage({ status, why, big = false, showLabel = true }: { status: 
           );
         })}
       </svg>
-      {showLabel && <span className={`stage-label${isWaiting(status) ? " wait" : status === "failed" ? " bad" : ""}`}>{label}</span>}
+      {showLabel && <span className={`stage-label${isWaiting(status) ? " wait" : status === "failed" ? " bad" : status === "done" ? " good" : ""}`}>{label}</span>}
     </span>
   );
 }
