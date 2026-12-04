@@ -440,9 +440,12 @@ async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Re
         }
     };
     finish(app, &t, &repo, &head, &summary);
-    // push・状態・merged 記録を確定した後でロックを解放し、遅い OpenCode 会話取得を待つ。
+    // push・状態・merged 記録を確定したらロックを解放する。会話取得は API 応答を止めないよう裏で行う。
     drop(_guard);
-    super::talk::snapshot(app, &t).await;
+    let app2 = app.clone();
+    tokio::spawn(async move {
+        super::talk::snapshot(&app2, &t).await;
+    });
     Ok(())
 }
 
