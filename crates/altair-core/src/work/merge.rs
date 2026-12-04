@@ -478,43 +478,44 @@ async fn finish(app: &Shared, t: &Task, repo: &Repo, wt: &Path, head: &str, summ
         &json!({ "commit": head, "summary": summary }),
     );
     tracing::info!("作業 {} を取り込みました（{short}）", t.id);
-    // 後片付けは待たずに裏で行う（時間がかかっても、次の取り込みや分けた作業の続きを止めない）
-    let (app, t, source) = (app.clone(), t.clone(), super::source_repo(app, repo));
+    // 後片付けは待たずに裏で行う。push の成否と worktree 整理の成否は分けて扱う。
+    let (app, t, repo) = (app.clone(), t.clone(), repo.clone());
     let wt = wt.to_path_buf();
-    tokio::spawn(async move { clean_up(&app, &t, source, wt).await });
+    tokio::spawn(async move { clean_up(&app, &t, repo, wt).await });
 }
 
-/// 後片付けにかける時間の上限（過ぎたら記録だけ残し、worktree は残す）
-const CLEAN_UP_WAIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
-
-/// 取り込んだ作業の worktree とブランチを消す（消す前に、やりとりを写しておく）
-async fn clean_up(app: &Shared, t: &Task, source: PathBuf, wt: PathBuf) {
+/// push 済み worktree の自動整理。安全確認に失敗した場合は worktree と DB の参照を残す。
+async fn clean_up(app: &Shared, t: &Task, repo: Repo, wt: PathBuf) {
     let id = t.id.clone();
-    let work = async {
-        super::talk::snapshot(app, t).await;
-        let branch = t.branch.clone().unwrap_or_default();
-        tokio::task::spawn_blocking(move || git::remove_worktree(&source, &wt, &branch))
+    super::talk::snapshot(app, t).await;
+
+    let result = match super::checked_source(app, &repo) {
+        Ok(source) => {
+            let branch = t.branch.clone().unwrap_or_default();
+            tokio::task::spawn_blocking(move || {
+                git::remove_worktree_if_clean(&source, &wt, &branch)
+            })
             .await
-            .ok()
-            .and_then(Result::ok)
-            .is_some()
-    };
-    let removed = match tokio::time::timeout(CLEAN_UP_WAIT, work).await {
-        Ok(r) => r,
-        Err(_) => {
-            tracing::warn!(
-                "作業 {id} の worktree を {} 分で消し終えられませんでした（取り込みは済んでいます）",
-                CLEAN_UP_WAIT.as_secs() / 60
-            );
-            false
+            .map_err(|e| format!("整理処理を待てませんでした: {e}"))
+            .and_then(|r| r.map_err(|e| e.to_string()))
         }
+        Err(e) => Err(format!("Git の参照元を確認できません: {e}")),
     };
+    let removed = result.is_ok();
     if removed {
         let _ = app.store.clear_task_worktree(&id);
+    } else if let Err(e) = &result {
+        tracing::warn!("作業 {id} の push 後 worktree を自動整理しませんでした: {e}");
     }
-    let _ = app
-        .store
-        .add_task_event(&id, "cleaned", &json!({ "worktreeRemoved": removed }));
+    let _ = app.store.add_task_event(
+        &id,
+        "cleaned",
+        &json!({
+            "worktreeRemoved": removed,
+            "reason": result.err(),
+            "why": "after_push"
+        }),
+    );
 }
 
 /// 「見てから」の作業を取り込む（承認）か、止めて聞いている取り込みをもう一度試す
