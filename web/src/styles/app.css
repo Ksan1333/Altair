@@ -3291,7 +3291,11 @@ details.more li + li {
 /* やりとりも、タブと下の入力欄は止めて履歴だけを動かす（2026-12-04） */
 .app.pc .detail-main > .tab-panel.talk-panel {
   display: flex;
+  flex-direction: column;
   overflow: hidden;
+}
+.app.pc .talk-panel > .sub {
+  flex: none;
 }
 .app.pc .talk-panel .task-talk {
   flex: 1 1 0;
@@ -3699,11 +3703,18 @@ details.more li + li {
   flex-direction: column;
   min-height: 0;
 }
+.app.vega .page.detail.talk-open .detail-main > .tabs-inline {
+  flex: none;
+}
 .app.vega .page.detail.talk-open .tab-panel.talk-panel {
   display: flex;
+  flex-direction: column;
   flex: 1 1 0;
   min-height: 0;
   overflow: hidden;
+}
+.app.vega .page.detail.talk-open .talk-panel > .sub {
+  flex: none;
 }
 .app.vega .page.detail.talk-open .talk-panel .task-talk {
   flex: 1 1 0;
