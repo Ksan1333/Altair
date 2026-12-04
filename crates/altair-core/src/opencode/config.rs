@@ -103,9 +103,12 @@ pub const SAFE_ALLOW: &[&str] = &[
     "cargo fmt",
 ];
 /// 聞くもの（2026-12-04 持ち主の決定：「よほど危険なコマンドだけ、どういう処理なのかも添えて許可を取る。ほかは全部自動」）。
-/// コマンドの頭の道具（とその後ろ）で合わせる。わけは承認のカード・知らせ・声にそのまま出す
+/// `tools` はコマンドの頭の道具（とその後ろ）で合わせる（`.exe` 付き・パス付き・環境変数の前置きも）。
+/// `globs` はそのまま OpenCode の規則にする形（`*` は何にでも合う）。わけは承認のカード・知らせ・声にそのまま出す。
+/// わけ（[`danger_of`]）は、OpenCode に渡す規則（[`ask_rules`]）と同じ形で判定する
 pub struct Danger {
     pub tools: &'static [&'static str],
+    pub globs: &'static [&'static str],
     pub why: &'static str,
 }
 
@@ -118,26 +121,44 @@ pub const DANGERS: &[Danger] = &[
             "del",
             "erase",
             "Remove-Item",
-            "remove-item",
             "ri",
             "shred",
             "unlink",
+            "rimraf",
+        ],
+        globs: &[
+            "*rimraf*",
+            "find * -delete*",
+            "find * -exec*",
+            "find * -ok *",
+            // 別のコマンドを通して消す（`xargs rm`・`command rm`・`env FOO=1 rm`）
+            "xargs *rm *",
+            "xargs rm*",
+            "xargs *del *",
+            "command rm*",
+            "env * rm *",
+            "env rm*",
         ],
         why: "ファイルやフォルダーを消します。git が知らないファイルや worktree の外のものは戻せません",
     },
     Danger {
         tools: &[
             "icacls", "cacls", "takeown", "chmod", "chown", "attrib", "setx", "reg", "runas",
-            "sudo", "Set-Acl", "set-acl",
+            "sudo", "Set-Acl",
         ],
+        globs: &[],
         why: "ファイルの持ち主・権限か、Windows の設定（環境変数・レジストリ）を変えます",
     },
     Danger {
         tools: &[
-            "git reset --hard",
+            "git reset",
             "git clean",
             "git checkout --",
             "git checkout .",
+            "git checkout -f",
+            "git checkout --force",
+            "git switch -f",
+            "git switch --discard-changes",
             "git stash drop",
             "git stash clear",
             "git branch -D",
@@ -159,10 +180,19 @@ pub const DANGERS: &[Danger] = &[
             "git reflog delete",
             "git submodule",
         ],
-        why: "git の履歴か作業中の変更を消す・書き換える、または git の設定を変えます（最新の取り込みと衝突の解消は Altair が行うので、ふつうは要りません）",
+        // 別の場所・別の設定で git を動かす書き方（push などの断りもすり抜けうる）
+        globs: &[
+            "git -C *",
+            "git -c *",
+            "git --git-dir*",
+            "git --work-tree*",
+            "git --exec-path*",
+        ],
+        why: "git の履歴か作業中の変更を消す・書き換える、または git の設定や場所を変えます（最新の取り込みと衝突の解消は Altair が行うので、ふつうは要りません）",
     },
     Danger {
         tools: &["git fetch", "git pull", "git clone", "git ls-remote", "gh"],
+        globs: &[],
         why: "GitHub など外のリポジトリとやりとりします",
     },
     Danger {
@@ -170,10 +200,8 @@ pub const DANGERS: &[Danger] = &[
             "curl",
             "wget",
             "Invoke-WebRequest",
-            "invoke-webrequest",
             "iwr",
             "Invoke-RestMethod",
-            "invoke-restmethod",
             "irm",
             "ssh",
             "scp",
@@ -186,20 +214,11 @@ pub const DANGERS: &[Danger] = &[
             "pnpm publish",
             "cargo publish",
         ],
+        globs: &[],
         why: "ネットにつないで、データを取ってくる・送ります",
     },
     Danger {
         tools: &[
-            "npm install -g",
-            "npm i -g",
-            "npm install --global",
-            "pnpm add -g",
-            "winget",
-            "choco",
-            "scoop",
-            "pip install",
-            "pip3 install",
-            "cargo install",
             "npm install",
             "npm i",
             "npm add",
@@ -207,9 +226,16 @@ pub const DANGERS: &[Danger] = &[
             "pnpm install",
             "yarn add",
             "cargo add",
+            "cargo install",
+            "pip install",
+            "pip3 install",
+            "winget",
+            "choco",
+            "scoop",
             "npx --yes",
             "npx -y",
         ],
+        globs: &[],
         why: "パッケージをネットから入れます（入れるときに中のスクリプトが動きます。依存の取得は Altair が作業の前に済ませています）",
     },
     Danger {
@@ -217,15 +243,16 @@ pub const DANGERS: &[Danger] = &[
             "powershell",
             "pwsh",
             "cmd",
-            "bash -c",
-            "sh -c",
             "wsl",
             "Start-Process",
-            "start-process",
             "Invoke-Expression",
             "iex",
+            "eval",
+            "nohup",
+            "exec",
         ],
-        why: "別のシェルに文字列で命令を渡します（中で何をするかを Altair が確かめられません）",
+        globs: &["bash -*c*", "sh -*c*", "bash --login*", "zsh -*c*"],
+        why: "別のシェルか別のコマンドに、文字列で命令を渡します（中で何をするかを Altair が確かめられません）",
     },
     Danger {
         tools: &[
@@ -235,7 +262,6 @@ pub const DANGERS: &[Danger] = &[
             "taskkill",
             "kill",
             "Stop-Process",
-            "stop-process",
             "schtasks",
             "sc",
             "net",
@@ -246,37 +272,47 @@ pub const DANGERS: &[Danger] = &[
             "wmic",
             "Set-ExecutionPolicy",
         ],
+        globs: &[],
         why: "ほかのプロセスか PC 全体（終了・サービス・予定の処理・ネットワークの設定など）に触れます",
     },
 ];
 
-/// worktree の外を指しているらしい書き方（どの道具でも聞く）
+/// worktree の外を指しているらしい書き方（どの道具でも聞く）。URL（`https://`）には合わないよう、ドライブは文字で並べる。
+/// Git Bash の書き方（`/c/`・`$USERPROFILE`）と Windows の書き方（`C:\`・`%USERPROFILE%`）・UNC（`\\server`）の両方
 pub const OUTSIDE_MARKS: &[&str] = &[
     "../",
     "..\\",
-    ":/",
-    ":\\",
     "~/",
     "~\\",
+    "C:/",
+    "C:\\",
+    "D:/",
+    "D:\\",
+    "E:/",
+    "E:\\",
+    "F:/",
+    "F:\\",
+    "/c/",
+    "/d/",
+    "/e/",
+    "/f/",
+    "/tmp/",
+    "\\\\",
     "$HOME",
+    "${HOME}",
+    "$USERPROFILE",
+    "$APPDATA",
+    "$LOCALAPPDATA",
+    "$TEMP",
+    "$TMP",
     "$env:",
     "%USERPROFILE%",
     "%APPDATA%",
+    "%LOCALAPPDATA%",
+    "%TEMP%",
+    "%TMP%",
 ];
 const OUTSIDE_WHY: &str = "worktree の外の場所（絶対パス・..・ホームのフォルダー）を使います";
-
-/// `FOO=1 rm …` のような環境変数の前置きを除いた、1 つのコマンド
-fn strip_env(cmd: &str) -> &str {
-    let mut rest = cmd.trim();
-    while let Some((head, tail)) = rest.split_once(char::is_whitespace)
-        && head.contains('=')
-        && !head.starts_with('-')
-        && !head.contains('/')
-    {
-        rest = tail.trim_start();
-    }
-    rest
-}
 
 /// つないだコマンドを 1 つずつに分ける（&&・||・|・;・改行）
 fn pieces(cmd: &str) -> impl Iterator<Item = &str> {
@@ -285,49 +321,95 @@ fn pieces(cmd: &str) -> impl Iterator<Item = &str> {
         .filter(|s| !s.is_empty())
 }
 
-/// 危ないコマンドなら、どういう処理か（日本語）。聞く規則（[`permission`]）と同じ決まりで判定する
-pub fn danger_of(cmd: &str) -> Option<String> {
-    let mut whys: Vec<&str> = Vec::new();
-    for p in pieces(cmd) {
-        let c = strip_env(p);
-        for d in DANGERS {
-            if d.tools
-                .iter()
-                .any(|t| c == *t || c.starts_with(&format!("{t} ")))
-                && !whys.contains(&d.why)
-            {
-                whys.push(d.why);
+/// `*` だけの照合（大文字・小文字を区別しない。OpenCode の規則の `*` と同じく、空白も含めて何にでも合う）
+pub fn glob(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.to_lowercase().chars().collect();
+    let t: Vec<char> = text.to_lowercase().chars().collect();
+    let (mut pi, mut ti) = (0, 0);
+    let (mut star, mut mark) = (None, 0);
+    while ti < t.len() {
+        if pi < p.len() && p[pi] != '*' && p[pi] == t[ti] {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            mark = ti;
+            pi += 1;
+        } else if let Some(s) = star {
+            pi = s + 1;
+            mark += 1;
+            ti = mark;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+/// 1 つの道具の、聞く形（そのまま・後ろに続く・`.exe` 付き・パス付き・環境変数の前置き）
+fn tool_globs(t: &str) -> Vec<String> {
+    let mut out = vec![t.to_string(), format!("{t} *")];
+    let single = !t.contains(' ');
+    if single {
+        for name in [t.to_string(), format!("{t}.exe")] {
+            if name != t {
+                out.push(name.clone());
+                out.push(format!("{name} *"));
+            }
+            for sep in ["/", "\\"] {
+                out.push(format!("*{sep}{name}"));
+                out.push(format!("*{sep}{name} *"));
             }
         }
     }
-    if OUTSIDE_MARKS.iter().any(|m| cmd.contains(m))
-        || cmd.split_whitespace().any(|w| w == ".." || w == "~")
-    {
-        whys.push(OUTSIDE_WHY);
+    // 環境変数を前に付けても聞く（`FOO=1 rm …`）
+    out.push(format!("*=* {t}"));
+    out.push(format!("*=* {t} *"));
+    // PowerShell の名前は大文字・小文字のどちらでも書ける（OpenCode の照合が区別しても聞くように）
+    if t.chars().any(char::is_uppercase) {
+        let lower: Vec<String> = out.iter().map(|g| g.to_lowercase()).collect();
+        out.extend(lower);
     }
-    (!whys.is_empty()).then(|| whys.join("。"))
+    out
 }
 
-/// 聞く規則（OpenCode の bash の規則。後に書いたものが勝つ）
-fn ask_rules() -> Vec<String> {
+/// 聞く規則と、そのわけ（OpenCode の bash の規則。後に書いたものが勝つので、許すの後・断るの前に置く）
+pub fn ask_rules() -> Vec<(String, &'static str)> {
     let mut out = Vec::new();
     for d in DANGERS {
         for t in d.tools {
-            out.push((*t).to_string());
-            out.push(format!("{t} *"));
-            // 環境変数を前に付けても聞く
-            out.push(format!("*=* {t}"));
-            out.push(format!("*=* {t} *"));
+            out.extend(tool_globs(t).into_iter().map(|g| (g, d.why)));
         }
+        out.extend(d.globs.iter().map(|g| ((*g).to_string(), d.why)));
     }
     for m in OUTSIDE_MARKS {
-        out.push(format!("*{m}*"));
+        out.push((format!("*{m}*"), OUTSIDE_WHY));
+        // ドライブは小文字でも書ける（`c:/`）
+        if m.to_lowercase() != *m {
+            out.push((format!("*{}*", m.to_lowercase()), OUTSIDE_WHY));
+        }
     }
-    out.push("* ..".into());
-    out.push("* .. *".into());
-    out.push("* ~".into());
-    out.push("* ~ *".into());
+    for g in ["* ..", "* .. *", "* ~", "* ~ *"] {
+        out.push((g.to_string(), OUTSIDE_WHY));
+    }
     out
+}
+
+/// 危ないコマンドなら、どういう処理か（日本語）。OpenCode に渡す聞く規則（[`ask_rules`]）と同じ形で、つないだコマンドを 1 つずつ見る
+pub fn danger_of(cmd: &str) -> Option<String> {
+    let rules = ask_rules();
+    let mut whys: Vec<&str> = Vec::new();
+    for p in pieces(cmd).chain(std::iter::once(cmd.trim())) {
+        for (g, why) in &rules {
+            if !whys.contains(why) && glob(g, p) {
+                whys.push(why);
+            }
+        }
+    }
+    (!whys.is_empty()).then(|| whys.join("。"))
 }
 
 /// どんなときも断るもの（共通ルール・仕様書 11 章）
@@ -360,15 +442,17 @@ pub struct ProviderLink {
 }
 
 /// エージェントの規則（全体と Altair のエージェントで同じもの）。webfetch は "ask"・"allow"・"deny"
-pub fn permission(webfetch: &str) -> Value {
-    // 2026-12-04 から、ふだんは聞かずに許し（作業は worktree の中）、危ないものだけ聞き、push などは断る
+/// `isolated`：作業用ユーザー（持ち主の資格情報・ファイルに触れない）で OpenCode を動かしているか
+pub fn permission(webfetch: &str, isolated: bool) -> Value {
+    // 2026-12-04 から、作業用ユーザーで動かしているときは、ふだんは聞かずに許し（作業は worktree の中）、危ないものだけ聞き、push などは断る。
+    // 作業用ユーザーがなければ（持ち主の権限・資格情報で動く。node -e などで何でもできる）、今までどおり聞くを既定にする（同じ日の見直し）
     let mut bash = Map::new();
-    bash.insert("*".into(), json!("allow"));
+    bash.insert("*".into(), json!(if isolated { "allow" } else { "ask" }));
     for c in GIT_ALLOW.iter().chain(SAFE_ALLOW) {
         bash.insert((*c).into(), json!("allow"));
         bash.insert(format!("{c} *"), json!("allow"));
     }
-    for r in ask_rules() {
+    for (r, _) in ask_rules() {
         bash.insert(r, json!("ask"));
     }
     for c in ALWAYS_DENY {
@@ -510,7 +594,7 @@ pub fn session_rules(allow_commands: &[String]) -> Value {
         rules.push(rule("bash", format!("{c} *"), "allow"));
     }
     // 登録したコマンドが広くても（`git *` など）、危ないものは聞き直す
-    for r in ask_rules() {
+    for (r, _) in ask_rules() {
         rules.push(rule("bash", r, "ask"));
     }
     for c in ALWAYS_DENY {
@@ -535,8 +619,9 @@ pub fn opencode_config(
     instructions: &[String],
     webfetch: &str,
     local_models: &[(String, u32)],
+    isolated: bool,
 ) -> Value {
-    let permission = permission(webfetch);
+    let permission = permission(webfetch, isolated);
     let mut provider = Map::new();
     let mut enabled = Vec::new();
     for p in providers {
@@ -639,7 +724,7 @@ mod tests {
 
     #[test]
     fn 規則は聞くを先に_断るを最後に置く() {
-        let p = permission("ask");
+        let p = permission("ask", true);
         let keys: Vec<&String> = p["bash"].as_object().unwrap().keys().collect();
         assert_eq!(keys[0], "*");
         let last_allow = keys
@@ -655,7 +740,7 @@ mod tests {
         assert_eq!(p["bash"]["*"], "allow");
         assert_eq!(p["bash"]["rm *"], "ask");
         assert_eq!(p["bash"]["*=* rm *"], "ask");
-        assert_eq!(p["bash"]["git reset --hard *"], "ask");
+        assert_eq!(p["bash"]["git reset *"], "ask");
         assert_eq!(p["bash"]["*../*"], "ask");
         let first_ask = keys
             .iter()
@@ -709,6 +794,55 @@ mod tests {
             both.contains("消します") && both.contains("worktree の外"),
             "{both}"
         );
+        // 見直しで足した抜け道（.exe・パス付き・別のシェル・別のコマンドを通す・git の場所の指定・Git Bash の書き方）
+        for (c, want) in [
+            ("powershell.exe -Command Get-ChildItem", "別のシェル"),
+            ("cmd.exe //c dir", "別のシェル"),
+            ("/usr/bin/rm -rf x", "消します"),
+            (
+                "C:/Windows/System32/taskkill.exe /F /IM node.exe",
+                "プロセス",
+            ),
+            ("REMOVE-ITEM -Recurse x", "消します"),
+            ("bash -lc 'rm -rf x'", "別のシェル"),
+            ("eval \"$X\"", "別のシェル"),
+            ("find . -name '*.tmp' -delete", "消します"),
+            ("find . -exec rm {} +", "消します"),
+            ("ls | xargs rm", "消します"),
+            ("npx rimraf dist", "消します"),
+            ("git -C . push origin main", "git の"),
+            ("git -c core.hooksPath=x commit", "git の"),
+            ("git reset --merge", "git の"),
+            ("cat /c/Users/x/.ssh/id_rsa", "worktree の外"),
+            ("cp x $USERPROFILE/y", "worktree の外"),
+            ("type \\\\server\\share\\x", "worktree の外"),
+        ] {
+            assert!(d(c).contains(want), "{c}: {}", d(c));
+        }
+        // URL は「worktree の外」にしない。ふつうの検索の xargs・command -v も聞かない
+        for ok in [
+            "rg \"https://\" src",
+            "node tools/x.mjs --base-url=http://localhost:5173",
+            "git ls-files | xargs grep -n foo",
+            "command -v node",
+        ] {
+            assert_eq!(danger_of(ok), None, "{ok}");
+        }
+    }
+
+    #[test]
+    fn 作業用ユーザーでなければ今までどおり聞くを既定にする() {
+        let p = permission("ask", false);
+        assert_eq!(p["bash"]["*"], "ask");
+        assert_eq!(p["bash"]["git push *"], "deny");
+        assert_eq!(permission("ask", true)["bash"]["*"], "allow");
+    }
+
+    #[test]
+    fn 星だけの照合() {
+        assert!(glob("rm *", "rm -rf x") && glob("rm", "RM") && glob("*=* rm *", "A=1 rm x"));
+        assert!(!glob("rm *", "rmdir x") && !glob("git -C *", "git commit"));
+        assert!(glob("*C:/*", "type c:/x") && glob("bash -*c*", "bash -lc 'x'"));
     }
 
     #[test]
@@ -738,7 +872,7 @@ mod tests {
             base_url: "http://127.0.0.1:5000/deepseek".into(),
             api_key: "token".into(),
         }];
-        let c = opencode_config(&links, DEFAULT_MODEL, &[], "ask", &[]);
+        let c = opencode_config(&links, DEFAULT_MODEL, &[], "ask", &[], true);
         assert_eq!(
             c["provider"]["deepseek"]["options"]["baseURL"],
             "http://127.0.0.1:5000/deepseek"
@@ -769,7 +903,7 @@ mod tests {
         };
         let links = [link("deepseek"), link("local")];
         // 使えるローカルのモデルがなければ、ローカルのプロバイダーは見せない
-        let c = opencode_config(&links, DEFAULT_MODEL, &[], "ask", &[]);
+        let c = opencode_config(&links, DEFAULT_MODEL, &[], "ask", &[], true);
         assert_eq!(c["enabled_providers"], json!(["deepseek"]));
         assert!(c["provider"]["local"].is_null());
         let c = opencode_config(
@@ -778,6 +912,7 @@ mod tests {
             &[],
             "ask",
             &[("altair-qwen3_8b:32k".into(), 32_768)],
+            true,
         );
         assert_eq!(c["enabled_providers"], json!(["deepseek", "local"]));
         let m = &c["provider"]["local"]["models"]["altair-qwen3_8b:32k"]["limit"];

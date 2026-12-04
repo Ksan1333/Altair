@@ -607,6 +607,7 @@ impl OpenCode {
             &[],
             &p.webfetch,
             &local_models,
+            p.run_as.is_some(),
         )
         .to_string();
         let env_plan = env::EnvPlan {

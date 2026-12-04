@@ -602,3 +602,55 @@ fn 衝突を直させる頼みは_ファイルを並べてgitを使わせない(
     );
     assert!(t.contains("<<<<<<<"), "{t}");
 }
+
+#[test]
+fn 印の出ない衝突は直させずに止め_途中の形で残さない() {
+    let r = repos();
+    // ほかの人は README を消し、作業は README を変えた（消した・変えたの衝突は印が出ない）
+    git::run(&r.other, &["rm", "--quiet", "README.md"]).unwrap();
+    commit(&r.other, "README を消す");
+    git::run(&r.other, &["push", "--quiet", "origin", "main"]).unwrap();
+    std::fs::write(r.wt.join("README.md"), "# 作業\n").unwrap();
+    commit(&r.wt, "作業の変更");
+    assert_eq!(
+        prepare(&r.w, "main", &r.base, "t", "t1", false, true).unwrap(),
+        Prepared::Blocked(Blocked::Conflict(vec!["README.md".into()]))
+    );
+    assert!(!merging(&r.w), "merge の途中で残さない");
+}
+
+#[test]
+fn エージェントが印ごとコミットしても_足した行の印を見つけてpushしない() {
+    let r = repos();
+    std::fs::write(r.other.join("README.md"), "# ほかの人\n").unwrap();
+    commit(&r.other, "ほかの人の変更");
+    git::run(&r.other, &["push", "--quiet", "origin", "main"]).unwrap();
+    std::fs::write(r.wt.join("README.md"), "# 作業\n").unwrap();
+    commit(&r.wt, "作業の変更");
+    assert!(matches!(
+        prepare(&r.w, "main", &r.base, "t", "t1", false, true).unwrap(),
+        Prepared::Resolve(_)
+    ));
+    // 決まりを破って、印を残したまま自分で merge をコミットした
+    git::run(&r.wt, &["add", "-A"]).unwrap();
+    let mut a: Vec<&str> = WHO.to_vec();
+    a.extend(["commit", "--quiet", "--no-edit"]);
+    git::run(&r.wt, &a).unwrap();
+    assert_eq!(
+        prepare(&r.w, "main", &r.base, "t", "t1", false, true).unwrap(),
+        Prepared::Resolve(vec!["README.md".into()])
+    );
+    assert_eq!(
+        prepare(&r.w, "main", &r.base, "t", "t1", false, false).unwrap(),
+        Prepared::Blocked(Blocked::Conflict(vec!["README.md".into()]))
+    );
+}
+
+#[test]
+fn もとから印のような行があるファイルは_衝突の残りと数えない() {
+    assert_eq!(
+        marker_lines("a\n<<<<<<< HEAD\nb\n>>>>>>> x\n  <<<<<<< not\n"),
+        2
+    );
+    assert_eq!(marker_lines("<<<<<<<<< too many\n"), 0);
+}

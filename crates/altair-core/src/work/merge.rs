@@ -73,7 +73,24 @@ fn commit_as_altair(wt: &git::Wt, msg: &str) -> Result<String, String> {
     .or_else(|_| g(wt, &["commit", "--quiet", "--no-verify", "-m", msg]))
 }
 
-/// 衝突の印（`<<<<<<< `・`>>>>>>> `）が残っているファイル（今の変更と、まだ解いていないファイルから探す）
+/// 衝突の印の行の数（`<<<<<<<`・`>>>>>>>` で始まる行）
+fn marker_lines(text: &str) -> usize {
+    text.lines()
+        .filter(|l| {
+            l.strip_prefix("<<<<<<<")
+                .or_else(|| l.strip_prefix(">>>>>>>"))
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        })
+        .count()
+}
+
+/// コミットのファイルの、衝突の印の行の数（なければ 0）
+fn marker_lines_at(wt: &git::Wt, rev: &str, file: &str) -> usize {
+    g(wt, &["show", &format!("{rev}:{file}")]).map_or(0, |t| marker_lines(&t))
+}
+
+/// merge の途中で、衝突の印が残っているファイル。今の変更と、まだ解いていないファイルのうち、
+/// 印の行が両方の側（HEAD・MERGE_HEAD）より増えているものだけ（もとから印のような行を持つテストのデータなどは数えない）
 pub fn conflict_markers(wt: &git::Wt) -> Vec<String> {
     let mut files: Vec<String> = Vec::new();
     for args in [
@@ -89,12 +106,51 @@ pub fn conflict_markers(wt: &git::Wt) -> Vec<String> {
     files
         .into_iter()
         .filter(|f| {
-            std::fs::read(wt.dir.join(f)).is_ok_and(|b| {
-                String::from_utf8_lossy(&b).lines().any(|l| {
-                    l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ") || l == "<<<<<<<"
-                })
+            let Ok(b) = std::fs::read(wt.dir.join(f)) else {
+                return false;
+            };
+            let now = marker_lines(&String::from_utf8_lossy(&b));
+            now > 0
+                && now > marker_lines_at(wt, "HEAD", f).max(marker_lines_at(wt, "MERGE_HEAD", f))
+        })
+        .collect()
+}
+
+/// `from..HEAD` で足した行に、衝突の印が残っているファイル（エージェントが印ごとコミットした・merge をやめたときの守り）
+fn committed_markers(wt: &git::Wt, from: &str) -> Vec<String> {
+    let out = g(
+        wt,
+        &["diff", "-U0", "--no-color", "--no-ext-diff", from, "HEAD"],
+    )
+    .unwrap_or_default();
+    let mut files: Vec<String> = Vec::new();
+    let mut file = String::new();
+    for l in out.lines() {
+        if let Some(f) = l.strip_prefix("+++ ") {
+            file = f.strip_prefix("b/").unwrap_or(f).to_string();
+        } else if let Some(added) = l.strip_prefix('+')
+            && marker_lines(added) == 1
+            && !files.contains(&file)
+        {
+            files.push(file.clone());
+        }
+    }
+    files
+}
+
+/// merge の途中の、印の出ない衝突（消した・名前を変えた・バイナリ）のファイル。エージェントには直させられない
+fn conflicts_without_markers(wt: &git::Wt) -> Vec<String> {
+    g(wt, &["diff", "--name-only", "--diff-filter=U"])
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+        .filter(|f| {
+            std::fs::read(wt.dir.join(f)).map_or(true, |b| {
+                b.contains(&0) || marker_lines(&String::from_utf8_lossy(&b)) == 0
             })
         })
+        .map(str::to_string)
         .collect()
 }
 
@@ -105,7 +161,8 @@ fn merging(wt: &git::Wt) -> bool {
 
 /// `onto` からの作業の変更を、1 つのコミットにまとめる（merge のコミットを含む履歴を、rebase で衝突させずに積み直すため）。
 /// 件名は作業の commit の件名から（いちばん古い件名。ほかにもあれば「ほか N 件」）
-fn squash_onto(wt: &git::Wt, onto: &str, title: &str, task_id: &str) -> Result<(), String> {
+/// まとめた結果に変更が残ったか（最新に同じ変更が入っていた・最新の側を全部とったなら false。そのときはコミットしない）
+fn squash_onto(wt: &git::Wt, onto: &str, title: &str, task_id: &str) -> Result<bool, String> {
     let subjects = g(
         wt,
         &[
@@ -133,8 +190,11 @@ fn squash_onto(wt: &git::Wt, onto: &str, title: &str, task_id: &str) -> Result<(
         list.join("\n")
     );
     g(wt, &["reset", "--soft", onto])?;
+    if g(wt, &["diff", "--cached", "--quiet", onto]).is_ok() {
+        return Ok(false);
+    }
     commit_as_altair(wt, &msg)?;
-    Ok(())
+    Ok(true)
 }
 
 /// コミットし、origin の既定のブランチに rebase し、ワークフローを確かめる（push はしない）。
@@ -152,6 +212,7 @@ pub fn prepare(
     // 前の衝突を直している途中なら、印が残っていないかを先に見る（印ごとコミットしない）
     let mid_merge = merging(wt);
     if mid_merge {
+        // 印の出ない衝突（消した・名前を変えた・バイナリ）は、直させる前に止めている（下の rebase のところ）
         let left = conflict_markers(wt);
         if !left.is_empty() {
             return Ok(if keep_conflict {
@@ -198,8 +259,9 @@ pub fn prepare(
     if !g(wt, &["rev-list", "--merges", &format!("{mb}..HEAD")])?
         .trim()
         .is_empty()
+        && !squash_onto(wt, &mb, title, task_id)?
     {
-        squash_onto(wt, &mb, title, task_id)?;
+        return Ok(Prepared::Nothing);
     }
     let unmerged = |wt: &git::Wt| -> Vec<String> {
         g(wt, &["diff", "--name-only", "--diff-filter=U"])
@@ -244,13 +306,17 @@ pub fn prepare(
         )
         .is_ok();
         if merged {
-            squash_onto(wt, &target, title, task_id)?;
+            if !squash_onto(wt, &target, title, task_id)? {
+                return Ok(Prepared::Nothing);
+            }
         } else {
             let files = {
                 let f = unmerged(wt);
                 if f.is_empty() { files } else { f }
             };
-            if keep_conflict {
+            // 印の出ない衝突は直させられない（作業フォルダーの形で片方が黙って勝つ）
+            let silent = conflicts_without_markers(wt);
+            if keep_conflict && silent.is_empty() {
                 // 衝突の印つきの merge の途中で残し、エージェントに直させる
                 return Ok(Prepared::Resolve(files));
             }
@@ -275,6 +341,15 @@ pub fn prepare(
         .collect();
     if !wf.is_empty() && !allow_workflow {
         return Ok(Prepared::Blocked(Blocked::Workflow(wf)));
+    }
+    // 最後の守り：足した行に衝突の印が残っていれば push しない（エージェントが印ごとコミットした・merge をやめたなど）
+    let left = committed_markers(wt, &target);
+    if !left.is_empty() {
+        return Ok(if keep_conflict {
+            Prepared::Resolve(left)
+        } else {
+            Prepared::Blocked(Blocked::Conflict(left))
+        });
     }
     Ok(Prepared::Ready { rebased })
 }

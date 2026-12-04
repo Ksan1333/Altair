@@ -188,6 +188,8 @@ pub fn run_started(events: &[(i64, String, serde_json::Value)], fallback: i64) -
                     | "plan.revise"
                     | "retry"
                     | "resumed"
+                    // 衝突を直させるとき（それまでの作業と確認の時間で、すぐ時間の上限にしない。2026-12-04 の見直し）
+                    | "merge.autofix"
             )
         })
         .map(|(at, _, _)| *at)
@@ -485,6 +487,32 @@ pub async fn resume(
     {
         return Err(WorkError::Refused("作業の場所（worktree）がもうありません。取り込みの後片付けの途中で止まったので、push は済んでいるかもしれません。既定のブランチの履歴を確かめてください".into()));
     }
+    // 衝突を直させている途中で止まったなら（最後の衝突の直しのあとに確認がない）、続きも衝突の直しを頼む
+    // （決まった「git commit までして」で頼むと、印ごとコミットされうる。2026-12-04 の見直し）
+    let events = app.store.task_events(id).map_err(fail)?;
+    let resolving = events
+        .iter()
+        .rev()
+        .find(|(_, k, _)| k == "merge.autofix" || k == "check")
+        .filter(|(_, k, _)| k == "merge.autofix")
+        .map(|(_, _, b)| {
+            b["files"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        });
+    let resolve_text = resolving.as_ref().map(|files| {
+        let branch = t
+            .repo_id
+            .as_deref()
+            .and_then(|r| app.store.repo(r).ok().flatten())
+            .map_or_else(|| "main".to_string(), |r| r.default_branch);
+        super::merge::resolve_request(&branch, files)
+    });
     let (to, agent, text): (&str, Option<&str>, &str) = match from.as_str() {
         "planning" => (
             "planning",
@@ -499,7 +527,9 @@ pub async fn resume(
         _ => (
             "running",
             Some(AGENT),
-            "中断していた作業を、続きから進めてください。worktree の今の状態を見て、終わったら確認のコマンドを流し、git commit までしてください。",
+            resolve_text.as_deref().unwrap_or(
+                "中断していた作業を、続きから進めてください。worktree の今の状態を見て、終わったら確認のコマンドを流し、git commit までしてください。",
+            ),
         ),
     };
     if !app
