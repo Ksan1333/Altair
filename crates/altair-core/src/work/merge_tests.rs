@@ -122,6 +122,8 @@ fn originが進んでいたらrebaseしてからpushする() {
     let head = push(&r.w, "main").unwrap();
     assert_eq!(origin_head(&r), head);
     assert!(r.wt.join("other.txt").is_file() && r.wt.join("mine.txt").is_file());
+    let task_only = git::run_wt(&r.w, &["diff", "--name-only", "FETCH_HEAD", "HEAD"]).unwrap();
+    assert_eq!(task_only.lines().collect::<Vec<_>>(), vec!["mine.txt"]);
 }
 
 #[test]
@@ -213,83 +215,21 @@ async fn 見てからのリポジトリは承認を待ち_push後もworktreeを�
         "{}",
         done.result
     );
-    // 後片付けは終わりにしてから裏で行う
-    for _ in 0..200 {
-        if st
-            .store
-            .task_events(&t.id)
-            .unwrap()
-            .iter()
-            .any(|(_, k, _)| k == "cleaned")
-        {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
+    // push 後も worktree・ブランチ・DB 参照を保持する。自動整理イベントは発生させない。
     let saved = st.store.task(&t.id).unwrap().unwrap();
     assert_eq!(saved.worktree.as_deref(), Some(r.wt.to_string_lossy().as_ref()));
     assert!(r.wt.exists());
-    let cleanup_event = st
-        .store
-        .task_events(&t.id)
-        .unwrap()
-        .into_iter()
-        .find(|(_, kind, _)| kind == "cleaned")
-        .unwrap();
-    assert_eq!(cleanup_event.2["worktreeRemoved"], false);
-    assert!(cleanup_event.2["reason"].as_str().is_some());
+    assert_eq!(git::run(&r.wt, &["branch", "--show-current"]).unwrap().trim(), "altair/m1");
+    assert!(!st.store.task_events(&t.id).unwrap().iter().any(|(_, kind, _)| kind == "cleaned"));
     assert_ne!(origin_head(&r), before);
+    let discarded = super::super::discard(&st, &t.id).await.unwrap();
+    assert!(discarded.worktree.is_none());
+    assert!(!r.wt.exists());
     // もう一度は取り込めない
     assert!(matches!(
         approve(&st, &t.id).await,
         Err(WorkError::Refused(_))
     ));
-}
-
-#[tokio::test]
-async fn push後でも無視ファイルがあれば自動整理せずworktree参照を残す() {
-    use crate::db::Store;
-    use crate::settings::Settings;
-    let r = repos();
-    let st = AppState::new(
-        Store::open_in_memory().unwrap(),
-        Settings::default(),
-        None,
-        None,
-    );
-    let repo_path = r.wt.parent().unwrap().join("repo");
-    let repo = st
-        .store
-        .add_repo(&Repo {
-            check_command: String::new(),
-            ..crate::db::sample_repo(&repo_path.to_string_lossy())
-        })
-        .unwrap();
-    let t = st
-        .store
-        .insert_task(&Task {
-            title: "整理の安全確認".into(),
-            assignee: "altair".into(),
-            repo_id: Some(repo.id.clone()),
-            status: "done".into(),
-            worktree: Some(r.wt.to_string_lossy().into_owned()),
-            branch: Some("altair/m1".into()),
-            base_commit: Some(r.base.clone()),
-            ..Default::default()
-        })
-        .unwrap();
-    std::fs::write(repo_path.join(".git").join("info").join("exclude"), "*.cache\n").unwrap();
-    std::fs::write(r.wt.join("leftover.cache"), "ユーザーのファイル").unwrap();
-
-    clean_up(&st, &t, repo, r.wt.clone()).await;
-
-    let saved = st.store.task(&t.id).unwrap().unwrap();
-    assert_eq!(saved.worktree.as_deref(), Some(r.wt.to_string_lossy().as_ref()));
-    assert!(r.wt.join("leftover.cache").exists());
-    let event = st.store.task_events(&t.id).unwrap();
-    let cleaned = event.iter().find(|(_, kind, _)| kind == "cleaned").unwrap();
-    assert_eq!(cleaned.2["worktreeRemoved"], false);
-    assert!(cleaned.2["reason"].as_str().is_some());
 }
 
 #[test]
