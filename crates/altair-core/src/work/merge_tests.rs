@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::git::tests::sample_repo;
+use std::path::Path;
 
 const WHO: [&str; 4] = [
     "-c",
