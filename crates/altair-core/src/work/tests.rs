@@ -1175,7 +1175,7 @@ fn sweepは古い失敗worktreeとDB参照を保持する() {
         branch: Some("altair/old-failed".into()), base_commit: Some(base), updated_ms: old,
         ..Default::default()
     }).unwrap();
-    sweep(&st, crate::now_ms());
+    sweep(&st, crate::now_ms() + 20 * 86_400_000);
     let saved = st.store.task(&task.id).unwrap().unwrap();
     assert_eq!(saved.worktree.as_deref(), Some(wt.to_string_lossy().as_ref()));
     assert_eq!(std::fs::read_to_string(wt.join("keep.txt")).unwrap(), "持ち主が確認する内容");
@@ -1187,7 +1187,7 @@ fn sweepは古い失敗worktreeとDB参照を保持する() {
         worktree: Some(wt.to_string_lossy().into_owned()), updated_ms: old,
         ..Default::default()
     }).unwrap();
-    sweep(&st, crate::now_ms());
+    sweep(&st, crate::now_ms() + 20 * 86_400_000);
     assert_eq!(
         st.store.task(&orphan.id).unwrap().unwrap().worktree.as_deref(),
         Some(wt.to_string_lossy().as_ref())
