@@ -87,7 +87,9 @@ fn scale(st: &AppState, t: &Task, v: &mut Value) {
     let events = st.store.task_events(&t.id).unwrap_or_default();
     // push 済みなら rebase 後に記録した stat を使い、上流側の変更を成果に混ぜない。
     let lines = if merged_commit(&events).is_some() {
-        events.iter().rev().find(|(_, k, _)| k == "stat").map(|(_, _, b)| b.clone())
+        local_merged_files(st, t)
+            .map(|files| json!({ "files": files.len(), "added": files.iter().filter_map(|c| c.added).sum::<u64>(), "removed": files.iter().filter_map(|c| c.removed).sum::<u64>() }))
+            .or_else(|| events.iter().rev().find(|(_, k, _)| k == "stat").map(|(_, _, b)| b.clone()))
     } else {
         let live = match (&t.worktree, &t.base_commit) {
             (Some(wt), Some(base)) if PathBuf::from(wt).is_dir() => {
@@ -250,12 +252,27 @@ fn github_target(st: &AppState, t: &Task) -> Option<(PathBuf, String, String)> {
         .and_then(|id| st.store.repo(id).ok().flatten())?;
     let events = st.store.task_events(&t.id).ok()?;
     let head = merged_commit(&events)?;
-    let base = stat_base(&events)
-        .or_else(|| t.base_commit.clone().filter(|s| github::valid_sha(s)))?;
+    // push 済みの差分は rebase 後の基点が必須。欠落時に古い base_commit を使うと上流変更が混ざる。
+    let base = stat_base(&events)?;
     Some((PathBuf::from(repo.path), base, head))
 }
 
-/// push 済みの差分は、取り込みの記録（stat.base と merged.commit）から取得する
+/// push 済みの差分は、まずローカル Git の stat.base..merged.commit から取得し、欠落時だけ GitHub を使う。
+fn local_merged_files(st: &AppState, t: &Task) -> Option<Vec<git::Changed>> {
+    let (repo, base, head) = github_target(st, t)?;
+    let output = git::run(&repo, &["diff", "--numstat", &format!("{base}..{head}")]).ok()?;
+    Some(output.lines().filter_map(|line| {
+        let mut fields = line.splitn(3, '\\t');
+        let (added, removed, path) = (fields.next()?, fields.next()?, fields.next()?);
+        Some(git::Changed {
+            path: path.to_string(),
+            added: added.parse().ok(),
+            removed: removed.parse().ok(),
+            untracked: false,
+        })
+    }).collect())
+}
+
 async fn github_files(st: &AppState, t: &Task) -> Option<Vec<github::GhFile>> {
     let (repo, base, head) = github_target(st, t)?;
     let key = format!("{base}...{head}");
@@ -372,8 +389,19 @@ pub async fn diff(
         ));
     }
     let path = q.path.clone();
-    let already_merged = merged_commit(&st.store.task_events(&id)?).is_some();
-    let text = if !already_merged
+    let events = st.store.task_events(&id)?;
+    let already_merged = merged_commit(&events).is_some();
+    let merged_target = if already_merged { github_target(&st, &t) } else { None };
+    let local = if let Some((repo, base, head)) = merged_target {
+        let path_for_git = path.clone();
+        tokio::task::spawn_blocking(move || git::run(&repo, &["diff", &format!("{base}..{head}"), "--", &path_for_git]))
+            .await
+            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string()))?
+            .ok()
+    } else { None };
+    let text = if let Some(text) = local {
+        text
+    } else if !already_merged
         && let (Some(wt), Some(base)) = (t.worktree.clone(), t.base_commit.clone())
         && PathBuf::from(&wt).is_dir()
     {
@@ -384,7 +412,7 @@ pub async fn diff(
             .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string()))?
             .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "git", e.to_string()))?
     } else {
-        let files = github_files(&st, &t).await.ok_or_else(|| ApiError::not_found("この作業の取り込み記録から差分を取れません"))?;
+        let files = github_files(&st, &t).await.ok_or_else(|| ApiError::not_found("ローカル Git と GitHub から差分を取得できません"))?;
         files.iter().find(|f| f.filename == path).and_then(|f| f.patch.clone()).unwrap_or_default()
     };
     // 大きすぎる差分は切る（画面とスマホの通信のため）
