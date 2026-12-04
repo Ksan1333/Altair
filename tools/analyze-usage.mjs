@@ -69,7 +69,7 @@ const repoAlias = new Map(repos.map((r, i) => [r.id, { alias: `repo#${i + 1}`, d
 out.repos = repos.map((r) => ({ repo: repoAlias.get(r.id).alias, destination: r.destination }));
 
 // ---- 作業 ----
-const tasks = has("tasks") ? all("SELECT id, repo_id, status, model, spent_usd, created_ms, updated_ms, limit_yen, limit_min FROM tasks WHERE assignee = 'altair' AND created_ms >= ?", since) : [];
+const tasks = has("tasks") ? all("SELECT id, repo_id, status, model, spent_usd, created_ms, updated_ms, limit_yen, limit_min FROM tasks WHERE assignee = 'altair' AND created_ms >= ? ORDER BY created_ms", since) : [];
 const evs = has("task_events") ? all("SELECT task_id, at_ms, kind, body FROM task_events WHERE at_ms >= ? ORDER BY id", since - 86_400_000) : [];
 const byTask = new Map();
 for (const e of evs) {
@@ -77,7 +77,7 @@ for (const e of evs) {
   byTask.get(e.task_id).push({ ...e, body: parse(e.body) });
 }
 const FINISHED = ["done", "failed", "canceled"];
-const taskRows = tasks.map((t) => {
+const taskRows = tasks.map((t, i) => {
   const ev = byTask.get(t.id) ?? [];
   const k = (kind) => ev.filter((e) => e.kind === kind);
   const started = ev.find((e) => e.kind === "started")?.at_ms ?? null;
@@ -86,6 +86,7 @@ const taskRows = tasks.map((t) => {
   const failKind =
     t.status !== "failed" ? null : failedEv.unchanged ? "何も変えずに終わった" : ev.some((e) => e.kind === "preflight" && e.body.passed === false) ? "作業の前の確かめ" : ev.some((e) => e.kind === "session.error") ? "セッションのエラー" : "そのほか";
   return {
+    task: `task#${i + 1}`,
     status: t.status,
     model: t.model || "(なし)",
     destination: repoAlias.get(t.repo_id)?.destination ?? "(不明)",
@@ -93,6 +94,7 @@ const taskRows = tasks.map((t) => {
     yen: (t.spent_usd ?? 0) * yenPerUsd,
     minutes: started && ended && ended >= started ? (ended - started) / 60_000 : null,
     fixes: k("fix").length,
+    autofix: k("merge.autofix").length,
     stuck: k("stuck").map((e) => e.body.why ?? "(不明)"),
     planRevise: k("plan.revise").length,
     escalation: { requested: k("model.escalation_requested").length, approved: k("model.escalation_approved").length, rejected: k("model.escalation_rejected").length },
@@ -138,6 +140,9 @@ out.tasks = {
   yen: { total: Math.round(taskRows.reduce((s, t) => s + t.yen, 0) * 10) / 10, medianDone: median(done.map((t) => t.yen)) },
   fixes: { tasksWithFix: taskRows.filter((t) => t.fixes > 0).length, total: taskRows.reduce((s, t) => s + t.fixes, 0) },
   stuckWhy: count(taskRows.flatMap((t) => t.stuck.map((w) => ({ w }))), (x) => x.w),
+  stuckByTask: taskRows
+    .filter((t) => t.stuck.length > 0)
+    .map((t) => ({ task: t.task, total: t.stuck.length, byWhy: count(t.stuck, (w) => w) })),
   planRevise: taskRows.reduce((s, t) => s + t.planRevise, 0),
   escalation: {
     requested: taskRows.reduce((s, t) => s + t.escalation.requested, 0),
@@ -149,13 +154,33 @@ out.tasks = {
   unavailable: count(taskRows.flatMap((t) => t.unavailable.map((f) => ({ f }))), (x) => x.f),
   capabilityRejected: count(taskRows.flatMap((t) => t.rejected.map((f) => ({ f }))), (x) => x.f),
 };
+const autofixTasks = taskRows.filter((t) => t.autofix > 0);
+out.autofix = {
+  count: taskRows.reduce((s, t) => s + t.autofix, 0),
+  tasks: autofixTasks.length,
+  merged: autofixTasks.filter((t) => t.status === "done").length,
+  blocked: autofixTasks.filter((t) => t.status === "stuck").length,
+};
 out.quality.tasksWithoutStart = taskRows.filter((t) => !t.hasStarted && !["queued", "todo"].includes(t.status)).length;
 out.quality.badEventBodies = taskRows.reduce((s, t) => s + t.badEvents, 0);
 
 // ---- 承認 ----
 if (has("approvals")) {
-  const ap = all("SELECT kind, status, decided_by, created_ms, decided_ms FROM approvals WHERE created_ms >= ?", since);
-  out.approvals = { count: ap.length, byKind: count(ap, (a) => a.kind), byStatus: count(ap, (a) => a.status), waitMinutesMedian: median(ap.filter((a) => a.decided_ms).map((a) => (a.decided_ms - a.created_ms) / 60_000)) };
+  const ap = all("SELECT kind, status, decided_by, created_ms, decided_ms, body FROM approvals WHERE created_ms >= ?", since);
+  const danger = ap
+    .map((a) => ({ a, d: a.kind === "bash" ? parse(a.body).danger : null }))
+    .filter((x) => typeof x.d === "string" && x.d);
+  const dangerByWhy = {};
+  for (const { d } of danger) {
+    for (const w of d.split("。").map((s) => s.trim()).filter(Boolean)) dangerByWhy[w] = (dangerByWhy[w] ?? 0) + 1;
+  }
+  out.approvals = {
+    count: ap.length,
+    byKind: count(ap, (a) => a.kind),
+    byStatus: count(ap, (a) => a.status),
+    waitMinutesMedian: median(ap.filter((a) => a.decided_ms).map((a) => (a.decided_ms - a.created_ms) / 60_000)),
+    danger: { count: danger.length, byWhy: dangerByWhy },
+  };
 }
 
 // ---- 中継の呼び出し ----
@@ -279,15 +304,25 @@ if (flag("--json")) {
   table(out.tasks.failKinds, ["わけ", "件"]);
   p("### 止めて聞いたわけ");
   table(out.tasks.stuckWhy, ["わけ", "回"]);
+  p("### 止めて聞いた回数（作業ごと）");
+  if (!out.tasks.stuckByTask.length) p("（なし）");
+  for (const t of out.tasks.stuckByTask) {
+    p(`- ${t.task}：${t.total} 回（${Object.entries(t.byWhy).map(([w, n]) => `${w} ${n}`).join("、")}）`);
+  }
   p("### モデルを選んだわけ");
   table(out.tasks.selectedWhy, ["わけ", "件"]);
   p("### 予備のモデルへの切り替え・使えなかったモデル・能力で外したモデル");
   table(out.tasks.fallbacks, ["切り替え", "回"]);
   table(out.tasks.unavailable, ["使えなかった", "回"]);
   table(out.tasks.capabilityRejected, ["外した", "回"]);
+  p("### 衝突の自動の直し（merge.autofix）");
+  p(`- 回数：${out.autofix.count}、直した作業：${out.autofix.tasks} 件（取り込めた ${out.autofix.merged}・止まった ${out.autofix.blocked}）`);
   if (out.approvals) {
     p(`## コマンドの承認（${out.approvals.count} 件・答えるまでの中央値 ${out.approvals.waitMinutesMedian?.toFixed?.(1) ?? "—"} 分）`);
     table(out.approvals.byStatus, ["状態", "件"]);
+    p("### 危ないコマンドとして聞いた承認");
+    p(`- 件数：${out.approvals.danger.count}`);
+    table(out.approvals.danger.byWhy, ["わけ", "回"]);
   }
   if (out.calls) {
     p(`## 中継の呼び出し（${out.calls.count} 回：作業 ${out.calls.forTasks}・会話 ${out.calls.forConversations}・ほか ${out.calls.other}）`);
