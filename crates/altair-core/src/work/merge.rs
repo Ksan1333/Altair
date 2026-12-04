@@ -443,7 +443,7 @@ async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Re
     Ok(())
 }
 
-/// push のあと：結果の文を先に確定し、安全確認を通った場合だけ worktree を整理する。ブランチは残す。
+/// push のあと：結果の文を先に確定し、データ保護のため worktree は自動削除せず保持する。
 /// 先に終わりにする（2026-12-03）：後片付けで止まると、push は済んでいるのに取り込み中のまま残り、
 /// 再起動で中断になって、再開すると消えた worktree で確認を回して失敗になっていた
 async fn finish(app: &Shared, t: &Task, repo: &Repo, wt: &Path, head: &str, summary: &str) {
@@ -478,13 +478,13 @@ async fn finish(app: &Shared, t: &Task, repo: &Repo, wt: &Path, head: &str, summ
         &json!({ "commit": head, "summary": summary }),
     );
     tracing::info!("作業 {} を取り込みました（{short}）", t.id);
-    // 後片付けは待たずに裏で行う。push の成否と worktree 整理の成否は分けて扱う。
+    // 後片付け記録は裏で残す。push の成否と worktree の保持は分けて扱う。
     let (app, t, repo) = (app.clone(), t.clone(), repo.clone());
     let wt = wt.to_path_buf();
     tokio::spawn(async move { clean_up(&app, &t, repo, wt).await });
 }
 
-/// push 済み worktree の自動整理。安全確認に失敗した場合は worktree と DB の参照を残す。
+/// push 済み worktree の後片付け記録。自動削除は無効なので worktree と DB の参照を保持する。
 async fn clean_up(app: &Shared, t: &Task, repo: Repo, wt: PathBuf) {
     let id = t.id.clone();
     super::talk::snapshot(app, t).await;
@@ -505,7 +505,7 @@ async fn clean_up(app: &Shared, t: &Task, repo: Repo, wt: PathBuf) {
     if removed {
         let _ = app.store.clear_task_worktree(&id);
     } else if let Err(e) = &result {
-        tracing::warn!("作業 {id} の push 後 worktree を自動整理しませんでした: {e}");
+        tracing::warn!("作業 {id} の push 後 worktree は自動削除せず保持します: {e}");
     }
     let _ = app.store.add_task_event(
         &id,
