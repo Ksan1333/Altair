@@ -15,6 +15,7 @@ pub mod engines;
 pub mod flow;
 pub mod intent;
 pub mod reading;
+pub mod report;
 pub mod split;
 pub mod wake;
 
@@ -47,6 +48,20 @@ pub struct TurnTiming {
     /// 話し終えてから最初の声ができるまで（話し終わりの待ちを含む）
     pub first_audio_ms: Option<i64>,
 }
+
+/// 問いかけの時刻（記録用）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AskTimes {
+    /// 問いかけた時刻
+    pub asked_at: i64,
+    /// 読み上げを始めた時刻
+    pub spoken_at: Option<i64>,
+    /// 読み上げが終わった時刻
+    pub done_at: Option<i64>,
+}
+
+/// 答えを待っている問いかけ（問い・問いかけた時刻・読み上げ開始・読み上げ終わり）
+type PendingAsk = (ask::Ask, i64, Option<i64>, Option<i64>);
 
 /// PC の窓に知らせる声の様子
 #[derive(Debug, Clone, Serialize)]
@@ -131,8 +146,8 @@ pub struct VoiceHub {
     said: Mutex<String>,
     /// 前のやりとりで読み上げた文（続けて聞いたときに、自分の声を拾っただけか見分ける）
     prev_said: Mutex<String>,
-    /// 声で答えを待っている承認と、問いかけた時刻（ask.rs）
-    ask: Mutex<Option<(ask::Ask, i64)>>,
+    /// 声で答えを待っている承認と、問いかけた時刻・読み上げ開始・読み上げ終わり（ask.rs）
+    ask: Mutex<Option<PendingAsk>>,
     /// 知らせを読み上げる関数（PC の窓の側が入れる）
     announce: RwLock<Option<AnnounceHook>>,
     /// 呼び方を録音して覚えている間の、聞こえ方の一覧（覚えていなければ None。文字だけで、音は残さない）
@@ -407,7 +422,7 @@ impl VoiceHub {
             return;
         };
         if let Some(a) = &ask {
-            *lock(&self.ask) = Some((a.clone(), crate::now_ms()));
+            *lock(&self.ask) = Some((a.clone(), crate::now_ms(), None, None));
         }
         f(text, ask);
     }
@@ -416,8 +431,36 @@ impl VoiceHub {
     pub fn pending_ask(&self) -> Option<ask::Ask> {
         lock(&self.ask)
             .as_ref()
-            .filter(|(_, at)| crate::now_ms() - at < ask::ASK_TTL_MS)
-            .map(|(a, _)| a.clone())
+            .filter(|(_, at, _, _)| crate::now_ms() - at < ask::ASK_TTL_MS)
+            .map(|(a, _, _, _)| a.clone())
+    }
+
+    /// 答えを待っている問いかけの時刻（記録用）
+    pub fn pending_ask_times(&self) -> Option<AskTimes> {
+        lock(&self.ask)
+            .as_ref()
+            .filter(|(_, at, _, _)| crate::now_ms() - at < ask::ASK_TTL_MS)
+            .map(|(_, asked_at, spoken_at, done_at)| AskTimes {
+                asked_at: *asked_at,
+                spoken_at: *spoken_at,
+                done_at: *done_at,
+            })
+    }
+
+    /// 問いかけの読み上げを始めた時刻（最初の声のときだけ）
+    pub fn mark_ask_spoken(&self, at: i64) {
+        if let Some((_, _, spoken_at, _)) = &mut *lock(&self.ask)
+            && spoken_at.is_none()
+        {
+            *spoken_at = Some(at);
+        }
+    }
+
+    /// 問いかけの読み上げが終わった時刻
+    pub fn mark_ask_done(&self, at: i64) {
+        if let Some((_, _, _, done_at)) = &mut *lock(&self.ask) {
+            *done_at = Some(at);
+        }
     }
 
     pub fn clear_ask(&self) {
@@ -462,6 +505,26 @@ mod tests {
         }
         let t = h.timings();
         assert_eq!((t.len(), t[0].stt_ms, t[49].stt_ms), (50, 59, 10));
+    }
+
+    #[test]
+    fn 問いかけの時刻を記録する() {
+        let h = VoiceHub::default();
+        h.on_announce(|_, _| {});
+        h.announce(
+            "x".into(),
+            Some(ask::Ask::Plan {
+                task_id: "t".into(),
+            }),
+        );
+        let t = h.pending_ask_times().unwrap();
+        assert!(t.asked_at > 0);
+        assert_eq!((t.spoken_at, t.done_at), (None, None));
+        h.mark_ask_spoken(10);
+        h.mark_ask_spoken(20);
+        h.mark_ask_done(30);
+        let t = h.pending_ask_times().unwrap();
+        assert_eq!((t.spoken_at, t.done_at), (Some(10), Some(30)));
     }
 
     #[test]

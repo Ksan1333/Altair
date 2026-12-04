@@ -28,6 +28,18 @@ pub enum Ask {
     },
 }
 
+impl Ask {
+    /// 記録に出す短い名前
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Ask::Plan { .. } => "plan",
+            Ask::Command { .. } => "command",
+            Ask::Commands { .. } => "commands",
+            Ask::Merge { .. } => "merge",
+        }
+    }
+}
+
 /// コマンドの承認は、続けて来るものを待ってまとめる長さ（2026-12-01 に同じ形の問いが 2〜3 回続き、どれへの答えか分からなかった）
 const GATHER_MS: u64 = 1_500;
 

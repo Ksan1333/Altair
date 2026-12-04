@@ -32,6 +32,8 @@ pub struct TurnRequest {
     pub heard: Option<String>,
     /// 返事のあとに続けて聞いた声か。聞き取れなければ「聞き取れませんでした」と言わずに黙って終える（物音で話し続けないため）
     pub follow: bool,
+    /// 録音を始めた時刻（PC の連続聞き取りだけ。呼びかけの続きや Vega は None）
+    pub listen_started_ms: Option<i64>,
 }
 
 /// やりとりの途中で送るもの（PC は流し、Vega には SSE で送る）
@@ -101,6 +103,10 @@ fn open_repos(app: &Shared) -> Vec<Repo> {
         .collect()
 }
 
+fn since(from: Option<i64>, to: Option<i64>) -> Option<i64> {
+    Some(to? - from?)
+}
+
 /// 1 回のやりとり。途中は tx に送る（受け手が切れても最後まで作って残す）
 pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
     let hub = app.voice();
@@ -166,8 +172,9 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
                     && super::wake::is_noise(&text, &hub.prev_said(), logprob, req.follow, answer)
                 {
                     tracing::info!(
-                        "声: 聞き違いか物音とみなして捨てました（{} 文字・確からしさ {logprob:?}）",
-                        text.chars().count()
+                        "声: 聞き違いか物音とみなして捨てました（{} 文字・確からしさ {logprob:?}・問い待ち={}）",
+                        text.chars().count(),
+                        hub.pending_ask().is_some()
                     );
                     let _ = tx
                         .send(Out::Heard {
@@ -205,6 +212,10 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
         }
     };
     if text.is_empty() && req.follow {
+        tracing::info!(
+            "声: 答えを聞きましたが空でした（問い待ち={}）",
+            hub.pending_ask().is_some()
+        );
         let _ = tx
             .send(Out::Heard {
                 conversation: None,
@@ -254,9 +265,35 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
 
     // 声で問いかけた承認（計画・コマンド・取り込み）への答えか（ask.rs）。
     // 「はい」だけで新しい会話を作らない：明示された会話か、いま続いている PC の声の会話があるときだけ残す（2026-12-02）
-    if let Some(a) = hub.pending_ask()
-        && let Some(yes) = super::ask::yes_no(&text)
-    {
+    let pending = hub.pending_ask().map(|a| {
+        let yes = super::ask::yes_no(&text);
+        let open = super::ask::still_open(app, &a);
+        let t = hub.pending_ask_times().unwrap_or_default();
+        let heard_at = crate::now_ms();
+        let listen_at = req.listen_started_ms;
+        tracing::info!(
+            "声の答え: 結果={} 問い={} 有効={} 文字=\"{}\" 問い合わせ={} 読み上げ開始={} 読み上げ終わり={} 聞き取り開始={} 答え={} 待ち={}ms 読み上げ={}ms 聞き取りまで={}ms 答えまで={}ms",
+            match yes {
+                Some(true) => "はい",
+                Some(false) => "いいえ",
+                None => "どれでもない",
+            },
+            a.kind(),
+            open,
+            text.chars().take(40).collect::<String>(),
+            t.asked_at,
+            t.spoken_at.unwrap_or(-1),
+            t.done_at.unwrap_or(-1),
+            listen_at.unwrap_or(-1),
+            heard_at,
+            since(Some(t.asked_at), t.spoken_at).unwrap_or(-1),
+            since(t.spoken_at, t.done_at).unwrap_or(-1),
+            since(t.done_at, listen_at).unwrap_or(-1),
+            since(listen_at, Some(heard_at)).unwrap_or(-1),
+        );
+        (a, yes)
+    });
+    if let Some((a, Some(yes))) = pending {
         hub.clear_ask();
         let pc = hub.pc_conversation();
         let conv = req

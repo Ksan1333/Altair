@@ -249,6 +249,42 @@ pub fn near_wake(heard: &str) -> Option<String> {
     close.then(|| heard.trim().chars().take(8).collect())
 }
 
+/// 記録用：聞こえた言葉が、設定中の名前のどれかにどれだけ近いか（2 音まで）。
+/// 呼びかけの判定には使わない（判定は [`wake_split`]）。ふだんの言葉を近いと数えないよう、頭の音が違うものは比べない
+pub fn wake_distance(heard: &str) -> Option<usize> {
+    let h = norm(heard);
+    let hc: Vec<char> = h.chars().collect();
+    if hc.is_empty() {
+        return None;
+    }
+    let (family, extra, name) = conf();
+    let mut names: Vec<String> = Vec::new();
+    if family {
+        names.extend(NAMES.iter().map(|n| (*n).to_string()));
+    }
+    if !name.is_empty() {
+        names.push(name);
+    }
+    names.extend(extra);
+    let mut best: Option<usize> = None;
+    for n in names {
+        let nc: Vec<char> = n.chars().collect();
+        if nc.is_empty() {
+            continue;
+        }
+        if h == n {
+            return Some(0);
+        }
+        if !same_sound(hc[0], nc[0]) {
+            continue;
+        }
+        // 足す・消す・替えるの 1 音を許す
+        let d = edit_distance_by(&hc, &nc, same_sound);
+        best = Some(best.map_or(d, |b| b.min(d)));
+    }
+    best.filter(|d| *d <= 2)
+}
+
 /// 比べる用の形（カタカナ・大文字にし、空白と句読点を除く）
 fn norm(s: &str) -> String {
     s.chars()
@@ -403,6 +439,14 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn 記録用に名前までの距離を測る() {
+        set_names("", &[]);
+        assert_eq!(wake_distance("アルタイル"), Some(0));
+        assert_eq!(wake_distance("あるたいむ"), Some(1));
+        assert_eq!(wake_distance("今日の天気"), None);
+    }
 
     #[test]
     fn 読み上げた文を拾っただけなら自分の声とみなす() {

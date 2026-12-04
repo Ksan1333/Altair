@@ -170,6 +170,7 @@ fn start(
     follow: bool,
 ) {
     let conversation = conversation.or_else(|| st.voice().pc_conversation());
+    let listen_started_ms = altair_core::now_ms();
     st.voice().state("listening", conversation.as_deref());
     // 録っている間に、聞き取りと読み上げの部品を起こしておく
     let warm = st.clone();
@@ -222,6 +223,7 @@ fn start(
             end_wait_ms: if by_silence { i64::from(end_ms) } else { 0 },
             heard: None,
             follow,
+            listen_started_ms: Some(listen_started_ms),
         };
         tauri::async_runtime::spawn(run_turn(app, st, pc, Job::Turn(req)));
     });
@@ -310,6 +312,9 @@ async fn run_turn(app: AppHandle, st: Shared, pc: Arc<PcVoice>, job: Job) {
                 });
             }
             Out::Audio { wav, .. } => {
+                if announcing && !spoke {
+                    st.voice().mark_ask_spoken(altair_core::now_ms());
+                }
                 spoke = true;
                 speak(&st, &pc, wav);
             }
@@ -326,10 +331,19 @@ async fn run_turn(app: AppHandle, st: Shared, pc: Arc<PcVoice>, job: Job) {
             .is_some_and(|a| altair_core::voice::ask::still_open(&st, &a));
     let follow = heard && v.follow_up && altair_core::voice::intent::asks_back(&reply);
     if !(spoke && v.enabled && (asked || follow)) {
+        if asked || follow {
+            tracing::info!(
+                "声: 問いかけへの答えを聞きません（読み上げ={spoke} 声={} 問いかけ={asked} 続けて={follow}）",
+                v.enabled
+            );
+        }
         return;
     }
     for _ in 0..1200 {
         if pc.player.epoch() != epoch {
+            if asked {
+                tracing::info!("声: 聞き取りを始めませんでした（次のやりとりが始まった）");
+            }
             return;
         }
         if !pc.player.busy(0) {
@@ -337,9 +351,15 @@ async fn run_turn(app: AppHandle, st: Shared, pc: Arc<PcVoice>, job: Job) {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    if asked {
+        st.voice().mark_ask_done(altair_core::now_ms());
+    }
     // スピーカーの残りの音を拾わないよう、少し置いてから
     tokio::time::sleep(Duration::from_millis(300)).await;
     if pc.player.epoch() != epoch || st.voice().busy() || pc.player.busy(0) {
+        if asked {
+            tracing::info!("声: 聞き取りを始めませんでした（読み上げ中/次のやりとり）");
+        }
         return;
     }
     listen(&app, None, true);
@@ -534,13 +554,29 @@ fn wake_loop(app: AppHandle, st: Shared, pc: Arc<PcVoice>, run: Arc<AtomicBool>)
                                 altair_core::voice::wake::set_names(&v.wake_name, &v.wake_words);
                                 let wav =
                                     audio::wav_pcm16(&audio::to_i16(&speech), audio::STT_RATE);
-                                let text = s
+                                let t = std::time::Instant::now();
+                                let got = s
                                     .voice()
                                     .engines
                                     .transcribe_scored(wav, v.gpu)
                                     .await
-                                    .ok()
-                                    .map(|(t, _, _)| t);
+                                    .ok();
+                                let stt_ms = t.elapsed().as_millis() as i64;
+                                let text = got.as_ref().map(|(t, _, _)| t.clone());
+                                if let Some(txt) = &text {
+                                    let lp = got.as_ref().and_then(|(_, _, lp)| *lp);
+                                    let dist = altair_core::voice::wake::wake_distance(txt);
+                                    let result = if txt.trim().is_empty() {
+                                        "空"
+                                    } else if altair_core::voice::wake::wake_split(txt).is_some() {
+                                        "一致"
+                                    } else if altair_core::voice::wake::near_wake(txt).is_some() {
+                                        "近いが不一致"
+                                    } else {
+                                        "不一致"
+                                    };
+                                    wake_log("early", result, txt, lp, dist, stt_ms, false);
+                                }
                                 *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((seq, text));
                             });
                         }
@@ -665,6 +701,31 @@ async fn answer_name(app: &AppHandle, st: &Shared, pc: &Arc<PcVoice>) {
 const EARLY_SILENCE_MS: u32 = 450;
 type EarlySlot = Arc<std::sync::Mutex<Option<(u64, Option<String>)>>>;
 
+/// 呼びかけの判定を記録に残す（原因究明用。ローカルのログだけ。文字は近いものだけ 40 文字まで）
+fn wake_log(
+    kind: &str,
+    result: &str,
+    text: &str,
+    logprob: Option<f32>,
+    dist: Option<usize>,
+    stt_ms: i64,
+    barged: bool,
+) {
+    let body: String = text.trim().chars().take(40).collect();
+    let near = matches!(
+        result,
+        "一致" | "聞き違い" | "近いが不一致" | "割り込み却下"
+    );
+    let shown = if near || body.is_empty() {
+        format!("文字=\"{body}\"")
+    } else {
+        format!("文字数={}", body.chars().count())
+    };
+    tracing::info!(
+        "声の判定: 経路={kind} 結果={result} {shown} 距離={dist:?} 確からしさ={logprob:?} しきい値=距離<=1/近い<=2/割り込み>=-0.5/雑音>=-0.6 判定={stt_ms}ms 割り込み={barged}"
+    );
+}
+
 /// 区切りを聞き取り、呼びかけなら応える。呼びかけでなければ文字ごと捨てる
 async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f32>, barged: bool) {
     let v = st.settings().voice;
@@ -676,6 +737,7 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
         return;
     };
     let stt_ms = t.elapsed().as_millis() as i64;
+    let dist = altair_core::voice::wake::wake_distance(&text);
     // 呼び方を録音して覚えている間は、聞こえた言葉を覚えるだけ
     if st.voice().wake_learn_push(&text) {
         if barged {
@@ -688,10 +750,18 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
     if barged {
         let said =
             altair_core::voice::wake::wake_split(&text).unwrap_or_else(|| text.trim().to_string());
-        if said.is_empty()
-            || altair_core::voice::wake::is_noise(&said, "", logprob, false, false)
-            || altair_core::voice::wake::is_echo(&said, &st.voice().said())
-        {
+        let empty = said.is_empty();
+        let echo = !empty && altair_core::voice::wake::is_echo(&said, &st.voice().said());
+        let noise = !empty && altair_core::voice::wake::is_noise(&said, "", logprob, false, false);
+        if empty || noise || echo {
+            let result = if empty {
+                "空"
+            } else if echo {
+                "自分の声"
+            } else {
+                "物音"
+            };
+            wake_log("wake", result, &said, logprob, dist, stt_ms, true);
             // 物音か、自分の声を拾っただけ：続きを読む
             tracing::info!(
                 "声: 途中の音は言葉ではなかったので、続きを読みます（{} 文字・確からしさ {:?}）",
@@ -706,6 +776,7 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
             );
             return;
         }
+        wake_log("wake", "一致", &said, logprob, dist, stt_ms, true);
         tracing::info!(
             "声: 読み上げの途中で話しかけられたので止めました（{} 文字）",
             said.chars().count()
@@ -720,6 +791,7 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
             end_wait_ms: i64::from(v.end_silence_ms) + stt_ms,
             heard: Some(said),
             follow: false,
+            listen_started_ms: None,
         };
         run_turn(app, st, pc, Job::Turn(req)).await;
         return;
@@ -728,6 +800,12 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
     if text.trim().is_empty()
         || barge && altair_core::voice::wake::is_echo(&text, &st.voice().said())
     {
+        let result = if text.trim().is_empty() {
+            "空"
+        } else {
+            "自分の声"
+        };
+        wake_log("wake", result, &text, logprob, dist, stt_ms, barge);
         return;
     }
     // 名前で始まれば呼びかけ。途中なら、名前がなくても割り込む（設定の bargeIn。2026-12-01 ユーザーの希望
@@ -737,6 +815,15 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
         Some(r) if v.wake_word => r,
         _ if barge && v.barge_in => {
             if !altair_core::voice::wake::barge_ok(&text, &st.voice().said(), logprob) {
+                wake_log(
+                    "wake",
+                    "割り込み却下",
+                    &text,
+                    logprob,
+                    dist,
+                    stt_ms,
+                    barge,
+                );
                 tracing::info!(
                     "声: 途中の声を割り込みにしませんでした（{} 文字・確からしさ {:?}）",
                     text.chars().count(),
@@ -750,13 +837,33 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
             if v.wake_word
                 && let Some(head) = altair_core::voice::wake::near_wake(&text)
             {
+                wake_log(
+                    "wake",
+                    "近いが不一致",
+                    &head,
+                    logprob,
+                    dist,
+                    stt_ms,
+                    barge,
+                );
                 tracing::info!(
                     "声: 呼びかけに近い言葉を聞きましたが、認めませんでした（頭：{head}・確からしさ {logprob:?}）"
                 );
+            } else {
+                wake_log("wake", "不一致", &text, logprob, dist, stt_ms, barge);
             }
             return;
         }
     };
+    wake_log(
+        "wake",
+        "一致",
+        if rest.is_empty() { &text } else { &rest },
+        logprob,
+        dist,
+        stt_ms,
+        barge,
+    );
     tracing::info!(
         "声: 呼びかけを聞きました（続き {} 文字{}）",
         rest.chars().count(),
@@ -783,6 +890,7 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
             end_wait_ms: i64::from(v.end_silence_ms.max(audio::WAKE_SILENCE_MS)) + stt_ms,
             heard: Some(rest),
             follow: false,
+            listen_started_ms: None,
         };
         run_turn(app, st, pc, Job::Turn(req)).await;
     }

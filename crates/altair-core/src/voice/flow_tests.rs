@@ -133,6 +133,7 @@ async fn run(st: &Shared, conversation_id: Option<String>) -> Vec<Out> {
             end_wait_ms: 800,
             heard: None,
             follow: false,
+            listen_started_ms: None,
         },
         tx,
     )

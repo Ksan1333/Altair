@@ -361,6 +361,7 @@ pub async fn turn(
         end_wait_ms: 0,
         heard: None,
         follow: false,
+        listen_started_ms: None,
     };
     let (tx, mut rx) = mpsc::channel::<Out>(64);
     let (out_tx, out_rx) = mpsc::channel::<Bytes>(64);
