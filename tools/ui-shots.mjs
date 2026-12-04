@@ -96,6 +96,11 @@ shots.push({ name: "pc-work-talk-light", vega: false, size: PC, look: { home: "s
 shots.push({ name: "vega-home-caption", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", eval: CAPTION, wait: 500 });
 // 会話を下まで読んでも、左の会話の一覧は動かない
 shots.push({ name: "pc-chat-detail-end", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-detail", end: true });
+// 会話の流れに出る、この会話から頼んだ作業のカード（2026-12-04）
+const CHAT_TASKS_END = "(() => { const go = () => { for (const sel of ['.thread-scroll', '.main']) { const s = document.querySelector(sel); if (s) s.scrollTop = 1e6; } }; go(); const t = setInterval(go, 100); setTimeout(() => { clearInterval(t); go(); }, 2200); })()";
+const CHAT_TASKS_CHECK = "(async () => { const id = location.hash.split('/').pop(); const j = await (await fetch(`/api/conversations/${id}`)).json(); const want = Array.isArray(j.tasks) ? j.tasks.length : -1; const cards = document.querySelectorAll('.chat-tasks .chat-task').length; const t = document.querySelector('.thread-scroll'); const bottom = t ? t.scrollTop + t.clientHeight >= t.scrollHeight - 4 : null; return JSON.stringify({ tasks: want, cards, section: !!document.querySelector('.chat-tasks'), bottom }); })()";
+shots.push({ name: "pc-chat-tasks", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-detail", eval: CHAT_TASKS_END, wait: 2400, check: CHAT_TASKS_CHECK });
+shots.push({ name: "vega-chat-tasks", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/chat-detail", eval: CHAT_TASKS_END, wait: 2400, check: CHAT_TASKS_CHECK });
 // GitHub から選ぶ（この PC の gh で読んだ一覧）
 // リポジトリは作業の画面の下（2026-12-02）。「登録・変更」を開いて、GitHub から選ぶ
 const OPEN_REPOS = "[...document.querySelectorAll('.repo-dock .btn')].find((b) => b.textContent.includes('登録')).click(); setTimeout(() => document.querySelector('.gh-pick .btn')?.click(), 400)";
@@ -190,6 +195,10 @@ shots.push({ name: "pc-work-money", vega: false, size: PC, look: { home: "simple
 shots.push({ name: "vega-work-money", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work-money" });
 shots.push({ name: "pc-work-review", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/work-review" });
 shots.push({ name: "pc-work-transcript-light", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work-talk" });
+// 「やりとり」の上に出す、元の会話へのリンク（2026-12-04）
+const TALK_TAB = "[...document.querySelectorAll('[role=tab]')].find((b) => b.textContent.includes('やりとり'))?.click()";
+shots.push({ name: "pc-work-talk-link", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work-talk", eval: TALK_TAB, wait: 1000 });
+shots.push({ name: "vega-work-talk-link", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work-talk", eval: TALK_TAB, wait: 1000 });
 shots.push({ name: "vega-work-transcript", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work-talk" });
 shots.push({ name: "pc960-work-transcript", vega: false, size: { w: 960, h: 800 }, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work-talk" });
 shots.push({ name: "vega-work-workflow", vega: true, size: PHONE, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/work-workflow" });

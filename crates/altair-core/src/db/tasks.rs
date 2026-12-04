@@ -40,9 +40,11 @@ pub struct Task {
     pub updated_ms: i64,
     /// 予約した開始の時刻（順番待ちのとき。M2-5）
     pub start_at_ms: Option<i64>,
+    /// この作業を頼んだ会話（会話から頼んだとき。2026-12-04）
+    pub conversation_id: Option<String>,
 }
 
-const COLS: &str = "id, title, assignee, repo_id, goal, status, priority, due_ms, model, limit_yen, worktree, branch, oc_session, base_commit, spent_usd, result, created_ms, updated_ms, plan, check_fails, limit_min, start_at_ms";
+const COLS: &str = "id, title, assignee, repo_id, goal, status, priority, due_ms, model, limit_yen, worktree, branch, oc_session, base_commit, spent_usd, result, created_ms, updated_ms, plan, check_fails, limit_min, start_at_ms, conversation_id";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Task> {
     Ok(Task {
@@ -68,6 +70,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Task> {
         check_fails: r.get(19)?,
         limit_min: r.get(20)?,
         start_at_ms: r.get(21)?,
+        conversation_id: r.get(22)?,
     })
 }
 
@@ -93,7 +96,7 @@ impl Store {
             ..t.clone()
         };
         self.conn().execute(
-            &format!("INSERT INTO tasks ({COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)"),
+            &format!("INSERT INTO tasks ({COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)"),
             params![
                 task.id,
                 task.title,
@@ -116,7 +119,8 @@ impl Store {
                 task.plan,
                 task.check_fails,
                 task.limit_min,
-                task.start_at_ms
+                task.start_at_ms,
+                task.conversation_id
             ],
         )?;
         Ok(task)
@@ -141,6 +145,17 @@ impl Store {
         ))?;
         Ok(st
             .query_map(params![assignee, status], row)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// 会話から頼んだ作業の一覧（新しい順）
+    pub fn tasks_for_conversation(&self, conversation_id: &str, limit: usize) -> Result<Vec<Task>> {
+        let c = self.conn();
+        let mut st = c.prepare(&format!(
+            "SELECT {COLS} FROM tasks WHERE conversation_id = ?1 ORDER BY created_ms DESC, id DESC LIMIT ?2"
+        ))?;
+        Ok(st
+            .query_map(params![conversation_id, limit as i64], row)?
             .collect::<rusqlite::Result<_>>()?)
     }
 
@@ -312,6 +327,56 @@ mod tests {
             .unwrap();
         assert_eq!(s.task_by_session("ses_1").unwrap().unwrap().id, t.id);
         assert_eq!(s.task_usage(&t.id).unwrap(), TaskUsage::default());
+    }
+
+    #[test]
+    fn 会話ごとの作業を新しい順に返す() {
+        let s = Store::open_in_memory().unwrap();
+        let c = s.add_conversation("会話", "pc").unwrap();
+        let older = s
+            .insert_task(&Task {
+                title: "[古い作業]".into(),
+                assignee: "altair".into(),
+                status: "done".into(),
+                conversation_id: Some(c.id.clone()),
+                ..Default::default()
+            })
+            .unwrap();
+        s.conn()
+            .execute(
+                "UPDATE tasks SET created_ms = 1 WHERE id = ?1",
+                [&older.id],
+            )
+            .unwrap();
+        let newer = s
+            .insert_task(&Task {
+                title: "[新しい作業]".into(),
+                assignee: "altair".into(),
+                status: "running".into(),
+                conversation_id: Some(c.id.clone()),
+                ..Default::default()
+            })
+            .unwrap();
+        s.conn()
+            .execute(
+                "UPDATE tasks SET created_ms = 2 WHERE id = ?1",
+                [&newer.id],
+            )
+            .unwrap();
+        s.insert_task(&Task {
+            title: "[会話なし]".into(),
+            assignee: "altair".into(),
+            status: "running".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let got = s.tasks_for_conversation(&c.id, 20).unwrap();
+        assert_eq!(
+            got.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(),
+            ["[新しい作業]", "[古い作業]"]
+        );
+        assert_eq!(s.tasks_for_conversation(&c.id, 1).unwrap()[0].id, newer.id);
+        assert!(s.tasks_for_conversation("none", 20).unwrap().is_empty());
     }
 
     #[test]

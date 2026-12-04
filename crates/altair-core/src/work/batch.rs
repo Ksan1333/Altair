@@ -149,6 +149,7 @@ pub async fn start_batch(
     parts: &[Part],
     original: Option<&str>,
     limits: (Option<i64>, Option<i64>),
+    conversation_id: Option<&str>,
 ) -> Result<Vec<Task>, WorkError> {
     if parts.is_empty() || parts.len() > PARTS_MAX {
         return Err(WorkError::Refused(format!(
@@ -172,6 +173,7 @@ pub async fn start_batch(
             limit_min: limits.1,
             start: Start::Now,
             after: after.clone(),
+            conversation_id: conversation_id.map(str::to_string),
         };
         let t = match start_edit(app, req).await {
             Ok(t) => t,

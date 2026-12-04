@@ -802,6 +802,7 @@ pub async fn accept(
             limit_min: None,
             start: Start::Now,
             after: None,
+            conversation_id: Some(conversation_id.to_string()),
         },
     )
     .await

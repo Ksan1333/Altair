@@ -6,6 +6,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Modal } from "../components/Modal";
 import { ArtifactCard, ArtifactDraft, ArtifactPanel } from "../components/ArtifactPanel";
+import { ChatTasks } from "../components/ChatTasks";
 import { Icon } from "../components/Icon";
 import { Menu, useMenu } from "../components/Menu";
 import { TalkButton, useVoiceStatus } from "../components/TalkButton";
@@ -16,7 +17,7 @@ import { binaryKind, dayGroups, FILE_MAX, fileParts, FILES_MAX, IMAGE_MAX, image
 import { ago, clock, yen } from "../lib/format";
 import { useLive } from "../lib/live";
 import { go } from "../lib/route";
-import type { ModelInfo, Repo } from "../lib/types";
+import type { ModelInfo, Repo, Task } from "../lib/types";
 import { useData } from "../lib/useData";
 import { answerProposal, creditOf, focusConversation, STATE_LABEL, useVoice, type VoiceProposal } from "../lib/voice";
 import { MODELS, requestNewWork } from "./Work";
@@ -238,7 +239,7 @@ export function Chat({ id }: { id?: string }) {
 
 function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted: (c: Conversation) => void; onChanged: () => void; onPanel?: (open: boolean) => void }) {
   const live = useLive();
-  const detail = useData<{ conversation: Conversation; messages: ChatMessage[]; proposal: VoiceProposal | null; memories?: MemoryNotes; artifacts?: Artifact[] }>(id ? `/api/conversations/${id}` : null);
+  const detail = useData<{ conversation: Conversation; messages: ChatMessage[]; proposal: VoiceProposal | null; memories?: MemoryNotes; artifacts?: Artifact[]; tasks?: Task[] }>(id ? `/api/conversations/${id}` : null);
   const artifacts = detail.data?.artifacts ?? [];
   // 開いているアーティファクト（新しい会話で作ったものは、会話の道に移ってから開く）
   const [opened, setOpened] = useState<{ id: string; version: number } | null>(() => {
@@ -470,11 +471,12 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
     }
   };
 
-  const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
+  // 作業の知らせ（notice）は作り直せないので、モデルの返事だけを最後の返事とみなす
+  const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant" && m.status !== "notice")?.id;
 
   const toWork = (m: ChatMessage) => {
     const title = m.text.split("\n")[0].slice(0, 40);
-    requestNewWork({ title, goal: m.text });
+    requestNewWork({ title, goal: m.text, conversationId: id });
   };
 
   const thread = (
@@ -557,6 +559,15 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
           </li>
         )}
       </ol>
+      {id && (
+        <ChatTasks
+          tasks={detail.data?.tasks ?? []}
+          onChanged={() => {
+            detail.reload();
+            onChanged();
+          }}
+        />
+      )}
       <div ref={endRef} className="thread-end" />
       {id && !detail.data && !detail.error && <p className="sub">読み込んでいます…</p>}
       {detail.error && (

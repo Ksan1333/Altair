@@ -500,6 +500,11 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     }
     // 会話（架空）
     let conv = s.add_conversation("ログの日付の書式について", "vega")?;
+    // この会話から頼んだ作業（2026-12-04）：会話の流れに作業のカードを出す
+    s.conn().execute(
+        "UPDATE tasks SET conversation_id = ?1 WHERE id IN (?2, ?3)",
+        rusqlite::params![conv.id, p.id, rv.id],
+    )?;
     s.add_message(
         &conv.id,
         "user",

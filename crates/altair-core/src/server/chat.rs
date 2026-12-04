@@ -74,8 +74,15 @@ pub async fn detail(
         v["versions"] = json!(versions);
         artifacts.push(v);
     }
+    // この会話から頼んだ作業（会話の流れにカードとして出す。2026-12-04）
+    let tasks: Vec<Value> = st
+        .store
+        .tasks_for_conversation(&id, 20)?
+        .iter()
+        .map(|t| super::tasks::view(&st, t))
+        .collect();
     Ok(Json(
-        json!({ "conversation": c, "messages": messages, "proposal": proposal, "memories": { "used": used, "learned": learned }, "artifacts": artifacts }),
+        json!({ "conversation": c, "messages": messages, "proposal": proposal, "memories": { "used": used, "learned": learned }, "artifacts": artifacts, "tasks": tasks }),
     ))
 }
 

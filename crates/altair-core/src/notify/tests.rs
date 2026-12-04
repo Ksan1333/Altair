@@ -196,6 +196,37 @@ async fn 見張りは起動前の記録を知らせず_そのあとの記録をp
 }
 
 #[tokio::test]
+async fn 知らせを出したら元の会話にも残す() {
+    let st = app();
+    st.update_settings(|s| s.notify.muted = vec!["summary".into()])
+        .unwrap();
+    let conv = st.store.add_conversation("会話", "pc").unwrap();
+    let t = st
+        .store
+        .insert_task(&Task {
+            title: "[題名]".into(),
+            assignee: "altair".into(),
+            status: "running".into(),
+            conversation_id: Some(conv.id.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+    // 起動前からある記録は知らせない（基準を作る）
+    scan(&st, at(12)).await;
+    st.store
+        .add_task_event(&t.id, "merged", &serde_json::json!({ "commit": "abcdef0123" }))
+        .unwrap();
+    scan(&st, at(12)).await;
+    let got = st.store.messages(&conv.id).unwrap();
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!((got[0].role.as_str(), got[0].status.as_str()), ("assistant", "notice"));
+    assert!(got[0].text.starts_with("終わりました：[題名]："), "{}", got[0].text);
+    // 同じ記録で二度は残さない
+    scan(&st, at(12)).await;
+    assert_eq!(st.store.messages(&conv.id).unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn 月の予算の80パーセントは月に1回() {
     let st = app();
     st.update_settings(|s| {

@@ -529,7 +529,15 @@ async fn reply_full(
                     }
                 }
                 (name, _) => {
-                    match crate::work::assist::run(app, name, &c.arguments, local_chat).await {
+                    match crate::work::assist::run(
+                        app,
+                        name,
+                        &c.arguments,
+                        local_chat,
+                        Some(conversation_id),
+                    )
+                    .await
+                    {
                         Some(r) => r,
                         None => json!({ "error": "その道具はありません" }).to_string(),
                     }

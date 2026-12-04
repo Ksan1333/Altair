@@ -23,6 +23,8 @@ export interface SplitSnapshot {
   limitMin: string;
   title: string;
   goal: string;
+  /** この作業を頼んだ会話（会話から頼んだとき） */
+  conversationId: string;
 }
 
 export interface SplitInput {
@@ -31,6 +33,7 @@ export interface SplitInput {
   title: string;
   limitYen: string;
   limitMin: string;
+  conversationId: string;
 }
 
 const EMPTY: SplitSnapshot = {
@@ -44,6 +47,7 @@ const EMPTY: SplitSnapshot = {
   limitMin: "",
   title: "",
   goal: "",
+  conversationId: "",
 };
 
 let snap: SplitSnapshot = EMPTY;

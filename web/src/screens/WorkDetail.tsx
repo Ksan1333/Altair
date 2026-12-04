@@ -130,7 +130,18 @@ export function WorkDetail({ id, embedded = false }: { id: string; embedded?: bo
           </div>
           <div className={tab === "request" ? "tab-panel request-panel" : tab === "talk" ? "tab-panel talk-panel" : "tab-panel"}>
             {tab === "request" && <Request task={t} />}
-            {tab === "talk" && <TaskTalk task={t} live={running || t.status === "failed"} onSaid={reload} />}
+            {tab === "talk" && (
+              <>
+                <p className="sub">
+                  {t.conversationId ? (
+                    <a href={`#/chat/${encodeURIComponent(t.conversationId)}`}>元の会話を開く</a>
+                  ) : (
+                    "この作業は会話から頼んでいません。"
+                  )}
+                </p>
+                <TaskTalk task={t} live={running || t.status === "failed"} onSaid={reload} />
+              </>
+            )}
             {tab === "files" && <Files task={t} />}
           </div>
         </div>
@@ -148,6 +159,14 @@ export function WorkDetail({ id, embedded = false }: { id: string; embedded?: bo
                 <dd>{t.repoName ?? "—"}</dd>
                 <dt>ブランチ</dt>
                 <dd>{t.branch ? <code>{t.branch}</code> : "—"}</dd>
+                {t.conversationId && (
+                  <>
+                    <dt>元の会話</dt>
+                    <dd>
+                      <a href={`#/chat/${encodeURIComponent(t.conversationId)}`}>この作業を頼んだ会話を開く</a>
+                    </dd>
+                  </>
+                )}
                 <dt>モデル</dt>
                 <dd>{t.model || "—"}</dd>
                 <dt>呼び出し</dt>

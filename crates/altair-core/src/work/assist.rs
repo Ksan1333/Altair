@@ -18,6 +18,8 @@ pub const FIND: &str = "repo_find";
 /// 会話の指示に足す文
 pub const SYSTEM_LINE: &str = "- 作業（Altair がコーディングのエージェントに任せている仕事）の様子を聞かれたら、道具 work_list で確かめてから答えます。\
 作業に一言伝える（work_say）・計画を承認する／取り込む／止める（work_act）は、持ち主がこの会話ではっきり頼んだときだけ使い、使ったら何をしたかを短く言います。\
+この会話から頼んだ作業について「ここも直して」のように言われたら、その作業が動いていれば work_say で一言として渡します。\
+work_say の task_id を省くと、この会話から頼んだ作業が 1 つに絞れるときはそれに送ります。いくつもあるときは、どれか聞き返します。\
 どの作業か分からないときは、work_list で探してから聞き返します。\n\
 - Altair は持ち主の PC で動いています。登録したリポジトリと KsanHub（リポジトリ名 scoop-bucket。アプリの一覧は catalog.json）のファイルは、\
 道具 repo_list・repo_find・repo_read で自分で読めます。ファイルやフォルダーのことを聞かれたら、まず自分で探して読んでから答えます。\
@@ -39,11 +41,11 @@ pub fn tool_specs() -> Vec<Value> {
         } }),
         json!({ "type": "function", "function": {
             "name": SAY,
-            "description": "作業に持ち主の一言を伝える。計画の承認待ちなら計画を直してもらい、動いている作業には追加の指示として送り、止まった・失敗した・取り込みの承認待ちの作業にはその一言で続きを頼む。",
+            "description": "作業に持ち主の一言を伝える。計画の承認待ちなら計画を直してもらい、動いている作業には追加の指示として送り、止まった・失敗した・取り込みの承認待ちの作業にはその一言で続きを頼む。task_id を省くと、この会話から頼んだ作業が 1 つに絞れるときはそれに送る。",
             "parameters": { "type": "object", "properties": {
-                "task_id": { "type": "string", "description": "work_list の id（頭の 8 文字でもよい）" },
+                "task_id": { "type": "string", "description": "work_list の id（頭の 8 文字でもよい）。省くとこの会話の作業から選ぶ" },
                 "text": { "type": "string", "description": "伝える一言（持ち主の言葉をなるべくそのまま）" }
-            }, "required": ["task_id", "text"] }
+            }, "required": ["text"] }
         } }),
         json!({ "type": "function", "function": {
             "name": ACT,
@@ -203,10 +205,71 @@ fn find(app: &Shared, id: &str, local_chat: bool) -> Result<Task, String> {
         .filter(|t| t.id == id || t.id.starts_with(id) || t.id.ends_with(id))
         .filter(|t| visible(app, t, local_chat))
         .collect();
+    // そのままの id が来ていれば、ほかの作業の頭や尻に当たってもそれを選ぶ
+    if let Some(exact) = found.iter().find(|t| t.id == id) {
+        return Ok(exact.clone());
+    }
     match found.len() {
         1 => Ok(found.into_iter().next().unwrap_or_default()),
         0 => Err("その作業は見つかりません。work_list で確かめてください".into()),
         _ => Err("いくつもの作業に当たりました。id をもっと長く書いてください".into()),
+    }
+}
+
+/// 一言を送れる状態（話しかけると、計画の直し・追加の指示・続きのどれかになる。2026-12-04）
+const SAYABLE: &[&str] = &[
+    "plan",
+    "planning",
+    "running",
+    "approval",
+    "review",
+    "stuck",
+    "failed",
+    "interrupted",
+];
+
+/// 一言を送る作業を決める。task_id があればそれを、無ければこの会話の作業から 1 つに絞る
+/// （いくつもあるときは、どれか聞き返せるように候補を返す。2026-12-04）
+pub(super) fn say_target(
+    app: &Shared,
+    task_id: &str,
+    conversation_id: Option<&str>,
+    local_chat: bool,
+) -> Result<Task, String> {
+    let key = task_id.trim();
+    if !key.is_empty() {
+        return find(app, key, local_chat);
+    }
+    let Some(cid) = conversation_id else {
+        return Err("どの作業に伝えるか教えてください。work_list で確かめられます".into());
+    };
+    let mut live: Vec<Task> = app
+        .store
+        .tasks_for_conversation(cid, 20)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|t| visible(app, t, local_chat))
+        .filter(|t| SAYABLE.contains(&t.status.as_str()))
+        .collect();
+    match live.len() {
+        0 => Err("この会話で動いている作業はありません。どの作業か教えてください".into()),
+        1 => Ok(live.remove(0)),
+        _ => {
+            let names = live
+                .iter()
+                .map(|t| {
+                    format!(
+                        "「{}」（{}）",
+                        t.title,
+                        &t.id[..8.min(t.id.len())]
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("、");
+            Err(format!(
+                "この会話には動いている作業がいくつかあります。どれに伝えますか：{names}"
+            ))
+        }
     }
 }
 
@@ -236,7 +299,13 @@ fn refused(e: WorkError) -> String {
 }
 
 /// 道具を動かす。作業の道具でなければ None
-pub async fn run(app: &Shared, name: &str, arguments: &str, local_chat: bool) -> Option<String> {
+pub async fn run(
+    app: &Shared,
+    name: &str,
+    arguments: &str,
+    local_chat: bool,
+    conversation_id: Option<&str>,
+) -> Option<String> {
     if ![LIST, SAY, ACT, START, REPOS, READ, FIND].contains(&name) {
         return None;
     }
@@ -311,6 +380,7 @@ pub async fn run(app: &Shared, name: &str, arguments: &str, local_chat: bool) ->
                     limit_min: None,
                     start: super::Start::Now,
                     after: None,
+                    conversation_id: conversation_id.map(str::to_string),
                 };
                 match super::start_edit(app, req).await {
                     Ok(t) => {
@@ -340,9 +410,10 @@ pub async fn run(app: &Shared, name: &str, arguments: &str, local_chat: bool) ->
         }
         SAY => {
             let text = args["text"].as_str().unwrap_or_default();
-            match find(
+            match say_target(
                 app,
                 args["task_id"].as_str().unwrap_or_default(),
+                conversation_id,
                 local_chat,
             ) {
                 Ok(t) => match super::say(app, &t.id, text).await {

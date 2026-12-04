@@ -19,8 +19,8 @@ import { WorkDetail } from "./WorkDetail";
 // Ctrl+N（ほかの画面からも）で新しい作業の欄を開く
 let pendingNew = false;
 /** 新しい作業の欄に先に入れておくもの（会話の「作業にする」から） */
-let prefill: { title: string; goal: string } | null = null;
-export function requestNewWork(fill?: { title: string; goal: string }) {
+let prefill: { title: string; goal: string; conversationId?: string } | null = null;
+export function requestNewWork(fill?: { title: string; goal: string; conversationId?: string }) {
   pendingNew = true;
   prefill = fill ?? null;
   go({ name: "work" });
@@ -406,6 +406,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
     localStorage.setItem(LAST_REPO, id);
   };
   const [title, setTitle] = useState(() => (s.active ? s.title : prefill?.title ?? ""));
+  const [conversationId] = useState(() => (s.active ? s.conversationId : prefill?.conversationId ?? ""));
   const [goal, setGoal] = useState(() => {
     const g = s.active ? s.goal : prefill?.goal ?? "";
     prefill = null;
@@ -434,7 +435,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
     if (!repo || !parts) return;
     setBusy(true);
     try {
-      const r = await api<{ tasks: Task[] }>("/api/tasks/batch", { method: "POST", body: { repoId: repo.id, original: s.goal, parts: parts.map((p) => ({ title: p.title.trim(), goal: p.goal.trim() })), ...limitBody() } });
+      const r = await api<{ tasks: Task[] }>("/api/tasks/batch", { method: "POST", body: { repoId: repo.id, original: s.goal, parts: parts.map((p) => ({ title: p.title.trim(), goal: p.goal.trim() })), conversationId: s.conversationId || undefined, ...limitBody() } });
       toast({ text: `${r.tasks.length} 個の作業に分けて頼みました（上から順に進めます）` });
       live.reload();
       clearSplit();
@@ -456,7 +457,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
     // 「分けずに依頼する」に印が付いていれば分けない。2 つ以上に分かれたら分け方を見せて確かめ、1 つならそのまま頼む
     let fallback = "";
     if (start === "now" && !noSplit && shouldSplit(goal)) {
-      await runSplit({ repoId: repo.id, goal: goal.trim(), title: titleText, limitYen, limitMin });
+      await runSplit({ repoId: repo.id, goal: goal.trim(), title: titleText, limitYen, limitMin, conversationId });
       const r = splitSnapshot();
       if (!r.active) return; // 分けている間に閉じた
       if (r.parts && r.parts.length > 1) return; // 分け方を確かめる枠に替わる
@@ -465,7 +466,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
     }
     setBusy(true);
     try {
-      const t = await api<Task>("/api/tasks", { method: "POST", body: { kind: "edit", repoId: repo.id, title: titleText, goal: goal.trim(), ...limitBody(), start, startAtMs: start === "at" ? new Date(startAt).getTime() : undefined } });
+      const t = await api<Task>("/api/tasks", { method: "POST", body: { kind: "edit", repoId: repo.id, title: titleText, goal: goal.trim(), conversationId: conversationId || undefined, ...limitBody(), start, startAtMs: start === "at" ? new Date(startAt).getTime() : undefined } });
       toast({ text: t.status === "queued" ? `「${t.title}」を予約しました` : `「${t.title}」を頼みました${fallback}` });
       live.reload();
       onClose();

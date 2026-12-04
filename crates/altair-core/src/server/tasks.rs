@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-fn view(st: &AppState, t: &Task) -> Value {
+pub(super) fn view(st: &AppState, t: &Task) -> Value {
     let rate = st.settings().yen_per_usd;
     let repo = t
         .repo_id
@@ -186,6 +186,8 @@ pub enum NewTask {
         /// now（既定）・offpeak・at（startAtMs と一緒に）
         start: Option<String>,
         start_at_ms: Option<i64>,
+        /// この作業を頼んだ会話（会話から頼んだとき。2026-12-04）
+        conversation_id: Option<String>,
     },
     /// 自分の TODO
     #[serde(rename = "todo", rename_all = "camelCase")]
@@ -219,6 +221,7 @@ pub async fn create(
             limit_min,
             start,
             start_at_ms,
+            conversation_id,
         } => {
             tracing::info!("{} から編集を頼まれました", caller.name());
             let start = match (start.as_deref().unwrap_or("now"), start_at_ms) {
@@ -237,6 +240,7 @@ pub async fn create(
                     limit_min,
                     start,
                     after: None,
+                    conversation_id,
                 },
             )
             .await
@@ -791,6 +795,8 @@ pub struct BatchBody {
     /// 作業ごとの上限（なければ設定の既定）。モデルは受け取らない（Altair が決める。前の画面が送っても使わない）
     limit_yen: Option<i64>,
     limit_min: Option<i64>,
+    /// この作業を頼んだ会話（会話から頼んだとき。2026-12-04）
+    conversation_id: Option<String>,
 }
 
 /// 分けた作業を順に頼む
@@ -810,6 +816,7 @@ pub async fn batch(
         &b.parts,
         b.original.as_deref(),
         (b.limit_yen, b.limit_min),
+        b.conversation_id.as_deref(),
     )
     .await
     .map_err(work_error)?;

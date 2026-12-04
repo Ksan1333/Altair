@@ -52,6 +52,8 @@ pub struct EditRequest {
     pub start: Start,
     /// 分けた作業の、前の作業（これが終わったら始める。batch.rs）
     pub after: Option<String>,
+    /// この作業を頼んだ会話（会話から頼んだとき。2026-12-04）
+    pub conversation_id: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -227,6 +229,11 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
         .repo(&req.repo_id)
         .map_err(fail)?
         .ok_or_else(|| WorkError::NotFound("そのリポジトリは登録されていません".into()))?;
+    if let Some(cid) = req.conversation_id.as_deref()
+        && store.conversation(cid).map_err(fail)?.is_none()
+    {
+        return Err(WorkError::NotFound("その会話は見つかりません".into()));
+    }
     let title = req.title.trim();
     let goal = req.goal.trim();
     if title.is_empty() || title.chars().count() > 100 {
@@ -296,6 +303,7 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
             limit_yen: Some(req.limit_yen.unwrap_or(i64::from(settings.budget.task_yen))),
             limit_min: Some(req.limit_min.unwrap_or(i64::from(settings.budget.task_min))),
             start_at_ms: at,
+            conversation_id: req.conversation_id.clone(),
             result: if chained {
                 "前の作業が終わって取り込まれたら始めます".to_string()
             } else if full {

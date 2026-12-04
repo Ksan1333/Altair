@@ -9,6 +9,7 @@
 pub mod ahead;
 pub mod push;
 
+use crate::db::Task;
 use crate::server::{AppState, Shared};
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
@@ -342,6 +343,19 @@ pub fn from_event(
     Some(n.link(link))
 }
 
+/// 会話から頼んだ作業なら、その会話にも Altair の短い発言として残す（声の読み上げと同じ内容。2026-12-04）
+fn post_to_conversation(app: &Shared, t: &Task, text: &str) {
+    let Some(cid) = t.conversation_id.as_deref() else {
+        return;
+    };
+    if let Err(e) = app
+        .store
+        .add_message(cid, "assistant", text, None, None, "notice")
+    {
+        tracing::warn!("会話 {cid} に作業の知らせを残せません: {e}");
+    }
+}
+
 /// 見張りから 30 秒ごとに呼ぶ
 pub async fn scan(app: &Shared, now: i64) {
     // 作業の記録
@@ -382,7 +396,9 @@ pub async fn scan(app: &Shared, now: i64) {
                 ..n
             };
             // 声を使っていれば読み上げ、承認待ちなら声で答えられるようにする（夜にまとめたものは読まない）
+            let said = format!("{}：{}", n.title, n.body);
             if let Some((_, Fate::Sent)) = send_with_fate(app, n, now).await {
+                post_to_conversation(app, &t, &said);
                 crate::voice::ask::announce(app, &kind, &task_id, &body);
             }
         }

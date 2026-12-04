@@ -31,6 +31,7 @@ fn req(repo: &Repo) -> EditRequest {
         limit_min: None,
         start: Start::Now,
         after: None,
+        conversation_id: None,
     }
 }
 
@@ -196,6 +197,117 @@ async fn 料金表にないモデル_知らないプロバイダー_長すぎる
     .await
     .unwrap_err();
     assert!(matches!(e, WorkError::NotFound(_)));
+}
+
+#[tokio::test]
+async fn 会話から頼んだ作業は会話を覚え_無い会話は断る() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    let conv = st.store.add_conversation("会話", "pc").unwrap();
+    let later = crate::now_ms() + 3_600_000;
+    let t = start_edit(
+        &st,
+        EditRequest {
+            start: Start::At(later),
+            conversation_id: Some(conv.id.clone()),
+            ..req(&repo)
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(t.conversation_id.as_deref(), Some(conv.id.as_str()));
+    assert_eq!(
+        st.store.tasks_for_conversation(&conv.id, 20).unwrap()[0].id,
+        t.id
+    );
+    let e = start_edit(
+        &st,
+        EditRequest {
+            start: Start::At(later),
+            conversation_id: Some("none".into()),
+            ..req(&repo)
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(e, WorkError::NotFound(m) if m.contains("会話")));
+}
+
+#[tokio::test]
+async fn 会話で頼んだ作業への一言は_一つならその作業に_いくつかなら聞き返す() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, _repo) = app_with(dir.path(), "open");
+    let conv = st.store.add_conversation("会話", "pc").unwrap();
+    // 会話も id も無ければ、どの作業か聞き返す
+    let e = super::assist::say_target(&st, "", None, false).unwrap_err();
+    assert!(e.contains("どの作業"), "{e}");
+    // 会話にまだ作業が無ければ断る
+    let e = super::assist::say_target(&st, "", Some(&conv.id), false).unwrap_err();
+    assert!(e.contains("動いている作業はありません"), "{e}");
+    let one = st
+        .store
+        .insert_task(&Task {
+            title: "[一つの作業]".into(),
+            assignee: "altair".into(),
+            status: "running".into(),
+            conversation_id: Some(conv.id.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+    // 動いている作業が 1 つだけなら、そこへ送る
+    assert_eq!(
+        super::assist::say_target(&st, "", Some(&conv.id), false)
+            .unwrap()
+            .id,
+        one.id
+    );
+    // 終わった作業は数えない
+    st.store
+        .insert_task(&Task {
+            title: "[終わった作業]".into(),
+            assignee: "altair".into(),
+            status: "done".into(),
+            conversation_id: Some(conv.id.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        super::assist::say_target(&st, "", Some(&conv.id), false)
+            .unwrap()
+            .id,
+        one.id
+    );
+    // 動いている作業が 2 つなら、どれか聞き返す（候補を出す）
+    st.store
+        .insert_task(&Task {
+            title: "[もう一つの作業]".into(),
+            assignee: "altair".into(),
+            status: "plan".into(),
+            conversation_id: Some(conv.id.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+    let e = super::assist::say_target(&st, "", Some(&conv.id), false).unwrap_err();
+    assert!(
+        e.contains("いくつか") && e.contains("[一つの作業]") && e.contains("[もう一つの作業]"),
+        "{e}"
+    );
+    // id を書けば、その作業に送る（会話の外の作業でも）
+    let other = st
+        .store
+        .insert_task(&Task {
+            title: "[会話の外]".into(),
+            assignee: "altair".into(),
+            status: "running".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        super::assist::say_target(&st, &other.id, None, false)
+            .unwrap()
+            .id,
+        other.id
+    );
 }
 
 #[tokio::test]
@@ -991,6 +1103,7 @@ async fn 分けた作業は_前の作業が終わってから始める() {
         &parts,
         Some("元の頼み"),
         (Some(500), Some(60)),
+        None,
     )
     .await
     .unwrap();
@@ -1035,7 +1148,7 @@ async fn 分けた作業は_前の作業が終わってから始める() {
     assert!(super::batch::ready(&st, &tasks[1].id));
     // 数が多すぎる・空は断る
     assert!(
-        start_batch(&st, &repo.id, &[], None, (None, None))
+        start_batch(&st, &repo.id, &[], None, (None, None), None)
             .await
             .is_err()
     );
@@ -1148,7 +1261,7 @@ async fn 会話の道具は作業を一覧し_ローカルだけのリポジト�
         let st = st.clone();
         async move {
             serde_json::from_str::<serde_json::Value>(
-                &super::assist::run(&st, name, &args.to_string(), local_chat)
+                &super::assist::run(&st, name, &args.to_string(), local_chat, None)
                     .await
                     .unwrap(),
             )
@@ -1189,7 +1302,7 @@ async fn 会話の道具は作業を一覧し_ローカルだけのリポジト�
     .await;
     assert!(r["error"].as_str().unwrap().contains("終わった作業"), "{r}");
     assert!(
-        super::assist::run(&st, "web_search", "{}", false)
+        super::assist::run(&st, "web_search", "{}", false, None)
             .await
             .is_none()
     );
