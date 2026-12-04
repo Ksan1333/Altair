@@ -1064,6 +1064,9 @@ a.sb-item:hover {
 .request .goal {
   margin: 0 0 var(--space-3);
 }
+.request-scroll > h2 {
+  margin-bottom: var(--space-2);
+}
 .plan-more > summary {
   cursor: pointer;
   color: var(--sub);
@@ -3194,6 +3197,31 @@ details.more li + li {
   min-height: 0;
   overflow-y: auto;
 }
+/* 概要では「頼んだこと（元の文章・最終的な命令文）」だけを動かし、下の「計画」は止めておく
+   （2026-12-04） */
+.app.pc .detail-main > .tab-panel.request-panel {
+  display: flex;
+  overflow: hidden;
+}
+.app.pc .request-panel > .request {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  margin-bottom: 0;
+}
+.app.pc .request-panel .request-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+.app.pc .request-panel > .request > .plan-more {
+  flex: none;
+}
+.app.pc .request-panel > .request > .plan-more[open] {
+  max-height: 50vh;
+  overflow-y: auto;
+}
 /* 作業の一覧の右に出す幅で、右の列が下に回るとき（1500px 未満）は、右の列が高くて
    タブの中身が潰れるので、今までどおり画面全体（タブの中身と右の列）を動かす */
 @media (max-width: 1499px) {
@@ -3203,6 +3231,18 @@ details.more li + li {
   }
   .app.pc .work-main .detail-main > .tab-panel {
     overflow-y: visible;
+  }
+  /* そのときは頼んだことの中では動かさない（今までどおり画面全体を動かす） */
+  .app.pc .work-main .detail-main > .tab-panel.request-panel {
+    display: block;
+    overflow-y: visible;
+  }
+  .app.pc .work-main .request-panel > .request {
+    display: block;
+    margin-bottom: var(--space-6);
+  }
+  .app.pc .work-main .request-panel .request-scroll {
+    overflow: visible;
   }
 }
 /* やりとりはタブの中身を動かすので、中のもう 1 つのスクロールはやめる */

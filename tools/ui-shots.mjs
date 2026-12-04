@@ -151,7 +151,10 @@ shots.push({ name: "pc-work-files", vega: false, size: PC, look: { home: "simple
 const SCROLL_CHECK = `(async () => {
   const at = (sel) => { const el = document.querySelector(sel); if (!el) return null; return { scrolls: el.scrollHeight > el.clientHeight + 1, overflowY: getComputedStyle(el).overflowY }; };
   const tab = () => document.querySelector('[role=tab][aria-selected=true]')?.textContent.trim();
-  const request = { tab: tab(), grid: at(".detail > .detail-grid"), panel: at(".detail .tab-panel"), side: at(".detail .side") };
+  const goal = document.querySelector(".request .goal");
+  if (goal) goal.textContent = "頼んだことの文。".repeat(800);
+  await new Promise((r) => setTimeout(r, 150));
+  const request = { tab: tab(), grid: at(".detail > .detail-grid"), panel: at(".detail .tab-panel"), requestScroll: at(".request .request-scroll"), planInScroll: !!document.querySelector(".request-scroll .plan-more"), side: at(".detail .side") };
   [...document.querySelectorAll('[role=tab]')].find((b) => b.textContent.includes('やりとり'))?.click();
   await new Promise((r) => setTimeout(r, 800));
   const talk = { tab: tab(), grid: at(".detail > .detail-grid"), panel: at(".detail .tab-panel"), talk: at(".detail .talk-scroll") };

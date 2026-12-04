@@ -128,7 +128,7 @@ export function WorkDetail({ id, embedded = false }: { id: string; embedded?: bo
               変えたファイル{t.files ? `（${t.files.length}）` : ""}
             </button>
           </div>
-          <div className="tab-panel">
+          <div className={tab === "request" ? "tab-panel request-panel" : "tab-panel"}>
             {tab === "request" && <Request task={t} />}
             {tab === "talk" && <TaskTalk task={t} live={running || t.status === "failed"} onSaid={reload} />}
             {tab === "files" && <Files task={t} />}
@@ -198,14 +198,16 @@ export function stageTimes(t: TaskDetail, started: number): (string | undefined)
 function Request({ task }: { task: TaskDetail }) {
   return (
     <section className="section request" aria-label="概要">
-      {task.original && (
-        <>
-          <h2>元の文章（分ける前）</h2>
-          <p className="goal">{task.original}</p>
-        </>
-      )}
-      <h2>{task.original ? "最終的な命令文（この作業に頼んだ文）" : "頼んだこと"}</h2>
-      <p className="goal">{task.goal}</p>
+      <div className="request-scroll">
+        {task.original && (
+          <>
+            <h2>元の文章（分ける前）</h2>
+            <p className="goal">{task.original}</p>
+          </>
+        )}
+        <h2>{task.original ? "最終的な命令文（この作業に頼んだ文）" : "頼んだこと"}</h2>
+        <p className="goal">{task.goal}</p>
+      </div>
       {task.plan && task.status !== "plan" && (
         <details className="plan-more">
           <summary>計画</summary>
