@@ -179,7 +179,7 @@ export function Chat({ id }: { id?: string }) {
   // Vega：会話を選んでいないときは一覧と、新しく話す欄
   if (live.vega && !id) {
     return (
-      <div className="page chat-page">
+      <div className="page chat-page chat-new">
         <header className="page-head">
           <div>
             <h1>会話</h1>

@@ -1500,6 +1500,14 @@ button.link {
   height: calc(100dvh - 80px - env(safe-area-inset-bottom) - 2 * var(--film-gap));
   padding-bottom: var(--space-3);
 }
+/* 会話を選んでいない Vega の画面は、上に新しい会話の欄、下に前の会話を並べて
+   ページごと動かす（窓の高さに固定すると、一覧の分だけ送る欄が潰れて重なる） */
+.app.vega .chat-page.chat-new {
+  height: auto;
+}
+.app.vega .chat-page.chat-new .thread {
+  flex: none;
+}
 .chat-page.chat-split {
   grid-template-rows: minmax(0, 1fr);
 }
@@ -3095,6 +3103,7 @@ details.more li + li {
 .tech-rows > div {
   display: grid;
   grid-template-columns: 11em 1fr;
+  min-width: 0;
   gap: var(--space-4);
   padding: var(--space-3) 0;
   border-top: 1px solid var(--line);
@@ -3105,6 +3114,7 @@ details.more li + li {
 .tech-rows dd {
   margin: 0;
   line-height: 1.8;
+  overflow-wrap: anywhere;
 }
 [data-surface="vega"] .tech-rows > div {
   grid-template-columns: 1fr;

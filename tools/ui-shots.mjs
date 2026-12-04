@@ -16,6 +16,8 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const out = path.resolve(process.argv[2] ?? path.join(root, "tools", "out", "ui-shots"));
 const only = process.env.SHOTS ? new Set(process.env.SHOTS.split(",")) : null;
+// ONLY_VEGA=1 で Vega の画面だけを撮る（Vega の見直しを速く回すため）
+const onlyVega = process.env.ONLY_VEGA === "1";
 // 変えたファイルから決めた画面だけを撮る（Altair が確認のあとに使う。2026-12-04）
 const onlyScreens = process.env.SHOTS_SCREENS ? new Set(process.env.SHOTS_SCREENS.split(",")) : null;
 // 撮影のハッシュから、変え方のまとまり（画面）を決める。Altair の work/shots.rs と対応する
@@ -61,7 +63,6 @@ const shots = [];
 for (const theme of ["dark", "light"]) {
   for (const home of ["sky", "simple"]) {
     shots.push({ name: `pc-home-${home}-${theme}`, vega: false, size: PC, look: { home, icon: "B", theme }, hash: "#/" });
-    shots.push({ name: `vega-home-${home}-${theme}`, vega: true, size: PHONE, look: { home, icon: "B", theme }, hash: "#/", full: true });
   }
 }
 for (const icon of ["A", "C"]) {
@@ -71,7 +72,38 @@ for (const icon of ["A", "C"]) {
 const screens = ["work", "work-detail", "memory", "spend", "settings/look", "settings/devices", "chat", "chat-detail", "tech", "notices"];
 for (const s of screens) {
   shots.push({ name: `pc-${s.replace("/", "-")}`, vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: `#/${s}` });
-  shots.push({ name: `vega-${s.replace("/", "-")}`, vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "dark" }, hash: `#/${s}`, full: true });
+}
+
+// Vega の全画面（幅 390・360 × 明るい・暗い）。全部の画面で、はみ出し・重なり・48px・コントラストを測る
+const PHONE360 = { w: 360, h: 800 };
+const VEGA_SCREENS = [
+  ["home-sky", "#/", "sky"],
+  ["home-simple", "#/", "simple"],
+  ["chat", "#/chat", "simple"],
+  ["chat-detail", "#/chat-detail", "simple"],
+  ["work", "#/work", "simple"],
+  ["work-detail", "#/work-detail", "simple"],
+  ["spend", "#/spend", "simple"],
+  ["apps", "#/apps", "simple"],
+  ["memory", "#/memory", "sky"],
+  ["settings", "#/settings", "sky"],
+  ["settings-look", "#/settings/look", "sky"],
+  ["settings-voice", "#/settings/voice", "sky"],
+  ["settings-devices", "#/settings/devices", "sky"],
+  ["settings-agent", "#/settings/agent", "sky"],
+  ["settings-models", "#/settings/models", "sky"],
+  ["more", "#/more", "simple"],
+  ["notices", "#/notices", "sky"],
+  ["tech", "#/tech", "sky"],
+  ["approvals", "#/approvals", "sky"],
+];
+for (const theme of ["dark", "light"]) {
+  for (const [width, size] of [[390, PHONE], [360, PHONE360]]) {
+    for (const [slug, hash, home] of VEGA_SCREENS) {
+      shots.push({ name: `vega${width}-${slug}-${theme}`, vega: true, size, look: { home, icon: "B", theme }, hash, full: true });
+    }
+    shots.push({ name: `vega${width}-pair-${theme}`, vega: true, size, look: { home: "simple", icon: "B", theme }, hash: "#/", full: true, unpaired: true });
+  }
 }
 // 設定の「見た目」のいちばん下（背景と音）
 // 呼びかけを聞いた直後（早見盤の波が広がる途中・背景の針が大きく揺れる・太陽は考えている）
@@ -189,7 +221,7 @@ shots.push({ name: "pc-work-stuck", vega: false, size: PC, look: { home: "sky", 
 shots.push({ name: "vega-work-stuck", vega: true, size: PHONE, look: { home: "sky", icon: "C", theme: "light" }, hash: "#/work-stuck" });
 shots.push({ name: "pc-approvals", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/approvals" });
 shots.push({ name: "vega-approvals", vega: true, size: PHONE, look: { home: "simple", icon: "A", theme: "light" }, hash: "#/approvals" });
-shots.push({ name: "vega-work-new", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work", click: ".page-head .btn.primary" });
+shots.push({ name: "vega-work-new-btn", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work", click: ".page-head .btn.primary" });
 shots.push({ name: "pc-work-queued", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work-queued" });
 shots.push({ name: "pc-work-money", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work-money" });
 shots.push({ name: "vega-work-money", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work-money" });
@@ -269,12 +301,41 @@ const kindView = (k) => `api/artifacts/${kindsDetail.artifacts.find((a) => a.kin
 
 // ---- 測る（ページの中で動かす） ----
 const MEASURE = `(() => {
-  const lum = (c) => { const m = c.match(/[\\d.]+/g); if (!m) return null; const [r,g,b,a=1] = m.map(Number); const f = (v) => { v/=255; return v<=0.03928 ? v/12.92 : Math.pow((v+0.055)/1.055, 2.4); }; return { l: 0.2126*f(r)+0.7152*f(g)+0.0722*f(b), a }; };
-  // 地：不透明な面があればその色、なければ後ろの空（canvas）の、文字の四隅とまん中の画素（いちばん悪い所で測る）
+  // 色は canvas に塗って RGBA に直す（color-mix や color(srgb …) もそのまま読める）
+  const probe = document.createElement("canvas"); probe.width = probe.height = 1;
+  const pctx = probe.getContext("2d", { willReadFrequently: true });
+  const rgba = (c) => { pctx.clearRect(0, 0, 1, 1); pctx.fillStyle = "#000"; pctx.fillStyle = c; pctx.fillRect(0, 0, 1, 1); const d = pctx.getImageData(0, 0, 1, 1).data; return { r: d[0], g: d[1], b: d[2], a: d[3] / 255 }; };
+  const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  const lumOf = (r, g, b) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  const lum = (c) => { const v = rgba(c); return v ? { r: v.r, g: v.g, b: v.b, a: v.a, l: lumOf(v.r, v.g, v.b) } : null; };
+  // 地：後ろの空（canvas）の文字の四隅とまん中の画素（9×9 の中央値。細い線・星は地とみなさない）に、
+  // 文字の後ろの半透明の面（膜・パネル）を外側から順に重ねて、本当に見える色にする
   const sky = document.querySelector(".cosmos");
   const skyCtx = sky && sky.width ? sky.getContext("2d") : null;
-  const skyAt = (x, y) => { const sx = sky.width / sky.clientWidth, sy = sky.height / sky.clientHeight; const r = sky.getBoundingClientRect(); const px = Math.max(0, Math.min(sky.width - 9, Math.round((x - r.left) * sx) - 4)); const py = Math.max(0, Math.min(sky.height - 9, Math.round((y - r.top) * sy) - 4)); const d = skyCtx.getImageData(px, py, 9, 9).data; const ls = []; for (let i = 0; i < d.length; i += 4) ls.push(lum("rgb(" + d[i] + "," + d[i + 1] + "," + d[i + 2] + ")").l); ls.sort((a, b) => a - b); return ls[ls.length >> 1]; };  // 9×9 の中央値（細い線・星の点は地とみなさない）
-  const bgOf = (el) => { for (let e = el; e && e !== document.body && e !== document.documentElement; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; const v = lum(c); if (v && v.a > 0.5) return [v.l]; } if (skyCtx) { const b = el.getBoundingClientRect(); return [[b.left + 2, b.top + 2], [b.right - 2, b.top + 2], [b.left + 2, b.bottom - 2], [b.right - 2, b.bottom - 2], [(b.left + b.right) / 2, (b.top + b.bottom) / 2]].map(([x, y]) => skyAt(x, y)); } return [lum(getComputedStyle(document.body).backgroundColor).l]; };
+  const skyAt = (x, y) => { const sx = sky.width / sky.clientWidth, sy = sky.height / sky.clientHeight; const r = sky.getBoundingClientRect(); const px = Math.max(0, Math.min(sky.width - 9, Math.round((x - r.left) * sx) - 4)); const py = Math.max(0, Math.min(sky.height - 9, Math.round((y - r.top) * sy) - 4)); const d = skyCtx.getImageData(px, py, 9, 9).data; const rs = [], gs = [], bs = []; for (let i = 0; i < d.length; i += 4) { rs.push(d[i]); gs.push(d[i + 1]); bs.push(d[i + 2]); } const med = (a) => { a.sort((u, v) => u - v); return a[a.length >> 1]; }; return [med(rs), med(gs), med(bs)]; };
+  const bgOf = (el) => {
+    const b = el.getBoundingClientRect();
+    const xs = [[b.left + 2, b.top + 2], [b.right - 2, b.top + 2], [b.left + 2, b.bottom - 2], [b.right - 2, b.bottom - 2], [(b.left + b.right) / 2, (b.top + b.bottom) / 2]];
+    let bases;
+    if (skyCtx) bases = xs.map(([x, y]) => skyAt(x, y));
+    else { const v = lum(getComputedStyle(document.body).backgroundColor) || { r: 0, g: 0, b: 0 }; bases = xs.map(() => [v.r, v.g, v.b]); }
+    const layers = [];
+    for (let e = el; e && e !== document.documentElement; e = e.parentElement) {
+      const v = lum(getComputedStyle(e).backgroundColor);
+      if (!v || v.a <= 0.01) continue;
+      layers.push(v);
+      if (v.a >= 0.999) break;
+    }
+    layers.reverse();
+    return bases.map((base) => {
+      let r = base[0], g = base[1], b2 = base[2];
+      for (const L of layers) { r = L.r * L.a + r * (1 - L.a); g = L.g * L.a + g * (1 - L.a); b2 = L.b * L.a + b2 * (1 - L.a); }
+      return lumOf(r, g, b2);
+    });
+  };
+  const labelOf = (el) => (el.getAttribute("aria-label") || el.textContent || el.tagName || "").trim().replace(/\\s+/g, " ").slice(0, 40);
+  const tagOf = (el) => el.tagName.toLowerCase() + (typeof el.className === "string" && el.className.trim() ? "." + el.className.trim().split(/\\s+/).slice(0, 2).join(".") : "");
+  const isVega = document.documentElement.dataset.surface === "vega";
   const bad = [];
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const seen = new Set();
@@ -290,21 +351,102 @@ const MEASURE = `(() => {
     const size = parseFloat(cs.fontSize); const bold = Number(cs.fontWeight) >= 700;
     const need = size >= 24 || (size >= 18.66 && bold) ? 3 : 4.5;
     if (el.closest("button:disabled")) continue;
-    if (ratio < need) bad.push({ text: walker.currentNode.textContent.trim().slice(0, 30), ratio: Math.round(ratio*100)/100, need });
-    if (size < 13 && !el.closest(".nav-count, .tab-label, code")) bad.push({ text: walker.currentNode.textContent.trim().slice(0, 30), small: size });
+    if (ratio < need) bad.push({ kind: "contrast", text: walker.currentNode.textContent.trim().slice(0, 30), ratio: Math.round(ratio*100)/100, need });
+    if (size < 13 && !el.closest(".nav-count, .tab-label, code")) bad.push({ kind: "font", text: walker.currentNode.textContent.trim().slice(0, 30), size });
   }
   const targets = [];
-  if (document.documentElement.dataset.surface === "vega") {
+  if (isVega) {
     for (const el of document.querySelectorAll("button, a, input:not([type=radio]):not([type=checkbox]), select, [role=menuitem], [role=option]")) {
       if (el.closest("p, dd, .crumbs, .sub, .section-head, svg")) continue;
       const r = el.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) continue;
-      if (r.height < 47.5) targets.push({ text: (el.textContent || el.getAttribute("aria-label") || el.tagName).trim().slice(0, 30), h: Math.round(r.height) });
+      if (r.height < 47.5) targets.push({ kind: "target", text: (el.textContent || el.getAttribute("aria-label") || el.tagName).trim().slice(0, 30), h: Math.round(r.height) });
     }
   }
-  const overflow = document.documentElement.scrollWidth > window.innerWidth + 1;
+  const issues = [...bad, ...targets];
+  const overflowPage = document.documentElement.scrollWidth > window.innerWidth + 1;
+  if (overflowPage) issues.push({ kind: "overflow", what: "page", scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth });
+  // 画面の外へ出ている部品（ページ全体の横スクロールに効くものだけ。中でスクロールする箱の中は除く）
+  const seenOff = new Set();
+  for (const el of (isVega ? document.querySelectorAll("body *") : [])) {
+    if (el.closest(".cosmos, svg")) continue;
+    const cs = getComputedStyle(el);
+    if (cs.visibility === "hidden" || cs.display === "none" || cs.position === "fixed") continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) continue;
+    if (r.left >= -1 && r.right <= window.innerWidth + 1) continue;
+    let clipped = false;
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+      if (/(auto|scroll|hidden)/.test(getComputedStyle(p).overflowX)) { clipped = true; break; }
+    }
+    if (clipped) continue;
+    const key = labelOf(el) + "|" + Math.round(r.left) + "|" + Math.round(r.right);
+    if (seenOff.has(key)) continue;
+    seenOff.add(key);
+    issues.push({ kind: "overflow", what: tagOf(el), text: labelOf(el), left: Math.round(r.left), right: Math.round(r.right) });
+  }
+  // 重なり（文字や押せる所の上に、別の不透明な部品が乗っている）
+  const FIXED = ".tabs, .titlebar, .statusbar, .caption, .toast, .toast-host, .modal-scrim, .character, .vtalk-bubble";
+  if (isVega) {
+    // モーダルやブラックホールは画面全体をわざと覆うので、その中だけを見る
+    const overlay = [...document.querySelectorAll(".modal-scrim, .void, .artifact-panel.sheet, .scrim")].filter((e) => { const cs = getComputedStyle(e); return cs.display !== "none" && cs.visibility !== "hidden" && Number(cs.opacity) > 0.05; }).pop() || null;
+    // 閉じた詳細（details）の中身や aria-hidden の飾りは、配置だけ残って描かれないので数えない
+    const painted = (el) => !el.closest("details:not([open]), [hidden], [aria-hidden='true']") && el.getClientRects().length && (!overlay || overlay.contains(el));
+    const cands = new Set();
+    const w2 = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (w2.nextNode()) { const el = w2.currentNode.parentElement; if (el && w2.currentNode.textContent.trim() && !el.closest("svg") && painted(el)) cands.add(el); }
+    for (const el of document.querySelectorAll("button, a, input:not([type=radio]):not([type=checkbox]), select, textarea, [role=menuitem], [role=option], [role=tab], [role=button]")) { if (!el.closest(".cosmos") && painted(el)) cands.add(el); }
+    // スクロールする箱の外へはみ出した中身は「隠れている」ではなく「切れている」ので、
+    // 見えている所（祖先の overflow で切り取った後）だけで重なりを調べる
+    const clipRect = (el) => {
+      const b = el.getBoundingClientRect();
+      const r = { left: b.left, top: b.top, right: b.right, bottom: b.bottom };
+      for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+        const ps = getComputedStyle(p);
+        if (/(auto|scroll|hidden)/.test(ps.overflowX) || /(auto|scroll|hidden)/.test(ps.overflowY)) {
+          const pr = p.getBoundingClientRect();
+          r.left = Math.max(r.left, pr.left); r.top = Math.max(r.top, pr.top);
+          r.right = Math.min(r.right, pr.right); r.bottom = Math.min(r.bottom, pr.bottom);
+        }
+      }
+      return r;
+    };
+    const pts = (r) => {
+      const w = r.right - r.left, h = r.bottom - r.top;
+      return [[r.left + w/2, r.top + h/2], [r.left + w*0.25, r.top + h*0.25], [r.left + w*0.75, r.top + h*0.25], [r.left + w*0.25, r.top + h*0.75], [r.left + w*0.75, r.top + h*0.75]];
+    };
+    const seenOv = new Set();
+    for (const el of cands) {
+      if (el.closest(".cosmos")) continue;
+      const r = clipRect(el);
+      if (r.right - r.left < 1 || r.bottom - r.top < 1) continue;
+      const interactive = el.matches("button, a, input, select, textarea, [role=menuitem], [role=option], [role=tab], [role=button]");
+      let covered = 0, cover = null;
+      for (const [x, y] of pts(r)) {
+        if (x < 0 || y < 0 || x > window.innerWidth - 1 || y > window.innerHeight - 1) continue;
+        for (const o of document.elementsFromPoint(x, y)) {
+          if (o === el || el.contains(o) || o.contains(el)) break;
+          if (o.closest(".cosmos")) continue;
+          // 固定のバー・キャラ・トーストはわざと乗せているので重なりに数えない
+          if (o.closest(FIXED)) continue;
+          const oc = getComputedStyle(o);
+          if (oc.pointerEvents === "none" || oc.visibility === "hidden" || oc.display === "none" || Number(oc.opacity) <= 0.05) continue;
+          const ob = lum(oc.backgroundColor);
+          if (!ob || ob.a < 0.1) continue;
+          cover = o; covered++; break;
+        }
+      }
+      if (!cover) continue;
+      if (!interactive && covered < 5) continue;
+      const key = labelOf(el) + "|" + tagOf(cover);
+      if (seenOv.has(key)) continue;
+      seenOv.add(key);
+      issues.push({ kind: "overlap", text: labelOf(el), coveredBy: tagOf(cover), points: covered });
+    }
+  }
   const drawn = !!document.querySelector("#root > *");
-  return JSON.stringify({ drawn, bad, targets, overflow, font: getComputedStyle(document.body).fontFamily });
+  if (!drawn) issues.push({ kind: "not-drawn" });
+  return JSON.stringify({ drawn, bad, targets, overflow: overflowPage, font: getComputedStyle(document.body).fontFamily, issues });
 })()`;
 
 // ---- Edge ----
@@ -353,6 +495,7 @@ try {
 
   for (const s of shots) {
     if (only && !only.has(s.name)) continue;
+    if (onlyVega && !s.vega) continue;
     if (onlyScreens && !onlyScreens.has(screenOf(s.hash))) continue;
     await setLook(s.look);
     await send("Network.clearBrowserCookies");
@@ -384,13 +527,15 @@ try {
     if (s.click) {
       await send("Runtime.evaluate", { expression: `document.querySelector(${JSON.stringify(s.click)}).click()` });
       await sleep(1200);
-      // ブラックホールの向こうが描かれて動いているか
-      const sum =
-        "(()=>{const c=document.querySelector('.void-canvas');if(!c)return -1;const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let a=0;for(let i=0;i<d.length;i++)a+=d[i]*(i%997);return a})()";
-      const a = (await send("Runtime.evaluate", { expression: sum, returnByValue: true })).result.result.value;
-      await sleep(600);
-      const b = (await send("Runtime.evaluate", { expression: sum, returnByValue: true })).result.result.value;
-      console.log(`${a > 0 && a !== b ? "OK " : "NG "} ブラックホールの向こうが描かれて動いている（${a} → ${b}）`);
+      // ブラックホールの向こうが描かれて動いているか（その画面を開いたときだけ）
+      if (s.name.includes("settings-void")) {
+        const sum =
+          "(()=>{const c=document.querySelector('.void-canvas');if(!c)return -1;const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let a=0;for(let i=0;i<d.length;i++)a+=d[i]*(i%997);return a})()";
+        const a = (await send("Runtime.evaluate", { expression: sum, returnByValue: true })).result.result.value;
+        await sleep(600);
+        const b = (await send("Runtime.evaluate", { expression: sum, returnByValue: true })).result.result.value;
+        console.log(`${a > 0 && a !== b ? "OK " : "NG "} ブラックホールの向こうが描かれて動いている（${a} → ${b}）`);
+      }
     }
     if (s.end) {
       await send("Runtime.evaluate", { expression: "document.querySelector('.main').scrollTop = 1e6" });
@@ -403,8 +548,6 @@ try {
       const b = (await send("Runtime.evaluate", { expression: sum, returnByValue: true })).result.result.value;
       console.log(`${a > 0 && a !== b ? "OK " : "NG "} 背景の宇宙が描かれて動いている（${a} → ${b}）`);
     }
-    const m = await send("Runtime.evaluate", { expression: MEASURE, returnByValue: true });
-    const res = JSON.parse(m.result.result.value);
     let clip;
     if (s.full) {
       const h = await send("Runtime.evaluate", { expression: "document.documentElement.scrollHeight", returnByValue: true });
@@ -413,13 +556,31 @@ try {
       await sleep(400);
       clip = { x: 0, y: 0, width: s.size.w, height: fullH, scale: 1 };
     }
+    const m = await send("Runtime.evaluate", { expression: MEASURE, returnByValue: true });
+    const res = JSON.parse(m.result.result.value);
     const shot = await send("Page.captureScreenshot", { format: "png", ...(clip ? { clip } : {}) });
     fs.writeFileSync(path.join(out, `${s.name}.png`), Buffer.from(shot.result.data, "base64"));
     // どの画面の撮影か（Altair が issues を画面ごとにまとめる）・PC か Vega か・アーティファクトの中身か
     report[s.name] = { ...res, screen: screenOf(s.hash), surface: s.vega ? "vega" : "pc", content: !!s.content };
-    const notes = [!res.drawn && !s.check && "画面が描けていない", !s.content && res.bad.length && `コントラスト・大きさ ${res.bad.length}`, res.targets.length && `押せる所 ${res.targets.length}`, res.overflow && "横にはみ出し"].filter(Boolean);
+    // 途中で止まっても結果が残るように、1 枚ごとに書き出す
+    fs.writeFileSync(path.join(out, "report.json"), JSON.stringify(report, null, 2));
+    const overlap = (res.issues || []).filter((i) => i.kind === "overlap").length;
+    const notes = [
+      !res.drawn && !s.check && "画面が描けていない",
+      !s.content && res.bad.length && `コントラスト・大きさ ${res.bad.length}`,
+      res.targets.length && `押せる所 ${res.targets.length}`,
+      res.overflow && "横にはみ出し",
+      overlap && `重なり ${overlap}`,
+    ].filter(Boolean);
     console.log(`${notes.length ? "NG " : "OK "} ${s.name}${notes.length ? "  " + notes.join("・") : ""}`);
   }
+  const allIssues = [];
+  for (const [name, r] of Object.entries(report)) for (const i of r.issues || []) allIssues.push({ shot: name, ...i });
+  const byKind = {};
+  for (const i of allIssues) byKind[i.kind] = (byKind[i.kind] || 0) + 1;
+  report.__summary = { shots: Object.keys(report).length, total: allIssues.length, byKind };
+  console.log(allIssues.length ? `合計 ${allIssues.length} 件（${Object.entries(byKind).map(([k, v]) => `${k} ${v}`).join("・")}）` : "合計 0 件");
+  if (allIssues.length) process.exitCode = 1;
   ws.close();
 } finally {
   edge.kill();
@@ -428,5 +589,16 @@ try {
   fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
   fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });
   fs.writeFileSync(path.join(out, "report.json"), JSON.stringify(report, null, 2));
+}
+// 直す前と後の画像を並べる（tools/out/ui-shots-before があるときだけ）
+// 前の画像は PNG だけでよい（report.json がなくても、同じ名前の画像があれば並べる）
+const before = path.join(path.dirname(out), "ui-shots-before");
+if (path.resolve(before) !== path.resolve(out) && fs.existsSync(before)) {
+  const beforePngs = new Set(fs.readdirSync(before).filter((f) => f.endsWith(".png")).map((f) => f.slice(0, -4)));
+  const names = Object.keys(report).filter((n) => n !== "__summary" && beforePngs.has(n));
+  const cell = (dir, n) => `<td><figure><img src="${dir}/${n}.png" alt="" loading="lazy"><figcaption>${n}</figcaption></figure></td>`;
+  const rows = names.map((n) => `<tr><th>${n}</th>${cell("../ui-shots-before", n)}${cell(".", n)}</tr>`).join("\n");
+  fs.writeFileSync(path.join(out, "compare.html"), `<!doctype html><meta charset="utf-8"><title>直す前と後</title><style>body{font:13px/1.5 system-ui;background:#101318;color:#eee;padding:16px}table{border-collapse:collapse}th{text-align:left;vertical-align:top;padding:8px;white-space:nowrap;position:sticky;top:0;background:#101318}td{padding:8px;vertical-align:top;border-top:1px solid #333}figure{margin:0}img{width:195px;max-height:520px;object-fit:contain;background:#222;border:1px solid #333}figcaption{font-size:11px;color:#aaa}</style><h1>直す前 → 直した後</h1><p>${names.length} 枚</p><table>${rows}</table>`);
+  console.log(`比較: ${path.join(out, "compare.html")}`);
 }
 console.log(`→ ${out}`);
