@@ -446,7 +446,7 @@ async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Re
 /// push のあと：結果の文を先に確定し、データ保護のため worktree は自動削除せず保持する。
 /// 先に終わりにする（2026-12-03）：後片付けで止まると、push は済んでいるのに取り込み中のまま残り、
 /// 再起動で中断になって、再開すると消えた worktree で確認を回して失敗になっていた
-async fn finish(app: &Shared, t: &Task, repo: &Repo, wt: &Path, head: &str, summary: &str) {
+async fn finish(app: &Shared, t: &Task, repo: &Repo, head: &str, summary: &str) {
     let short: String = head.chars().take(7).collect();
     let mut text = format!(
         "{} の {} に push しました（{short}）。",
@@ -478,44 +478,9 @@ async fn finish(app: &Shared, t: &Task, repo: &Repo, wt: &Path, head: &str, summ
         &json!({ "commit": head, "summary": summary }),
     );
     tracing::info!("作業 {} を取り込みました（{short}）", t.id);
-    // 後片付け記録は裏で残す。push の成否と worktree の保持は分けて扱う。
-    let (app, t, repo) = (app.clone(), t.clone(), repo.clone());
-    let wt = wt.to_path_buf();
-    tokio::spawn(async move { clean_up(&app, &t, repo, wt).await });
-}
-
-/// push 済み worktree の後片付け記録。自動削除は無効なので worktree と DB の参照を保持する。
-async fn clean_up(app: &Shared, t: &Task, repo: Repo, wt: PathBuf) {
-    let id = t.id.clone();
+    // worktree は残すが、会話の記録は push 完了時点で保存する。
     super::talk::snapshot(app, t).await;
 
-    let result = match super::checked_source(app, &repo) {
-        Ok(source) => {
-            let branch = t.branch.clone().unwrap_or_default();
-            tokio::task::spawn_blocking(move || {
-                git::remove_worktree_if_clean(&source, &wt, &branch)
-            })
-            .await
-            .map_err(|e| format!("整理処理を待てませんでした: {e}"))
-            .and_then(|r| r.map_err(|e| e.to_string()))
-        }
-        Err(e) => Err(format!("Git の参照元を確認できません: {e}")),
-    };
-    let removed = result.is_ok();
-    if removed {
-        let _ = app.store.clear_task_worktree(&id);
-    } else if let Err(e) = &result {
-        tracing::warn!("作業 {id} の push 後 worktree は自動削除せず保持します: {e}");
-    }
-    let _ = app.store.add_task_event(
-        &id,
-        "cleaned",
-        &json!({
-            "worktreeRemoved": removed,
-            "reason": result.err(),
-            "why": "after_push"
-        }),
-    );
 }
 
 /// 「見てから」の作業を取り込む（承認）か、止めて聞いている取り込みをもう一度試す
