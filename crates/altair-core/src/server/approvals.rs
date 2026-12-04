@@ -24,11 +24,14 @@ pub async fn list(_caller: Caller, State(st): State<Shared>) -> ApiResult<Json<V
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Answer {
-    /// once（今回だけ許す）・reject（断る）
+    /// once（今回だけ許す）・always（今後も許す）・reject（断る）
     reply: String,
     /// 断る理由（モデルに返る）
     #[serde(default)]
     message: Option<String>,
+    /// 押してからこの要求を送るまで（ミリ秒。速さの記録に使う）
+    #[serde(default)]
+    press_wait_ms: Option<i64>,
 }
 
 pub async fn answer(
@@ -72,8 +75,16 @@ pub async fn answer(
         st.store.drop_approval(id)?;
         return Err(gone());
     };
+    let started = crate::now_ms();
     match oc.reply(&approval, reply, message, caller.name()).await {
         Ok(()) => {
+            if let Some(task_id) = approval.task_id.as_deref() {
+                let ms = answered_latency_ms(a.press_wait_ms, started, crate::now_ms());
+                let body = json!({ "approvalId": approval.id, "phase": "answered", "ms": ms });
+                if let Err(e) = st.store.add_task_event(task_id, "approval.latency", &body) {
+                    tracing::warn!("承認の時間を記録できません: {e}");
+                }
+            }
             if always {
                 remember(&st, &approval);
             }
@@ -90,6 +101,33 @@ pub async fn answer(
             ))
         }
     }
+}
+
+/// 承認カードが画面に出たこと。聞かれてから出るまでの時間を残す（PC と Vega の時計のずれを避ける）
+pub async fn seen(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    let Some(approval) = st.store.approval(id)? else {
+        return Ok(StatusCode::NO_CONTENT);
+    };
+    if approval.status != "pending" {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    if let Some(task_id) = approval.task_id.as_deref() {
+        let ms = (crate::now_ms() - approval.created_ms).max(0);
+        let body = json!({ "approvalId": approval.id, "phase": "shown", "ms": ms });
+        if let Err(e) = st.store.add_task_event(task_id, "approval.latency", &body) {
+            tracing::warn!("承認の表示までの時間を記録できません: {e}");
+        }
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// 押してから送るまでと、送ってから OpenCode が受けるまでを足す（負の値は 0 にする）
+fn answered_latency_ms(press_wait_ms: Option<i64>, started: i64, done: i64) -> i64 {
+    press_wait_ms.unwrap_or(0).max(0) + (done - started).max(0)
 }
 
 /// 「今後も許す」：作業のリポジトリの許すコマンドに足す（次の作業から効く）
@@ -138,4 +176,16 @@ fn gone() -> ApiError {
         "gone",
         "OpenCode が起動し直したので、この承認にはもう答えられません",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::answered_latency_ms;
+
+    #[test]
+    fn 回答までの時間は押してから送るまでと送ってからを足す() {
+        assert_eq!(answered_latency_ms(Some(2000), 100, 160), 2060);
+        assert_eq!(answered_latency_ms(None, 100, 100), 0);
+        assert_eq!(answered_latency_ms(Some(-5), 160, 100), 0);
+    }
 }

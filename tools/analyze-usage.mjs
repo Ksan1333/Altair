@@ -174,12 +174,28 @@ if (has("approvals")) {
   for (const { d } of danger) {
     for (const w of d.split("。").map((s) => s.trim()).filter(Boolean)) dangerByWhy[w] = (dangerByWhy[w] ?? 0) + 1;
   }
+  const latency = evs
+    .filter((e) => e.kind === "approval.latency" && e.at_ms >= since)
+    .map((e) => ({ task: e.task_id, ...parse(e.body) }))
+    .filter((e) => typeof e.phase === "string" && Number.isFinite(e.ms));
+  const lat = {};
+  for (const phase of ["shown", "answered"]) {
+    const byApproval = new Map();
+    for (const e of latency) {
+      if (e.phase !== phase) continue;
+      const key = `${e.task}|${e.approvalId}`;
+      if (!byApproval.has(key) || e.ms < byApproval.get(key)) byApproval.set(key, e.ms);
+    }
+    const xs = [...byApproval.values()];
+    lat[phase] = { count: xs.length, medianMs: median(xs), maxMs: xs.length ? Math.max(...xs) : null };
+  }
   out.approvals = {
     count: ap.length,
     byKind: count(ap, (a) => a.kind),
     byStatus: count(ap, (a) => a.status),
     waitMinutesMedian: median(ap.filter((a) => a.decided_ms).map((a) => (a.decided_ms - a.created_ms) / 60_000)),
     danger: { count: danger.length, byWhy: dangerByWhy },
+    latency: lat,
   };
 }
 
@@ -323,6 +339,11 @@ if (flag("--json")) {
     p("### 危ないコマンドとして聞いた承認");
     p(`- 件数：${out.approvals.danger.count}`);
     table(out.approvals.danger.byWhy, ["わけ", "回"]);
+    if (out.approvals.latency) {
+      const line = (label, x) => p(`- ${label}：中央値 ${x.medianMs?.toFixed?.(0) ?? "—"} ms、最大 ${x.maxMs ?? "—"} ms（${x.count} 件）`);
+      line("承認が画面に出るまで", out.approvals.latency.shown);
+      line("押してから続きが始まるまで", out.approvals.latency.answered);
+    }
   }
   if (out.calls) {
     p(`## 中継の呼び出し（${out.calls.count} 回：作業 ${out.calls.forTasks}・会話 ${out.calls.forConversations}・ほか ${out.calls.other}）`);

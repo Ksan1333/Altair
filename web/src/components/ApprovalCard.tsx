@@ -1,11 +1,13 @@
 // 承認待ち（画面で唯一目立たせるもの）。PC はコマンドを文の中に、Vega は別の行の囲みに置く。
-// 押すとすぐ画面から消し、6 秒の「元に戻す」が過ぎてから OpenCode に答えを返す。
-import { useState } from "react";
+// 「1 回だけ／今後も許す」は押した瞬間に返す（取り消せない）。「断る」だけ 2 秒の「元に戻す」を残す。
+import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { ago, approvalDetail, approvalQuestion, clock } from "../lib/format";
 import { routeHash } from "../lib/route";
 import type { Approval } from "../lib/types";
 import { useToast } from "./Toast";
+
+const REPORTED = new Set<number>();
 
 export function ApprovalCard({
   approval,
@@ -29,25 +31,45 @@ export function ApprovalCard({
   const toast = useToast();
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
+  const pressAt = useRef(0);
+
+  // 画面に出たことを 1 回だけ知らせる（聞かれてから出るまでの時間を本体が残す）
+  useEffect(() => {
+    if (hidden || approval.status !== "pending" || REPORTED.has(approval.id)) return;
+    REPORTED.add(approval.id);
+    api(`/api/approvals/${approval.id}/seen`, { method: "POST" }).catch(() => {});
+  }, [approval.id, approval.status, hidden]);
+
   if (hidden) return null;
 
   const detail = approvalDetail(approval.body);
+  const send = (reply: "once" | "always" | "reject", message?: string) => {
+    api(`/api/approvals/${approval.id}`, {
+      method: "POST",
+      body: { reply, message, pressWaitMs: Date.now() - pressAt.current },
+    })
+      .catch((e: unknown) => {
+        onHide(approval.id, false);
+        toast({ text: e instanceof Error ? e.message : String(e) });
+      })
+      .finally(onDone);
+  };
   const answer = (reply: "once" | "always" | "reject") => {
     const message = reply === "reject" ? reason.trim() || undefined : undefined;
+    pressAt.current = Date.now();
     onHide(approval.id, true);
     setRejecting(false);
-    toast({
-      text: reply === "once" ? "1 回だけ許しました" : reply === "always" ? "許しました。このリポジトリでは次から聞きません" : "断りました",
-      undo: () => onHide(approval.id, false),
-      done: () => {
-        api(`/api/approvals/${approval.id}`, { method: "POST", body: { reply, message } })
-          .catch((e: unknown) => {
-            onHide(approval.id, false);
-            toast({ text: e instanceof Error ? e.message : String(e) });
-          })
-          .finally(onDone);
-      },
-    });
+    if (reply === "reject") {
+      toast({
+        text: "断りました",
+        ms: 2000,
+        undo: () => onHide(approval.id, false),
+        done: () => send(reply, message),
+      });
+    } else {
+      toast({ text: reply === "once" ? "1 回だけ許しました" : "許しました。このリポジトリでは次から聞きません" });
+      send(reply, message);
+    }
   };
 
   const where = repoName ? `${repoName} で` : "";

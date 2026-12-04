@@ -9,7 +9,7 @@ import { useData } from "../lib/useData";
 
 function WaitingTask({ task }: { task: Task }) {
   const live = useLive();
-  const { data, reload } = useData<TaskDetail>(`/api/tasks/${task.id}`);
+  const { data, reload } = useData<TaskDetail>(`/api/tasks/${task.id}`, 0, "tasks");
   const done = () => {
     reload();
     live.reload();

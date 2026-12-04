@@ -239,7 +239,7 @@ export function Chat({ id }: { id?: string }) {
 
 function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted: (c: Conversation) => void; onChanged: () => void; onPanel?: (open: boolean) => void }) {
   const live = useLive();
-  const detail = useData<{ conversation: Conversation; messages: ChatMessage[]; proposal: VoiceProposal | null; memories?: MemoryNotes; artifacts?: Artifact[]; tasks?: Task[] }>(id ? `/api/conversations/${id}` : null);
+  const detail = useData<{ conversation: Conversation; messages: ChatMessage[]; proposal: VoiceProposal | null; memories?: MemoryNotes; artifacts?: Artifact[]; tasks?: Task[] }>(id ? `/api/conversations/${id}` : null, 0, "tasks");
   const artifacts = detail.data?.artifacts ?? [];
   // 開いているアーティファクト（新しい会話で作ったものは、会話の道に移ってから開く）
   const [opened, setOpened] = useState<{ id: string; version: number } | null>(() => {

@@ -1,5 +1,6 @@
 // API を読んで持つ。every を渡すと、その間隔で読み直す。
-// 本体からの `altair:reload` の知らせ（SSE）でも読み直す。画面が隠れているあいだは、間隔での読み直しはしない。
+// 本体からの `altair:reload`（F5・全読み直し）と、topic を渡したときの `altair:reload:<topic>`（SSE）でも読み直す。
+// 画面が隠れているあいだは、間隔での読み直しはしない。
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api";
 
@@ -9,7 +10,7 @@ export interface Data<T> {
   reload: () => void;
 }
 
-export function useData<T>(path: string | null, every = 0): Data<T> {
+export function useData<T>(path: string | null, every = 0, topic?: string): Data<T> {
   const [data, setData] = useState<T>();
   const [error, setError] = useState<ApiError>();
   const [tick, setTick] = useState(0);
@@ -59,12 +60,17 @@ export function useData<T>(path: string | null, every = 0): Data<T> {
     return () => window.clearInterval(id);
   }, [path, every]);
 
-  // 本体が「作業か承認が変わった」と言ったら、間隔を待たずに読み直す（F5 も同じ知らせを使う）
+  // F5 の全読み直しはいつも受ける。SSE は topic の側が変わったときだけ読み直す
   useEffect(() => {
     const on = () => setTick((t) => t + 1);
+    const name = topic ? `altair:reload:${topic}` : null;
     window.addEventListener("altair:reload", on);
-    return () => window.removeEventListener("altair:reload", on);
-  }, []);
+    if (name) window.addEventListener(name, on);
+    return () => {
+      window.removeEventListener("altair:reload", on);
+      if (name) window.removeEventListener(name, on);
+    };
+  }, [topic]);
 
   return { data, error, reload };
 }

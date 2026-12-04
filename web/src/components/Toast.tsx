@@ -1,11 +1,13 @@
-// 下に出る短い知らせ。「元に戻す」を押せば戻す。6 秒で消え、消えたときに done を呼ぶ（OpenCode に答えを返すのはここ。
-// 返した答えは取り消せないため。design-system.md「作業の詳しい画面」）。
+// 下に出る短い知らせ。「元に戻す」を押せば戻す。既定は 6 秒で消え、消えたときに done を呼ぶ。
+// 返した答えは取り消せないため、取り消せるのは「元に戻す」を出しているあいだだけ（design-system.md「作業の詳しい画面」）。
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 interface ToastItem {
   id: number;
   text: string;
-  /** 6 秒たって、元に戻さなかったとき */
+  /** 出しておく時間（ミリ秒。省略すると 6 秒） */
+  ms?: number;
+  /** 時間がたって、元に戻さなかったとき */
   done?: () => void;
   /** 元に戻したとき（なければ「元に戻す」を出さない） */
   undo?: () => void;
@@ -39,7 +41,7 @@ export function ToastHost({ children }: { children: ReactNode }) {
       const it = { ...t, id: ++seq.current };
       current.current = it;
       setItem(it);
-      timer.current = window.setTimeout(() => finish(true), LIFE_MS);
+      timer.current = window.setTimeout(() => finish(true), t.ms ?? LIFE_MS);
     },
     [finish],
   );

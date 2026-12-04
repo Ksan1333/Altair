@@ -1,8 +1,9 @@
 // 画面じゅうで使う、いま動いているもの（承認待ち・作業・OpenCode の様子）。
-// 5 秒ごとの読み直しに加えて、本体の `GET /api/live`（SSE）で変わったらすぐ読み直す。
-// 承認を押してから答えを返すまでの 6 秒は、その承認を画面から隠しておく（hidden）。
+// 5 秒ごとの読み直しに加えて、本体の `GET /api/live`（SSE）で変わった側だけをすぐ読み直す。
+// 承認を押してから答えを返すまでのあいだ（断るときは 2 秒）は、その承認を画面から隠しておく（hidden）。
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Look, Me } from "./api";
+import { parseLiveFrame } from "./liveFrame";
 import type { AgentStatus, Approval, Task } from "./types";
 import { useData } from "./useData";
 
@@ -28,8 +29,8 @@ export function useLive(): Live {
 }
 
 export function LiveProvider({ me, vega, look, setLook, children }: { me: Me; vega: boolean; look: Look; setLook: (l: Look) => void; children: ReactNode }) {
-  const approvals = useData<{ approvals: Approval[] }>("/api/approvals", 5000);
-  const tasks = useData<{ tasks: Task[] }>("/api/tasks", 5000);
+  const approvals = useData<{ approvals: Approval[] }>("/api/approvals", 5000, "approvals");
+  const tasks = useData<{ tasks: Task[] }>("/api/tasks", 5000, "tasks");
   const agent = useData<AgentStatus>("/api/agent", 10000);
   const [hidden, setHidden] = useState<Set<number>>(new Set());
   const hide = useCallback((id: number, on: boolean) => {
@@ -47,11 +48,16 @@ export function LiveProvider({ me, vega, look, setLook, children }: { me: Me; ve
     reloadT();
   }, [reloadA, reloadT]);
 
-  // 本体が「作業か承認が変わった」と言ったら、5 秒を待たずに読み直す（PC も Vega も）
+  // 本体が「作業か承認が変わった」と言ったら、変わった側だけを 5 秒待たずに読み直す（PC も Vega も）
   useEffect(() => {
     if (typeof EventSource === "undefined") return;
     const es = new EventSource("/api/live");
-    es.onmessage = () => window.dispatchEvent(new Event("altair:reload"));
+    es.onmessage = (ev) => {
+      const frame = parseLiveFrame(ev.data);
+      if (!frame) return;
+      if (frame.approvals !== undefined) window.dispatchEvent(new Event("altair:reload:approvals"));
+      if (frame.tasks !== undefined) window.dispatchEvent(new Event("altair:reload:tasks"));
+    };
     return () => es.close();
   }, []);
 

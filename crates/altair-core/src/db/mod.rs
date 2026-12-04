@@ -105,13 +105,13 @@ impl Store {
             .query_row("PRAGMA user_version", [], |r| r.get(0))?)
     }
 
-    /// 画面を新しくする目安。作業か承認が変わると増える（同じ値なら変わっていない）
-    pub fn live_version(&self) -> Result<i64> {
+    /// 画面を新しくする目安。作業と承認を別々に返す（同じ値なら、その側は変わっていない）
+    pub fn live_versions(&self) -> Result<(i64, i64)> {
         Ok(self.conn().query_row(
-            "SELECT (SELECT COALESCE(MAX(updated_ms), 0) + COUNT(*) FROM tasks)
-                  + (SELECT COALESCE(MAX(created_ms), 0) + COALESCE(MAX(decided_ms), 0) + COUNT(*) FROM approvals)",
+            "SELECT (SELECT COALESCE(MAX(updated_ms), 0) + COUNT(*) FROM tasks),
+                    (SELECT COALESCE(MAX(created_ms), 0) + COALESCE(MAX(decided_ms), 0) + COUNT(*) FROM approvals)",
             [],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?)
     }
 }
@@ -188,17 +188,19 @@ mod tests {
     }
 
     #[test]
-    fn 画面を新しくする目安は作業と承認が変わると増える() {
+    fn 画面を新しくする目安は作業と承認を別々に増やす() {
         let s = Store::open_in_memory().unwrap();
-        let v0 = s.live_version().unwrap();
+        let (t0, a0) = s.live_versions().unwrap();
 
         add_task(&s, "t1", "作業", None, None);
-        let v1 = s.live_version().unwrap();
-        assert!(v1 > v0, "作業が増えた: {v0} -> {v1}");
+        let (t1, a1) = s.live_versions().unwrap();
+        assert!(t1 > t0, "作業が増えた: {t0} -> {t1}");
+        assert_eq!(a1, a0, "作業だけが増えたのに承認も変わった");
 
         assert!(s.set_task_status("t1", "running", &[], None).unwrap());
-        let v2 = s.live_version().unwrap();
-        assert!(v2 > v1, "作業の状態が変わった: {v1} -> {v2}");
+        let (t2, a2) = s.live_versions().unwrap();
+        assert!(t2 > t1, "作業の状態が変わった: {t1} -> {t2}");
+        assert_eq!(a2, a1, "作業だけが変わったのに承認も変わった");
 
         let id = s
             .add_approval(
@@ -210,12 +212,14 @@ mod tests {
             )
             .unwrap()
             .unwrap();
-        let v3 = s.live_version().unwrap();
-        assert!(v3 > v2, "承認が増えた: {v2} -> {v3}");
+        let (t3, a3) = s.live_versions().unwrap();
+        assert_eq!(t3, t2, "承認だけが増えたのに作業も変わった");
+        assert!(a3 > a2, "承認が増えた: {a2} -> {a3}");
 
         assert!(s.decide_approval(id, "once", "この PC").unwrap());
-        let v4 = s.live_version().unwrap();
-        assert!(v4 > v3, "承認に答えた: {v3} -> {v4}");
+        let (t4, a4) = s.live_versions().unwrap();
+        assert_eq!(t4, t3, "承認に答えたのに作業も変わった");
+        assert!(a4 > a3, "承認に答えた: {a3} -> {a4}");
     }
 
     #[test]

@@ -432,6 +432,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/agent", get(approvals::agent_status))
         .route("/api/approvals", get(approvals::list))
         .route("/api/approvals/{id}", post(approvals::answer))
+        .route("/api/approvals/{id}/seen", post(approvals::seen))
         .route("/api/live", get(live::stream))
         .route("/api/window", post(window::act))
         .route("/api/keys", get(keys::list))

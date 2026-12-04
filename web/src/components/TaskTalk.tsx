@@ -176,7 +176,7 @@ function Entry({
 export function TaskTalk({ task, live, onSaid }: { task: TaskDetail; live: boolean; onSaid: () => void }) {
   const toast = useToast();
   const { vega } = useLive();
-  const d = useData<{ entries: TalkEntry[]; live: boolean }>(`/api/tasks/${encodeURIComponent(task.id)}/talk`, live ? 3000 : 0);
+  const d = useData<{ entries: TalkEntry[]; live: boolean }>(`/api/tasks/${encodeURIComponent(task.id)}/talk`, live ? 3000 : 0, "tasks");
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [answered, setAnswered] = useState<Record<number, boolean>>({});

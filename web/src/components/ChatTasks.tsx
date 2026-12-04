@@ -30,7 +30,7 @@ function ChatTask({ task, onChanged }: { task: Task; onChanged: () => void }) {
   const live = useLive();
   const asks = live.approvals.filter((a) => a.taskId === task.id);
   const withCard = WITH_CARD.has(task.status);
-  const detail = useData<TaskDetail>(withCard ? `/api/tasks/${encodeURIComponent(task.id)}` : null);
+  const detail = useData<TaskDetail>(withCard ? `/api/tasks/${encodeURIComponent(task.id)}` : null, 0, "tasks");
   const d = detail.data;
   const done = () => {
     detail.reload();
