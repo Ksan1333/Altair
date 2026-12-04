@@ -327,6 +327,17 @@ fn systemにaltairの決まりとagents_mdを入れる() {
 }
 
 #[test]
+fn systemに画面の確かめは直したあとまとめる決まりを入れる() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = sample_repo("C:/r");
+    let s = system_text(&repo, dir.path(), "altair/12345678", None);
+    assert!(s.contains("画面の確かめ"));
+    assert!(s.contains("node tools/ui-shots.mjs"));
+    assert!(s.contains("1〜2 回"));
+    assert!(s.contains("同じ撮影をくり返さない"));
+}
+
+#[test]
 fn 出来事で作業の状態を進める() {
     let st = AppState::new(
         Store::open_in_memory().unwrap(),
