@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, RwLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{Mutex, broadcast, mpsc, oneshot};
@@ -102,6 +102,45 @@ pub mod work_layout {
     /// 作業用ユーザーの Rust（rustup・cargo・ビルドの成果物）
     pub fn rust(work: &Path) -> PathBuf {
         work.join("rust")
+    }
+    /// 一時フォルダー（確認のコマンド・画面の撮影が使う）。作業用ユーザーも書ける（2026-12-05）
+    pub fn temp(work: &Path) -> PathBuf {
+        work.join("tmp")
+    }
+}
+
+/// フォルダーを、消せなくても落ちないように消す。Windows でファイルを掴んでいても、少し待って 3 回まで試す
+/// （画面の撮影の後始末が EPERM で確認のコマンドを落としていた。2026-12-05）
+pub fn remove_tree_best_effort(path: &Path) {
+    for attempt in 0..3 {
+        match std::fs::remove_dir_all(path) {
+            Ok(()) => return,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(e) if attempt == 2 => {
+                tracing::warn!("一時フォルダーを消せません（{}）: {e}", path.display());
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(300)),
+        }
+    }
+}
+
+/// 作業の場所の一時フォルダーから、前の実行が消せずに残した古いものを消す。終わるときに消せなかった分の保険で、
+/// まだ使っているかもしれない 24 時間以内のものは残す（2026-12-05）
+pub fn clean_old_temp(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let Some(cutoff) = SystemTime::now().checked_sub(Duration::from_secs(24 * 60 * 60)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t < cutoff);
+        if old {
+            remove_tree_best_effort(&entry.path());
+        }
     }
 }
 
@@ -393,6 +432,11 @@ impl OpenCode {
             .clone()
     }
 
+    /// 作業用ユーザーで動かしているか（一時フォルダーを作業の場所の中に置くかの判断に使う。2026-12-05）
+    pub fn uses_work_user(&self) -> bool {
+        self.plan.run_as.is_some()
+    }
+
     fn set_status(&self, s: Status) {
         *self.status.write().unwrap_or_else(|e| e.into_inner()) = s;
     }
@@ -610,6 +654,20 @@ impl OpenCode {
             p.run_as.is_some(),
         )
         .to_string();
+        // 作業用ユーザーで起こすときは、一時フォルダーも作業の場所の中にする（持ち主の Temp は作業用ユーザーから書けない）。
+        // 作れないときは、無理に変えずに親のままにする
+        let temp_home = p
+            .run_as
+            .as_ref()
+            .and_then(|_| p.root.parent())
+            .map(work_layout::temp)
+            .filter(|dir| match std::fs::create_dir_all(dir) {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::warn!("一時フォルダーを作れません（{}）: {e}", dir.display());
+                    false
+                }
+            });
         let env_plan = env::EnvPlan {
             root: &p.root,
             password: &password,
@@ -618,6 +676,7 @@ impl OpenCode {
             bin_dir: p.bin_dir.as_deref(),
             allow_net: p.allow_net,
             rust: p.rust_home.as_deref(),
+            temp: temp_home.as_deref(),
         };
         let vars = env::child_env(std::env::vars_os(), &env_plan);
 

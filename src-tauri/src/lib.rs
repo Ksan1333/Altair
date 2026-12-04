@@ -192,6 +192,10 @@ fn start_core(data_dir: &Path, user_home: &Path) -> Result<Ctx, String> {
         Some((_, w)) => opencode::work_layout::worktrees(w),
         None => home::work_root(user_home),
     });
+    // 前の実行が消せずに残した作業の一時フォルダーを、起動のときに片づける（2026-12-05）
+    if let Some((_, work)) = work_user {
+        opencode::clean_old_temp(&opencode::work_layout::temp(work));
+    }
     // 作業のとき外部のモデルにも共通ルールを渡す（2026-12-01 ユーザー決定。ないときは送らずに続ける）
     state.set_common_rules(Some(home::common_rules(user_home)));
     // KsanHub の catalog.json を読むためのホームのフォルダー

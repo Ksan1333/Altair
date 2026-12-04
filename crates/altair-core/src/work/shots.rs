@@ -258,7 +258,7 @@ async fn run_inner(app: &AppState, task: &Task, dir: &Path) -> Run {
     let Some(oc) = app.opencode() else {
         return Run::failed("OpenCode を使えません".into(), String::new(), 0);
     };
-    let out = std::env::temp_dir().join(format!("altair-shots-{}", crate::new_id()));
+    let out = out_dir(dir, oc.uses_work_user(), &crate::new_id());
     if let Err(e) = std::fs::create_dir_all(&out) {
         return Run::failed(
             format!("画面の置き場所を作れません: {e}"),
@@ -296,8 +296,19 @@ async fn run_inner(app: &AppState, task: &Task, dir: &Path) -> Run {
         Ok(check) => read_report(&out, &keys, check.tail, check.secs),
         Err(e) => Run::failed(e, String::new(), 0),
     };
-    let _ = std::fs::remove_dir_all(&out);
+    crate::opencode::remove_tree_best_effort(&out);
     result
+}
+
+/// 撮った画像と report.json を置く場所。作業用ユーザーで動かすときは、そのユーザーが書ける worktree の中に作る
+/// （持ち主の Temp は作業用ユーザーから書けず、後始末で EPERM になっていた。2026-12-05）
+fn out_dir(dir: &Path, work_user: bool, id: &str) -> std::path::PathBuf {
+    let name = format!("altair-shots-{id}");
+    if work_user {
+        dir.join("tools").join("out").join(".tmp").join(name)
+    } else {
+        std::env::temp_dir().join(name)
+    }
 }
 
 fn read_report(
@@ -466,5 +477,21 @@ mod tests {
         let issues = issues_from_report(&json!({ "pc-work": { "bad": bad } }));
         assert_eq!(issues.len(), MAX_ISSUES + 1);
         assert!(issues.last().unwrap().contains("ほか 2 件"));
+    }
+
+    #[test]
+    fn 作業用ユーザーの画面は_worktree_の中に置く() {
+        let dir = Path::new(r"C:\work\wt\repo-123");
+        let out = out_dir(dir, true, "id");
+        assert_eq!(
+            out,
+            dir.join("tools")
+                .join("out")
+                .join(".tmp")
+                .join("altair-shots-id")
+        );
+        let out = out_dir(dir, false, "id");
+        assert!(out.starts_with(std::env::temp_dir()));
+        assert_eq!(out.file_name().unwrap(), "altair-shots-id");
     }
 }

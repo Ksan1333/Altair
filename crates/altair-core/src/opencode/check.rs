@@ -114,6 +114,22 @@ impl OpenCode {
         let script_path = checks.join(format!("{name}.sh"));
         std::fs::write(&script_path, script(dir, command))
             .map_err(|e| format!("確認の台本を書けません: {e}"))?;
+        // 確認のコマンドが使う一時フォルダーも、作業用ユーザーが書ける作業の場所の中にする
+        // （持ち主の Temp は作業用ユーザーから書けない。2026-12-05）
+        let temp_dir = if p.run_as.is_some() {
+            p.root.parent().and_then(|base| {
+                let d = super::work_layout::temp(base).join(dir.file_name()?);
+                match std::fs::create_dir_all(&d) {
+                    Ok(()) => Some(d),
+                    Err(e) => {
+                        tracing::warn!("確認の一時フォルダーを作れません（{}）: {e}", d.display());
+                        None
+                    }
+                }
+            })
+        } else {
+            None
+        };
         let env_plan = env::EnvPlan {
             root: &p.root,
             password: "",
@@ -122,6 +138,7 @@ impl OpenCode {
             bin_dir: p.bin_dir.as_deref(),
             allow_net: p.allow_net,
             rust: p.rust_home.as_deref(),
+            temp: temp_dir.as_deref(),
         };
         let started = Instant::now();
         let r = match &p.run_as {
@@ -142,6 +159,9 @@ impl OpenCode {
             Some(_) => Err("作業用ユーザーで動かせるのは Windows だけです".into()),
         };
         let _ = std::fs::remove_file(&script_path);
+        if let Some(t) = &temp_dir {
+            super::remove_tree_best_effort(t);
+        }
         let (code, timed_out, out) = r?;
         Ok(CheckOutcome {
             passed: code == Some(0) && !timed_out,

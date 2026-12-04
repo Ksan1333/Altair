@@ -27,6 +27,8 @@ pub struct EnvPlan<'a> {
     pub allow_net: bool,
     /// 作業用ユーザーの Rust の置き場（`<作業の場所>\rust`）。中に `cargo\bin` があるときだけ使う（[`rust_vars`]）
     pub rust: Option<&'a Path>,
+    /// 作業用ユーザーで動かすときの一時フォルダー（`TEMP`・`TMP` に入れる）。None なら親のまま（2026-12-05）
+    pub temp: Option<&'a Path>,
 }
 
 /// 作業用ユーザーの Rust（2026-12-02。持ち主の `.cargo`・`.rustup` は作業用ユーザーから読めないので、作業の場所に別に入れる。
@@ -150,6 +152,16 @@ pub fn child_env(
         .into_iter()
         .filter(|(k, _)| !dropped(&k.to_string_lossy()))
         .collect();
+    if let Some(temp) = plan.temp {
+        // 親の TEMP・TMP は持ち主のフォルダーを指すので、作業用ユーザーが書ける作業の場所に置き換える。
+        // 大文字小文字の違う同じ名前が残ると、環境の並びで後勝ちになり、どちらが効くか分からなくなる
+        env.retain(|(k, _)| {
+            let k = k.to_string_lossy();
+            !k.eq_ignore_ascii_case("TEMP") && !k.eq_ignore_ascii_case("TMP")
+        });
+        env.push(("TEMP".into(), temp.as_os_str().to_os_string()));
+        env.push(("TMP".into(), temp.as_os_str().to_os_string()));
+    }
     let mut set = |k: &str, v: &OsStr| env.push((k.into(), v.to_os_string()));
     if let Some(shell) = plan.shell {
         set("SHELL", shell.as_os_str());
@@ -380,6 +392,7 @@ mod tests {
                 bin_dir: Some(bin),
                 allow_net: false,
                 rust: None,
+                temp: None,
             },
         );
         for k in [
@@ -433,6 +446,7 @@ mod tests {
                 bin_dir: None,
                 allow_net: true,
                 rust: None,
+                temp: None,
             },
         );
         assert!(get(&env, "HTTPS_PROXY").is_empty());
@@ -456,6 +470,7 @@ mod tests {
             bin_dir: None,
             allow_net: false,
             rust: r,
+            temp: None,
         };
         // まだ入れていない：持ち主の変数をそのまま渡す（ふつうの PATH のまま）
         let env = child_env(parent.clone(), &plan(Some(&rust)));
@@ -484,5 +499,41 @@ mod tests {
             std::env::split_paths(&path).next().unwrap(),
             rust.join("cargo").join("bin")
         );
+    }
+
+    #[test]
+    fn 一時フォルダーを渡すと親の一時の環境変数を置き換える() {
+        let parent = [
+            ("TEMP", r"C:\Users\owner\AppData\Local\Temp"),
+            ("Tmp", r"C:\Users\owner\AppData\Local\Temp"),
+            ("Path", r"C:\Windows"),
+        ]
+        .map(|(k, v)| (OsString::from(k), OsString::from(v)));
+        let temp = Path::new(r"C:\work\tmp\repo");
+        let env = child_env(
+            parent,
+            &EnvPlan {
+                root: Path::new("/data"),
+                password: "pw",
+                config_json: "{}",
+                shell: None,
+                bin_dir: None,
+                allow_net: false,
+                rust: None,
+                temp: Some(temp),
+            },
+        );
+        let want = temp.as_os_str().to_os_string();
+        assert_eq!(get(&env, "TEMP"), [&want]);
+        assert_eq!(get(&env, "TMP"), [&want]);
+        // 大文字小文字の違う古い TEMP・TMP は残さない
+        let count = env
+            .iter()
+            .filter(|(k, _)| {
+                let k = k.to_string_lossy();
+                k.eq_ignore_ascii_case("TEMP") || k.eq_ignore_ascii_case("TMP")
+            })
+            .count();
+        assert_eq!(count, 2);
     }
 }

@@ -6,12 +6,12 @@
 //
 //   cargo build -p altair-core --example dev_server && npm run build
 //   node tools/ui-shots.mjs [出力先]   （既定は tools/out/ui-shots。撮った PNG と report.json）
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
+import { newTempDir, removeDirBestEffort, tempBase } from "./m0/lib/shots-temp.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const out = path.resolve(process.argv[2] ?? path.join(root, "tools", "out", "ui-shots"));
@@ -31,12 +31,30 @@ function screenOf(hash) {
   if (h === "more" || h === "pair") return h;
   return h.split("/")[0];
 }
-fs.rmSync(out, { recursive: true, force: true });
+// 一時フォルダーは worktree の中に置く（作業用ユーザーでも書けて、後始末で EPERM にならない。2026-12-05）
+const tmpBase = tempBase(root);
+removeDirBestEffort(out);
 fs.mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// 子プロセスと、その子（Edge が起こす表示のプロセス）を止めて、終わるのを待つ。
+// Windows では taskkill で木ごと止める（Edge の子が残ると profile を消せない）
+async function stopAndWait(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  const done = new Promise((r) => {
+    child.once("exit", r);
+    child.once("close", r);
+  });
+  if (process.platform === "win32" && child.pid) {
+    spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+  }
+  const timer = setTimeout(() => child.kill(), 3000);
+  await done;
+  clearTimeout(timer);
+}
+
 // ---- 架空のデータで内蔵サーバー ----
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "altair-ui-"));
+const dataDir = newTempDir(tmpBase, "data-");
 // CARGO_TARGET_DIR を設定している環境でも見つけられるようにする（Altair の作業用ユーザーでも同じ）
 const targetDir = process.env.CARGO_TARGET_DIR
   ? path.resolve(root, process.env.CARGO_TARGET_DIR)
@@ -44,11 +62,20 @@ const targetDir = process.env.CARGO_TARGET_DIR
 const exe = path.join(targetDir, "debug", "examples", process.platform === "win32" ? "dev_server.exe" : "dev_server");
 // SHOTS_VOICE=<声の部品の場所> で声を入れた形も撮れる（話すボタン・会話の送る欄）。そのときは標準入力を開けておく
 const voiceDir = process.env.SHOTS_VOICE;
-const server = spawn(exe, [dataDir, "0", "--sample", ...(voiceDir ? ["--voice", voiceDir] : [])], { stdio: [voiceDir ? "pipe" : "ignore", "pipe", "inherit"], windowsHide: true });
-const info = await new Promise((resolve, reject) => {
-  readline.createInterface({ input: server.stdout }).once("line", (l) => resolve(JSON.parse(l)));
-  server.once("exit", (c) => reject(new Error(`dev_server が終わった（${c}）`)));
-});
+let server;
+let info;
+try {
+  server = spawn(exe, [dataDir, "0", "--sample", ...(voiceDir ? ["--voice", voiceDir] : [])], { stdio: [voiceDir ? "pipe" : "ignore", "pipe", "inherit"], windowsHide: true });
+  info = await new Promise((resolve, reject) => {
+    readline.createInterface({ input: server.stdout }).once("line", (l) => resolve(JSON.parse(l)));
+    server.once("exit", (c) => reject(new Error(`dev_server が終わった（${c}）`)));
+  });
+} catch (e) {
+  // 始められなかったときは、残さずに理由を返す
+  server?.kill();
+  removeDirBestEffort(dataDir);
+  throw e;
+}
 const base = `http://127.0.0.1:${info.port}`;
 const setLook = (look) =>
   fetch(`${base}/api/settings/look`, { method: "PUT", headers: { cookie: `altair_owner=${info.ownerKey}`, "x-altair": "1", "content-type": "application/json" }, body: JSON.stringify(look) });
@@ -459,13 +486,14 @@ function findEdge() {
   if (!c) throw new Error("Edge（msedge.exe）が見つかりません");
   return c;
 }
-const profile = fs.mkdtempSync(path.join(os.tmpdir(), "altair-shots-"));
-const edge = spawn(findEdge(), ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--proxy-server=http://127.0.0.1:9", "--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "about:blank"], {
-  stdio: "ignore",
-  windowsHide: true,
-});
+const profile = newTempDir(tmpBase, "profile-");
 const report = {};
+let edge = null;
 try {
+  edge = spawn(findEdge(), ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--proxy-server=http://127.0.0.1:9", "--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "about:blank"], {
+    stdio: "ignore",
+    windowsHide: true,
+  });
   let port;
   for (let i = 0; i < 100 && !port; i++) {
     await sleep(100);
@@ -583,12 +611,17 @@ try {
   if (allIssues.length) process.exitCode = 1;
   ws.close();
 } finally {
-  edge.kill();
-  server.kill();
-  await sleep(300);
-  fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
-  fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });
-  fs.writeFileSync(path.join(out, "report.json"), JSON.stringify(report, null, 2));
+  // 子（Edge の表示のプロセス）まで止めてから消す。落ちても、消せないだけで確認は続ける
+  await stopAndWait(edge);
+  await stopAndWait(server);
+  // 結果は、一時フォルダーを消す前に残す（消せなくても report.json を失わない）
+  try {
+    fs.writeFileSync(path.join(out, "report.json"), JSON.stringify(report, null, 2));
+  } catch (e) {
+    console.warn(`警告: report.json を書けません: ${e.message}`);
+  }
+  removeDirBestEffort(profile);
+  removeDirBestEffort(dataDir);
 }
 // 直す前と後の画像を並べる（tools/out/ui-shots-before があるときだけ）
 // 前の画像は PNG だけでよい（report.json がなくても、同じ名前の画像があれば並べる）
