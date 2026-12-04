@@ -105,13 +105,18 @@ pub(crate) fn worktree_of(
     repo: &Repo,
     dir: &Path,
 ) -> Result<crate::git::Wt, String> {
+    crate::git::worktree(&git_dir_of(app, repo)?, dir).map_err(|e| e.to_string())
+}
+
+/// リポジトリの共通の git のフォルダー（作業用ユーザーの写しなら、config を確かめてから写しそのもの）。
+/// worktree とブランチを消したあとも、push したコミットはここに残る（push 済みの差分を手元で見る。2026-12-04）
+pub(crate) fn git_dir_of(app: &AppState, repo: &Repo) -> Result<PathBuf, String> {
     let common = checked_source(app, repo)?;
-    let common = if app.mirror_root().is_some() {
-        common
+    if app.mirror_root().is_some() {
+        Ok(common)
     } else {
-        crate::git::common_dir(&common).map_err(|e| e.to_string())?
-    };
-    crate::git::worktree(&common, dir).map_err(|e| e.to_string())
+        crate::git::common_dir(&common).map_err(|e| e.to_string())
+    }
 }
 
 /// 持ち主の Altair が git を動かすリポジトリ。作業用ユーザーの写しなら、config を書き換えられていないか確かめる

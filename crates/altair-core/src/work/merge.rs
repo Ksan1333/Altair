@@ -5,7 +5,8 @@
 //! 3. 既定のブランチの最新（origin）に rebase する。衝突したら rebase をやめて止めて聞く。元が進んでいたら確認のコマンドをもう一度回す
 //! 4. `.github/workflows/` が変わっていたら push せずに止めて聞く（共通ルール：GitHub Actions は使わない）
 //! 5. push のしかたが「見てから」なら、取り込みの承認待ち（review）で止まる。「自動」ならそのまま push する
-//! 6. push のあと、手元の HEAD とリモートがそろったか確かめ、worktree とブランチは保持する。元の clone が古くなったこと・Release が要るかを書く
+//! 6. push のあと、手元の HEAD とリモートがそろったか確かめ、終わりにしてから裏で worktree とブランチを消す
+//!    （HEAD が push したコミットのままで変更がないときだけ。2026-12-04）。元の clone が古くなったこと・Release が要るかを書く
 
 use super::limits::{Why, to_stuck};
 use super::{WorkError, fail};
@@ -439,12 +440,88 @@ async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Re
             return Ok(());
         }
     };
-    finish(app, &t, &repo, &head, &summary).await;
+    finish(app, &t, &repo, &wt, &head, &summary).await;
     Ok(())
 }
 
-/// push のあと：結果の文を書いて終わりにする。worktree とブランチは消さずに残す（消すのは持ち主の「捨てる」だけ。2026-12-04）
-async fn finish(app: &Shared, t: &Task, repo: &Repo, head: &str, summary: &str) {
+/// 後片付けにかける時間の上限（過ぎたら記録だけ残し、worktree は残す）
+const CLEAN_UP_WAIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// push 済みの worktree を消してはいけないわけ（なければ None）。HEAD が push したコミットのままで、
+/// 追跡しているファイル・git が知らないファイルに変更がないときだけ消す（無視しているファイル＝依存やビルドの結果は消してよい）
+pub(crate) fn cleanup_blocker(wt: &git::Wt, head: &str) -> Option<String> {
+    match git::run_wt(wt, &["rev-parse", "HEAD"]) {
+        Ok(h) if h.trim() == head => {}
+        Ok(h) => {
+            let short: String = h.trim().chars().take(7).collect();
+            return Some(format!(
+                "worktree の HEAD（{short}）が push したコミットと違う"
+            ));
+        }
+        Err(e) => return Some(format!("worktree の HEAD を読めない（{e}）")),
+    }
+    match git::run_wt(wt, &["status", "--porcelain", "--untracked-files=all"]) {
+        Ok(s) if s.trim().is_empty() => None,
+        Ok(s) => Some(format!(
+            "push のあとに変わったファイルがある（{} 個）",
+            s.lines().count()
+        )),
+        Err(e) => Some(format!("worktree の状態を読めない（{e}）")),
+    }
+}
+
+/// push 済みの作業の worktree とブランチを消す（2026-12-04 持ち主の決定）。消す前にやりとりを写し、
+/// まだ「終わり」で同じ worktree を指していて、[`cleanup_blocker`] が何も言わないときだけ消す。
+/// 消せなければ残し、出来事 `cleaned` にわけを書く（失敗・中止の作業は消さない。消すのは「捨てる」だけ）
+async fn clean_up(app: &Shared, t: &Task, source: PathBuf, wt: git::Wt, head: String) {
+    super::talk::snapshot(app, t).await;
+    let id = t.id.clone();
+    let same = app
+        .store
+        .task(&id)
+        .ok()
+        .flatten()
+        .is_some_and(|n| n.status == "done" && n.worktree == t.worktree);
+    let branch = t.branch.clone().unwrap_or_default();
+    let result: Result<(), String> = if !same {
+        Err("作業の状態か worktree の記録が変わった".into())
+    } else {
+        let work = tokio::task::spawn_blocking(move || {
+            if let Some(why) = cleanup_blocker(&wt, &head) {
+                return Err(why);
+            }
+            git::remove_worktree(&source, &wt.dir, &branch).map_err(|e| e.to_string())
+        });
+        match tokio::time::timeout(CLEAN_UP_WAIT, work).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => Err(e.to_string()),
+            Err(_) => Err(format!(
+                "{} 分で消し終えられなかった",
+                CLEAN_UP_WAIT.as_secs() / 60
+            )),
+        }
+    };
+    match result {
+        Ok(()) => {
+            let _ = app.store.clear_task_worktree(&id);
+            let _ = app
+                .store
+                .add_task_event(&id, "cleaned", &json!({ "worktreeRemoved": true }));
+        }
+        Err(why) => {
+            tracing::warn!("作業 {id} の worktree を残しました（取り込みは済んでいます）: {why}");
+            let _ = app.store.add_task_event(
+                &id,
+                "cleaned",
+                &json!({ "worktreeRemoved": false, "reason": why }),
+            );
+        }
+    }
+}
+
+/// push のあと：結果の文を書いて終わりにし、それから裏で worktree とブランチを消す（[`clean_up`]）。
+/// 先に終わりにする（2026-12-03）：後片付けで止まると、push は済んでいるのに取り込み中のまま残っていた
+async fn finish(app: &Shared, t: &Task, repo: &Repo, wt: &git::Wt, head: &str, summary: &str) {
     let short: String = head.chars().take(7).collect();
     let mut text = format!(
         "{} の {} に push しました（{short}）。",
@@ -476,9 +553,10 @@ async fn finish(app: &Shared, t: &Task, repo: &Repo, head: &str, summary: &str) 
         &json!({ "commit": head, "summary": summary }),
     );
     tracing::info!("作業 {} を取り込みました（{short}）", t.id);
-    // やりとりの写しは裏で取る（OpenCode を待つ間、次の取り込みや分けた作業の続きを止めない）
-    let (app, t) = (app.clone(), t.clone());
-    tokio::spawn(async move { super::talk::snapshot(&app, &t).await });
+    // 後片付けは待たずに裏で行う（次の取り込みや分けた作業の続きを止めない）
+    let (app, t, wt, head) = (app.clone(), t.clone(), wt.clone(), head.to_string());
+    let source = super::source_repo(&app, repo);
+    tokio::spawn(async move { clean_up(&app, &t, source, wt, head).await });
 }
 
 /// 「見てから」の作業を取り込む（承認）か、止めて聞いている取り込みをもう一度試す

@@ -67,6 +67,29 @@ pub fn valid_sha(s: &str) -> bool {
     (7..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// origin の URL から「持ち主/名前」を読む（GitHub のものだけ。`https://github.com/o/r(.git)`・`git@github.com:o/r(.git)`・`ssh://git@github.com/o/r`）
+pub fn full_name_from_remote(url: &str) -> Option<String> {
+    let u = url.trim();
+    let rest = u
+        .strip_prefix("https://github.com/")
+        .or_else(|| u.strip_prefix("http://github.com/"))
+        .or_else(|| u.strip_prefix("git@github.com:"))
+        .or_else(|| u.strip_prefix("ssh://git@github.com/"))?;
+    let name = rest.trim_end_matches('/');
+    let name = name.strip_suffix(".git").unwrap_or(name);
+    valid_full_name(name).then(|| name.to_string())
+}
+
+/// GitHub の比較のページ（push 済みの作業の差分を見るリンク。2026-12-04）。GitHub でない origin なら None
+pub fn compare_page(repo: &Path, base: &str, head: &str) -> Option<String> {
+    if !valid_sha(base) || !valid_sha(head) {
+        return None;
+    }
+    let url = crate::git::run(repo, &["remote", "get-url", "origin"]).ok()?;
+    let full = full_name_from_remote(&url)?;
+    Some(format!("https://github.com/{full}/compare/{base}...{head}"))
+}
+
 /// `gh api .../compare/base...head` の答えを読む
 pub fn parse_compare(json: &str) -> Result<Vec<GhFile>, String> {
     let c: Compare =
@@ -169,6 +192,32 @@ pub async fn clone(full_name: &str, dest: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn originのurlからgithubの持ち主と名前を読む() {
+        for u in [
+            "https://github.com/someone/app.git",
+            "https://github.com/someone/app",
+            "https://github.com/someone/app/",
+            "git@github.com:someone/app.git",
+            "ssh://git@github.com/someone/app.git\n",
+        ] {
+            assert_eq!(
+                full_name_from_remote(u).as_deref(),
+                Some("someone/app"),
+                "{u}"
+            );
+        }
+        for u in [
+            "https://gitlab.com/someone/app.git",
+            "C:/work/origin.git",
+            "https://github.com/someone",
+            "https://github.com/someone/app/extra",
+            "https://github.com/-x/app",
+        ] {
+            assert_eq!(full_name_from_remote(u), None, "{u}");
+        }
+    }
 
     #[test]
     fn 持ち主と名前の形だけを受け付ける() {

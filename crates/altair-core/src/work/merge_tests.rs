@@ -170,7 +170,7 @@ fn ワークフローが変わっていたらpushしない() {
 }
 
 #[tokio::test]
-async fn 見てからのリポジトリは承認を待ち_push後もworktreeを保持する() {
+async fn 見てからのリポジトリは承認を待ち_push後に裏でworktreeとブランチを消す() {
     use crate::db::Store;
     use crate::settings::Settings;
     let r = repos();
@@ -217,36 +217,30 @@ async fn 見てからのリポジトリは承認を待ち_push後もworktreeを�
         "{}",
         done.result
     );
-    // push 後も worktree・ブランチ・DB 参照を保持する。自動整理イベントは発生させない。
-    let saved = st.store.task(&t.id).unwrap().unwrap();
-    assert_eq!(
-        saved.worktree.as_deref(),
-        Some(r.wt.to_string_lossy().as_ref())
-    );
-    assert!(r.wt.exists());
-    assert_eq!(
-        git::run(&r.wt, &["branch", "--show-current"])
-            .unwrap()
-            .trim(),
-        "altair/m1"
-    );
-    assert!(
-        !st.store
-            .task_events(&t.id)
-            .unwrap()
-            .iter()
-            .any(|(_, kind, _)| kind == "cleaned")
-    );
     assert_ne!(origin_head(&r), before);
-    let discarded = super::super::discard(&st, &t.id).await.unwrap();
-    assert!(discarded.worktree.is_none());
+    // push のあと、裏で worktree とブランチを消す（2026-12-04 持ち主の決定。HEAD が push したコミットのままで変更がないので消す）
+    let mut cleaned = None;
+    for _ in 0..200 {
+        let ev = st.store.task_events(&t.id).unwrap();
+        if let Some((_, _, b)) = ev.iter().rev().find(|(_, k, _)| k == "cleaned") {
+            cleaned = Some(b.clone());
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let cleaned = cleaned.expect("後片付けの記録が出る");
+    assert_eq!(cleaned["worktreeRemoved"], true, "{cleaned}");
+    let saved = st.store.task(&t.id).unwrap().unwrap();
+    assert!(saved.worktree.is_none());
+    assert_eq!(saved.status, "done");
     assert!(!r.wt.exists());
     let remaining_branch = git::run(&repo_path, &["branch", "--list", "altair/m1"]).unwrap();
     assert!(
         remaining_branch.trim().is_empty(),
-        "discard 後もブランチが残っています: {remaining_branch}"
+        "後片付けのあともブランチが残っています: {remaining_branch}"
     );
-    // 取り込んだ作業は、捨てても「終わり」のままで、push の結果の文も残る
+    // 消したあとに「捨てる」を押しても、終わりのままで push の結果の文も残る
+    let discarded = super::super::discard(&st, &t.id).await.unwrap();
     assert_eq!(discarded.status, "done");
     assert!(
         discarded.result.contains("push しました"),
@@ -255,13 +249,40 @@ async fn 見てからのリポジトリは承認を待ち_push後もworktreeを�
     );
     let ev = st.store.task_events(&t.id).unwrap();
     let (_, _, body) = ev.iter().rev().find(|(_, k, _)| k == "discarded").unwrap();
-    assert_eq!(body["worktreeRemoved"], true);
+    assert_eq!(body["worktreeRemoved"], false);
     assert_eq!(body["after"], "done");
     // もう一度は取り込めない
     assert!(matches!(
         approve(&st, &t.id).await,
         Err(WorkError::Refused(_))
     ));
+}
+
+#[test]
+fn push済みでもheadが進んだか変更があればworktreeを消さない() {
+    let r = repos();
+    std::fs::write(r.wt.join("mine.txt"), "a\n").unwrap();
+    commit(&r.wt, "足す");
+    let head = git::run(&r.wt, &["rev-parse", "HEAD"])
+        .unwrap()
+        .trim()
+        .to_string();
+    assert_eq!(cleanup_blocker(&r.w, &head), None);
+    // 追跡しているファイルの変更・git が知らないファイルがあれば残す
+    std::fs::write(r.wt.join("mine.txt"), "b\n").unwrap();
+    assert!(cleanup_blocker(&r.w, &head).is_some());
+    git::run(&r.wt, &["checkout", "--", "mine.txt"]).unwrap();
+    std::fs::write(r.wt.join("new.txt"), "x\n").unwrap();
+    assert!(cleanup_blocker(&r.w, &head).is_some());
+    std::fs::remove_file(r.wt.join("new.txt")).unwrap();
+    // push のあとにコミットが進んでいたら残す
+    std::fs::write(r.wt.join("later.txt"), "c\n").unwrap();
+    commit(&r.wt, "あと");
+    assert!(
+        cleanup_blocker(&r.w, &head)
+            .unwrap()
+            .contains("push したコミットと違う")
+    );
 }
 
 #[test]

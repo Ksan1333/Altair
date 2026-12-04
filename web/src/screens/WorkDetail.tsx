@@ -239,9 +239,31 @@ function Files({ task }: { task: TaskDetail }) {
   const files = task.files;
   const [sel, setSel] = useState<string | null>(null);
   const path = sel ?? files?.[0]?.path ?? null;
-  if (!files) return <p className="sub">worktree も GitHub の記録もないので、変えたファイルを出せません。</p>;
-  if (!files.length) return <p className="sub">まだファイルを変えていません。</p>;
+  // push 済みなら GitHub の比較のページ（2026-12-04。差分は手元の git から出し、GitHub でも見られるようにする）
+  const gh = task.compareUrl ? (
+    <p className="sub">
+      <a href={task.compareUrl} target="_blank" rel="noreferrer">
+        GitHub で差分を見る
+      </a>
+    </p>
+  ) : null;
+  if (!files)
+    return (
+      <>
+        <p className="sub">worktree も、取り込んだコミットの記録もないので、変えたファイルを出せません。</p>
+        {gh}
+      </>
+    );
+  if (!files.length)
+    return (
+      <>
+        <p className="sub">まだファイルを変えていません。</p>
+        {gh}
+      </>
+    );
   return (
+    <>
+    {gh}
     <div className="files">
       <ul className="file-list" role="listbox" aria-label="変えたファイル">
         {files.map((f) => (
@@ -250,6 +272,7 @@ function Files({ task }: { task: TaskDetail }) {
       </ul>
       {path && <Diff id={task.id} path={path} />}
     </div>
+    </>
   );
 }
 

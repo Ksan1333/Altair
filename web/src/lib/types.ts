@@ -81,6 +81,8 @@ export interface TaskDetail extends Task {
   events: TaskEvent[];
   approvals: Approval[];
   files: ChangedFile[] | null;
+  /** push 済みの作業の GitHub の比較のページ（GitHub でない origin なら null） */
+  compareUrl?: string | null;
 }
 
 export interface Approval {

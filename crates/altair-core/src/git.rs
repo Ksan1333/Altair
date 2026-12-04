@@ -394,10 +394,8 @@ pub struct Changed {
     pub untracked: bool,
 }
 
-pub fn changed_files(wt: &Wt, base: &str) -> GitResult<Vec<Changed>> {
-    let worktree = wt.dir.as_path();
-    let mut files: Vec<Changed> = run_wt(wt, &["diff", "--numstat", base, "--"])?
-        .lines()
+fn parse_numstat(out: &str) -> Vec<Changed> {
+    out.lines()
         .filter_map(|l| {
             let mut it = l.splitn(3, '\t');
             let (a, r, p) = (it.next()?, it.next()?, it.next()?);
@@ -408,7 +406,12 @@ pub fn changed_files(wt: &Wt, base: &str) -> GitResult<Vec<Changed>> {
                 untracked: false,
             })
         })
-        .collect();
+        .collect()
+}
+
+pub fn changed_files(wt: &Wt, base: &str) -> GitResult<Vec<Changed>> {
+    let worktree = wt.dir.as_path();
+    let mut files = parse_numstat(&run_wt(wt, &["diff", "--numstat", base, "--"])?);
     for p in run_wt(wt, &["ls-files", "--others", "--exclude-standard"])?
         .lines()
         .filter(|l| !l.is_empty())
@@ -459,6 +462,53 @@ pub fn file_diff(wt: &Wt, base: &str, rel: &str) -> GitResult<String> {
     c.args(["diff", "--no-index", "--", "/dev/null", rel]);
     let out = c.output().map_err(|e| GitError::Spawn(e.to_string()))?;
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// git のフォルダー（worktree なし。ふつうの clone の `.git`・bare・写し）で git を動かす
+pub fn run_git_dir(git_dir: &Path, args: &[&str]) -> GitResult<String> {
+    let mut c = command(git_dir, None);
+    c.arg(format!("--git-dir={}", git_dir.display()));
+    output(c, args)
+}
+
+/// コミットの番号として安全か（7〜40 桁の 16 進だけ。オプションに見える文字を git に渡さない）
+fn checked_sha(s: &str) -> GitResult<&str> {
+    if (7..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(s)
+    } else {
+        Err(GitError::Failed {
+            args: "diff".into(),
+            message: "コミットの番号が正しくありません".into(),
+        })
+    }
+}
+
+/// そのコミットが git のフォルダーにあるか
+pub fn has_commit(git_dir: &Path, sha: &str) -> bool {
+    checked_sha(sha).is_ok_and(|s| {
+        run_git_dir(git_dir, &["cat-file", "-e", &format!("{s}^{{commit}}")]).is_ok()
+    })
+}
+
+/// 2 つのコミットの間で変えたファイル（push 済みの作業を、worktree を消したあとに手元の git で見る。2026-12-04）
+pub fn commit_changed_files(git_dir: &Path, base: &str, head: &str) -> GitResult<Vec<Changed>> {
+    let (base, head) = (checked_sha(base)?, checked_sha(head)?);
+    Ok(parse_numstat(&run_git_dir(
+        git_dir,
+        &["diff", "--numstat", base, head, "--"],
+    )?))
+}
+
+/// 2 つのコミットの間の、1 つのファイルの差分
+pub fn commit_file_diff(git_dir: &Path, base: &str, head: &str, rel: &str) -> GitResult<String> {
+    let (base, head) = (checked_sha(base)?, checked_sha(head)?);
+    if !safe_rel_path(rel) {
+        return Err(GitError::Failed {
+            args: "diff".into(),
+            message: "ファイルの場所が正しくありません".into(),
+        });
+    }
+    run_git_dir(git_dir, &["diff", base, head, "--", rel])
 }
 
 #[cfg(test)]
