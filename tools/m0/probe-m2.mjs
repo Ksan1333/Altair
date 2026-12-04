@@ -161,10 +161,16 @@ try {
     result: merged.json.result,
   });
   check(
-    "push のあと worktree とブランチを消し、元の clone が古いことを書く",
-    merged.json.worktree === null && !fs.existsSync(t.worktree) && merged.json.result.includes("古くなっています"),
-    merged.json.result,
+    "push 後も worktree と DB のパスを保持し、元の clone が古いことを書く",
+    merged.json.worktree === t.worktree && fs.existsSync(t.worktree) && merged.json.result.includes("古くなっています"),
+    { worktree: merged.json.worktree, exists: fs.existsSync(t.worktree), result: merged.json.result },
   );
+  const retainedBranch = git(t.worktree, "branch", "--show-current");
+  check("push 後も作業ブランチを保持する", retainedBranch.length > 0, retainedBranch);
+  const discarded = await api("vega", "POST", `/api/tasks/${id}/discard`);
+  check("明示的な discard を選んだ場合だけ worktree と DB のパスを削除する",
+    discarded.status === 200 && discarded.json.worktree === null && !fs.existsSync(t.worktree),
+    { status: discarded.status, worktree: discarded.json?.worktree, exists: fs.existsSync(t.worktree) });
   check("使った金額が円で出て、上限より下", merged.json.yen > 0 && merged.json.yen < 200, { yen: merged.json.yen });
   const n3 = await waitNotice("終わりました");
   check("終わったことが Vega の知らせの履歴に出る", n3?.body.includes("push しました"), n3?.body);
