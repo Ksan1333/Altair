@@ -1,4 +1,4 @@
-// 作業の詳しい画面（design-system.md「作業の詳しい画面」）。段階・承認待ち・頼んだこと（元の文章と最終的な命令文）・やりとり・変えたファイルと差分・お金と時間。
+// 作業の詳しい画面（design-system.md「作業の詳しい画面」）。段階・承認待ち・概要（頼んだことと、お金と時間・この作業）・やりとり・変えたファイルと差分。
 import { useEffect, useState } from "react";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
@@ -69,15 +69,11 @@ export function WorkDetail({ id, embedded = false }: { id: string; embedded?: bo
             </a>
           )}
           <h1>{t.title}</h1>
-          <p className="sub">
-            {t.repoName ?? ""}
-            {t.branch && (
-              <>
-                {" "}
-                <code>{t.branch}</code>
-              </>
-            )}
-          </p>
+          {t.branch && (
+            <p className="sub">
+              <code>{t.branch}</code>
+            </p>
+          )}
         </div>
         <div className="head-actions">
           {STOPPABLE.includes(t.status) && (
@@ -119,11 +115,11 @@ export function WorkDetail({ id, embedded = false }: { id: string; embedded?: bo
       {t.status === "queued" && <QueuedCard task={t} onDone={reload} />}
       {t.status === "review" && <MergeCard task={t} onDone={reload} onFiles={() => setTab("files")} />}
 
-      <div className="detail-grid">
+      <div className={`detail-grid${tab === "request" ? "" : " single"}`}>
         <div className="detail-main">
           <div className="tabs-inline" role="tablist">
             <button type="button" role="tab" aria-selected={tab === "request"} className={tab === "request" ? "on" : ""} onClick={() => setTab("request")}>
-              頼んだこと
+              概要
             </button>
             <button type="button" role="tab" aria-selected={tab === "talk"} className={tab === "talk" ? "on" : ""} onClick={() => setTab("talk")}>
               やりとり
@@ -138,39 +134,41 @@ export function WorkDetail({ id, embedded = false }: { id: string; embedded?: bo
             {tab === "files" && <Files task={t} />}
           </div>
         </div>
-        <aside className="side">
-          <section className="section">
-            <h2>お金と時間</h2>
-            <Meter label="金額" value={`${yen(t.yen)}${t.limitYen != null ? ` / ${yen(t.limitYen)}` : ""}`} ratio={t.limitYen ? t.yen / t.limitYen : null} />
-            <Meter label="時間" value={`${duration(started, end)} / ${t.limitMin} 分`} ratio={running ? (end - started) / (t.limitMin * 60000) : null} />
-          </section>
-          <section className="section">
-            <h2>この作業</h2>
-            <dl className="facts">
-              <dt>リポジトリ</dt>
-              <dd>{t.repoName ?? "—"}</dd>
-              <dt>ブランチ</dt>
-              <dd>{t.branch ? <code>{t.branch}</code> : "—"}</dd>
-              <dt>モデル</dt>
-              <dd>{t.model || "—"}</dd>
-              <dt>呼び出し</dt>
-              <dd>{t.usage.calls} 回</dd>
-              <dt>入力</dt>
-              <dd>
-                {(t.usage.hit + t.usage.miss).toLocaleString("ja-JP")} トークン
-                {t.hitRate != null && <span className="sub">（キャッシュ {percent(t.hitRate)}）</span>}
-              </dd>
-              <dt>出力</dt>
-              <dd>{t.usage.output.toLocaleString("ja-JP")} トークン</dd>
-              {!live.vega && (
-                <>
-                  <dt>worktree</dt>
-                  <dd className="path">{t.worktree ?? "（消しました）"}</dd>
-                </>
-              )}
-            </dl>
-          </section>
-        </aside>
+        {tab === "request" && (
+          <aside className="side">
+            <section className="section">
+              <h2>お金と時間</h2>
+              <Meter label="金額" value={`${yen(t.yen)}${t.limitYen != null ? ` / ${yen(t.limitYen)}` : ""}`} ratio={t.limitYen ? t.yen / t.limitYen : null} />
+              <Meter label="時間" value={`${duration(started, end)} / ${t.limitMin} 分`} ratio={running ? (end - started) / (t.limitMin * 60000) : null} />
+            </section>
+            <section className="section">
+              <h2>この作業</h2>
+              <dl className="facts">
+                <dt>リポジトリ</dt>
+                <dd>{t.repoName ?? "—"}</dd>
+                <dt>ブランチ</dt>
+                <dd>{t.branch ? <code>{t.branch}</code> : "—"}</dd>
+                <dt>モデル</dt>
+                <dd>{t.model || "—"}</dd>
+                <dt>呼び出し</dt>
+                <dd>{t.usage.calls} 回</dd>
+                <dt>入力</dt>
+                <dd>
+                  {(t.usage.hit + t.usage.miss).toLocaleString("ja-JP")} トークン
+                  {t.hitRate != null && <span className="sub">（キャッシュ {percent(t.hitRate)}）</span>}
+                </dd>
+                <dt>出力</dt>
+                <dd>{t.usage.output.toLocaleString("ja-JP")} トークン</dd>
+                {!live.vega && (
+                  <>
+                    <dt>worktree</dt>
+                    <dd className="path">{t.worktree ?? "（消しました）"}</dd>
+                  </>
+                )}
+              </dl>
+            </section>
+          </aside>
+        )}
       </div>
       <Menu menu={menu} onClose={() => setMenu(null)} sheet={live.vega} />
     </div>
@@ -196,10 +194,10 @@ export function stageTimes(t: TaskDetail, started: number): (string | undefined)
   ];
 }
 
-/** 頼んだこと（元の文章・最終的な命令文）と、たたんだ計画 */
+/** 概要のタブの中身：頼んだこと（元の文章・最終的な命令文）と、たたんだ計画。お金と時間・この作業は右の列に出す */
 function Request({ task }: { task: TaskDetail }) {
   return (
-    <section className="section request" aria-label="頼んだこと">
+    <section className="section request" aria-label="概要">
       {task.original && (
         <>
           <h2>元の文章（分ける前）</h2>
