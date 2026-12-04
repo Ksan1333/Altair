@@ -129,7 +129,16 @@ pub fn decide(req: &Request, world: &World) -> Decision {
     let mut candidates: Vec<(Candidate, bool)> = Vec::new();
     for id in order(req, world) {
         let local = capability::provider_of(&id) == "local";
-        let reject = |why: String| (Candidate { model: id.clone(), ok: false, why }, false);
+        let reject = |why: String| {
+            (
+                Candidate {
+                    model: id.clone(),
+                    ok: false,
+                    why,
+                },
+                false,
+            )
+        };
         // 1. 送り先（外へ出さない設定なら外のモデルは使わない）
         if req.local_only && !local {
             candidates.push(reject("外へ出さない設定なので使いません".into()));
@@ -153,10 +162,9 @@ pub fn decide(req: &Request, world: &World) -> Decision {
                 ));
                 continue;
             }
-            let free = world
-                .prices
-                .get(&id)
-                .is_some_and(|p| p.hit == 0.0 && p.miss == 0.0 && p.output == 0.0 && p.cache_write == 0.0);
+            let free = world.prices.get(&id).is_some_and(|p| {
+                p.hit == 0.0 && p.miss == 0.0 && p.output == 0.0 && p.cache_write == 0.0
+            });
             if !free && world.month_left_yen.is_none_or(|left| left <= 0.0) {
                 candidates.push(reject(match world.month_left_yen {
                     Some(_) => "今月の上限に達したので有料のモデルは使いません".into(),
@@ -287,7 +295,10 @@ mod tests {
         let table = registry(&[local("altair-q:32k", 32_768)], 1);
         let prices = crate::pricing::default_prices();
         let h = HashMap::new();
-        let d = decide(&req(Kind::Task, false), &world(&table, &prices, Some(1000.0), &h));
+        let d = decide(
+            &req(Kind::Task, false),
+            &world(&table, &prices, Some(1000.0), &h),
+        );
         assert_eq!(d.chosen.as_deref(), Some(FLASH));
         assert_eq!(d.why, "ふだんのモデル");
         assert!(
@@ -304,16 +315,29 @@ mod tests {
         let prices = crate::pricing::default_prices();
         let h = HashMap::new();
         let table = registry(&[local("altair-q:32k", 32_768), local("q:8b", 4096)], 1);
-        let d = decide(&req(Kind::Task, true), &world(&table, &prices, Some(1000.0), &h));
+        let d = decide(
+            &req(Kind::Task, true),
+            &world(&table, &prices, Some(1000.0), &h),
+        );
         assert_eq!(d.chosen.as_deref(), Some("local/altair-q:32k"));
-        let small = d.candidates.iter().find(|c| c.model == "local/q:8b").unwrap();
+        let small = d
+            .candidates
+            .iter()
+            .find(|c| c.model == "local/q:8b")
+            .unwrap();
         assert!(!small.ok && small.why.contains("窓の長さ"), "{small:?}");
         assert!(d.candidates.iter().all(|c| c.model.starts_with("local/")));
         // 会話は窓 4096 でもよい
-        let d = decide(&req(Kind::Chat, true), &world(&table, &prices, Some(1000.0), &h));
+        let d = decide(
+            &req(Kind::Chat, true),
+            &world(&table, &prices, Some(1000.0), &h),
+        );
         assert_eq!(d.chosen.as_deref(), Some("local/altair-q:32k"));
         let empty = registry(&[], 1);
-        let d = decide(&req(Kind::Task, true), &world(&empty, &prices, Some(1000.0), &h));
+        let d = decide(
+            &req(Kind::Task, true),
+            &world(&empty, &prices, Some(1000.0), &h),
+        );
         assert_eq!(d.chosen, None);
         assert_eq!(d.why, "使えるモデルがありません");
     }
@@ -336,15 +360,24 @@ mod tests {
         let prices = crate::pricing::default_prices();
         let mut h = HashMap::new();
         h.insert(FLASH.to_string(), Health::Unavailable("残高切れ".into()));
-        let d = decide(&req(Kind::Task, false), &world(&table, &prices, Some(1000.0), &h));
+        let d = decide(
+            &req(Kind::Task, false),
+            &world(&table, &prices, Some(1000.0), &h),
+        );
         assert_eq!(d.chosen.as_deref(), Some("local/altair-q:32k"));
         assert!(d.why.contains("残高切れ"), "{}", d.why);
         h.insert(FLASH.to_string(), Health::Degraded("混雑".into()));
-        let d = decide(&req(Kind::Task, false), &world(&table, &prices, Some(1000.0), &h));
+        let d = decide(
+            &req(Kind::Task, false),
+            &world(&table, &prices, Some(1000.0), &h),
+        );
         assert_eq!(d.chosen.as_deref(), Some("local/altair-q:32k"));
         // ほかに使えるものがなければ、調子の悪いものでも選ぶ
         let empty = registry(&[], 1);
-        let d = decide(&req(Kind::Task, false), &world(&empty, &prices, Some(1000.0), &h));
+        let d = decide(
+            &req(Kind::Task, false),
+            &world(&empty, &prices, Some(1000.0), &h),
+        );
         assert_eq!(d.chosen.as_deref(), Some(FLASH));
     }
 
@@ -353,7 +386,10 @@ mod tests {
         let table = registry(&[], 1);
         let h = HashMap::new();
         let empty = BTreeMap::new();
-        let d = decide(&req(Kind::Task, false), &world(&table, &empty, Some(1000.0), &h));
+        let d = decide(
+            &req(Kind::Task, false),
+            &world(&table, &empty, Some(1000.0), &h),
+        );
         assert_eq!(d.chosen, None);
         assert!(d.candidates[0].why.contains("料金が分からない"));
     }
@@ -377,10 +413,26 @@ mod tests {
     fn 調子は中継のいちばん新しい記録で決める() {
         let rows = vec![
             (FLASH.to_string(), "ok".to_string(), None),
-            (FLASH.to_string(), "error".to_string(), Some("http_429".to_string())),
-            ("local/q".to_string(), "error".to_string(), Some("network".to_string())),
-            ("moonshotai/k".to_string(), "error".to_string(), Some("balance".to_string())),
-            ("x/y".to_string(), "refused".to_string(), Some("month_cap".to_string())),
+            (
+                FLASH.to_string(),
+                "error".to_string(),
+                Some("http_429".to_string()),
+            ),
+            (
+                "local/q".to_string(),
+                "error".to_string(),
+                Some("network".to_string()),
+            ),
+            (
+                "moonshotai/k".to_string(),
+                "error".to_string(),
+                Some("balance".to_string()),
+            ),
+            (
+                "x/y".to_string(),
+                "refused".to_string(),
+                Some("month_cap".to_string()),
+            ),
         ];
         let h = health_of(&rows);
         assert_eq!(h[FLASH], Health::Ok);

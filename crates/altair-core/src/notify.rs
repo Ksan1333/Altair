@@ -469,6 +469,29 @@ async fn budget(app: &Shared, now: i64) {
     }
 }
 
+/// 残高の突き合わせの間（1 日前の残高から見る）
+const GAP_SPAN_MS: i64 = 23 * HOUR_MS;
+
+/// 残高の減り（前 − 今）と、中継が数えた金額の差が 10% を超えたら、知らせる文（G-8）。
+/// 残高が増えた（入金した）・どちらも小さい（5 セント未満）ときは比べない
+pub fn balance_gap(prev_usd: f64, now_usd: f64, counted_usd: f64) -> Option<String> {
+    let drop = prev_usd - now_usd;
+    if drop < 0.0 {
+        return None;
+    }
+    let base = drop.max(counted_usd);
+    if base < 0.05 {
+        return None;
+    }
+    let gap = (drop - counted_usd).abs() / base;
+    (gap > 0.10).then(|| {
+        format!(
+            "1 日の残高の減りは ${drop:.2}、Altair が数えたのは ${counted_usd:.2}（差 {:.0}%）。数えていない呼び出し（ほかのアプリ・使った量が返らなかったもの）があるかもしれません",
+            gap * 100.0
+        )
+    })
+}
+
 /// DeepSeek の残高を聞いて記録し、設定の額を下回ったら知らせる
 async fn balance(app: &Shared, now: i64) {
     let Some(key) = app.keys().read(&crate::keys::target("deepseek")) else {
@@ -490,6 +513,22 @@ async fn balance(app: &Shared, now: i64) {
         }
     };
     let _ = app.store.add_balance("deepseek", now, usd);
+    // 突き合わせ（G-8。仕様書 4 章「1 日 1 回突き合わせ、差が 10% を超えたら知らせる」）：
+    // 1 日前の残高からの減りと、中継が数えた DeepSeek の金額を比べる
+    if let Ok(Some(prev)) = app
+        .store
+        .balance_at_or_before("deepseek", now - GAP_SPAN_MS)
+        && let Ok(counted) = app.store.provider_usd_between("deepseek", prev.0, now)
+        && let Some(text) = balance_gap(prev.1, usd, counted)
+    {
+        let n = Notice::new(
+            "balance",
+            "DeepSeek の残高の減りと、Altair が数えた金額が合いません",
+            text,
+            "balance-gap:deepseek",
+        );
+        send(app, n.link("#/spend"), now).await;
+    }
     let floor = app.settings().notify.balance_floor_usd;
     if usd <= 0.0 {
         balance_empty(app, now).await;

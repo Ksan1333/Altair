@@ -293,8 +293,19 @@ async fn 送り先がローカルだけのリポジトリの会話では_記憶�
     st.store
         .add_message(&conv.id, "user", "この現場のコードの話", None, None, "ok")
         .unwrap();
+    // モデルを選ばなければ Model Router が決める：使えるローカルのモデルがないので、外へは送らずに断る
     let (tx, _rx) = mpsc::channel(64);
-    chat::reply(&st, &conv.id, None, tx).await.unwrap();
+    assert!(chat::reply(&st, &conv.id, None, tx).await.is_err());
+    assert!(f.lock().unwrap().is_empty(), "外のモデルに送らない");
+    let (tx, _rx) = mpsc::channel(64);
+    chat::reply(
+        &st,
+        &conv.id,
+        Some(crate::opencode::config::DEFAULT_MODEL),
+        tx,
+    )
+    .await
+    .unwrap();
     assert!(!system_of(&f.lock().unwrap()[0]).contains("返事は短めがいい"));
     crate::memory::tick(&st, crate::now_ms() + crate::memory::IDLE_MS + 1_000).await;
     assert_eq!(f.lock().unwrap().len(), 1, "候補作りは頼まない");

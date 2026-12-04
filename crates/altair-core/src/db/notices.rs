@@ -252,6 +252,27 @@ impl Store {
             .query_row("SELECT at_ms, usd FROM balances WHERE provider = ?1 ORDER BY at_ms DESC, id DESC LIMIT 1", [provider], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?)
     }
+
+    /// at_ms までで、いちばん新しい残高（突き合わせの起点。G-8）
+    pub fn balance_at_or_before(&self, provider: &str, at_ms: i64) -> Result<Option<(i64, f64)>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT at_ms, usd FROM balances WHERE provider = ?1 AND at_ms <= ?2 ORDER BY at_ms DESC, id DESC LIMIT 1",
+                params![provider, at_ms],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    /// 期間 [from, to) に中継が数えた、あるプロバイダーの金額（ドル）
+    pub fn provider_usd_between(&self, provider: &str, from_ms: i64, to_ms: i64) -> Result<f64> {
+        Ok(self.conn().query_row(
+            "SELECT COALESCE(SUM(usd), 0) FROM usage WHERE provider = ?1 AND at_ms >= ?2 AND at_ms < ?3",
+            params![provider, from_ms, to_ms],
+            |r| r.get(0),
+        )?)
+    }
 }
 
 #[cfg(test)]

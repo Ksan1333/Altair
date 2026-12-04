@@ -175,11 +175,25 @@ async fn reply_full(
     research: bool,
     tx: mpsc::Sender<Event>,
 ) -> crate::Result<Message> {
-    let mut model = model
-        .map(str::trim)
-        .filter(|m| !m.is_empty())
-        .unwrap_or(DEFAULT_MODEL)
-        .to_string();
+    // 持ち主がモデルを選ばなかった会話（声など）は Model Router が決める（外へ出さない会話ならローカルのモデル。2026-12-04）
+    let mut model = match model.map(str::trim).filter(|m| !m.is_empty()) {
+        Some(m) => m.to_string(),
+        None => {
+            let local_only = crate::memory::local_only(app, conversation_id);
+            let d = crate::ai::route(app, crate::ai::router::Kind::Chat, local_only, None);
+            crate::ai::record(app, &d, None, Some(conversation_id));
+            match d.chosen {
+                Some(m) => m,
+                // 外へ出さない会話で使えるローカルのモデルがなければ、外のモデルには送らずに断る
+                None if local_only => {
+                    return Err(crate::Error::Invalid(
+                        "この会話は外へ出さない設定ですが、使えるローカルのモデルがありません。設定の「モデル」で Ollama のモデルを準備してください".into(),
+                    ));
+                }
+                None => DEFAULT_MODEL.to_string(),
+            }
+        }
+    };
     let history = app.store.messages(conversation_id)?;
     // 渡す範囲に画像があれば、画像を読めるモデルに頼む（DeepSeek は読めない。2026-12-03）。
     // ローカルのモデルで話しているときは、画像を外のモデル（Kimi）へ回さない（外へ出さない。2026-12-04）

@@ -1538,6 +1538,76 @@ async fn 計画を承認してもローカルのモデルを外のふだんの�
     );
 }
 
+#[tokio::test]
+async fn 作業のモデルはルーターが決めて判断を残し_ふだんのモデルが使えなければ準備したローカルにする()
+ {
+    use crate::ai::capability::{Fact, ModelCaps, Source};
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    let later = || EditRequest {
+        start: Start::At(crate::now_ms() + 3_600_000),
+        ..req(&repo)
+    };
+    // ふだん：ふだんのモデル。判断が残る
+    let t = start_edit(&st, later()).await.unwrap();
+    assert_eq!(t.model, crate::opencode::config::DEFAULT_MODEL);
+    let rows = st.store.routing_decisions(10).unwrap();
+    assert_eq!(rows[0].0, "task");
+    assert_eq!(
+        rows[0].1.as_deref(),
+        Some(crate::opencode::config::DEFAULT_MODEL)
+    );
+    // DeepSeek が残高切れ（中継の直近の記録）で、使えるローカルのモデルもない → 頼めない（わけを出す）
+    st.store
+        .record_usage(&crate::db::UsageRecord {
+            at_ms: crate::now_ms(),
+            provider: "deepseek".into(),
+            model: "deepseek-flash".into(),
+            status: "error",
+            note: Some("balance".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let e = start_edit(&st, later()).await.unwrap_err();
+    assert!(e.to_string().contains("残高切れ"), "{e}");
+    // 準備したローカルのモデルがあれば、そちらで作る（わけも残す）
+    let m = ModelCaps {
+        tool_calling: Fact::known(true, Source::Probe, Some(1)),
+        context_tokens: Fact::known(32_768, Source::Provider, Some(1)),
+        ..ModelCaps::new("local/altair-q:32k")
+    };
+    st.store.put_model_caps(&m, Source::Probe, 1).unwrap();
+    let t = start_edit(&st, later()).await.unwrap();
+    assert_eq!(t.model, "local/altair-q:32k");
+    let ev = st.store.task_events(&t.id).unwrap();
+    let (_, _, b) = ev.iter().find(|(_, k, _)| k == "model.selected").unwrap();
+    assert!(
+        b["why"]
+            .as_str()
+            .unwrap()
+            .contains("ふだんのモデルが使えない"),
+        "{b}"
+    );
+}
+
+#[tokio::test]
+async fn 今月の上限に達したら有料のモデルでは作業を作らない() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    st.update_settings(|s| s.budget.monthly_yen = 0).unwrap();
+    let e = start_edit(
+        &st,
+        EditRequest {
+            start: Start::At(crate::now_ms() + 3_600_000),
+            ..req(&repo)
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(e.to_string().contains("今月の上限"), "{e}");
+    assert!(st.store.tasks(None, None).unwrap().is_empty());
+}
+
 fn call(provider: &str, model: &str, status: &str, note: Option<&str>) -> crate::db::CallRow {
     crate::db::CallRow {
         provider: provider.into(),

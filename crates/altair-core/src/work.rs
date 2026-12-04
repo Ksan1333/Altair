@@ -243,7 +243,7 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
     let settings = app.settings();
     // 作業のモデルは持ち主が選ばず、Altair が決める（2026-12-04 持ち主の決定）。計画も実装もふだんのモデル
     // （送り先が外へ出さない設定ならローカルのモデル）で、上のモデルを使うのは、確認に落ちたあとの承認つきのやり直し（3+2。flow::retry）だけ
-    let (model, why) = task_model(app, &repo)?;
+    let (model, decision) = task_model(app, &repo, crate::ai::router::Kind::Task)?;
     if let Some(y) = req.limit_yen
         && !(1..=100_000).contains(&y)
     {
@@ -308,11 +308,12 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
             ..Default::default()
         })
         .map_err(fail)?;
+    crate::ai::record(app, &decision, Some(&task.id), None);
     crate::ai::events::record(
         app,
         &task.id,
         crate::ai::events::SELECTED,
-        json!({ "model": model, "why": why }),
+        json!({ "model": model, "why": decision.why }),
         crate::now_ms(),
     );
     if let Some(t) = at {
@@ -756,23 +757,41 @@ pub fn escalation_offered(app: &AppState, task_id: &str) -> bool {
 /// 作業のモデルを決める（持ち主は選ばない。2026-12-04）。送り先が「制限なし」ならふだんのモデル、
 /// 「ローカルだけ」「記録を残さない経路だけ」なら、作業に使えると確かめたローカルのモデル（窓が長い順）。
 /// 返すのは「プロバイダー/モデル」と選んだわけ。段階 5 の Model Router に置き換えるまでの決まり
-pub(crate) fn task_model(app: &AppState, repo: &Repo) -> Result<(String, &'static str), WorkError> {
-    if repo.destination == "open" {
-        return Ok((
-            check_model(app, repo, config::DEFAULT_MODEL)?,
-            "ふだんのモデル",
-        ));
-    }
-    let table = crate::ai::models(app);
-    let Some(local) = crate::ai::local_for_task(&table) else {
-        return Err(WorkError::Refused(
-            "このリポジトリの送り先は外へ出さない設定なので、ローカルのモデルで作業します。作業に使えるローカルのモデル（道具を呼べて窓が 32k 以上）がまだありません。設定の「モデル」で Ollama のモデルを準備してください".into(),
-        ));
+pub(crate) fn task_model(
+    app: &AppState,
+    repo: &Repo,
+    kind: crate::ai::router::Kind,
+) -> Result<(String, crate::ai::router::Decision), WorkError> {
+    // Model Router（段階 5）：送り先・能力・料金・今月の残り・調子で決める。高いモデルは候補に入れない
+    let local_only = repo.destination != "open";
+    let d = crate::ai::route(app, kind, local_only, None);
+    let Some(model) = d.chosen.clone() else {
+        let detail = d
+            .candidates
+            .iter()
+            .map(|c| format!("{}：{}", c.model, c.why))
+            .collect::<Vec<_>>()
+            .join("／");
+        return Err(WorkError::Refused(if local_only {
+            format!(
+                "このリポジトリの送り先は外へ出さない設定なので、ローカルのモデルで作業します。作業に使えるローカルのモデル（道具を呼べて窓が 32k 以上）がまだありません。設定の「モデル」で Ollama のモデルを準備してください{}",
+                if detail.is_empty() {
+                    String::new()
+                } else {
+                    format!("（{detail}）")
+                }
+            )
+        } else {
+            format!("作業に使えるモデルがありません（{detail}）")
+        }));
     };
-    Ok((
-        check_model(app, repo, &local)?,
-        "送り先が外へ出さない設定なので、ローカルのモデル",
-    ))
+    // 作業は、やり直しと同じ確かめ（送り先・料金・能力）をもう一度通す（ルーターと二重の守り）
+    let model = if kind == crate::ai::router::Kind::Task {
+        check_model(app, repo, &model)?
+    } else {
+        model
+    };
+    Ok((model, d))
 }
 
 /// 頼めるモデルか確かめる（送り先・使えるプロバイダー・料金表・能力）。返すのは「プロバイダー/モデル」

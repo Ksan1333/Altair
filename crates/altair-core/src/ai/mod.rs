@@ -104,17 +104,26 @@ pub fn record(
 /// （ローカルで話したことを、題名や記憶のために外のモデルへ送らない。2026-12-04 の確かめで、題名が DeepSeek に送られていた）。
 /// そうでなければふだんのモデル
 pub fn side_model(app: &AppState, conversation_id: &str) -> String {
-    app.store
+    let used_local = app
+        .store
         .messages(conversation_id)
         .unwrap_or_default()
         .iter()
         .rev()
-        .filter_map(|m| m.model.as_deref())
-        .find(|m| m.starts_with("local/"))
-        .map_or_else(
-            || crate::opencode::config::DEFAULT_MODEL.to_string(),
-            str::to_string,
-        )
+        .filter_map(|m| m.model.clone())
+        .find(|m| m.starts_with("local/"));
+    // ローカルのモデルで話した会話・外へ出さない会話は、外のモデルを候補に入れない（Model Router。段階 5）
+    let local_only = used_local.is_some() || crate::memory::local_only(app, conversation_id);
+    let d = route(app, router::Kind::Side, local_only, used_local.as_deref());
+    record(app, &d, None, Some(conversation_id));
+    d.chosen.or(used_local).unwrap_or_else(|| {
+        if local_only {
+            // ローカルで使えるモデルがなければ、外へ送らずに断らせる（中継の境目で止まる名前にしない）
+            String::new()
+        } else {
+            crate::opencode::config::DEFAULT_MODEL.to_string()
+        }
+    })
 }
 
 /// 外したわけを 1 つの文にする

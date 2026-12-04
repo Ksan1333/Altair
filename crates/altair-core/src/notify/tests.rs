@@ -354,3 +354,45 @@ fn 予備のモデルへの切り替えは作業ごとに1日1回知らせ_能�
         );
     }
 }
+
+#[test]
+fn 残高の減りと数えた金額の差が10パーセントを超えたら知らせる() {
+    // 減り 1.00、数えた 0.85 → 差 15%
+    let t = balance_gap(10.0, 9.0, 0.85).unwrap();
+    assert!(
+        t.contains("$1.00") && t.contains("$0.85") && t.contains("15%"),
+        "{t}"
+    );
+    // 差 5% は知らせない
+    assert!(balance_gap(10.0, 9.0, 0.95).is_none());
+    // 入金して増えた・少なすぎるときは比べない
+    assert!(balance_gap(5.0, 20.0, 0.3).is_none());
+    assert!(balance_gap(10.0, 9.99, 0.0).is_none());
+    // 数えた方が多い（減りより多く数えた）も知らせる
+    assert!(balance_gap(10.0, 9.5, 1.0).is_some());
+}
+
+#[test]
+fn 突き合わせの起点の残高とプロバイダーごとの金額を読む() {
+    let s = Store::open_in_memory().unwrap();
+    s.add_balance("deepseek", 1_000, 10.0).unwrap();
+    s.add_balance("deepseek", 2_000, 9.0).unwrap();
+    assert_eq!(
+        s.balance_at_or_before("deepseek", 1_500).unwrap(),
+        Some((1_000, 10.0))
+    );
+    assert_eq!(s.balance_at_or_before("deepseek", 500).unwrap(), None);
+    for (p, usd) in [("deepseek", 0.4), ("moonshotai", 2.0), ("deepseek", 0.1)] {
+        s.record_usage(&crate::db::UsageRecord {
+            at_ms: 1_500,
+            provider: p.into(),
+            model: "m".into(),
+            usd,
+            status: "ok",
+            ..Default::default()
+        })
+        .unwrap();
+    }
+    let d = s.provider_usd_between("deepseek", 1_000, 2_000).unwrap();
+    assert!((d - 0.5).abs() < 1e-9, "{d}");
+}

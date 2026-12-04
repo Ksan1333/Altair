@@ -81,9 +81,10 @@ pub async fn auto(app: &AppState, conversation_id: &str) -> Result<bool, String>
     };
     // ローカルのモデルで話した会話は、題名もローカルのモデルで作る（外へ出さない）
     let side = crate::ai::side_model(app, conversation_id);
-    let (provider, model) = side
-        .split_once('/')
-        .unwrap_or(("deepseek", "deepseek-flash"));
+    // 外へ出さない会話で使えるローカルのモデルがなければ、題名は付けない（外のモデルには送らない）
+    let Some((provider, model)) = side.split_once('/') else {
+        return Ok(false);
+    };
     let body = json!({ "model": model, "stream": false, "messages": [{ "role": "system", "content": SYSTEM }, { "role": "user", "content": user }] });
     let client = reqwest::Client::builder()
         .no_proxy()

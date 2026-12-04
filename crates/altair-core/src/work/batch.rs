@@ -96,7 +96,8 @@ pub async fn split(
     }
     // 送り先が「ローカルだけ」などのリポジトリの頼みは、外のモデルに出さない（ローカルのモデルで分ける）。
     // 分けるのもふだんのモデル（2026-12-04 持ち主の決定：承認なしに上のモデルを使わない。G-10）
-    let (model, _) = task_model(app, repo)?;
+    let (model, decision) = task_model(app, repo, crate::ai::router::Kind::Split)?;
+    crate::ai::record(app, &decision, None, None);
     let (provider, model_id) = model.split_once('/').unwrap_or_default();
     let link = app
         .chat_link()
