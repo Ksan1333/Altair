@@ -46,6 +46,28 @@ async fn send(
     )
 }
 
+/// JSON ではない応答（画像など）をそのまま読む
+async fn send_raw(
+    st: &Shared,
+    from: [u8; 4],
+    builder: axum::http::request::Builder,
+    body: Body,
+) -> (StatusCode, HeaderMap, Vec<u8>) {
+    let mut r = builder.body(body).unwrap();
+    r.extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from((from, 50000))));
+    let res = router(st.clone()).oneshot(r).await.unwrap();
+    let (status, headers) = (res.status(), res.headers().clone());
+    let bytes = res
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes()
+        .to_vec();
+    (status, headers, bytes)
+}
+
 fn owner_cookie() -> String {
     format!("{OWNER_COOKIE}={OWNER}")
 }
@@ -1428,6 +1450,76 @@ async fn 鍵は持ち主だけが入れて消せ_中身は返さない() {
         StatusCode::NO_CONTENT
     );
     assert!(!st.keys().has("altair.deepseek"));
+}
+
+#[tokio::test]
+async fn 取り込み前の画面は一覧に出て画像を返し_ほかの作業の画面は見えない() {
+    async fn make(st: &Shared, title: &str) -> String {
+        let (s, _, j) = send(
+            st,
+            LOOPBACK,
+            json_req("POST", "/api/tasks", &owner_cookie()),
+            Body::from(json!({ "kind": "todo", "title": title }).to_string()),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+        j["id"].as_str().unwrap().to_string()
+    }
+    let st = state();
+    let id = make(&st, "画面のある作業").await;
+    let other = make(&st, "別の作業").await;
+    let png = vec![0x89, b'P', b'N', b'G', 1, 2, 3];
+    st.store
+        .replace_task_shots(
+            &id,
+            &[("pc-work", "work-detail", "pc", png.as_slice())],
+        )
+        .unwrap();
+
+    let (s, _, j) = send(
+        &st,
+        LOOPBACK,
+        get(&format!("/api/tasks/{id}")).header(header::COOKIE, owner_cookie()),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["shots"][0]["name"], "pc-work");
+    assert_eq!(j["shots"][0]["screen"], "work-detail");
+    assert_eq!(j["shots"][0]["surface"], "pc");
+    assert!(j["shots"][0]["createdMs"].is_i64());
+    assert!(j["shots"][0].get("data").is_none());
+    let shot = j["shots"][0]["id"].as_str().unwrap().to_string();
+
+    let (s, h, bytes) = send_raw(
+        &st,
+        LOOPBACK,
+        get(&format!("/api/tasks/{id}/shots/{shot}")).header(header::COOKIE, owner_cookie()),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(h[header::CONTENT_TYPE], "image/png");
+    assert_eq!(
+        h[header::CACHE_CONTROL],
+        "private, max-age=31536000, immutable"
+    );
+    assert_eq!(
+        h[header::CONTENT_SECURITY_POLICY],
+        "default-src 'none'; sandbox"
+    );
+    assert_eq!(h[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert_eq!(bytes, png);
+
+    // 別の作業の URL からは、その作業の画面として返さない
+    let (s, _, _) = send(
+        &st,
+        LOOPBACK,
+        get(&format!("/api/tasks/{other}/shots/{shot}")).header(header::COOKIE, owner_cookie()),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
 }
 
 /// 会話で 1 回話して、流れの出来事を返す

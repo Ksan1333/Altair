@@ -989,6 +989,57 @@ a.sb-item:hover {
   gap: var(--space-1);
   margin-bottom: var(--space-3);
 }
+/* 取り込みの前に撮った画面（2026-12-04）。PC は 2 列、Vega は 1 列。狭い画面では 1 列 */
+.shots {
+  margin: var(--space-3) 0;
+}
+.shots-note {
+  margin-bottom: var(--space-2);
+}
+.shots + .approval-why {
+  margin-top: var(--space-3);
+}
+.shots-group + .shots-group {
+  margin-top: var(--space-3);
+}
+.shots-head {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-caption);
+  font-weight: 700;
+  color: var(--sub);
+}
+.shots-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.shots-group.vega .shots-grid {
+  grid-template-columns: 1fr;
+}
+.shot {
+  margin: 0;
+  min-width: 0;
+}
+.shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+.shot figcaption {
+  margin-top: 2px;
+  font-size: var(--text-caption);
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .shots-grid,
+  .shots-group.vega .shots-grid {
+    grid-template-columns: 1fr;
+  }
+}
 
 /* ---------- 作業の詳しい画面 ---------- */
 .crumbs {

@@ -327,14 +327,28 @@ fn systemにaltairの決まりとagents_mdを入れる() {
 }
 
 #[test]
-fn systemに画面の確かめは直したあとまとめる決まりを入れる() {
+fn systemに画面の撮影はエージェントにさせない決まりを入れる() {
     let dir = tempfile::tempdir().unwrap();
     let repo = sample_repo("C:/r");
     let s = system_text(&repo, dir.path(), "altair/12345678", None);
-    assert!(s.contains("画面の確かめ"));
-    assert!(s.contains("node tools/ui-shots.mjs"));
-    assert!(s.contains("1〜2 回"));
-    assert!(s.contains("同じ撮影をくり返さない"));
+    // 2026-12-04 から、画面を撮るのは確認のコマンドのあとの Altair。モデルは撮影をくり返さない
+    assert!(s.contains("変更に関係する画面だけを自動で撮って検査"));
+    assert!(s.contains("自分で実行しないでください"));
+    assert!(s.contains("画像では未確認"));
+    assert!(!s.contains("同じ撮影をくり返さない"));
+}
+
+#[test]
+fn 画面の不具合は文字だけをモデルに渡す() {
+    let s = flow::shots_fix_request(&[
+        "pc-work-detail: 文字「説明」のコントラストが 3:1（4.5:1 以上にする）".into(),
+        "pc-work-detail: 押せる所「保存」の高さが 40px（48px 以上にする）".into(),
+    ]);
+    assert!(s.contains("pc-work-detail"));
+    assert!(s.contains("コントラスト"));
+    assert!(s.contains("48px"));
+    assert!(s.contains("git commit"));
+    assert!(s.contains("撮影の道具を実行しないでください"));
 }
 
 #[test]

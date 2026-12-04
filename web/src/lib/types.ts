@@ -77,12 +77,23 @@ export interface ChangedFile {
   untracked: boolean;
 }
 
+/** 取り込みの前に Altair が撮った画面（画像そのものは /api/tasks/{id}/shots/{id} で返る） */
+export interface TaskShotInfo {
+  id: string;
+  name: string;
+  screen: string;
+  surface: "pc" | "vega";
+  createdMs: number;
+}
+
 export interface TaskDetail extends Task {
   usage: { calls: number; hit: number; miss: number; cacheWrite: number; output: number };
   hitRate: number | null;
   events: TaskEvent[];
   approvals: Approval[];
   files: ChangedFile[] | null;
+  /** 取り込みの前に撮った画面（古い作業や、web を変えていない作業では無い） */
+  shots?: TaskShotInfo[];
   /** push 済みの作業の GitHub の比較のページ（GitHub でない origin なら null） */
   compareUrl?: string | null;
 }

@@ -21,6 +21,7 @@ pub mod assist;
 pub(crate) mod limits;
 mod merge;
 mod sched;
+pub mod shots;
 mod talk;
 pub use claude::hand_to_claude;
 pub use flow::{Next, answer_plan, last_assistant_text, next_after_check, plan_request, retry};
@@ -168,10 +169,9 @@ pub fn system_text(
            ・記録（ログ）と DB：置き場所を AGENTS.md・README から探します（持ち主のアプリは多くが %USERPROFILE%\\.ksanhub\\<アプリ名> の下）。\
          worktree の外にあるので、読むだけにし、read の道具で開きます（持ち主に承認を求めることになります）。DB は読み取り専用で開き、書き換えません。\
          記録や DB にある人の名前・鍵・合言葉は、報告やコミットに写しません。\n\
-           ・画面：リポジトリに画面を撮って検査する道具（AGENTS.md・README に書いてあるもの。例 tools/ui-shots.mjs）があれば動かし、\
-         検査の結果の文字（OK・NG と理由）を読みます。あなたは画像そのものは見られないので、見た目は「画像では未確認」と報告に書きます。\n\
-           ・画面の確かめ（`node tools/ui-shots.mjs`）は、直し終わってから、その変更に関係する画面だけをまとめて 1〜2 回にします。\
-         直すたびに同じ撮影をくり返さないでください（同じ撮影を 10 回以上くり返して金額の上限に達した作業がありました）。\n\
+           ・画面：Altair が確認のコマンドのあと、変更に関係する画面だけを自動で撮って検査します。あなたは画面を撮る道具\
+         （`node tools/ui-shots.mjs` など）を自分で実行しないでください。不具合の文字（OK・NG と理由）が返ってきたら直します。\
+         あなたは画像そのものは見られないので、見た目は「画像では未確認」と報告に書きます。\n\
            ・確かめられなかったことは、直ったことにせず「未確認」と書きます。\n",
     );
     if !repo.check_command.trim().is_empty() {

@@ -290,6 +290,17 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
         &json!({ "files": 4, "added": 128, "removed": 37 }),
     )?;
     s.conn().execute("UPDATE tasks SET result = '確認が通りました。差分を見て、取り込むか決めてください' WHERE id = ?1", rusqlite::params![rv.id])?;
+    {
+        use base64::Engine as _;
+        let png = base64::engine::general_purpose::STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfz0AEAAQIAQEAfgUQAAAAAElFTkSuQmCC").map_err(std::io::Error::other)?;
+        s.replace_task_shots(
+            &rv.id,
+            &[
+                ("pc-work-detail", "work-detail", "pc", &png),
+                ("vega-work-detail", "work-detail", "vega", &png),
+            ],
+        )?;
+    }
     // 作業のやりとり（2026-12-02）。モデルの文・考えたこと・道具の使い方・持ち主の一言
     let at = now - 40 * 60_000;
     let talk = json!([

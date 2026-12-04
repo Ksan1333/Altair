@@ -9,7 +9,8 @@ use crate::github;
 use crate::work::{self, EditRequest, WorkError};
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -453,12 +454,54 @@ pub async fn detail(
     v["events"] = json!(events);
     v["approvals"] = json!(approvals);
     v["files"] = json!(files);
+    v["shots"] = json!(
+        st.store
+            .task_shots(&id)?
+            .into_iter()
+            .map(|s| json!({
+                "id": s.id,
+                "name": s.name,
+                "screen": s.screen,
+                "surface": s.surface,
+                "createdMs": s.created_ms,
+            }))
+            .collect::<Vec<_>>()
+    );
     // push 済みなら GitHub の比較のページ（GitHub でない origin なら出さない）
     v["compareUrl"] = json!(
         github_target(&st, &t)
             .and_then(|(repo, base, head)| github::compare_page(&repo, &base, &head))
     );
     Ok(Json(v))
+}
+
+/// 取り込みの前に撮った画面（鍵のある人だけ。その作業の画像かを確かめる）
+pub async fn shot(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Path((id, shot)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    let _ = find(&st, &id)?;
+    let (mime, data) = st
+        .store
+        .task_shot(&id, &shot)?
+        .ok_or_else(|| ApiError::not_found("その画面はありません"))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, mime),
+            (
+                header::CACHE_CONTROL,
+                "private, max-age=31536000, immutable".to_string(),
+            ),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; sandbox".to_string(),
+            ),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        ],
+        data,
+    )
+        .into_response())
 }
 
 #[derive(Deserialize)]

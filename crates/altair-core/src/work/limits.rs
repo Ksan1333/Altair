@@ -161,6 +161,21 @@ impl Why {
     }
 }
 
+/// いちばん新しい確認（`check`・画面の `shots`）が作業の場所（道具・ネット・権限）のせいで落ちたか。
+/// そうなら上のモデルへ替えても直らないので、格上げを勧めない
+pub fn environment_failed(events: &[(i64, String, serde_json::Value)]) -> bool {
+    let last = events
+        .iter()
+        .rev()
+        .find(|(_, k, _)| k == "check" || k == "shots")
+        .map(|(at, _, _)| *at);
+    last.is_some_and(|c| {
+        events
+            .iter()
+            .any(|(at, k, _)| (k == "check.env" || k == "shots.env") && *at >= c)
+    })
+}
+
 /// 作業の金額の上限（円）と時間の上限（分）。作業に書いていなければ設定の既定
 pub fn limits(app: &AppState, t: &Task) -> (i64, i64) {
     let b = app.settings().budget;
@@ -231,16 +246,8 @@ pub fn to_stuck(app: &AppState, id: &str, why: Why, from: &[&str]) -> bool {
             .store
             .add_task_event(id, "stuck", &json!({ "why": why.as_str() }));
         // 上のモデルへの格上げを持ち主に聞いた（3+2。G-7）。料金も残す。
-        // 作業の場所のせいで落ちた（check.env）ときは、モデルを替えても直らないので勧めない（画面もボタンを出さない）
-        let env = {
-            let ev = app.store.task_events(id).unwrap_or_default();
-            let last_check = ev
-                .iter()
-                .rev()
-                .find(|(_, k, _)| k == "check")
-                .map(|(at, _, _)| *at);
-            last_check.is_some_and(|c| ev.iter().any(|(at, k, _)| k == "check.env" && *at >= c))
-        };
+        // 作業の場所のせいで落ちた（check.env・shots.env）ときは、モデルを替えても直らないので勧めない（画面もボタンを出さない）
+        let env = environment_failed(&app.store.task_events(id).unwrap_or_default());
         if why == Why::Check && upgradable && !env {
             let s = app.settings();
             let price = crate::pricing::price_table(&s.prices)
@@ -631,5 +638,26 @@ mod approval_tests {
         assert_eq!(approvals_since_go(&ev), 1);
         assert_eq!(approvals_since_go(&ev[..3]), 2);
         assert_eq!(approvals_since_go(&[]), 0);
+    }
+
+    #[test]
+    fn 確認や画面が作業の場所のせいで落ちたら格上げしない() {
+        let e = |at: i64, k: &str| (at, k.to_string(), serde_json::Value::Null);
+        // 普通に確認が落ちただけなら、格上げを勧めてよい
+        assert!(!environment_failed(&[e(1, "check")]));
+        // そのあとの確認が作業の場所のせいなら勧めない
+        assert!(environment_failed(&[e(1, "check"), e(2, "check.env")]));
+        // 画面の確かめの道具が動かないときも勧めない（check.env と同じ扱い）
+        assert!(environment_failed(&[
+            e(1, "check"),
+            e(2, "shots"),
+            e(3, "shots.env")
+        ]));
+        // 前の作業の環境の失敗は、新しい確認には効かない
+        assert!(!environment_failed(&[
+            e(1, "check.env"),
+            e(2, "check"),
+            e(3, "shots")
+        ]));
     }
 }

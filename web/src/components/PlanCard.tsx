@@ -5,6 +5,7 @@ import type { TaskDetail, TaskEvent } from "../lib/types";
 import { CLAUDE_OK, MODELS } from "../screens/Work";
 import { Markdown } from "./Markdown";
 import { useToast } from "./Toast";
+import { WorkShots } from "./WorkShots";
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -113,6 +114,7 @@ export function MergeCard({ task, onDone, onFiles }: { task: TaskDetail; onDone:
         <span className="approval-tag">{tag}</span>
       </div>
       <p className="approval-q">{q}</p>
+      <WorkShots task={task} />
       <p className="sub approval-why">{review ? `${task.files?.length ? `${task.files.length} 個のファイルを変えています。` : ""}差分を見てから決めてください。` : task.result}</p>
       <div className="approval-actions">
         <button type="button" className={why === "workflow" ? "btn danger" : "btn primary"} disabled={busy} onClick={() => post(`/api/tasks/${task.id}/merge`, review ? "取り込みます" : "もう一度取り込みます")}>
@@ -232,8 +234,10 @@ function LimitCard({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
 function CheckStuckCard({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  const last = [...task.events].reverse().find((e: TaskEvent) => e.kind === "check");
-  const tail = (last?.body as { tail?: string } | null)?.tail ?? "";
+  const last = [...task.events].reverse().find((e: TaskEvent) => e.kind === "check" || e.kind === "shots");
+  const body = last?.body as { tail?: unknown; issues?: unknown } | null;
+  const tail = typeof body?.tail === "string" ? body.tail : "";
+  const issues = Array.isArray(body?.issues) ? body.issues.filter((x): x is string => typeof x === "string") : [];
   const post = (path: string, body: unknown, ok: string) => {
     setBusy(true);
     api(path, { method: "POST", body })
@@ -250,19 +254,32 @@ function CheckStuckCard({ task, onDone }: { task: TaskDetail; onDone: () => void
   const onUpper = task.model === upper.id;
   // 上のモデルを勧めるかは本体が決める（外へ出さないリポジトリ・作業の場所のせいの失敗では勧めない。2026-12-04）
   const noUpgrade = !task.upgradeOffered && !onUpper;
-  // 作業の場所のせいで落ちたときは、モデルを変えても直らない（2026-12-01 に上のモデルでやり直して 0.5 ドル使った）
-  const env = last != null && task.events.some((e: TaskEvent) => e.kind === "check.env" && e.atMs >= last.atMs);
+  // 作業の場所のせいで落ちたときは、モデルを変えても直らない（2026-12-01 に上のモデルでやり直して 0.5 ドル使った）。
+  // 画面の確かめの道具が動かないとき（shots.env）も同じ扱いにする
+  const env = last != null && task.events.some((e: TaskEvent) => (e.kind === "check.env" || e.kind === "shots.env") && e.atMs >= last.atMs);
   return (
     <section className="approval" aria-label="止めて聞いています">
       <div className="approval-head">
         <span className="approval-tag">止めて聞いています</span>
       </div>
-      <p className="approval-q">{onUpper ? "上のモデルでも直りませんでした。どうしますか？" : "確認のコマンドが続けて落ちました。どうしますか？"}</p>
+      <p className="approval-q">
+        {onUpper
+          ? "上のモデルでも直りませんでした。どうしますか？"
+          : issues.length > 0
+            ? "画面の確かめで直す所が見つかりました。どうしますか？"
+            : "確認のコマンドが続けて落ちました。どうしますか？"}
+      </p>
       <p className="sub approval-why">
         {env
           ? "コードではなく作業の場所（道具・ネット・権限）のせいで落ちました。やり直しても直らないので、捨ててから Altair の作業の場所を直してください。"
           : task.result}
       </p>
+      {issues.length > 0 && (
+        <details className="check-tail" open>
+          <summary>画面の確かめで見つかった不具合</summary>
+          <pre>{issues.map((i) => `- ${i}`).join("\n")}</pre>
+        </details>
+      )}
       {tail && (
         <details className="check-tail">
           <summary>最後の確認の出力</summary>

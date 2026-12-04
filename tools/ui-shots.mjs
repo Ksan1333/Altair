@@ -16,13 +16,30 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const out = path.resolve(process.argv[2] ?? path.join(root, "tools", "out", "ui-shots"));
 const only = process.env.SHOTS ? new Set(process.env.SHOTS.split(",")) : null;
+// 変えたファイルから決めた画面だけを撮る（Altair が確認のあとに使う。2026-12-04）
+const onlyScreens = process.env.SHOTS_SCREENS ? new Set(process.env.SHOTS_SCREENS.split(",")) : null;
+// 撮影のハッシュから、変え方のまとまり（画面）を決める。Altair の work/shots.rs と対応する
+function screenOf(hash) {
+  const h = hash.replace(/^#\//, "");
+  if (!h) return "home";
+  if (h.startsWith("settings/")) return h;
+  if (h === "work" || h === "work-repos" || h === "work-manage") return "work";
+  if (h.startsWith("work")) return "work-detail";
+  if (h.startsWith("chat") || h.startsWith("artifact")) return "chat";
+  if (h === "more" || h === "pair") return h;
+  return h.split("/")[0];
+}
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- 架空のデータで内蔵サーバー ----
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "altair-ui-"));
-const exe = path.join(root, "target", "debug", "examples", process.platform === "win32" ? "dev_server.exe" : "dev_server");
+// CARGO_TARGET_DIR を設定している環境でも見つけられるようにする（Altair の作業用ユーザーでも同じ）
+const targetDir = process.env.CARGO_TARGET_DIR
+  ? path.resolve(root, process.env.CARGO_TARGET_DIR)
+  : path.join(root, "target");
+const exe = path.join(targetDir, "debug", "examples", process.platform === "win32" ? "dev_server.exe" : "dev_server");
 // SHOTS_VOICE=<声の部品の場所> で声を入れた形も撮れる（話すボタン・会話の送る欄）。そのときは標準入力を開けておく
 const voiceDir = process.env.SHOTS_VOICE;
 const server = spawn(exe, [dataDir, "0", "--sample", ...(voiceDir ? ["--voice", voiceDir] : [])], { stdio: [voiceDir ? "pipe" : "ignore", "pipe", "inherit"], windowsHide: true });
@@ -327,6 +344,7 @@ try {
 
   for (const s of shots) {
     if (only && !only.has(s.name)) continue;
+    if (onlyScreens && !onlyScreens.has(screenOf(s.hash))) continue;
     await setLook(s.look);
     await send("Network.clearBrowserCookies");
     await send("Storage.clearDataForOrigin", { origin: base, storageTypes: "local_storage,service_workers,cache_storage" });
@@ -388,7 +406,8 @@ try {
     }
     const shot = await send("Page.captureScreenshot", { format: "png", ...(clip ? { clip } : {}) });
     fs.writeFileSync(path.join(out, `${s.name}.png`), Buffer.from(shot.result.data, "base64"));
-    report[s.name] = res;
+    // どの画面の撮影か（Altair が issues を画面ごとにまとめる）・PC か Vega か・アーティファクトの中身か
+    report[s.name] = { ...res, screen: screenOf(s.hash), surface: s.vega ? "vega" : "pc", content: !!s.content };
     const notes = [!res.drawn && !s.check && "画面が描けていない", !s.content && res.bad.length && `コントラスト・大きさ ${res.bad.length}`, res.targets.length && `押せる所 ${res.targets.length}`, res.overflow && "横にはみ出し"].filter(Boolean);
     console.log(`${notes.length ? "NG " : "OK "} ${s.name}${notes.length ? "  " + notes.join("・") : ""}`);
   }

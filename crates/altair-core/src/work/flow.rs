@@ -107,6 +107,19 @@ pub fn fix_request(command: &str, out: &CheckOutcome) -> String {
     )
 }
 
+/// 画面の確かめで見つかった不具合を直してもらう文（画像は送らず、文字にした issues だけを渡す）
+pub fn shots_fix_request(issues: &[String]) -> String {
+    let list = issues
+        .iter()
+        .map(|i| format!("- {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "Altair が変更した画面を確かめたところ、次の不具合がありました。見た目と押しやすさを直し、確認のコマンドが通ることを確かめてから、git commit してください。\n\
+         画面を撮り直すのは Altair が行うので、あなたは撮影の道具を実行しないでください。\n\n{list}"
+    )
+}
+
 /// 上のモデルでやり直すときの文
 pub fn retry_request(command: &str) -> String {
     format!(
@@ -541,10 +554,55 @@ pub(super) async fn check_and_next(app: Shared, id: String) {
         ev["skipped"] = json!(true);
     }
     let _ = app.store.add_task_event(&id, "check", &ev);
-    let (next, fails) = next_after_check(out.passed, t.check_fails, t.model == UPPER_MODEL);
+    // 確認のコマンドが通ったときだけ、変更に関係する画面を撮って検査する（画像はモデルに渡さない）
+    let mut shot = super::shots::Run::default();
+    if out.passed {
+        tracing::info!("作業 {id} の画面を確かめます");
+        shot = super::shots::run(&app, &t, Path::new(&dir)).await;
+        if !shot.screens.is_empty() || !shot.issues.is_empty() || shot.error.is_some() {
+            let sev = json!({
+                "passed": shot.passed(),
+                "screens": &shot.screens,
+                "issues": &shot.issues,
+                "secs": shot.secs,
+                "tail": crate::opencode::check::tail(&shot.tail, 2000),
+            });
+            let _ = app.store.add_task_event(&id, "shots", &sev);
+        }
+    }
+    let passed = out.passed && shot.passed();
+    let (next, fails) = next_after_check(passed, t.check_fails, t.model == UPPER_MODEL);
     let _ = app.store.set_check_fails(&id, fails);
+    // 画面を撮る道具そのものが動かないときは、モデルに直させずに止めて聞く（道具・ネット・権限）
+    if out.passed && shot.error.is_some() && shot.issues.is_empty() {
+        let e = shot.error.clone().unwrap_or_default();
+        let kind = environment_problem(&e).unwrap_or("shots");
+        tracing::warn!("作業 {id} の画面の確かめができません（{kind}）: {e}");
+        let _ = app
+            .store
+            .add_task_event(&id, "shots.env", &json!({ "kind": kind, "message": e }));
+        super::limits::to_stuck(&app, &id, super::limits::Why::Check, &["checking"]);
+        return;
+    }
     match next {
         Next::Done => {
+            if !shot.screens.is_empty() {
+                let images: Vec<(&str, &str, &str, &[u8])> = shot
+                    .shots
+                    .iter()
+                    .map(|s| {
+                        (
+                            s.name.as_str(),
+                            s.screen.as_str(),
+                            s.surface.as_str(),
+                            s.png.as_slice(),
+                        )
+                    })
+                    .collect();
+                if let Err(e) = app.store.replace_task_shots(&id, &images) {
+                    return failed(&app, &id, &format!("画面を記録できません: {e}"));
+                }
+            }
             tracing::info!("作業 {id} の確認が通りました。取り込みます");
             super::merge::start(&app, &id).await;
         }
@@ -571,7 +629,12 @@ pub(super) async fn check_and_next(app: Shared, id: String) {
                 let _ = app
                     .store
                     .add_task_event(&id, "fix", &json!({ "attempt": fails }));
-                if let Err(e) = prompt(&app, &t, AGENT, &fix_request(&command, &out)).await {
+                let text = if shot.issues.is_empty() {
+                    fix_request(&command, &out)
+                } else {
+                    shots_fix_request(&shot.issues)
+                };
+                if let Err(e) = prompt(&app, &t, AGENT, &text).await {
                     failed(&app, &id, &e);
                 }
             }
