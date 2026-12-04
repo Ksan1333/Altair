@@ -718,3 +718,66 @@ async fn 画像は置いて印を残し_画像を読めるモデルに中身ご�
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn ローカルのモデルで話しているときは画像を外のモデルへ回さない() {
+    use base64::Engine as _;
+    let f: F = Arc::default();
+    let app = Router::new()
+        .route("/moonshotai/chat/completions", post(completions))
+        .route("/deepseek/chat/completions", post(completions))
+        .route("/local/chat/completions", post(completions))
+        .with_state(f.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let st = AppState::new(
+        Store::open_in_memory().unwrap(),
+        Settings::default(),
+        None,
+        Some("owner".into()),
+    );
+    st.set_chat_link(Some(ChatLink {
+        base: url,
+        token: "t".into(),
+    }));
+    let owner = format!("{OWNER_COOKIE}=owner");
+    let png = [0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
+    let b64 = base64::engine::general_purpose::STANDARD.encode(png);
+    let body = json!({
+        "text": "これは何の画面？",
+        "model": "local/altair-qwen3-8b:32k",
+        "files": [{ "name": "画面.png", "data": b64 }]
+    });
+    let (s, _, _) = call(&st, "POST", "/api/chat", &owner, false, Some(body)).await;
+    assert_eq!(s, StatusCode::OK);
+    let conv = st.store.conversations(10).unwrap().remove(0);
+    let msgs = st.store.messages(&conv.id).unwrap();
+    // 画像を読めないローカルのモデル（能力の表にない＝分からない）なので、Kimi にも送らずに断りを残す
+    assert!(f.lock().unwrap().is_empty(), "どのモデルにも送らない");
+    assert!(
+        msgs[1].text.contains("画像を読めません"),
+        "{}",
+        msgs[1].text
+    );
+    // 題名・記憶の候補も、ローカルのモデルで話した会話ならローカルのモデルで作る
+    st.store
+        .add_message(
+            &conv.id,
+            "assistant",
+            "ok",
+            Some("local/altair-qwen3-8b:32k"),
+            None,
+            "ok",
+        )
+        .unwrap();
+    assert_eq!(
+        crate::ai::side_model(&st, &conv.id),
+        "local/altair-qwen3-8b:32k"
+    );
+    let other = st.store.add_conversation("[題名]", "chat").unwrap();
+    assert_eq!(
+        crate::ai::side_model(&st, &other.id),
+        crate::opencode::config::DEFAULT_MODEL
+    );
+}

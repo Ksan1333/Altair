@@ -489,7 +489,9 @@ pub async fn extract(app: &AppState, conversation_id: &str) -> Result<usize, Str
             known.join("\n")
         }
     );
-    let (provider, model) = crate::opencode::config::DEFAULT_MODEL
+    // ローカルのモデルで話した会話は、記憶の候補もローカルのモデルで作る（外へ出さない）
+    let side = crate::ai::side_model(app, conversation_id);
+    let (provider, model) = side
         .split_once('/')
         .unwrap_or(("deepseek", "deepseek-chat"));
     let body = json!({ "model": model, "stream": false, "messages": [{ "role": "system", "content": EXTRACT_SYSTEM }, { "role": "user", "content": user }], "response_format": { "type": "json_object" } });

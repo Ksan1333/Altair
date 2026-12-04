@@ -79,7 +79,9 @@ pub async fn auto(app: &AppState, conversation_id: &str) -> Result<bool, String>
     let Some(link) = app.chat_link() else {
         return Err("モデルへの中継が動いていません".into());
     };
-    let (provider, model) = crate::opencode::config::DEFAULT_MODEL
+    // ローカルのモデルで話した会話は、題名もローカルのモデルで作る（外へ出さない）
+    let side = crate::ai::side_model(app, conversation_id);
+    let (provider, model) = side
         .split_once('/')
         .unwrap_or(("deepseek", "deepseek-flash"));
     let body = json!({ "model": model, "stream": false, "messages": [{ "role": "system", "content": SYSTEM }, { "role": "user", "content": user }] });

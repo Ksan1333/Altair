@@ -42,6 +42,23 @@ pub fn local_for_task(table: &BTreeMap<String, ModelCaps>) -> Option<String> {
     ok.first().map(|m| m.id.clone())
 }
 
+/// 会話の付き物（題名・記憶の候補）を作るモデル。会話でローカルのモデルを使ったなら、そのローカルのモデル
+/// （ローカルで話したことを、題名や記憶のために外のモデルへ送らない。2026-12-04 の確かめで、題名が DeepSeek に送られていた）。
+/// そうでなければふだんのモデル
+pub fn side_model(app: &AppState, conversation_id: &str) -> String {
+    app.store
+        .messages(conversation_id)
+        .unwrap_or_default()
+        .iter()
+        .rev()
+        .filter_map(|m| m.model.as_deref())
+        .find(|m| m.starts_with("local/"))
+        .map_or_else(
+            || crate::opencode::config::DEFAULT_MODEL.to_string(),
+            str::to_string,
+        )
+}
+
 /// 外したわけを 1 つの文にする
 pub fn reasons(r: &[Reject]) -> String {
     r.iter().map(|x| x.text()).collect::<Vec<_>>().join("・")

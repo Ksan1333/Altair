@@ -69,6 +69,8 @@ const MSG_MONTH_CAP: &str =
 const MSG_BAD_RATE: &str =
     "設定の円のレートが正しくないので、使った額を上限と比べられず、呼び出しを止めました";
 const MSG_LEDGER: &str = "支出の記録が読めないので、呼び出しを止めました";
+/// 外へ出さない作業・会話を、外のモデルに送らないときの断り（数字と英語の語は入れない。OpenCode がやり直さないように）
+const MSG_LOCAL_ONLY: &str = "このリポジトリは外へ出さない設定なので、外のモデルには送りません。ローカルのモデルを使ってください";
 const MSG_NO_KEY: &str =
     "このプロバイダーの鍵が登録されていないので送れません。資格情報マネージャーに登録してください";
 const MSG_NETWORK: &str = "上流につながりません";
@@ -329,6 +331,39 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
         record(&ctx.app, &rec);
         return refuse(StatusCode::BAD_REQUEST, "altair_unreadable", MSG_UNREADABLE);
     };
+    // 外へ出さない作業・会話（送り先が「制限なし」でないリポジトリ）は、外のモデルへ送らない（境目で止める。2026-12-04）。
+    // 作業がローカルのモデルで動いているなら、OpenCode が題名などのために外のモデル（small_model）を呼んでも、そのローカルのモデルに回す。
+    // 本物の Ollama での確かめで、ローカルだけの作業の中身（約 8,000 トークン）が DeepSeek に送られていた
+    let external_ok = allow_external_fallback(&ctx.app, task.as_ref(), conversation.as_deref());
+    let local_route;
+    let (route, model) = if !external_ok && route.provider != "local" {
+        let local_model = task
+            .as_ref()
+            .and_then(|t| ctx.app.store.task(&t.id).ok().flatten())
+            .and_then(|t| t.model.strip_prefix("local/").map(str::to_string));
+        match (
+            local_model,
+            ctx.routes.iter().find(|r| r.provider == "local").cloned(),
+        ) {
+            (Some(m), Some(r)) => {
+                tracing::info!(
+                    "中継: 外へ出さない作業の {}/{model} を、ローカルの {m} に回します",
+                    route.provider
+                );
+                local_route = r;
+                (&local_route, m)
+            }
+            _ => {
+                let mut rec = rec_for(&route.provider, &model);
+                rec.status = "refused";
+                rec.note = Some("local_only".into());
+                record(&ctx.app, &rec);
+                return refuse(StatusCode::PAYMENT_REQUIRED, "altair_stop", MSG_LOCAL_ONLY);
+            }
+        }
+    } else {
+        (route, model)
+    };
     let prices = pricing::price_table(&settings.prices);
     // ローカルのモデル（Ollama）は 0 円（料金表に載せない。2026-12-04）
     let local_primary = route.provider == "local";
@@ -350,6 +385,8 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
         }
     };
     let mut first_reason: Option<String> = None;
+    // 能力で外した予備の候補（いつものモデルが使えなかったときに記録する）
+    let mut pending_rejects: Vec<Value> = Vec::new();
 
     // いつものモデルが使えないときは、0 円のモデルを順に試す（Issue #3。設定の fallback）。
     // 送り先が「ローカルだけ」のリポジトリでは、外のモデルへは切り替えない
@@ -415,7 +452,6 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
         }
     }
     if settings.fallback.enabled && settings.fallback.max_attempts > 0 {
-        let external_ok = allow_external_fallback(&ctx.app, task.as_ref(), conversation.as_deref());
         let max = usize::from(settings.fallback.max_attempts.min(5));
         let table = crate::ai::models(&ctx.app);
         let mut needs = needs_of(&json, body.len());
@@ -458,8 +494,8 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
             let id = format!("{provider}/{fallback_model}");
             let rejected = crate::ai::judge_in(&table, &id, &needs);
             if !rejected.is_empty() {
-                task_event(
-                    crate::ai::events::CAPABILITY_REJECTED,
+                // 残すのは、いつものモデルが使えず予備が要ったときだけ（いつものモデルで答えたなら記録しない）
+                pending_rejects.push(
                     json!({ "model": id, "reasons": crate::ai::reasons(&rejected), "detail": rejected }),
                 );
                 continue;
@@ -499,6 +535,9 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
             crate::ai::events::UNAVAILABLE,
             json!({ "model": primary_id, "reason": r }),
         );
+        for b in pending_rejects.drain(..) {
+            task_event(crate::ai::events::CAPABILITY_REJECTED, b);
+        }
     }
     if candidates.is_empty() {
         return fail_response(first_fail.unwrap_or(Fail::Refuse(
@@ -536,6 +575,9 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
                     crate::ai::events::UNAVAILABLE,
                     json!({ "model": cand_id, "reason": reason }),
                 );
+                for b in pending_rejects.drain(..) {
+                    task_event(crate::ai::events::CAPABILITY_REJECTED, b);
+                }
             }
         };
         let mut body_json = json.clone();

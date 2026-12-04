@@ -37,23 +37,39 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(owner.clone()),
     );
     let srv = server::start(state.clone(), 0).await?;
-    let routes = ["deepseek", "moonshotai"]
+    let mut routes = ["deepseek", "moonshotai"]
         .map(|p| Route {
             provider: p.into(),
             upstream: upstream.clone(),
             credential: format!("probe.{p}"),
         })
         .to_vec();
+    // ALTAIR_PROBE_OLLAMA=1 なら、ローカルの道だけはこの PC の本物の Ollama（127.0.0.1:11434）へ送る（tools/m0/probe-local.mjs。お金は使わない）
+    let ollama = std::env::var("ALTAIR_PROBE_OLLAMA").is_ok_and(|v| v == "1");
+    if ollama {
+        routes.push(Route {
+            provider: "local".into(),
+            upstream: format!("{}/v1", altair_core::ai::ollama::BASE),
+            credential: String::new(),
+        });
+    }
     let keys: KeySource = Arc::new(|_: &str| Some("fake-upstream-key".to_string()));
     let relay = relay::start(state.clone(), RelayConfig { routes, keys }).await?;
     state.set_chat_link(Some(relay.chat_link()));
-    let providers = ["deepseek", "moonshotai"]
+    let mut providers = ["deepseek", "moonshotai"]
         .map(|p| config::ProviderLink {
             id: p.into(),
             base_url: relay.base_url(p),
             api_key: relay.token().into(),
         })
         .to_vec();
+    if ollama {
+        providers.push(config::ProviderLink {
+            id: "local".into(),
+            base_url: relay.base_url("local"),
+            api_key: relay.token().into(),
+        });
+    }
     let plan = LaunchPlan {
         bin,
         root: dir.join("opencode"),

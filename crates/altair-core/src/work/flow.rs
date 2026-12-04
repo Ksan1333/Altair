@@ -436,7 +436,9 @@ pub async fn answer_plan(
     );
     // 手を動かすのは普段の安いモデル。2026-12-04 から作業のモデルは選べず計画もふだんのモデルなので、ここを通るのは
     // 前の版で上のモデルに計画を書かせ、承認を待っていた作業だけ（上のモデルは 1 回が数倍高い）
-    let t = if approve && t.model != crate::opencode::config::DEFAULT_MODEL {
+    // 戻すのは上のモデルのときだけ。ローカルのモデル（外へ出さないリポジトリ）を外のふだんのモデルに替えない
+    // （2026-12-04 の本物の Ollama での確かめで、承認のあと DeepSeek に替わり、作業の中身が外へ送られていた）
+    let t = if approve && t.model == UPPER_MODEL {
         let cheap = crate::opencode::config::DEFAULT_MODEL;
         app.store.set_task_model(id, cheap).map_err(fail)?;
         let _ =

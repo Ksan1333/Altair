@@ -181,13 +181,18 @@ async fn reply_full(
         .unwrap_or(DEFAULT_MODEL)
         .to_string();
     let history = app.store.messages(conversation_id)?;
-    // 渡す範囲に画像があれば、画像を読めるモデルに頼む（DeepSeek は読めない。2026-12-03）
+    // 渡す範囲に画像があれば、画像を読めるモデルに頼む（DeepSeek は読めない。2026-12-03）。
+    // ローカルのモデルで話しているときは、画像を外のモデル（Kimi）へ回さない（外へ出さない。2026-12-04）
     let start = history.len().saturating_sub(HISTORY);
-    if !model.starts_with("moonshotai/")
-        && history[start..]
-            .iter()
-            .any(|m| m.role == "user" && m.text.contains("<image id=\""))
-    {
+    let has_image = history[start..]
+        .iter()
+        .any(|m| m.role == "user" && m.text.contains("<image id=\""));
+    let local_without_vision = has_image
+        && model.starts_with("local/")
+        && crate::ai::models(app)
+            .get(&model)
+            .is_none_or(|m| m.vision.value != Some(true));
+    if has_image && !model.starts_with("moonshotai/") && !model.starts_with("local/") {
         model = crate::upload::VISION_MODEL.to_string();
     }
     let model = model;
@@ -233,6 +238,11 @@ async fn reply_full(
     let Some((provider, model_id)) = model.split_once('/') else {
         return fail("モデルの名前は「プロバイダー/モデル」の形で選んでください");
     };
+    if local_without_vision {
+        return fail(
+            "このローカルのモデルは画像を読めません（画像を外のモデルへは送りません）。画像を読めるローカルのモデルを準備するか、画像を外して話しかけてください",
+        );
+    }
     let Some(link) = app.chat_link() else {
         return fail("モデルへの中継が動いていないので返事を作れません");
     };

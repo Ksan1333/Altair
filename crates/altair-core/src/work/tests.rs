@@ -1506,6 +1506,38 @@ async fn モデルの出来事はやりとりのタブにaltairの注として�
     assert!(notes[0].contains("混雑") && notes[0].contains("local/x"));
 }
 
+#[tokio::test]
+async fn 計画を承認してもローカルのモデルを外のふだんのモデルに替えない() {
+    // 2026-12-04 の本物の Ollama での確かめで、承認のあと DeepSeek に替わり、作業の中身が外へ送られていた
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "local");
+    let t = st
+        .store
+        .insert_task(&Task {
+            title: "[作業]".into(),
+            assignee: "altair".into(),
+            status: "plan".into(),
+            repo_id: Some(repo.id.clone()),
+            model: "local/altair-qwen3-8b:32k".into(),
+            plan: "1. 変える".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    // OpenCode がないので続きは失敗するが、モデルは替えない
+    let _ = answer_plan(&st, &t.id, true, None).await;
+    assert_eq!(
+        st.store.task(&t.id).unwrap().unwrap().model,
+        "local/altair-qwen3-8b:32k"
+    );
+    assert!(
+        !st.store
+            .task_events(&t.id)
+            .unwrap()
+            .iter()
+            .any(|(_, k, _)| k == "model.switch")
+    );
+}
+
 fn call(provider: &str, model: &str, status: &str, note: Option<&str>) -> crate::db::CallRow {
     crate::db::CallRow {
         provider: provider.into(),

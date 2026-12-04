@@ -1041,8 +1041,9 @@ async fn 月の上限に達しても0円のモデルで続けられる() {
 }
 
 #[tokio::test]
-async fn 作業はローカルの0円モデルへ切り替えない() {
-    // 送り先が「ローカルだけ」のリポジトリの作業は、外へもローカルへも切り替えず、最初の失敗を返す
+async fn 外へ出さない作業がローカルのモデルを持たなければ外へも予備へも送らない() {
+    // 送り先が「ローカルだけ」のリポジトリの作業で、モデルが外のもの（前の版の作業）なら、外へ送らずに断る（2026-12-04。
+    // 前は DeepSeek に送ってから失敗を返していた）
     let mut settings = Settings::default();
     settings.fallback.chain = vec![
         "openrouter/free-open:free".into(),
@@ -1069,8 +1070,8 @@ async fn 作業はローカルの0円モデルへ切り替えない() {
             .unwrap();
     assert!(!t.id.is_empty());
     let (s, _) = e.call(&ask("busy"), Some("ses_local")).await;
-    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(e.seen().len(), 1, "0 円のモデルには送らない");
+    assert_eq!(s, StatusCode::PAYMENT_REQUIRED);
+    assert!(e.seen().is_empty(), "外へも 0 円のモデルへも送らない");
 }
 
 #[tokio::test]
@@ -1165,6 +1166,53 @@ async fn 作業は準備した派生モデル_窓32kならローカルへ切り�
 }
 
 #[tokio::test]
+async fn 外へ出さない作業は外のモデルを名指しされてもローカルのモデルに回し_ローカルがなければ断る()
+{
+    let e = env_with_fallback(Settings::default()).await;
+    let repo =
+        e.st.store
+            .add_repo(&crate::db::Repo {
+                destination: "local".into(),
+                ..crate::db::sample_repo("/tmp/[repo]")
+            })
+            .unwrap();
+    // ローカルのモデルで動いている作業：OpenCode が題名のために外のモデル（small_model）を呼んでも、ローカルに回す
+    e.st.store
+        .insert_task(&crate::db::Task {
+            title: "[作業]".into(),
+            assignee: "altair".into(),
+            status: "running".into(),
+            repo_id: Some(repo.id.clone()),
+            model: "local/altair-qwen3-8b:32k".into(),
+            oc_session: Some("ses_l".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let (s, _) = e.call(&ask("x"), Some("ses_l")).await;
+    assert_eq!(s, StatusCode::OK);
+    let seen = e.seen();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].body["model"], "altair-qwen3-8b:32k");
+    assert_eq!(seen[0].authorization, "", "外の鍵を付けない");
+    // ローカルのモデルを持たない（古い）作業は、外へ送らずに断る
+    e.st.store
+        .insert_task(&crate::db::Task {
+            title: "[作業]".into(),
+            assignee: "altair".into(),
+            status: "running".into(),
+            repo_id: Some(repo.id.clone()),
+            model: "deepseek/deepseek-flash".into(),
+            oc_session: Some("ses_x".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let (s, j) = e.call(&ask("x"), Some("ses_x")).await;
+    assert_eq!(s, StatusCode::PAYMENT_REQUIRED, "{j}");
+    assert_eq!(j["error"]["type"], "altair_stop");
+    assert_eq!(e.seen().len(), 1, "外へは送らない");
+}
+
+#[tokio::test]
 async fn ローカルのモデルを直接使うときは鍵も予算も見ずに0円で通す() {
     // 月の予算を 0 円にしても、ローカル（0 円）は断らない
     let mut settings = Settings::default();
@@ -1244,13 +1292,13 @@ async fn ローカルだけの会話では外の0円モデルへは切り替え�
         .send()
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-    let seen = e.seen();
-    assert_eq!(seen.len(), 2);
-    assert_eq!(
-        seen[1].body["model"], "free-local",
-        "外の OpenRouter は飛ばす"
-    );
+    // 外へ出さない会話は、外のモデル（DeepSeek）を名指しされても外へ送らずに断る（2026-12-04。前は DeepSeek に送ってから
+    // 0 円のモデルを探していた）。会話はローカルのモデルを選んで話す
+    assert_eq!(res.status(), StatusCode::PAYMENT_REQUIRED);
+    assert!(e.seen().is_empty(), "外へは何も送らない");
+    let rows = e.rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].note.as_deref(), Some("local_only"));
 }
 
 #[test]
