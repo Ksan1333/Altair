@@ -1,5 +1,6 @@
 //! 記憶の試験（M4-1）。モデルへの中継は、テストの中に立てる偽のサーバーで試す。
 
+use crate::ai::capability::{Fact, ModelCaps, Source};
 use crate::chat::{self, ChatLink};
 use crate::db::{NewMemory, Store};
 use crate::server::{AppState, Shared};
@@ -42,6 +43,7 @@ async fn env() -> (Shared, F) {
     let f: F = Arc::default();
     let app = Router::new()
         .route("/deepseek/chat/completions", post(completions))
+        .route("/local/chat/completions", post(completions))
         .with_state(f.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -64,6 +66,17 @@ fn system_of(body: &Value) -> String {
         .as_str()
         .unwrap_or_default()
         .to_string()
+}
+
+fn tool_names(body: &Value) -> Vec<String> {
+    body["tools"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|t| t["function"]["name"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[tokio::test]
@@ -310,6 +323,10 @@ async fn 送り先がローカルだけのリポジトリの会話では_記憶�
     .await
     .unwrap();
     assert!(!system_of(&f.lock().unwrap()[0]).contains("返事は短めがいい"));
+    assert!(
+        !tool_names(&f.lock().unwrap()[0]).iter().any(|n| n == crate::memory::TOOL),
+        "外へ出さない会話では、外のモデルに記憶を探させない"
+    );
     crate::memory::tick(&st, crate::now_ms() + crate::memory::IDLE_MS + 1_000).await;
     assert_eq!(f.lock().unwrap().len(), 1, "候補作りは頼まない");
     assert_eq!(st.store.memories().unwrap().len(), 1);
@@ -409,4 +426,211 @@ async fn ローカルのモデルで話した会話の続きはモデルを選�
     assert!(f.lock().unwrap().is_empty(), "外のモデルに 1 回も送らない");
     let rows = st.store.routing_decisions(10).unwrap();
     assert!(rows.iter().all(|r| r.1.is_none()), "選べなかったと残す");
+}
+
+fn local_with_tools(st: &Shared) {
+    let mut caps = ModelCaps::new("local/x");
+    caps.tool_calling = Fact::known(true, Source::Probe, Some(crate::now_ms()));
+    st.store
+        .put_model_caps(&caps, Source::Probe, crate::now_ms())
+        .unwrap();
+}
+
+#[tokio::test]
+async fn ローカルのモデルには道具が分かったときだけ記憶を探す道具を渡す() {
+    let (st, f) = env().await;
+    let conv = st.store.add_conversation("試し", "pc").unwrap();
+    st.store
+        .add_message(&conv.id, "user", "こんにちは", None, None, "ok")
+        .unwrap();
+    // 道具を呼べると分かるまでは渡さない
+    let (tx, _rx) = mpsc::channel(64);
+    chat::reply(&st, &conv.id, Some("local/x"), tx).await.unwrap();
+    assert!(
+        !tool_names(&f.lock().unwrap()[0])
+            .iter()
+            .any(|n| n == crate::memory::TOOL),
+        "分からないうちは渡さない"
+    );
+    local_with_tools(&st);
+    let (tx, _rx) = mpsc::channel(64);
+    chat::reply(&st, &conv.id, Some("local/x"), tx).await.unwrap();
+    assert!(
+        tool_names(&f.lock().unwrap()[1])
+            .iter()
+            .any(|n| n == crate::memory::TOOL),
+        "試して分かったら渡す"
+    );
+}
+
+#[tokio::test]
+async fn 外へ出さない会話でもローカルのモデルには記憶を探させ_外のモデルには渡さない() {
+    let (st, f) = env().await;
+    local_with_tools(&st);
+    let dir = tempfile::tempdir().unwrap();
+    let repo = st
+        .store
+        .add_repo(&crate::db::Repo {
+            destination: "local".into(),
+            ..crate::db::sample_repo(&dir.path().to_string_lossy())
+        })
+        .unwrap();
+    let conv = st.store.add_conversation("試し", "pc").unwrap();
+    st.store
+        .conn()
+        .execute(
+            "UPDATE conversations SET repo_id = ?1 WHERE id = ?2",
+            [&repo.id, &conv.id],
+        )
+        .unwrap();
+    st.store
+        .add_message(&conv.id, "user", "この現場のコードの話", None, None, "ok")
+        .unwrap();
+    let (tx, _rx) = mpsc::channel(64);
+    chat::reply(&st, &conv.id, Some("local/x"), tx).await.unwrap();
+    let names = tool_names(&f.lock().unwrap()[0]);
+    assert!(names.iter().any(|n| n == crate::memory::TOOL), "{names:?}");
+    assert!(!names.iter().any(|n| n == crate::search::TOOL), "{names:?}");
+    let (tx, _rx) = mpsc::channel(64);
+    chat::reply(
+        &st,
+        &conv.id,
+        Some(crate::opencode::config::DEFAULT_MODEL),
+        tx,
+    )
+    .await
+    .unwrap();
+    assert!(
+        !tool_names(&f.lock().unwrap()[1])
+            .iter()
+            .any(|n| n == crate::memory::TOOL),
+        "外のモデルには記憶を探させない"
+    );
+}
+
+#[test]
+fn 記憶の道具は言葉で探し_種類を絞り_秘密を返さない() {
+    let st = AppState::new(
+        Store::open_in_memory().unwrap(),
+        Settings::default(),
+        None,
+        Some("owner".into()),
+    );
+    for i in 0..12 {
+        st.store
+            .add_memory(NewMemory {
+                kind: "preference",
+                text: &format!("紅茶の話 {i}"),
+                source: "manual",
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    st.store
+        .add_memory(NewMemory {
+            kind: "decision",
+            text: "紅茶は朝に飲むと決めた",
+            source: "manual",
+            ..Default::default()
+        })
+        .unwrap();
+    st.store
+        .add_memory(NewMemory {
+            kind: "fact",
+            text: "紅茶のパスワードは hunter2hunter",
+            source: "manual",
+            ..Default::default()
+        })
+        .unwrap();
+    let (said, found) = crate::memory::tool_run(&st, r#"{"query":"紅茶"}"#);
+    assert_eq!(found.len(), 10);
+    assert!(said.contains("\"date\"") && said.contains("\"kind\""));
+    assert!(!found.iter().any(|m| m.text.contains("パスワード")));
+    let (_, decisions) =
+        crate::memory::tool_run(&st, r#"{"query":"紅茶","kind":"decision"}"#);
+    assert_eq!(decisions.len(), 1);
+    assert!(decisions.iter().all(|m| m.kind == "decision"));
+    let (err, none) = crate::memory::tool_run(&st, r#"{"query":"  "}"#);
+    assert!(err.contains("error") && none.is_empty());
+}
+
+async fn recalling(
+    State(f): State<F>,
+    axum::Json(body): axum::Json<Value>,
+) -> impl IntoResponse {
+    let has_tool_result = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["role"] == "tool");
+    f.lock().unwrap().push(body);
+    let out = if has_tool_result {
+        json!({ "choices": [{ "delta": { "content": "朝は紅茶が好きでしたね。" } }] })
+    } else {
+        json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "id": "call_m", "type": "function", "function": { "name": crate::memory::TOOL, "arguments": "{\"query\":\"紅茶\"}" } }] } }] })
+    };
+    (
+        [("content-type", "text/event-stream")],
+        format!("data: {out}\n\ndata: [DONE]\n\n"),
+    )
+}
+
+#[tokio::test]
+async fn モデルが道具で探した記憶も使った記憶として残す() {
+    let f: F = Arc::default();
+    let app = Router::new()
+        .route("/deepseek/chat/completions", post(recalling))
+        .with_state(f.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let st = AppState::new(
+        Store::open_in_memory().unwrap(),
+        Settings::default(),
+        None,
+        Some("owner".into()),
+    );
+    st.set_chat_link(Some(ChatLink {
+        base: url,
+        token: "t".into(),
+    }));
+    let tea = st
+        .store
+        .add_memory(NewMemory {
+            kind: "preference",
+            text: "朝は紅茶が好き",
+            source: "manual",
+            ..Default::default()
+        })
+        .unwrap();
+    let conv = st.store.add_conversation("試し", "pc").unwrap();
+    st.store
+        .add_message(&conv.id, "user", "前に話した飲み物を教えて", None, None, "ok")
+        .unwrap();
+    let (tx, _rx) = mpsc::channel(64);
+    chat::reply(
+        &st,
+        &conv.id,
+        Some(crate::opencode::config::DEFAULT_MODEL),
+        tx,
+    )
+    .await
+    .unwrap();
+    let bodies = f.lock().unwrap();
+    assert!(!system_of(&bodies[0]).contains("朝は紅茶"));
+    let tool_msg = bodies[1]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["role"] == "tool")
+        .unwrap();
+    assert!(
+        tool_msg["content"]
+            .as_str()
+            .unwrap()
+            .contains("朝は紅茶が好き")
+    );
+    let used = st.store.used_memories_in(&conv.id).unwrap();
+    assert_eq!(used.len(), 1);
+    assert_eq!(used[0].1.id, tea.id);
 }

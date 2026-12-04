@@ -12,12 +12,17 @@ use std::time::Duration;
 pub const IDLE_MS: i64 = 5 * 60_000;
 /// 指示に添える、検索で見つけた記憶の数
 pub const RELATED_MAX: i64 = 8;
+/// 会話のモデルが道具で探したときに返す記憶の数（MEM-03）
+pub const TOOL_MAX: i64 = 10;
 /// 1 件の長さ
 pub const TEXT_MAX: usize = 200;
 /// 1 回の候補作りで覚える数
 const CANDIDATES_MAX: usize = 3;
 
 pub const KINDS: [&str; 4] = ["preference", "decision", "fact", "project"];
+
+/// 会話のモデルに見せる、記憶を探す道具の名前
+pub const TOOL: &str = "memory_search";
 
 /// 鍵・パスワード・トークンらしい文字列を含むか（形で見分ける）
 pub fn is_secret(text: &str) -> bool {
@@ -326,6 +331,114 @@ pub fn local_only(app: &AppState, conversation_id: &str) -> bool {
         .and_then(|c| c.repo_id)
         .and_then(|r| app.store.repo(&r).ok().flatten())
         .is_some_and(|r| r.destination != "open")
+}
+
+/// モデルに見せる道具の説明（OpenAI 互換の tools）
+pub fn tool_spec() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": TOOL,
+            "description": "持ち主について覚えていることを、言葉で探す（読み取り専用）。指示に添えられた記憶で足りないときや、「覚えていない」と言う前に使う。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "探す言葉（日本語でよい。好み・決めたこと・アプリ名・人名など）" },
+                    "kind": { "type": "string", "enum": KINDS, "description": "種類を絞るときだけ指定する" }
+                },
+                "required": ["query"]
+            }
+        }
+    })
+}
+
+/// 言葉で記憶を探す（3 文字以上は全文検索、2 文字の言葉は文字の一部で探す）
+pub fn find(app: &AppState, query: &str, kind: Option<&str>, limit: i64) -> Vec<Memory> {
+    let kind = kind.filter(|k| KINDS.contains(k));
+    let mut out: Vec<Memory> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    if let Some(q) = fts_query(query) {
+        for m in app
+            .store
+            .search_memories(&q, limit * 2)
+            .unwrap_or_default()
+        {
+            take(&mut out, &mut seen, m, kind, limit);
+        }
+    }
+    for w in short_words(query) {
+        for m in app
+            .store
+            .find_memories_like(&w, limit * 2)
+            .unwrap_or_default()
+        {
+            take(&mut out, &mut seen, m, kind, limit);
+        }
+    }
+    // 3 文字に満たない言葉だけのとき（漢字 2 文字など）も探す
+    if out.is_empty() {
+        let q = query.trim();
+        if !q.is_empty() {
+            for m in app
+                .store
+                .find_memories_like(q, limit)
+                .unwrap_or_default()
+            {
+                take(&mut out, &mut seen, m, kind, limit);
+            }
+        }
+    }
+    out
+}
+
+fn take(
+    out: &mut Vec<Memory>,
+    seen: &mut std::collections::BTreeSet<i64>,
+    m: Memory,
+    kind: Option<&str>,
+    limit: i64,
+) {
+    if out.len() as i64 >= limit || kind.is_some_and(|k| m.kind != k) || is_secret(&m.text) {
+        return;
+    }
+    if seen.insert(m.id) {
+        out.push(m);
+    }
+}
+
+/// 道具の呼び出し（引数の JSON）を実行し、モデルへ返す文と、使った記憶を返す（MEM-03）
+pub fn tool_run(app: &AppState, arguments: &str) -> (String, Vec<Memory>) {
+    let v: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
+    let query = v["query"].as_str().unwrap_or_default().trim();
+    let kind = v["kind"]
+        .as_str()
+        .map(str::trim)
+        .filter(|k| !k.is_empty());
+    if query.is_empty() {
+        return (
+            json!({ "error": "探す言葉を入れてください" }).to_string(),
+            Vec::new(),
+        );
+    }
+    let found = find(app, query, kind, TOOL_MAX);
+    if found.is_empty() {
+        return (
+            json!({ "memories": [], "note": "その言葉に当たる記憶はありません" }).to_string(),
+            Vec::new(),
+        );
+    }
+    let list: Vec<Value> = found
+        .iter()
+        .map(|m| {
+            json!({
+                "id": m.id,
+                "kind": m.kind,
+                "text": m.text,
+                "date": crate::clock::ymd(m.created_ms, crate::clock::JST_MS),
+            })
+        })
+        .collect();
+    (json!({ "memories": list }).to_string(), found)
 }
 
 /// 「覚えて」：覚えて、返事の文を返す（返事の id は呼ぶ側が付ける）

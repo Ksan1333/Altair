@@ -41,7 +41,8 @@ const SYSTEM: &str = "あなたは Altair です。持ち主の自宅の PC で�
 - 分からないことは分からないと言い、確かめていないことを確かめたように言いません。\n\
 - 天気・ニュース・値段など新しい情報や、知らないことを聞かれたら、道具 web_search があれば使って調べてから答えます。\n\
 - 前の返事に「[web_search で調べた結果をもとにした返事]」とあれば、それは実際に調べて答えたものです。調べていないと言ったり、取り消したりしません。\n\
-- 物（製品・場所・料理など）を挙げて見比べる頼みや「写真を見せて」と言われたら、web_search で調べます。見つかった画像は画面に写真として出ます（画像は貼れないと言いません）。";
+- 物（製品・場所・料理など）を挙げて見比べる頼みや「写真を見せて」と言われたら、web_search で調べます。見つかった画像は画面に写真として出ます（画像は貼れないと言いません）。\n\
+- 持ち主についての記憶は、指示に添えたもの以外にもあります。関係しそうなことを聞かれて添えた記憶で足りないときや、「覚えていない」と言う前に、道具 memory_search があれば使って探します。";
 
 /// 履歴に入れる文。検索して答えた返事には、調べたことを書き添える（2026-12-01：検索して答えた次の返事で、
 /// モデルが道具を使ったことを覚えておらず「検索して確かめたものではない」と取り消した）
@@ -275,7 +276,7 @@ async fn reply_full(
         return Ok(msg);
     }
     // 固定した記憶と、関係しそうな記憶を添える（MEM-03。送り先が「ローカルだけ」の会話では添えない）
-    let used = if crate::memory::local_only(app, conversation_id) {
+    let mut used = if crate::memory::local_only(app, conversation_id) {
         Vec::new()
     } else {
         crate::memory::related(app, &last_user)
@@ -359,12 +360,17 @@ async fn reply_full(
     // 道具：Web 検索（鍵があるとき）と、作業を扱う道具（リサーチのときは渡さない。2026-12-02）
     let local_chat = crate::memory::local_only(app, conversation_id);
     // ローカルのモデルの会話・外へ出さない会話では、Web 検索を渡さない（検索の言葉が外の検索へ出るため。2026-12-04 の見直し）。
-    // 道具を呼べると確かめていないローカルのモデルには、道具を渡さない（Ollama が断る）
+    // 道具を呼べるかは能力の表で判定する（分からないもの・ローカルで試していないものには渡さない。2026-12-04）
     let local_model = model.starts_with("local/");
-    let model_tools = !local_model
-        || crate::ai::models(app)
-            .get(&model)
-            .is_some_and(|m| m.tool_calling.value == Some(true));
+    let model_tools = crate::ai::judge_in(
+        &crate::ai::models(app),
+        &model,
+        &crate::ai::capability::Needs {
+            tools: true,
+            ..Default::default()
+        },
+    )
+    .is_empty();
     if research && (local_model || local_chat) {
         return fail(
             "リサーチは外の Web 検索を使うので、この PC のモデルの会話・外へ出さない会話ではできません",
@@ -373,6 +379,10 @@ async fn reply_full(
     let mut tools: Vec<Value> = Vec::new();
     if search_key.is_some() && !local_model && !local_chat {
         tools.push(crate::search::tool_spec());
+    }
+    // 記憶を探す道具：外へ出さない会話では、ローカルのモデルにだけ渡す（記憶を外のモデルへ出さない）
+    if !research && model_tools && !(local_chat && !local_model) {
+        tools.push(crate::memory::tool_spec());
     }
     if !research && model_tools {
         tools.extend(crate::work::assist::tool_specs());
@@ -527,6 +537,15 @@ async fn reply_full(
                         }
                         Err(e) => json!({ "error": e }).to_string(),
                     }
+                }
+                (crate::memory::TOOL, _) => {
+                    let (result, found) = crate::memory::tool_run(app, &c.arguments);
+                    for m in found {
+                        if !used.iter().any(|u| u.id == m.id) {
+                            used.push(m);
+                        }
+                    }
+                    result
                 }
                 (name, _) => {
                     match crate::work::assist::run(
