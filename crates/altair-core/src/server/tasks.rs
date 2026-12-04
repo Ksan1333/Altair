@@ -273,6 +273,11 @@ fn local_merged_files(st: &AppState, t: &Task) -> Option<Vec<git::Changed>> {
     }).collect())
 }
 
+fn local_merged_diff(st: &AppState, t: &Task, path: &str) -> Option<String> {
+    let (repo, base, head) = github_target(st, t)?;
+    git::run(&repo, &["diff", &format!("{base}..{head}"), "--", path]).ok()
+}
+
 async fn github_files(st: &AppState, t: &Task) -> Option<Vec<github::GhFile>> {
     let (repo, base, head) = github_target(st, t)?;
     let key = format!("{base}...{head}");
@@ -394,13 +399,13 @@ pub async fn diff(
     let path = q.path.clone();
     let events = st.store.task_events(&id)?;
     let already_merged = merged_commit(&events).is_some();
-    let merged_target = if already_merged { github_target(&st, &t) } else { None };
-    let local = if let Some((repo, base, head)) = merged_target {
-        let path_for_git = path.clone();
-        tokio::task::spawn_blocking(move || git::run(&repo, &["diff", &format!("{base}..{head}"), "--", &path_for_git]))
+    let local = if already_merged {
+        let st2 = st.clone();
+        let task2 = t.clone();
+        let path2 = path.clone();
+        tokio::task::spawn_blocking(move || local_merged_diff(&st2, &task2, &path2))
             .await
             .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string()))?
-            .ok()
     } else { None };
     let text = if let Some(text) = local {
         text
@@ -744,6 +749,39 @@ mod tests {
         assert_eq!(path, repo_path);
         assert_eq!(base, recorded_base);
         assert_eq!(head, pushed_head);
+    }
+
+    #[test]
+    fn push済み作業のファイル一覧と差分はローカルコミット比較で上流変更を除く() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo_path = crate::git::tests::sample_repo(dir.path());
+        let base = crate::git::run(&repo_path, &["rev-parse", "HEAD"]).unwrap().trim().to_string();
+        crate::git::run(&repo_path, &["config", "user.name", "altair-test"]).unwrap();
+        crate::git::run(&repo_path, &["config", "user.email", "altair-test@example.invalid"]).unwrap();
+
+        std::fs::write(repo_path.join("upstream.txt"), "上流の変更\\n").unwrap();
+        crate::git::run(&repo_path, &["add", "upstream.txt"]).unwrap();
+        crate::git::run(&repo_path, &["commit", "--quiet", "-m", "upstream"]).unwrap();
+        std::fs::write(repo_path.join("task.txt"), "作業の変更\\n").unwrap();
+        crate::git::run(&repo_path, &["add", "task.txt"]).unwrap();
+        crate::git::run(&repo_path, &["commit", "--quiet", "-m", "task"]).unwrap();
+        let head = crate::git::run(&repo_path, &["rev-parse", "HEAD"]).unwrap().trim().to_string();
+
+        let store = crate::db::Store::open_in_memory().unwrap();
+        let repo = store.add_repo(&crate::db::sample_repo(&repo_path.to_string_lossy())).unwrap();
+        let task = store.insert_task(&Task {
+            assignee: "altair".into(), repo_id: Some(repo.id), ..Default::default()
+        }).unwrap();
+        store.add_task_event(&task.id, "stat", &json!({ "base": base })).unwrap();
+        store.add_task_event(&task.id, "merged", &json!({ "commit": head })).unwrap();
+        let app = AppState::new(store, crate::settings::Settings::default(), None, None);
+
+        let files = local_merged_files(&app, &task).unwrap();
+        assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["task.txt", "upstream.txt"]);
+        let diff = local_merged_diff(&app, &task, "task.txt").unwrap();
+        assert!(diff.contains("作業の変更"));
+        let upstream_diff = local_merged_diff(&app, &task, "upstream.txt").unwrap();
+        assert!(upstream_diff.contains("上流の変更"));
     }
 
     #[test]
