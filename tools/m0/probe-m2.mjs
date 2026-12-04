@@ -28,6 +28,14 @@ const check = (name, ok, detail) => {
   console.log(`${ok ? "OK  " : "NG  "} ${name}${detail !== undefined ? "  " + JSON.stringify(detail).slice(0, 300) : ""}`);
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// リポジトリの確認のコマンド。作業の前の確かめ（仕様書 4 章）は、手を入れる前のコードでも通ることを求めるので、
+// 作業で足すファイル（src/vega.js）ではなく元からあるものを見る。変えた中身は push 後の origin で確かめる
+const CHECK = "test -f README.md";
+
+// 短い頼み（100 文字・2 行まで）は計画を省き、文書（.txt など）だけの変更は「見てから」でも聞かずに取り込む（仕様書 4 章・6 章）。
+// 計画と取り込みの承認を通すため、3 行で頼み、コードのファイル（src/vega.js）を足させる
+const GOAL1 = "src/vega.js を新しく足してください。\n中身は Vega から任せたことが分かる 1 行の export にしてください。\n確認のコマンドが通ることを確かめてください。";
+const GOAL2 = "ゆっくり考えてください。\n急がなくてかまいません。\n終わったら知らせてください。";
 
 // ---- 偽の上流 ----
 const textOf = (m) => (typeof m.content === "string" ? m.content : (m.content ?? []).map((p) => p.text ?? "").join(""));
@@ -42,7 +50,7 @@ const mock = await startMockModel({
     const step = msgs.slice(lastUser + 1).filter((m) => m.role === "tool").length;
     const all = msgs.map(textOf).join("\n");
     if (ask.includes("計画だけを書いてください")) {
-      return { text: "1. 変えるファイル：vega.txt（新しく作る）\n2. 手順：vega.txt を書いてコミットする\n3. 確かめ方：確認のコマンドが通ること\n4. 気になること：ありません" };
+      return { text: "1. 変えるファイル：src/vega.js（新しく作る）\n2. 手順：src/vega.js を書いてコミットする\n3. 確かめ方：確認のコマンドが通ること\n4. 気になること：ありません" };
     }
     if (all.includes("ゆっくり")) {
       // 作業 2：上限まで止まったまま（見張りが止めたら返す）
@@ -51,9 +59,9 @@ const mock = await startMockModel({
     }
     const wt = systemText(body).match(/git の worktree「([^」]+)」/)?.[1];
     if (!wt) return { text: "worktree が分かりません" };
-    if (step === 0) return { toolCalls: [{ name: "write", args: { filePath: path.join(wt, "vega.txt"), content: "Vega から任せました\n" } }] };
-    if (step === 1) return { toolCalls: [{ name: "bash", args: { command: 'git add vega.txt && git commit -q -m "vega を足す"', description: "コミット" } }] };
-    return { text: "vega.txt を足してコミットしました。" };
+    if (step === 0) return { toolCalls: [{ name: "write", args: { filePath: path.join(wt, "src", "vega.js"), content: "export const vega = \"Vega から任せました\";\n" } }] };
+    if (step === 1) return { toolCalls: [{ name: "bash", args: { command: 'git add src/vega.js && git commit -q -m "vega を足す"', description: "コミット" } }] };
+    return { text: "src/vega.js を足してコミットしました。" };
   },
 });
 
@@ -67,7 +75,7 @@ git(repo, "fetch", "-q", "origin");
 const originHead0 = git(origin, "rev-parse", "main");
 
 const workRoot = path.join(out, "altair-work");
-const exe = path.join(repoRoot, "target", "debug", "examples", process.platform === "win32" ? "edit_probe.exe" : "edit_probe");
+const exe = path.join(process.env.CARGO_TARGET_DIR || path.join(repoRoot, "target"), "debug", "examples", process.platform === "win32" ? "edit_probe.exe" : "edit_probe");
 const proc = spawn(exe, [path.join(out, "altair"), mock.url, opencodeBin(), workRoot, "watch"], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
 proc.stderr.on("data", (d) => fs.appendFileSync(path.join(out, "probe-stderr.log"), d));
 const { port, ownerKey, tailscaleLogin } = await new Promise((resolve, reject) => {
@@ -93,14 +101,27 @@ const api = async (who, method, p, body) => {
   } catch {
     json = text;
   }
+  // 失敗した応答は状態と本文を残す（形の違う応答を後ろの確かめで読み違えないように）
+  if (res.status >= 400) {
+    (summary.httpErrors ??= []).push({ who, method, path: p, status: res.status, body: json });
+    console.error(`HTTP ${res.status} ${method} ${p}  ${JSON.stringify(json).slice(0, 300)}`);
+  }
   return { status: res.status, headers: res.headers, json };
+};
+/** 2xx で、オブジェクトの本文があること（なければ状態と本文を書いて止める） */
+const ok = (r, what) => {
+  if (r.status < 200 || r.status >= 300 || r.json === null || typeof r.json !== "object") {
+    throw new Error(`${what}: HTTP ${r.status} ${JSON.stringify(r.json).slice(0, 500)}`);
+  }
+  return r.json;
 };
 /** 作業が want のどれかになるまで待つ */
 const waitFor = async (id, want, ms) => {
+  if (!id) throw new Error("作業の id がありません（作業を作れていない）");
   const until = Date.now() + ms;
   let t;
   while (Date.now() < until) {
-    t = (await api("vega", "GET", `/api/tasks/${id}`)).json;
+    t = ok(await api("vega", "GET", `/api/tasks/${id}`), `作業 ${id} の詳しい情報`);
     if (want.includes(t.status)) return t;
     await sleep(500);
   }
@@ -110,7 +131,8 @@ const waitFor = async (id, want, ms) => {
 const waitNotice = async (title, ms = 40_000) => {
   const until = Date.now() + ms;
   while (Date.now() < until) {
-    const n = (await api("vega", "GET", "/api/notices")).json;
+    const n = ok(await api("vega", "GET", "/api/notices"), "知らせの履歴");
+    if (!Array.isArray(n.items)) throw new Error(`知らせの履歴の形が違います: ${JSON.stringify(n).slice(0, 300)}`);
     const hit = n.items.find((x) => x.title.includes(title));
     if (hit) return hit;
     await sleep(1000);
@@ -120,7 +142,7 @@ const waitNotice = async (title, ms = 40_000) => {
 
 try {
   // ---- PC の窓：リポジトリ（確認のコマンドあり・見てから push）とペアリング ----
-  const reg = await api("pc", "POST", "/api/repos", { path: repo, defaultBranch: "main", checkCommand: "test -f vega.txt", allowCommands: [], pushMode: "review", destination: "open" });
+  const reg = await api("pc", "POST", "/api/repos", { path: repo, defaultBranch: "main", checkCommand: CHECK, allowCommands: [], pushMode: "review", destination: "open" });
   check("PC の窓でリポジトリを登録する（確認のコマンド・見てから push）", reg.status === 201 && reg.json.pushMode === "review", reg.status);
   const code = await api("pc", "POST", "/api/pairing");
   const paired = await api("vega", "POST", "/api/pair", { code: code.json.code, name: "[端末名]" });
@@ -128,15 +150,16 @@ try {
   check("Vega をペアリングする", paired.status === 201 && vegaCookie.startsWith("altair_token="), paired.status);
 
   // ---- 作業 1 ----
-  const made = await api("vega", "POST", "/api/tasks", { kind: "edit", repoId: reg.json.id, title: "[vega を足す]", goal: "vega.txt を足してください", limitYen: 200, limitMin: 90 });
+  const made = await api("vega", "POST", "/api/tasks", { kind: "edit", repoId: reg.json.id, title: "[vega を足す]", goal: GOAL1, limitYen: 200, limitMin: 90 });
   check("Vega から上限つき（200 円・90 分）で頼むと、計画から始まる", made.status === 201 && made.json.status === "planning" && made.json.limitYen === 200 && made.json.limitMin === 90, {
     status: made.json?.status,
     limitYen: made.json?.limitYen,
     limitMin: made.json?.limitMin,
+    ...(made.status >= 300 ? { http: made.status, body: made.json } : {}),
   });
-  const id = made.json.id;
+  const id = ok(made, "作業を頼む").id;
   let t = await waitFor(id, ["plan", "failed"], 60_000);
-  check("モデルが計画を書き、計画の承認待ちになる（まだファイルは変えない）", t.status === "plan" && t.plan.includes("vega.txt") && !fs.existsSync(path.join(t.worktree, "vega.txt")), { status: t.status, plan: t.plan?.slice(0, 40) });
+  check("モデルが計画を書き、計画の承認待ちになる（まだファイルは変えない）", t.status === "plan" && t.plan.includes("src/vega.js") && !fs.existsSync(path.join(t.worktree, "src", "vega.js")), { status: t.status, plan: t.plan?.slice(0, 40) });
   const n1 = await waitNotice("計画の承認待ち");
   check("計画の承認待ちが知らせ（急ぎ）になり、Vega の知らせの履歴に出る", n1?.urgent === true && n1.link === `#/work/${id}`, n1);
 
@@ -148,15 +171,16 @@ try {
   const approved = await api("vega", "POST", `/api/tasks/${id}/plan`, { approve: true });
   check("Vega が計画を承認すると実行に進む", approved.status === 200 && ["running", "approval", "checking"].includes(approved.json.status), approved.json.status);
   t = await waitFor(id, ["review", "done", "failed", "stuck"], 120_000);
+  if (!Array.isArray(t.events)) throw new Error(`作業の詳しい情報に events がありません: ${JSON.stringify(t).slice(0, 300)}`);
   const checkEv = t.events.find((e) => e.kind === "check");
-  check("Altair が確認のコマンドを自分で回して通る", checkEv?.body?.passed === true && checkEv.body.command === "test -f vega.txt", checkEv?.body);
+  check("Altair が確認のコマンドを自分で回して通る", checkEv?.body?.passed === true && checkEv.body.command === CHECK, checkEv?.body);
   check("見てからのリポジトリなので、取り込みの承認待ちで止まり、まだ push しない", t.status === "review" && git(origin, "rev-parse", "main") === originHead0, { status: t.status, result: t.result });
   const n2 = await waitNotice("取り込みの承認待ち");
   check("取り込みの承認待ちが Vega の知らせの履歴に出る", n2?.urgent === true, n2?.title);
 
   const merged = await api("vega", "POST", `/api/tasks/${id}/merge`);
   const originHead = git(origin, "rev-parse", "main");
-  check("【M2 の条件】Vega が取り込むと、Altair が origin の main に push し、手元とそろう", merged.json.status === "done" && originHead !== originHead0 && git(origin, "show", "main:vega.txt").includes("Vega"), {
+  check("【M2 の条件】Vega が取り込むと、Altair が origin の main に push し、手元とそろう", merged.json.status === "done" && originHead !== originHead0 && git(origin, "show", "main:src/vega.js").includes("Vega"), {
     status: merged.json.status,
     result: merged.json.result,
   });
@@ -176,7 +200,7 @@ try {
   check("終わったことが Vega の知らせの履歴に出る", n3?.body.includes("push しました"), n3?.body);
 
   // ---- 作業 2：時間の上限 ----
-  const slow = await api("vega", "POST", "/api/tasks", { kind: "edit", repoId: reg.json.id, title: "[遅い作業]", goal: "ゆっくり考えてください", limitMin: 1 });
+  const slow = await api("vega", "POST", "/api/tasks", { kind: "edit", repoId: reg.json.id, title: "[遅い作業]", goal: GOAL2, limitMin: 1 });
   const sid = slow.json.id;
   await waitFor(sid, ["plan"], 60_000);
   await api("vega", "POST", `/api/tasks/${sid}/plan`, { approve: true });
