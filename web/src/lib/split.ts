@@ -80,6 +80,18 @@ export function shouldSplit(goal: string): boolean {
   return [...g].length >= SPLIT_MIN_CHARS || lines >= 2;
 }
 
+/** 作業の名前を空のまま頼んだときの題名（2026-12-04 ユーザーの希望：作業名の入力を免除）。
+ * 頼むことの最初の行の頭を使う。会話の題名（chat::title_of）と同じ長さにそろえる */
+export const TITLE_MAX_CHARS = 30;
+export function titleFromGoal(goal: string): string {
+  const line = goal
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find((l) => l.length > 0) ?? "";
+  const chars = [...line];
+  return chars.length > TITLE_MAX_CHARS ? `${chars.slice(0, TITLE_MAX_CHARS).join("")}…` : line;
+}
+
 type Fetch =(input: string, init?: RequestInit) => Promise<Response>;
 
 /** 分けるのを始める。部品が消えても続くよう、ここで待つ（画面を移っても結果は残る） */

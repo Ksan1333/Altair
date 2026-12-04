@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { clearSplit, editParts, runSplit, shouldSplit, splitSnapshot } from "./split";
+import { clearSplit, editParts, runSplit, shouldSplit, splitSnapshot, titleFromGoal } from "./split";
 
 const input = {
   repoId: "repo-1",
@@ -41,6 +41,15 @@ describe("分ける途中の状態を画面の外で持つ（画面を移って�
     resolve(new Response(JSON.stringify({ parts: [{ title: "A", goal: "a" }], notes: "" }), { status: 200 }));
     await running;
     expect(splitSnapshot()).toMatchObject({ active: false, splitting: false, parts: null });
+  });
+});
+
+describe("作業の名前を空で頼んだとき", () => {
+  it("頼むことの最初の行から題名を付ける", () => {
+    expect(titleFromGoal("README の誤字を直す")).toBe("README の誤字を直す");
+    expect(titleFromGoal("\n  おはよう\n二行目")).toBe("おはよう");
+    expect(titleFromGoal("あ".repeat(40))).toBe(`${"あ".repeat(30)}…`);
+    expect(titleFromGoal("  \n ")).toBe("");
   });
 });
 

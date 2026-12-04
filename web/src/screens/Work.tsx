@@ -10,7 +10,7 @@ import { dayGroups } from "../lib/chat";
 import { duration, isWaiting, statusLabel, tokens, yen } from "../lib/format";
 import { RUNNING, STOPPABLE, useLive } from "../lib/live";
 import { go, routeHash } from "../lib/route";
-import { clearSplit, editParts, runSplit, shouldSplit, splitSnapshot, useSplit } from "../lib/split";
+import { clearSplit, editParts, runSplit, shouldSplit, splitSnapshot, titleFromGoal, useSplit } from "../lib/split";
 import type { Repo, Spend, Task } from "../lib/types";
 import { useData } from "../lib/useData";
 import { RepoManager } from "./Settings";
@@ -419,6 +419,8 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
   const limitBody = () => ({ limitYen: limitYen.trim() ? Number(limitYen) : undefined, limitMin: limitMin.trim() ? Number(limitMin) : undefined });
   const [start, setStart] = useState<"now" | "offpeak" | "at">("now");
   const [startAt, setStartAt] = useState("");
+  // 長い頼みでも自動で分けず、1 つの作業として頼む（2026-12-04 ユーザーの希望）
+  const [noSplit, setNoSplit] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const repo = list.find((r) => r.id === repoId) ?? list[0];
@@ -446,13 +448,15 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!repo || s.splitting) return;
+    if (!repo || s.splitting || !goal.trim()) return;
     setError("");
+    // 作業の名前は空でよい。空なら頼むことの最初の行から付ける（2026-12-04 ユーザーの希望）
+    const titleText = title.trim() || titleFromGoal(goal);
     // ボタンは「頼む」1 つ。今すぐ頼む長い頼みは、先に分けさせる（2026-12-03 ユーザーの希望。2026-12-04 から分けるのもふだんのモデル）。
-    // 2 つ以上に分かれたら分け方を見せて確かめ、1 つならそのまま頼む。分けられなかったときも、そのまま 1 つで頼む
+    // 「分けずに依頼する」に印が付いていれば分けない。2 つ以上に分かれたら分け方を見せて確かめ、1 つならそのまま頼む
     let fallback = "";
-    if (start === "now" && shouldSplit(goal)) {
-      await runSplit({ repoId: repo.id, goal: goal.trim(), title: title.trim(), limitYen, limitMin });
+    if (start === "now" && !noSplit && shouldSplit(goal)) {
+      await runSplit({ repoId: repo.id, goal: goal.trim(), title: titleText, limitYen, limitMin });
       const r = splitSnapshot();
       if (!r.active) return; // 分けている間に閉じた
       if (r.parts && r.parts.length > 1) return; // 分け方を確かめる枠に替わる
@@ -461,7 +465,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
     }
     setBusy(true);
     try {
-      const t = await api<Task>("/api/tasks", { method: "POST", body: { kind: "edit", repoId: repo.id, title: title.trim(), goal: goal.trim(), ...limitBody(), start, startAtMs: start === "at" ? new Date(startAt).getTime() : undefined } });
+      const t = await api<Task>("/api/tasks", { method: "POST", body: { kind: "edit", repoId: repo.id, title: titleText, goal: goal.trim(), ...limitBody(), start, startAtMs: start === "at" ? new Date(startAt).getTime() : undefined } });
       toast({ text: t.status === "queued" ? `「${t.title}」を予約しました` : `「${t.title}」を頼みました${fallback}` });
       live.reload();
       onClose();
@@ -542,16 +546,16 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
                 {repo && repo.destination !== "open" && <span className="sub">このリポジトリは送り先が「{repo.destination === "local" ? "ローカルだけ" : "記録を残さない所だけ"}」なので、外部のモデルには頼めません（ローカルのモデルは M2 から）。</span>}
               </label>
               <label className="field">
-                <span>作業の名前</span>
-                <input value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} autoFocus placeholder="例：設定画面に書き出しボタンを足す" />
+                <span>作業の名前（空でよい）</span>
+                <input value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} placeholder="空なら「頼むこと」の最初の行から付けます" />
               </label>
               <label className="field">
                 <span>頼むこと</span>
-                <textarea value={goal} rows={4} maxLength={4000} onChange={(e) => setGoal(e.target.value)} placeholder="何をしてほしいか、終わりの形（どうなったら終わりか）" />
-                <span className="sub">長い頼みや何行もある頼みは、今すぐ頼むとき、Altair が作業に分けます（分けるのにモデルを 1 回使います）。2 つ以上に分かれたら分け方を見せ、上から順に進めます。</span>
+                <textarea value={goal} rows={4} maxLength={4000} onChange={(e) => setGoal(e.target.value)} autoFocus placeholder="何をしてほしいか、終わりの形（どうなったら終わりか）" />
+                <span className="sub">長い頼みや何行もある頼みは、今すぐ頼むとき、Altair が作業に分けます（分けるのにモデルを 1 回使います）。2 つ以上に分かれたら分け方を見せ、上から順に進めます。分けたくないときは、下の「分けずに依頼する」に印を付けてください。</span>
               </label>
               <fieldset className="field">
-                <legend>1 つの作業の上限</legend>
+                <legend>1 つの作業の上限（空でよい）</legend>
                 <div className="limit-fields">
                   <label>
                     <input type="number" inputMode="numeric" min={1} max={100000} value={limitYen} onChange={(e) => setLimitYen(e.target.value)} placeholder={String(spend.data?.budget.taskYen ?? 30)} aria-label="金額の上限（円）" />
@@ -583,6 +587,12 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
                 {start === "offpeak" && <span className="sub">DeepSeek の混む時間帯（平日の 10〜13 時・15〜19 時）を避けて始めます。いま空いていれば、すぐ始めます。</span>}
                 {start === "at" && <input type="datetime-local" aria-label="始める日時" value={startAt} onChange={(e) => setStartAt(e.target.value)} />}
               </fieldset>
+              {start === "now" && (
+                <label className="radio">
+                  <input type="checkbox" checked={noSplit} onChange={(e) => setNoSplit(e.target.checked)} />
+                  分けずに依頼する
+                </label>
+              )}
               {(error || s.error) && (
                 <p className="error" role="alert">
                   {error || s.error}
@@ -591,7 +601,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
             </>
           )}
           <div className="form-actions">
-            <button type="submit" className="btn primary" disabled={busy || splitting || !repo || !title.trim() || !goal.trim() || (start === "at" && !startAt)}>
+            <button type="submit" className="btn primary" disabled={busy || splitting || !repo || !goal.trim() || (start === "at" && !startAt)}>
               {splitting ? "分けるか見ています…" : busy ? "頼んでいます" : start === "now" ? "頼む" : "予約する"}
             </button>
             <button type="button" className="btn" onClick={onClose}>
