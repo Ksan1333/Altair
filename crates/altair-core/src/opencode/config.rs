@@ -351,22 +351,14 @@ pub fn glob(pattern: &str, text: &str) -> bool {
 
 /// 1 つの道具の、聞く形（そのまま・後ろに続く・`.exe` 付き・パス付き・環境変数の前置き）
 fn tool_globs(t: &str) -> Vec<String> {
+    // OpenCode の設定は環境変数で渡すので（Windows の上限は約 32,000 文字）、形は少なくする（2026-12-04。
+    // パス付き・前置きなしの形まで並べたら 64,000 文字を超え、作業用ユーザーで起こせなくなった）
     let mut out = vec![t.to_string(), format!("{t} *")];
-    let single = !t.contains(' ');
-    if single {
-        for name in [t.to_string(), format!("{t}.exe")] {
-            if name != t {
-                out.push(name.clone());
-                out.push(format!("{name} *"));
-            }
-            for sep in ["/", "\\"] {
-                out.push(format!("*{sep}{name}"));
-                out.push(format!("*{sep}{name} *"));
-            }
-        }
+    if !t.contains(' ') {
+        out.push(format!("{t}.exe *"));
+        out.push(format!("*/{t} *"));
     }
     // 環境変数を前に付けても聞く（`FOO=1 rm …`）
-    out.push(format!("*=* {t}"));
     out.push(format!("*=* {t} *"));
     // PowerShell の名前は大文字・小文字のどちらでも書ける（OpenCode の照合が区別しても聞くように）
     if t.chars().any(char::is_uppercase) {
@@ -452,8 +444,11 @@ pub fn permission(webfetch: &str, isolated: bool) -> Value {
         bash.insert((*c).into(), json!("allow"));
         bash.insert(format!("{c} *"), json!("allow"));
     }
-    for (r, _) in ask_rules() {
-        bash.insert(r, json!("ask"));
+    // 既定が「聞く」なら、聞く規則は要らない（設定を短く保つ）
+    if isolated {
+        for (r, _) in ask_rules() {
+            bash.insert(r, json!("ask"));
+        }
     }
     for c in ALWAYS_DENY {
         bash.insert((*c).into(), json!("deny"));
@@ -673,8 +668,8 @@ pub fn opencode_config(
         "enabled_providers": enabled,
         "instructions": instructions,
         "provider": provider,
-        // 全体の規則も同じにして、既定の build などのエージェントでも緩くならないようにする
-        "permission": permission.clone(),
+        // 全体の規則は「聞く」が既定の短い形（既定の build などのエージェントでも緩くならない。危ないものの一覧は Altair のエージェントだけに入れて、設定を短く保つ）
+        "permission": crate::opencode::config::permission(webfetch, false),
         "agent": {
             "altair": {
                 "description": "Altair から頼まれた作業（作業用の worktree の中だけ）",
@@ -799,10 +794,7 @@ mod tests {
             ("powershell.exe -Command Get-ChildItem", "別のシェル"),
             ("cmd.exe //c dir", "別のシェル"),
             ("/usr/bin/rm -rf x", "消します"),
-            (
-                "C:/Windows/System32/taskkill.exe /F /IM node.exe",
-                "プロセス",
-            ),
+            ("taskkill.exe /F /IM node.exe", "プロセス"),
             ("REMOVE-ITEM -Recurse x", "消します"),
             ("bash -lc 'rm -rf x'", "別のシェル"),
             ("eval \"$X\"", "別のシェル"),
@@ -885,7 +877,10 @@ mod tests {
         assert_eq!(c["enabled_providers"], json!(["deepseek"]));
         assert_eq!(c["default_agent"], "altair");
         assert_eq!(c["snapshot"], false);
-        assert_eq!(c["agent"]["altair"]["permission"], c["permission"]);
+        // 全体は「聞く」が既定の短い形、Altair のエージェントは作業用ユーザーなら危ないものだけ聞く形
+        assert_eq!(c["permission"]["bash"]["*"], "ask");
+        assert_eq!(c["permission"]["bash"]["git push *"], "deny");
+        assert_eq!(c["agent"]["altair"]["permission"]["bash"]["*"], "allow");
         // 計画のエージェントは書けず、コマンドも git の読むものだけ
         let plan = &c["agent"]["altair-plan"]["permission"];
         assert_eq!(plan["edit"]["*"], "deny");
@@ -919,5 +914,16 @@ mod tests {
         assert_eq!(m["context"], 32_768);
         assert_eq!(m["output"], LOCAL_OUTPUT_LIMIT);
         assert_eq!(c["provider"]["local"]["options"]["apiKey"], "token");
+    }
+}
+#[cfg(test)]
+mod size_tests {
+    /// OpenCode の設定は環境変数で渡す。Windows の環境変数の上限（約 32,000 文字。ほかの変数の分も要る）より十分小さく保つ
+    /// （2026-12-04：64,454 文字になり、作業用ユーザーで「パラメーターが間違っています」と起こせなくなった）
+    #[test]
+    fn 設定は環境変数の上限より十分小さい() {
+        let c =
+            super::opencode_config(&[], super::DEFAULT_MODEL, &[], "ask", &[], true).to_string();
+        assert!(c.len() < 24_000, "{}", c.len());
     }
 }
