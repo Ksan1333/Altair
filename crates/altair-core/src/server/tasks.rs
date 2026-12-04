@@ -262,7 +262,7 @@ fn local_merged_files(st: &AppState, t: &Task) -> Option<Vec<git::Changed>> {
     let (repo, base, head) = github_target(st, t)?;
     let output = git::run(&repo, &["diff", "--numstat", &format!("{base}..{head}")]).ok()?;
     Some(output.lines().filter_map(|line| {
-        let mut fields = line.splitn(3, '\\t');
+        let mut fields = line.splitn(3, '\t');
         let (added, removed, path) = (fields.next()?, fields.next()?, fields.next()?);
         Some(git::Changed {
             path: path.to_string(),
@@ -327,7 +327,10 @@ pub async fn detail(
     let task_events = st.store.task_events(&id)?;
     let already_merged = merged_commit(&task_events).is_some();
     let files = if already_merged {
-        github_files(&st, &t).await.map(|f| changed_from_github(&f))
+        match local_merged_files(&st, &t) {
+            Some(files) => Some(files),
+            None => github_files(&st, &t).await.map(|f| changed_from_github(&f)),
+        }
     } else {
         match (&t.worktree, &t.base_commit) {
             (Some(wt), Some(base)) if PathBuf::from(wt).is_dir() => match worktree_of(&st, &t, wt) {
