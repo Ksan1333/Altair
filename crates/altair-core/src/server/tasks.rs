@@ -12,7 +12,10 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 fn view(st: &AppState, t: &Task) -> Value {
     let rate = st.settings().yen_per_usd;
@@ -59,17 +62,33 @@ pub async fn list(
     Query(q): Query<ListQuery>,
 ) -> ApiResult<Json<Value>> {
     let tasks = st.store.tasks(q.assignee.as_deref(), q.status.as_deref())?;
-    // 規模（変えた行・使ったトークン）は git を読むので、別のスレッドで作る
+    // 規模（変えた行・使ったトークン）は git を読むので、別のスレッドで作る。
+    // git は 1 つの worktree で 0.3〜0.6 秒かかるので、数え直すものは並べて同時に数える（覚えた分は数えない）
     let st2 = st.clone();
     let views = tokio::task::spawn_blocking(move || {
-        tasks
-            .iter()
-            .map(|t| {
-                let mut v = view(&st2, t);
-                scale(&st2, t, &mut v);
-                v
-            })
-            .collect::<Vec<_>>()
+        let per = tasks.len().div_ceil(LIST_THREADS).max(1);
+        std::thread::scope(|s| {
+            let handles: Vec<_> = tasks
+                .chunks(per)
+                .map(|chunk| {
+                    let st = &st2;
+                    s.spawn(move || {
+                        chunk
+                            .iter()
+                            .map(|t| {
+                                let mut v = view(st, t);
+                                scale(st, t, &mut v);
+                                v
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().unwrap_or_default())
+                .collect::<Vec<_>>()
+        })
     })
     .await
     .map_err(ApiError::internal)?;
@@ -96,15 +115,15 @@ fn scale(st: &AppState, t: &Task, v: &mut Value) {
             .map(|(_, _, b)| b.clone())
     } else {
         let live = match (&t.worktree, &t.base_commit) {
-            (Some(wt), Some(base)) if PathBuf::from(wt).is_dir() => {
-                worktree_of(st, t, wt).and_then(|w| git::changed_files(&w, base).ok())
-            }
+            (Some(wt), Some(base)) if PathBuf::from(wt).is_dir() => live_lines(t, || {
+                worktree_of(st, t, wt)
+                        .and_then(|w| git::changed_files(&w, base).ok())
+                        .map(|f| json!({ "files": f.len(), "added": f.iter().filter_map(|c| c.added).sum::<u64>(), "removed": f.iter().filter_map(|c| c.removed).sum::<u64>() }))
+            }),
             _ => None,
         };
         match live {
-            Some(f) => Some(
-                json!({ "files": f.len(), "added": f.iter().filter_map(|c| c.added).sum::<u64>(), "removed": f.iter().filter_map(|c| c.removed).sum::<u64>() }),
-            ),
+            Some(f) => Some(f),
             None => events
                 .iter()
                 .rev()
@@ -113,6 +132,43 @@ fn scale(st: &AppState, t: &Task, v: &mut Value) {
         }
     };
     v["lines"] = json!(lines);
+}
+
+/// 数えた行数を覚える（作業 → (状態, 更新の時刻, 数えた時, 行数)）。
+/// 画面は 4 秒ごとに一覧を読むので、毎回 git で数えると、残した worktree が多いと 1 回に何秒もかかる（2026-12-04）
+type LinesMemo = HashMap<String, (String, i64, Instant, Option<Value>)>;
+static LINES: LazyLock<Mutex<LinesMemo>> = LazyLock::new(Mutex::default);
+/// 一覧を作るときに同時に使うスレッドの数（git を同時に動かす数）
+const LIST_THREADS: usize = 8;
+/// 動いている作業（中身が変わる）の行数を数え直す間
+const LIVE_LINES_TTL: Duration = Duration::from_secs(20);
+/// 中身が変わる状態（モデルか確認が動いている）。ほかの状態（失敗・中断・止めて聞いているなど）は状態が変わるまで数え直さない
+const MOVING: &[&str] = &["planning", "running", "approval", "checking", "merging"];
+
+fn live_lines(t: &Task, count: impl FnOnce() -> Option<Value>) -> Option<Value> {
+    let fresh = |(status, updated, at, _): &(String, i64, Instant, Option<Value>)| {
+        *status == t.status
+            && *updated == t.updated_ms
+            && (!MOVING.contains(&t.status.as_str()) || at.elapsed() < LIVE_LINES_TTL)
+    };
+    if let Some(hit) = LINES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&t.id)
+        .filter(|e| fresh(e))
+    {
+        return hit.3.clone();
+    }
+    let v = count();
+    let mut memo = LINES.lock().unwrap_or_else(|e| e.into_inner());
+    if memo.len() > 500 {
+        memo.clear();
+    }
+    memo.insert(
+        t.id.clone(),
+        (t.status.clone(), t.updated_ms, Instant::now(), v.clone()),
+    );
+    v
 }
 
 #[derive(Deserialize)]
@@ -903,5 +959,34 @@ mod tests {
             }
         );
         assert_eq!((f[1].added, f[1].removed), (Some(0), Some(0)));
+    }
+}
+
+#[cfg(test)]
+mod lines_tests {
+    use super::*;
+
+    #[test]
+    fn 終わった作業の行数は状態が変わるまで数え直さない() {
+        let mut t = Task {
+            id: format!("lines-{}", crate::now_ms()),
+            status: "failed".into(),
+            updated_ms: 1,
+            ..Default::default()
+        };
+        let n = std::cell::Cell::new(0);
+        let count = || {
+            n.set(n.get() + 1);
+            Some(json!({ "files": n.get() }))
+        };
+        assert_eq!(live_lines(&t, count), Some(json!({ "files": 1 })));
+        assert_eq!(live_lines(&t, count), Some(json!({ "files": 1 })));
+        assert_eq!(n.get(), 1, "失敗した作業は数え直さない");
+        // 再開して動き出したら数え直す（20 秒の間は覚えた分）
+        t.status = "running".into();
+        t.updated_ms = 2;
+        assert_eq!(live_lines(&t, count), Some(json!({ "files": 2 })));
+        assert_eq!(live_lines(&t, count), Some(json!({ "files": 2 })));
+        assert_eq!(n.get(), 2);
     }
 }
