@@ -126,8 +126,6 @@ fn originが進んでいたらrebaseしてからpushする() {
     // rebase 後の基点（FETCH_HEAD）から見ると、上流の other.txt は成果に含まれない。
     let task_only = git::run_wt(&r.w, &["diff", "--name-only", "FETCH_HEAD", "HEAD"]).unwrap();
     assert_eq!(task_only.lines().collect::<Vec<_>>(), vec!["mine.txt"]);
-    let task_only = git::run_wt(&r.w, &["diff", "--name-only", "FETCH_HEAD", "HEAD"]).unwrap();
-    assert_eq!(task_only.lines().collect::<Vec<_>>(), vec!["mine.txt"]);
 }
 
 #[test]
