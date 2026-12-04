@@ -6,6 +6,7 @@ mod artifacts;
 mod conversations;
 mod devices;
 mod memories;
+mod models;
 mod notices;
 mod repos;
 mod subscriptions;
@@ -52,6 +53,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0012_task_transcripts.sql"),
     include_str!("../../migrations/0013_task_batch_original.sql"),
     include_str!("../../migrations/0014_usage_task_index.sql"),
+    include_str!("../../migrations/0015_model_capabilities.sql"),
 ];
 
 /// DB。1 つの接続を Mutex で守って使う（Altair の書き込みは少ないので、これで足りる）

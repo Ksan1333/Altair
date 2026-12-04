@@ -15,6 +15,7 @@
 //! - [`opencode`]：OpenCode（1.19.6）を子プロセスで動かし、V1 の API と出来事の流れでつなぐ。承認の記録
 
 pub mod acl;
+pub mod ai;
 pub mod artifact;
 #[cfg(test)]
 mod artifact_tests;
