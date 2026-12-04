@@ -494,7 +494,7 @@ async fn prepare_and_prompt(
         .set_task_work(&task.id, &dir, &branch, &base, Some(&session))
         .map_err(|e| e.to_string())?;
     app.store
-        .add_task_event(&task.id, "started", &json!({ "model": format!("{}/{}", model.0, model.1), "branch": branch, "worktree": dir }))
+        .add_task_event(&task.id, "started", &json!({ "model": format!("{}/{}", model.0, model.1), "branch": branch, "worktree": dir, "planning": task.status == "planning" }))
         .map_err(|e| e.to_string())?;
     let rules = read_common_rules(app.common_rules().as_deref());
     let mut system = system_text(repo, &wt, &branch, rules.as_deref());
@@ -832,9 +832,9 @@ fn on_idle(app: &Shared, task_id: &str) -> crate::Result<bool> {
             };
             if unchanged {
                 // 0 円のモデルで動いていたなら、そう書く（2026-12-03：残高切れで小さいモデルに回ったのに、理由が見えなかった）
-                let calls = s
-                    .task_calls_since(task_id, t.updated_ms, 8)
-                    .unwrap_or_default();
+                // 実行を始めた（再開した）ときから見る（承認などで updated_ms は進むので、それより前の呼び出しを落とさない）
+                let since = run_started(&s.task_events(task_id).unwrap_or_default(), t.created_ms);
+                let calls = s.task_calls_since(task_id, since, 8).unwrap_or_default();
                 let msg = match fallback_note(&t.model, &calls) {
                     Some(note) => format!(
                         "{note}が、何も変えずに終わりました。0 円のモデルでは作業をこなせないことがあります。いつものモデルが使えるようにしてから頼み直してください"
@@ -968,6 +968,17 @@ pub async fn stop(app: &Shared, task_id: &str) -> Result<Task, WorkError> {
         .ok_or_else(|| WorkError::NotFound("その作業はありません".into()))
 }
 
+/// 捨てられない状態（Altair が確認のコマンド・取り込みを動かしている）
+const NOT_DISCARDABLE: &[&str] = &["checking", "merging"];
+
+fn not_discardable(status: &str) -> String {
+    if status == "merging" {
+        "取り込み（push）の途中なので捨てられません。終わってから捨ててください".into()
+    } else {
+        "確認のコマンドを動かしている途中なので捨てられません。終わってから捨ててください".into()
+    }
+}
+
 /// 捨てる（止めてから worktree とブランチを消す。作業と使った金額の記録は残す）
 pub async fn discard(app: &Shared, task_id: &str) -> Result<Task, WorkError> {
     let t = app
@@ -980,44 +991,71 @@ pub async fn discard(app: &Shared, task_id: &str) -> Result<Task, WorkError> {
             "捨てられるのは Altair の作業だけです".into(),
         ));
     }
-    talk::snapshot(app, &t).await;
-    if LIVE_OR_PAUSED.contains(&t.status.as_str()) {
-        stop(app, task_id).await?;
+    // Altair が確認のコマンドや push を動かしている間は消さない（push の途中で worktree が消える）
+    if NOT_DISCARDABLE.contains(&t.status.as_str()) {
+        return Err(WorkError::Refused(not_discardable(&t.status)));
     }
     let repo = t
         .repo_id
         .as_deref()
         .and_then(|id| app.store.repo(id).ok().flatten());
-    let mut removed = false;
-    match (repo, t.worktree.clone(), t.branch.clone()) {
-        (Some(repo), Some(wt), Some(branch)) => {
-            let path = checked_source(app, &repo).map_err(WorkError::Failed)?;
-            tokio::task::spawn_blocking(move || {
-                crate::git::remove_worktree(&path, Path::new(&wt), &branch)
-            })
-            .await
-            .map_err(|e| WorkError::Failed(e.to_string()))?
-            .map_err(|e| WorkError::Failed(format!("worktree を消せません: {e}")))?;
-            app.store.clear_task_worktree(task_id).map_err(fail)?;
-            removed = true;
+    // 先に消せるかを決める。消えていないのに「捨てた」と言わない
+    let target = match (repo, t.worktree.clone(), t.branch.clone()) {
+        (Some(repo), Some(wt), Some(branch)) if Path::new(&wt).exists() => {
+            Some((checked_source(app, &repo).map_err(WorkError::Failed)?, wt, branch))
         }
-        // リポジトリが引けないと、どの git から消すか決められない。消えていないのに「捨てた」と言わない
-        (None, Some(wt), _) if Path::new(&wt).exists() => {
+        (repo, Some(wt), branch) if Path::new(&wt).exists() => {
+            let why = if repo.is_none() {
+                "この作業のリポジトリが登録されていない"
+            } else if branch.is_none() {
+                "この作業のブランチの記録がない"
+            } else {
+                "worktree の場所を確かめられない"
+            };
             return Err(WorkError::Refused(format!(
-                "この作業のリポジトリが登録されていないので、worktree（{wt}）を消せません。フォルダーを確かめてから手で消してください"
+                "{why}ので、worktree（{wt}）を消せません。フォルダーを確かめてから手で消してください"
             )));
         }
-        _ => {}
-    }
-    // push 済み（done）の作業は、捨てても「終わり」のまま（取り込んだ事実を「やめた」に書き換えない）
-    let status = if t.status == "done" {
-        "done"
-    } else {
-        "canceled"
+        _ => None,
     };
-    app.store
-        .set_task_status(task_id, status, &[], None)
-        .map_err(fail)?;
+    talk::snapshot(app, &t).await;
+    if LIVE_OR_PAUSED.contains(&t.status.as_str()) {
+        stop(app, task_id).await?;
+    }
+    // 止めたあとの状態から「やめた」にする（その間に取り込みが始まっていたら消さない）。
+    // push 済み（done）の作業は、捨てても「終わり」のまま（取り込んだ事実を書き換えず、更新時刻も動かさない）
+    let now = app
+        .store
+        .task(task_id)
+        .map_err(fail)?
+        .ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
+    if NOT_DISCARDABLE.contains(&now.status.as_str()) {
+        return Err(WorkError::Refused(not_discardable(&now.status)));
+    }
+    if now.status != "done"
+        && !app
+            .store
+            .set_task_status(task_id, "canceled", &[now.status.as_str()], None)
+            .map_err(fail)?
+    {
+        return Err(WorkError::Refused(
+            "捨てる間に作業の状態が変わりました。もう一度試してください".into(),
+        ));
+    }
+    let mut removed = false;
+    if let Some((path, wt, branch)) = target {
+        tokio::task::spawn_blocking(move || {
+            crate::git::remove_worktree(&path, Path::new(&wt), &branch)
+        })
+        .await
+        .map_err(|e| WorkError::Failed(e.to_string()))?
+        .map_err(|e| WorkError::Failed(format!("worktree を消せません: {e}")))?;
+        removed = true;
+    }
+    // 消したか、もとから場所がなかった参照は外す
+    if t.worktree.is_some() {
+        app.store.clear_task_worktree(task_id).map_err(fail)?;
+    }
     let _ = app.store.add_task_event(
         task_id,
         "discarded",

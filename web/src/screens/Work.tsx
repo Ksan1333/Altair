@@ -60,7 +60,7 @@ export function taskMenu(t: Task, reload: () => void, toast: ReturnType<typeof u
       disabled: !t.worktree || !["stuck", "interrupted", "review", "failed"].includes(t.status),
       onSelect: () => void post(`/api/tasks/${t.id}/claude`, CLAUDE_OK),
     },
-    { label: "捨てる（worktree も消す）", danger: true, disabled: !t.worktree, onSelect: () => void post(`/api/tasks/${t.id}/discard`, "捨てました") },
+    { label: "捨てる（worktree も消す）", danger: true, disabled: !t.worktree || t.status === "merging" || t.status === "checking", onSelect: () => void post(`/api/tasks/${t.id}/discard`, "捨てました") },
   ];
 }
 

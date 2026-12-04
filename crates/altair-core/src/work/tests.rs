@@ -1150,8 +1150,9 @@ async fn 会話の道具は作業を一覧し_ローカルだけのリポジト�
 }
 
 #[tokio::test]
-async fn 見張りは古い失敗やpush済みのworktreeとdbの参照を残す() {
-    // 2026-12-04 から、worktree を消すのは持ち主の「捨てる」だけ（見張りは消さない）
+async fn 時間の見張りは古い失敗やpush済みのworktreeとdbの参照を残す() {
+    // 2026-12-04 から、worktree を消すのは持ち主の「捨てる」だけ（見張りは消さない）。
+    // 見張りのうち worktree に触れうるのは時間の見張り（limits::tick）だけ。ほか（知らせ・予約・記憶）は worktree を消す道を持たない
     let dir = tempfile::tempdir().unwrap();
     let (st, repo) = app_with(dir.path(), "open");
     let old = crate::now_ms() - 10 * 24 * 60 * 60 * 1000;
@@ -1286,6 +1287,64 @@ async fn 失敗した作業を捨てるとworktreeとブランチを消してや
     assert!(!wt.exists());
     let left = crate::git::run(Path::new(&repo.path), &["branch", "--list", "altair/f1"]).unwrap();
     assert!(left.trim().is_empty(), "{left}");
+}
+
+#[tokio::test]
+async fn 取り込みや確認の途中は捨てずに断り_worktreeも状態も変えない() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    for (i, status) in ["merging", "checking"].into_iter().enumerate() {
+        let branch = format!("altair/busy{i}");
+        let wt = dir.path().join(format!("busy{i}"));
+        let base =
+            crate::git::add_worktree(Path::new(&repo.path), &repo.default_branch, &wt, &branch)
+                .unwrap();
+        let t = st
+            .store
+            .insert_task(&Task {
+                title: "[途中の作業]".into(),
+                assignee: "altair".into(),
+                status: status.into(),
+                repo_id: Some(repo.id.clone()),
+                worktree: Some(wt.to_string_lossy().into_owned()),
+                branch: Some(branch),
+                base_commit: Some(base),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(
+            matches!(discard(&st, &t.id).await, Err(WorkError::Refused(_))),
+            "{status}"
+        );
+        let saved = st.store.task(&t.id).unwrap().unwrap();
+        assert_eq!(saved.status, status);
+        assert!(saved.worktree.is_some() && wt.exists());
+    }
+}
+
+#[tokio::test]
+async fn ブランチの記録がなくworktreeがあれば捨てたことにしない() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    let wt = dir.path().join("nobranch");
+    std::fs::create_dir_all(&wt).unwrap();
+    let t = st
+        .store
+        .insert_task(&Task {
+            title: "[ブランチのない作業]".into(),
+            assignee: "altair".into(),
+            status: "failed".into(),
+            repo_id: Some(repo.id.clone()),
+            worktree: Some(wt.to_string_lossy().into_owned()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(matches!(
+        discard(&st, &t.id).await,
+        Err(WorkError::Refused(_))
+    ));
+    assert_eq!(st.store.task(&t.id).unwrap().unwrap().status, "failed");
+    assert!(wt.exists());
 }
 
 fn call(provider: &str, model: &str, status: &str, note: Option<&str>) -> crate::db::CallRow {
