@@ -127,6 +127,49 @@ pub fn url_is_safe(url: &str) -> bool {
             .any(|c| matches!(c, '"' | '&' | '|' | '^' | '<' | '>' | '%'))
 }
 
+/// 本物の環境変数（展開に渡す）。読めない名前・値は飛ばす。
+/// 本物の環境変数を読むのはここだけ（展開そのものは [`expand`] の純粋な関数）。
+pub fn env_vars() -> BTreeMap<String, String> {
+    std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect()
+}
+
+/// 開く対象を起動する（待たない）。URL は安全なものだけ `cmd /c start` で開く。
+pub fn open_target(target: &LaunchTarget) -> Result<(), String> {
+    match target {
+        LaunchTarget::Url(url) => {
+            if !url_is_safe(url) {
+                return Err("この URL は開けません".into());
+            }
+            let comspec = std::env::var("ComSpec")
+                .or_else(|_| std::env::var("SystemRoot").map(|r| format!(r"{r}\System32\cmd.exe")))
+                .unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
+            let mut c = std::process::Command::new(comspec);
+            c.args(["/c", "start", "", url.as_str()])
+                .stdin(std::process::Stdio::null());
+            // cmd の黒い窓を一瞬でも出さない（ブラウザーの窓は start が別に開く）
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                c.creation_flags(0x0800_0000);
+            }
+            c.spawn()
+                .map_err(|e| format!("ブラウザーを開けません: {e}"))?;
+        }
+        LaunchTarget::Path(exe) => {
+            let mut c = std::process::Command::new(exe);
+            if let Some(dir) = exe.parent() {
+                c.current_dir(dir);
+            }
+            c.stdin(std::process::Stdio::null())
+                .spawn()
+                .map_err(|e| format!("アプリを起動できません: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
 /// catalog.json を読んで一覧にする。見つからない・読めない・形が違うときは空と理由を返す。ファイルは書き換えない。
 pub fn list(home: &Path, vars: &BTreeMap<String, String>) -> (Vec<CatalogApp>, Option<String>) {
     let path = catalog_path(home);

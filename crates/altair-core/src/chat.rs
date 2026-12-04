@@ -310,6 +310,8 @@ async fn reply_full(
     if !research {
         system.push('\n');
         system.push_str(crate::work::assist::SYSTEM_LINE);
+        system.push('\n');
+        system.push_str(crate::apps::SYSTEM_LINE);
     }
     if let Some(block) = crate::memory::system_block(&used) {
         system.push('\n');
@@ -386,6 +388,7 @@ async fn reply_full(
     }
     if !research && model_tools {
         tools.extend(crate::work::assist::tool_specs());
+        tools.extend(crate::apps::tool_specs());
     }
     let mut searches = 0usize;
     let started = crate::now_ms();
@@ -546,6 +549,9 @@ async fn reply_full(
                         }
                     }
                     result
+                }
+                (crate::apps::LIST | crate::apps::OPEN, _) => {
+                    crate::apps::tool_run(app, &c.name, &c.arguments)
                 }
                 (name, _) => {
                     match crate::work::assist::run(

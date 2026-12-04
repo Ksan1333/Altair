@@ -16,6 +16,7 @@
 
 pub mod acl;
 pub mod ai;
+pub mod apps;
 pub mod artifact;
 #[cfg(test)]
 mod artifact_tests;
