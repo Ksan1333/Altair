@@ -696,6 +696,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn 自動整理はindexの特殊状態やlockがあれば削除しない() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = sample_repo(dir.path());
+        let wt = dir.path().join("work").join("special-index");
+        add_worktree(&repo, "main", &wt, "altair/special-index").unwrap();
+        let w = worktree(&common_dir(&repo).unwrap(), &wt).unwrap();
+
+        run_wt(&w, &["update-index", "--assume-unchanged", "README.md"]).unwrap();
+        assert!(remove_worktree_if_clean(&repo, &wt, "altair/special-index").is_err());
+        run_wt(&w, &["update-index", "--no-assume-unchanged", "README.md"]).unwrap();
+
+        run_wt(&w, &["update-index", "--skip-worktree", "README.md"]).unwrap();
+        assert!(remove_worktree_if_clean(&repo, &wt, "altair/special-index").is_err());
+        run_wt(&w, &["update-index", "--no-skip-worktree", "README.md"]).unwrap();
+
+        std::fs::write(w.git_dir.join("index.lock"), "in progress").unwrap();
+        assert!(remove_worktree_if_clean(&repo, &wt, "altair/special-index").is_err());
+        std::fs::remove_file(w.git_dir.join("index.lock")).unwrap();
+
+        remove_worktree_if_clean(&repo, &wt, "altair/special-index").unwrap();
+        assert!(!wt.exists());
+    }
+
+    #[test]
     fn 自動整理はブランチ不一致なら削除しない() {
         let dir = tempfile::tempdir().unwrap();
         let repo = sample_repo(dir.path());
