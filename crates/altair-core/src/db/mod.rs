@@ -12,6 +12,7 @@ mod repos;
 mod shots;
 mod subscriptions;
 mod tasks;
+mod tool_events;
 mod uploads;
 mod usage;
 
@@ -25,6 +26,7 @@ pub use repos::Repo;
 pub use shots::TaskShot;
 pub use subscriptions::Subscription;
 pub use tasks::{Chain, Task, TaskUsage};
+pub use tool_events::ToolEvent;
 pub use uploads::Upload;
 pub use usage::{CallRow, ModelSpend, SpendRows, TaskBudget, TaskSpend, UsageRecord};
 
@@ -59,6 +61,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0016_routing_decisions.sql"),
     include_str!("../../migrations/0017_task_shots.sql"),
     include_str!("../../migrations/0017_task_conversation.sql"),
+    include_str!("../../migrations/0018_tool_events.sql"),
 ];
 
 /// DB。1 つの接続を Mutex で守って使う（Altair の書き込みは少ないので、これで足りる）

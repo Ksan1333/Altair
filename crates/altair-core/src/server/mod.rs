@@ -15,8 +15,9 @@ mod models;
 mod notices;
 mod pairing;
 mod repos;
-mod spend;
+pub(crate) mod spend;
 mod tasks;
+pub(crate) mod tools;
 mod update;
 mod voice;
 mod web;
@@ -82,6 +83,8 @@ pub struct AppState {
     voice: crate::voice::VoiceHub,
     /// 「止める」を押された会話（返事を作っている途中で見て、止める。2026-12-02）
     chat_stops: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// 確認を待っている道具（確認の id → 答えを返す口。2026-12-04）
+    tool_confirms: std::sync::Mutex<std::collections::HashMap<String, oneshot::Sender<bool>>>,
     /// Altair を最新にする様子（selfupdate.rs）
     update: std::sync::Mutex<crate::selfupdate::Status>,
     /// Altair を終える（窓の側が入れる。最新にしたあと起動し直すのに使う）
@@ -126,6 +129,7 @@ impl AppState {
             notifier: crate::notify::Notifier::default(),
             voice: crate::voice::VoiceHub::default(),
             chat_stops: std::sync::Mutex::default(),
+            tool_confirms: std::sync::Mutex::default(),
             update: std::sync::Mutex::default(),
             quit_hook: RwLock::new(None),
             memory_tick_busy: AtomicBool::new(false),
@@ -149,6 +153,42 @@ impl AppState {
         } else {
             g.remove(conversation_id)
         }
+    }
+
+    /// 道具の確認を待つ口を開く（返事を作っている側が待つ）
+    pub(crate) fn ask_confirm(&self, id: &str) -> oneshot::Receiver<bool> {
+        let (tx, rx) = oneshot::channel();
+        self.tool_confirms
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.to_string(), tx);
+        rx
+    }
+
+    /// 確認に答える（画面・声から）。待っているものがなければ false
+    pub fn answer_confirm(&self, id: &str, yes: bool) -> bool {
+        let tx = self
+            .tool_confirms
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+        tx.is_some_and(|t| t.send(yes).is_ok())
+    }
+
+    /// まだ確認を待っているか（声で聞く前に、画面で答えていないかを見る）
+    pub fn confirm_open(&self, id: &str) -> bool {
+        self.tool_confirms
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(id)
+    }
+
+    /// 待つのをやめる（返事を作る仕事が落ちたとき）
+    pub(crate) fn drop_confirm(&self, id: &str) {
+        self.tool_confirms
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
     }
 
     pub fn voice(&self) -> &crate::voice::VoiceHub {
@@ -459,6 +499,12 @@ pub fn router(state: Shared) -> Router {
         .route("/api/search-image", get(chat::search_image))
         .route("/api/conversations/{id}/regenerate", post(chat::regenerate))
         .route("/api/conversations/{id}/stop", post(chat::stop))
+        .route(
+            "/api/conversations/{id}/confirm/{confirm}",
+            post(chat::confirm),
+        )
+        .route("/api/tools", get(tools::list))
+        .route("/api/tools/{name}", put(tools::put))
         .route("/api/artifacts/{id}", get(artifacts::detail))
         .route("/api/artifacts/{id}/{version}", get(artifacts::version))
         .route("/api/artifacts/{id}/{version}/view", get(artifacts::view))

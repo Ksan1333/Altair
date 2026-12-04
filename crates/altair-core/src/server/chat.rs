@@ -358,6 +358,29 @@ pub async fn stop(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// 道具の確認への答え（2026-12-04）
+#[derive(Deserialize)]
+pub struct ConfirmAnswer {
+    #[serde(default)]
+    yes: bool,
+}
+
+/// 待っている道具の確認に答える。会話の id は経路の形をそろえるためだけに見る
+pub async fn confirm(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Path((id, confirm)): Path<(String, String)>,
+    Json(a): Json<ConfirmAnswer>,
+) -> ApiResult<Json<Value>> {
+    st.store
+        .conversation(&id)?
+        .ok_or_else(|| ApiError::not_found("その会話はありません"))?;
+    if !st.answer_confirm(&confirm, a.yes) {
+        return Err(ApiError::not_found("その確認は、もう終わっています"));
+    }
+    Ok(Json(json!({ "ok": true, "yes": a.yes })))
+}
+
 #[derive(Deserialize)]
 pub struct SearchQuery {
     #[serde(default)]
@@ -518,6 +541,9 @@ fn stream_reply(
                 Event::Delta(t) => json!({ "type": "delta", "text": t }),
                 Event::Searching(q) => json!({ "type": "searching", "query": q }),
                 Event::Thinking => json!({ "type": "thinking" }),
+                Event::Confirm { id, tool, summary } => {
+                    json!({ "type": "confirm", "id": id, "tool": tool, "summary": summary })
+                }
             };
             if open && out_tx.send(sse(&v)).await.is_err() {
                 open = false;

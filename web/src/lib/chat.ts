@@ -31,6 +31,7 @@ export type ChatEvent =
   | { type: "delta"; text: string }
   | { type: "searching"; query: string }
   | { type: "thinking" }
+  | { type: "confirm"; id: string; tool: string; summary: string }
   | { type: "done"; message: ChatMessage }
   | { type: "error"; message: string };
 

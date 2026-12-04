@@ -33,6 +33,7 @@ pub const KINDS: &[(&str, &str)] = &[
     ("due", "タスクの期限"),
     ("summary", "朝のまとめ"),
     ("model", "モデルの切り替え"),
+    ("reminder", "リマインダー"),
 ];
 
 /// 出したい知らせ

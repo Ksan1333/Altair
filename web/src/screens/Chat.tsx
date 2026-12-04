@@ -364,6 +364,18 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
   // 直して送り直すひとこと（2026-12-02）。押すとそのひとことを送る欄に入れる
   const [editing, setEditing] = useState<ChatMessage | null>(null);
   const abort = useRef<AbortController | null>(null);
+  // 実行前に確かめる道具（2026-12-04）。押すか、声で「はい／いいえ」と答えるまで待つ
+  const [confirms, setConfirms] = useState<{ id: string; tool: string; summary: string }[]>([]);
+  // 今の返事の会話（新しい会話は、送ってから id が決まる）
+  const streamConv = useRef<string | null>(null);
+  const answerConfirm = (c: { id: string; tool: string; summary: string }, yes: boolean) => {
+    setConfirms((cs) => cs.filter((x) => x.id !== c.id));
+    const cid = id ?? streamConv.current;
+    if (!cid) return;
+    api(`/api/conversations/${cid}/confirm/${encodeURIComponent(c.id)}`, { method: "POST", body: { yes } }).catch((e: unknown) =>
+      setError(e instanceof Error ? e.message : String(e)),
+    );
+  };
 
   /** 返事を流して受ける。how は「ふつうに送る」「直して送り直す」「作り直す」 */
   const run = async (how: { kind: "say"; text: string; files: Attached[]; editId?: number } | { kind: "regenerate" }) => {
@@ -372,6 +384,8 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
     localStorage.setItem(MODEL_KEY, model);
     const ctl = new AbortController();
     abort.current = ctl;
+    setConfirms([]);
+    streamConv.current = null;
     let started: Conversation | null = null;
     // 直す・作り直すときは、その後ろを画面からも先に消す
     if (how.kind === "regenerate") {
@@ -387,6 +401,7 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
       await say(body, (ev) => {
         if (ev.type === "start") {
           started = ev.conversation;
+          streamConv.current = ev.conversation.id;
           if (how.kind === "say") {
             setText("");
             setFiles([]);
@@ -398,6 +413,8 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
           setSearching(ev.query);
         } else if (ev.type === "thinking") {
           setThinking(true);
+        } else if (ev.type === "confirm") {
+          setConfirms((cs) => [...cs, { id: ev.id, tool: ev.tool, summary: ev.summary }]);
         } else if (ev.type === "delta") {
           setStreaming((s) => (s ?? "") + ev.text);
         } else if (ev.type === "done") {
@@ -421,6 +438,7 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
       setSearching(null);
       setThinking(false);
       setSlow(false);
+      setConfirms([]);
       // 使った記憶・覚えたことを読み直す
       if (id) detail.reload();
       onChanged();
@@ -558,6 +576,26 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
             <MessageBody text={streaming ?? ""} artifacts={artifacts} opened={opened} onOpen={setOpened} />
           </li>
         )}
+        {confirms.map((c) => (
+          <li key={c.id} className="msg msg-assistant">
+            <section className="approval" aria-label="道具の確認">
+              <div className="approval-head">
+                <span className="approval-tag">確認</span>
+                <span className="sub">{c.tool}</span>
+              </div>
+              <p className="approval-q">{c.summary}</p>
+              <div className="approval-actions">
+                <button type="button" className="btn primary" onClick={() => answerConfirm(c, true)}>
+                  実行する
+                </button>
+                <button type="button" className="btn" onClick={() => answerConfirm(c, false)}>
+                  やめる
+                </button>
+              </div>
+              <p className="sub">声で「はい」「いいえ」と答えても同じです。</p>
+            </section>
+          </li>
+        ))}
       </ol>
       {id && (
         <ChatTasks

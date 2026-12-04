@@ -249,6 +249,29 @@ if (has("messages")) {
   };
 }
 
+// ---- 会話の道具（2026-12-04：名前・回数・所要・結果の大きさ・成否だけ。本文と引数は残していない） ----
+if (has("tool_events")) {
+  const te = all("SELECT name, elapsed_ms, result_len, ok FROM tool_events WHERE started_ms >= ?", since);
+  const by = new Map();
+  for (const e of te) {
+    if (!by.has(e.name)) by.set(e.name, []);
+    by.get(e.name).push(e);
+  }
+  out.tools = {
+    count: te.length,
+    okRate: pct(te.filter((x) => x.ok).length, te.length),
+    byName: [...by.entries()]
+      .map(([name, xs]) => ({
+        name,
+        calls: xs.length,
+        okRate: pct(xs.filter((x) => x.ok).length, xs.length),
+        elapsedMsMedian: median(xs.map((x) => x.elapsed_ms)),
+        resultLenMedian: median(xs.map((x) => x.result_len)),
+      }))
+      .sort((a, b) => b.calls - a.calls || a.name.localeCompare(b.name)),
+  };
+}
+
 // ---- 知らせ（1.0 の条件：「もう知らせない」が多い種類を直す） ----
 if (has("notifications")) {
   const n = all("SELECT kind, urgent, read_ms, state FROM notifications WHERE at_ms >= ?", since);
@@ -362,6 +385,11 @@ if (flag("--json")) {
     p(`## 会話（${out.conversations.conversations} 件・話しかけ ${out.conversations.userMessages}・返事 ${out.conversations.replies}）`);
     table(out.conversations.repliesByModel, ["返事のモデル", "回"]);
     table(out.conversations.replyErrors, ["失敗した返事", "回"]);
+  }
+  if (out.tools) {
+    p(`## 会話の道具（${out.tools.count} 回・成功 ${out.tools.okRate ?? "—"}%）`);
+    table(Object.fromEntries(out.tools.byName.map((t) => [t.name, t.calls])), ["道具", "回"]);
+    for (const t of out.tools.byName) p(`- ${t.name}：成功 ${t.okRate ?? "—"}%、所要 ${t.elapsedMsMedian ?? "—"} ms、結果 ${t.resultLenMedian ?? "—"} 字`);
   }
   if (out.notices) {
     p(`## 知らせ（${out.notices.count} 件）`);

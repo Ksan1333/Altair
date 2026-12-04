@@ -272,6 +272,25 @@ impl Voice {
     }
 }
 
+/// 会話の道具（2026-12-04）。どの道具をモデルに渡さないかを決める。既定は全部使う
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Tools {
+    /// 使わない道具の名前（`crate::tools::catalog()` の名前）
+    pub disabled: Vec<String>,
+}
+
+impl Tools {
+    /// 知らない名前を捨て、重なりを 1 つにする
+    pub fn clamped(mut self) -> Self {
+        let known: Vec<&str> = crate::tools::catalog().iter().map(|d| d.name).collect();
+        self.disabled.retain(|n| known.iter().any(|k| k == n));
+        self.disabled.sort();
+        self.disabled.dedup();
+        self
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -308,6 +327,7 @@ pub struct Settings {
     pub max_running: u8,
     pub notify: Notify,
     pub voice: Voice,
+    pub tools: Tools,
 }
 
 impl Default for Settings {
@@ -330,6 +350,7 @@ impl Default for Settings {
             max_running: 2,
             notify: Notify::default(),
             voice: Voice::default(),
+            tools: Tools::default(),
         }
     }
 }
@@ -343,6 +364,7 @@ impl Settings {
                 // 選べなくなった声（前の既定のずんだもんなど）は、読んだときに既定の声にする
                 s.voice = s.voice.clamped();
                 s.fallback = s.fallback.clamped();
+                s.tools = s.tools.clamped();
                 Ok(s)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),

@@ -12,6 +12,7 @@
 //! - [`work`]・[`git`]：短い編集の依頼（worktree を作って OpenCode に頼む）と、Altair 自身の git
 //! - [`tailscale`]：自分のログイン名と `tailscale serve`（Vega の入り口の 8443）
 //! - [`voice`]：声の会話（whisper.cpp と VOICEVOX・話し終わりの見分け・1 文ずつの読み上げ・声で頼んだ作業の確かめ）
+//! - [`tools`]：会話の道具の一覧（どれをモデルに見せるか・確認が要るか・外へ出るか）
 //! - [`opencode`]：OpenCode（1.19.6）を子プロセスで動かし、V1 の API と出来事の流れでつなぐ。承認の記録
 
 pub mod acl;
@@ -50,6 +51,9 @@ pub mod server;
 pub mod settings;
 pub mod tailscale;
 pub mod title;
+pub mod tools;
+#[cfg(test)]
+mod tools_tests;
 pub mod upload;
 pub mod voice;
 pub mod work;

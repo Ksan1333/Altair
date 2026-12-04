@@ -26,6 +26,11 @@ pub enum Ask {
     Merge {
         task_id: String,
     },
+    /// 会話の道具の実行の確認（2026-12-04）
+    Tool {
+        id: String,
+        summary: String,
+    },
 }
 
 impl Ask {
@@ -36,6 +41,7 @@ impl Ask {
             Ask::Command { .. } => "command",
             Ask::Commands { .. } => "commands",
             Ask::Merge { .. } => "merge",
+            Ask::Tool { .. } => "tool",
         }
     }
 }
@@ -171,6 +177,7 @@ pub fn still_open(app: &Shared, ask: &Ask) -> bool {
                 .flatten()
                 .is_some_and(|a| a.status == "pending")
         }),
+        Ask::Tool { id, .. } => app.confirm_open(id),
     }
 }
 
@@ -336,6 +343,17 @@ pub async fn answer(app: &Shared, ask: &Ask, yes: bool) -> String {
                 (n, f) => format!(
                     "{n} 個 {verb}。{f} 個は答えを伝えられなかったので、画面で答えてください。"
                 ),
+            }
+        }
+        Ask::Tool { id, .. } => {
+            if app.answer_confirm(id, yes) {
+                if yes {
+                    "実行します。".into()
+                } else {
+                    "やめておきます。".into()
+                }
+            } else {
+                "その確認は、もう終わっています。".into()
             }
         }
         Ask::Merge { task_id } => {

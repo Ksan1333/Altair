@@ -120,6 +120,12 @@ pub enum Event {
     Searching(String),
     /// モデルが返事を書く前に考えている（推論の途中。1 回の頼みにつき 1 度だけ送る）
     Thinking,
+    /// 道具の実行の前に、持ち主の確認を待っている（2026-12-04）
+    Confirm {
+        id: String,
+        tool: String,
+        summary: String,
+    },
 }
 
 /// 返事の最初の言葉がこれより遅いと「時間がかかってる」と伝える（声は読み上げ、文字は画面に出す。2026-12-02 ユーザーの希望）
@@ -359,37 +365,15 @@ async fn reply_full(
     } else {
         SEARCH_ROUNDS
     };
-    // 道具：Web 検索（鍵があるとき）と、作業を扱う道具（リサーチのときは渡さない。2026-12-02）
+    // 道具は 1 か所（tools）で決める。外へ出さない会話・ローカルのモデル・能力・設定の「使わない」で絞る（2026-12-04）
     let local_chat = crate::memory::local_only(app, conversation_id);
-    // ローカルのモデルの会話・外へ出さない会話では、Web 検索を渡さない（検索の言葉が外の検索へ出るため。2026-12-04 の見直し）。
-    // 道具を呼べるかは能力の表で判定する（分からないもの・ローカルで試していないものには渡さない。2026-12-04）
     let local_model = model.starts_with("local/");
-    let model_tools = crate::ai::judge_in(
-        &crate::ai::models(app),
-        &model,
-        &crate::ai::capability::Needs {
-            tools: true,
-            ..Default::default()
-        },
-    )
-    .is_empty();
     if research && (local_model || local_chat) {
         return fail(
             "リサーチは外の Web 検索を使うので、この PC のモデルの会話・外へ出さない会話ではできません",
         );
     }
-    let mut tools: Vec<Value> = Vec::new();
-    if search_key.is_some() && !local_model && !local_chat {
-        tools.push(crate::search::tool_spec());
-    }
-    // 記憶を探す道具：外へ出さない会話では、ローカルのモデルにだけ渡す（記憶を外のモデルへ出さない）
-    if !research && model_tools && !(local_chat && !local_model) {
-        tools.push(crate::memory::tool_spec());
-    }
-    if !research && model_tools {
-        tools.extend(crate::work::assist::tool_specs());
-        tools.extend(crate::apps::tool_specs());
-    }
+    let tools = crate::tools::specs(app, conversation_id, research, &model, search_key.is_some());
     let mut searches = 0usize;
     let started = crate::now_ms();
     let client = reqwest::Client::builder()
@@ -493,6 +477,7 @@ async fn reply_full(
         }
         messages.push(asked);
         for c in list.iter() {
+            let tool_started = crate::now_ms();
             let result = match (c.name.as_str(), crate::search::query_of(&c.arguments)) {
                 (crate::search::TOOL, Some(q)) => {
                     let _ = tx.send(Event::Searching(q.clone())).await;
@@ -509,6 +494,10 @@ async fn reply_full(
                         } else {
                             "検索の回数の上限です。ここまでの結果で答えてください"
                         };
+                        let elapsed = (crate::now_ms() - tool_started).max(0);
+                        let _ = app
+                            .store
+                            .record_tool_event(conversation_id, &c.name, tool_started, elapsed, 0, false);
                         messages.push(json!({ "role": "tool", "tool_call_id": c.id, "content": json!({ "error": why }).to_string() }));
                         continue;
                     }
@@ -550,24 +539,30 @@ async fn reply_full(
                     }
                     result
                 }
-                (crate::apps::LIST | crate::apps::OPEN, _) => {
-                    crate::apps::tool_run(app, &c.name, &c.arguments)
-                }
-                (name, _) => {
-                    match crate::work::assist::run(
-                        app,
-                        name,
-                        &c.arguments,
-                        local_chat,
-                        Some(conversation_id),
-                    )
-                    .await
-                    {
-                        Some(r) => r,
-                        None => json!({ "error": "その道具はありません" }).to_string(),
-                    }
-                }
+                (name, _) => crate::tools::run(
+                    app,
+                    name,
+                    &c.arguments,
+                    local_chat,
+                    conversation_id,
+                    &tx,
+                )
+                .await
+                .unwrap_or_else(|| json!({ "error": "その道具はありません" }).to_string()),
             };
+            // Web 検索と記憶探しはここで記録する（ほかの道具は tools::run が記録する）
+            if c.name == crate::search::TOOL || c.name == crate::memory::TOOL {
+                let elapsed = (crate::now_ms() - tool_started).max(0);
+                let ok = !result.trim_start().starts_with("{\"error\"");
+                let _ = app.store.record_tool_event(
+                    conversation_id,
+                    &c.name,
+                    tool_started,
+                    elapsed,
+                    result.len(),
+                    ok,
+                );
+            }
             messages.push(json!({ "role": "tool", "tool_call_id": c.id, "content": result }));
         }
         if !text.is_empty() && !text.ends_with('\n') {

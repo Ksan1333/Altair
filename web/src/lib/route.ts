@@ -15,8 +15,8 @@ export type Route =
   | { name: "tech" }
   | { name: "approvals" };
 
-export type SettingsSection = "look" | "voice" | "devices" | "agent" | "models";
-const SECTIONS: SettingsSection[] = ["look", "voice", "devices", "agent", "models"];
+export type SettingsSection = "look" | "voice" | "devices" | "agent" | "models" | "tools";
+const SECTIONS: SettingsSection[] = ["look", "voice", "devices", "agent", "models", "tools"];
 
 /** ナビの項目（どれを選んだ形にするか） */
 export type NavKey = "home" | "chat" | "work" | "apps" | "spend" | "memory" | "tech" | "notices" | "settings" | "more";

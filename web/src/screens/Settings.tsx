@@ -19,6 +19,7 @@ const SECTIONS: { key: SettingsSection; label: string }[] = [
   { key: "devices", label: "端末と Vega" },
   { key: "agent", label: "エージェント" },
   { key: "models", label: "モデル" },
+  { key: "tools", label: "道具" },
 ];
 
 const BODIES: Record<SettingsSection, ComponentType> = {
@@ -27,6 +28,7 @@ const BODIES: Record<SettingsSection, ComponentType> = {
   devices: DeviceSettings,
   agent: AgentSettings,
   models: ModelSettings,
+  tools: ToolsSettings,
 };
 
 /** 項目の場所（ページの中の印） */
@@ -993,5 +995,81 @@ function ModelSettings() {
         )}
       </section>
     </>
+  );
+}
+
+interface ToolInfo {
+  name: string;
+  summary: string;
+  outbound: boolean;
+  confirm: boolean;
+  enabled: boolean;
+}
+
+function ToolsSettings() {
+  const live = useLive();
+  const toast = useToast();
+  const list = useData<{ tools: ToolInfo[] }>("/api/tools");
+  const [busy, setBusy] = useState<string | null>(null);
+  const tools = list.data?.tools ?? [];
+  const toggle = async (t: ToolInfo) => {
+    setBusy(t.name);
+    try {
+      await api<{ tools: ToolInfo[] }>(`/api/tools/${encodeURIComponent(t.name)}`, {
+        method: "PUT",
+        body: { enabled: !t.enabled },
+      });
+      toast({ text: t.enabled ? `「${t.summary}」を外しました` : `「${t.summary}」を入れました` });
+    } catch (e) {
+      toast({ text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(null);
+      list.reload();
+    }
+  };
+  return (
+    <section className="section">
+      <h3>会話で使う道具</h3>
+      <p className="sub">
+        会話のモデルに渡す道具です。外すと、その道具は会話で使えなくなります。外へ出る道具は、外へ出さない会話（ローカルだけ・Deneb）では渡しません。確認が要る道具は、実行の前に画面と声で確かめます。
+      </p>
+      {list.error && (
+        <p className="error" role="alert">
+          {list.error.message}
+        </p>
+      )}
+      {!list.data ? (
+        <p className="sub">読み込んでいます…</p>
+      ) : tools.length === 0 ? (
+        <p className="sub">道具はありません。</p>
+      ) : (
+        <ul className="rows">
+          {tools.map((t) => (
+            <li key={t.name} className="device">
+              <span className="row-main">
+                <span className="strong">{t.name}</span>
+                <span className="sub">{t.summary}</span>
+                <span className="sub">
+                  {t.outbound ? "外へ出る" : "この PC の中で動く"}
+                  {t.confirm ? "・確認が要る" : ""}
+                </span>
+              </span>
+              <span className="row-actions">
+                <button
+                  type="button"
+                  className={t.enabled ? "btn" : "btn primary"}
+                  disabled={busy !== null || live.vega}
+                  title={live.vega ? "道具の入切は PC の Altair の窓から行います" : undefined}
+                  onClick={() => void toggle(t)}
+                >
+                  {busy === t.name ? "変えています" : t.enabled ? "外す" : "入れる"}
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {live.vega && <p className="sub">道具の入切は PC の Altair の窓から行います。</p>}
+    </section>
   );
 }

@@ -544,6 +544,14 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
                 }
                 continue;
             }
+            // 道具の確認：画面と同じ問いを声でも聞く（答えは次のひとことで受ける）
+            Event::Confirm { id, summary, .. } => {
+                app.voice().announce(
+                    format!("{summary}。実行してよいですか？"),
+                    Some(crate::voice::ask::Ask::Tool { id, summary }),
+                );
+                continue;
+            }
         };
         let v = filter.push(&d);
         if v.is_empty() {

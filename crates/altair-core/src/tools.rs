@@ -1,0 +1,441 @@
+//! 会話の道具の一覧（2026-12-04）。どの道具をモデルに見せるか・使ってよいかを 1 か所で決める。
+//!
+//! - [`catalog`]：道具の定義（名前・外へ出るか・確認が要るか・どの場面で渡すか）
+//! - [`specs`]：いまの会話に渡す仕様（外へ出さない会話・ローカルのモデル・能力・設定の「使わない」で絞る）
+//! - [`run`]：呼び出しを実行する。確認が要る道具は、持ち主が画面か声で答えるまで待つ
+//!
+//! 本文・引数は `tool_events` に残さない（名前・所要・結果の大きさ・成否だけ）。
+
+use crate::chat::Event;
+use crate::server::Shared;
+use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::sync::mpsc;
+
+/// 確認を待つ長さ（これを過ぎたら実行しない）
+pub const CONFIRM_MS: u64 = 120_000;
+
+pub const MEMORY_ADD: &str = "memory_add";
+pub const TASKS: &str = "tasks";
+pub const SPEND: &str = "spend";
+pub const APPS: &str = "apps";
+pub const APP_OPEN: &str = "app_open";
+pub const REMIND: &str = "remind";
+
+/// 道具の定義
+pub struct ToolDef {
+    pub name: &'static str,
+    /// 設定の画面に出す 1 行
+    pub summary: &'static str,
+    /// 外へ出る（外のモデル・外の検索へ情報が渡る）か
+    pub outbound: bool,
+    /// 実行前に持ち主の確認を取るか
+    pub confirm: bool,
+    /// リサーチのときは渡さない
+    pub no_research: bool,
+    /// ローカルのモデルには渡さない
+    pub no_local_model: bool,
+    /// Web 検索の鍵が要る
+    pub needs_search_key: bool,
+    /// OpenAI 互換の仕様
+    pub spec: Value,
+}
+
+/// 道具の一覧（既存の道具は、それぞれの場所が作った仕様をそのまま使う）
+pub fn catalog() -> Vec<ToolDef> {
+    let mut out = vec![
+        ToolDef {
+            name: crate::search::TOOL,
+            summary: "Web を検索する（Tavily の鍵が要る）",
+            outbound: true,
+            confirm: false,
+            no_research: false,
+            no_local_model: true,
+            needs_search_key: true,
+            spec: crate::search::tool_spec(),
+        },
+        ToolDef {
+            name: crate::memory::TOOL,
+            summary: "持ち主について覚えていることを探す",
+            outbound: true,
+            confirm: false,
+            no_research: true,
+            no_local_model: false,
+            needs_search_key: false,
+            spec: crate::memory::tool_spec(),
+        },
+        ToolDef {
+            name: MEMORY_ADD,
+            summary: "持ち主について覚えておくことを足す（確認が要る）",
+            outbound: true,
+            confirm: true,
+            no_research: true,
+            no_local_model: false,
+            needs_search_key: false,
+            spec: memory_add_spec(),
+        },
+        ToolDef {
+            name: TASKS,
+            summary: "タスクと作業の一覧を見る",
+            outbound: true,
+            confirm: false,
+            no_research: true,
+            no_local_model: false,
+            needs_search_key: false,
+            spec: tasks_spec(),
+        },
+        ToolDef {
+            name: SPEND,
+            summary: "今月の支出と残りの予算を見る",
+            outbound: true,
+            confirm: false,
+            no_research: true,
+            no_local_model: false,
+            needs_search_key: false,
+            spec: spend_spec(),
+        },
+        ToolDef {
+            name: APPS,
+            summary: "KsanHub のアプリの一覧を見る",
+            outbound: true,
+            confirm: false,
+            no_research: true,
+            no_local_model: false,
+            needs_search_key: false,
+            spec: apps_spec(),
+        },
+        ToolDef {
+            name: APP_OPEN,
+            summary: "KsanHub のアプリを開く（確認が要る）",
+            outbound: true,
+            confirm: true,
+            no_research: true,
+            no_local_model: false,
+            needs_search_key: false,
+            spec: app_open_spec(),
+        },
+        ToolDef {
+            name: REMIND,
+            summary: "指定した分だけ後に知らせる",
+            outbound: true,
+            confirm: false,
+            no_research: true,
+            no_local_model: false,
+            needs_search_key: false,
+            spec: remind_spec(),
+        },
+    ];
+    // 作業の道具（work::assist）は、まとめて作った仕様から名前で選ぶ
+    let assist = crate::work::assist::tool_specs();
+    for (name, summary) in [
+        (crate::work::assist::LIST, "作業の一覧を見る"),
+        (crate::work::assist::SAY, "作業に一言を伝える"),
+        (crate::work::assist::ACT, "作業を進める・止める"),
+        (crate::work::assist::START, "新しい作業を始める"),
+        (crate::work::assist::REPOS, "読めるリポジトリの一覧を見る"),
+        (crate::work::assist::READ, "リポジトリのファイルを読む"),
+        (crate::work::assist::FIND, "リポジトリの中を名前で探す"),
+    ] {
+        let spec = assist
+            .iter()
+            .find(|s| s["function"]["name"] == name)
+            .cloned()
+            .unwrap_or(Value::Null);
+        out.push(ToolDef {
+            name,
+            summary,
+            outbound: false,
+            confirm: false,
+            no_research: true,
+            no_local_model: false,
+            needs_search_key: false,
+            spec,
+        });
+    }
+    out
+}
+
+fn memory_add_spec() -> Value {
+    json!({ "type": "function", "function": {
+        "name": MEMORY_ADD,
+        "description": "持ち主について長く覚えておくことを 1 件足す（持ち主の確認が要る）。「覚えて」と頼まれたときや、好み・決めたこと・事実・プロジェクトの事情で長く効くものだけに使う。鍵・パスワード・トークン・他人の個人情報は覚えない。",
+        "parameters": { "type": "object", "properties": {
+            "text": { "type": "string", "description": "覚えること（1 文。60 文字くらいまで）" }
+        }, "required": ["text"] }
+    } })
+}
+
+fn tasks_spec() -> Value {
+    json!({ "type": "function", "function": {
+        "name": TASKS,
+        "description": "タスクと作業の一覧を新しい順に見る（読み取り専用）。id・題名・担当・状態・期限が分かる。作業の詳しい様子は work_list を使う。",
+        "parameters": { "type": "object", "properties": {
+            "assignee": { "type": "string", "enum": ["me", "altair"], "description": "担当で絞るときだけ指定する（me＝自分の TODO、altair＝頼んだ作業）" },
+            "status": { "type": "string", "description": "状態で絞るときだけ指定する（running・plan・done など）" },
+            "limit": { "type": "integer", "description": "何件見るか（1〜20。既定 8）" }
+        } }
+    } })
+}
+
+fn spend_spec() -> Value {
+    json!({ "type": "function", "function": {
+        "name": SPEND,
+        "description": "今月の支出（円）と、残りの予算を見る（読み取り専用）。モデル別・作業別の内訳も分かる。",
+        "parameters": { "type": "object", "properties": {} }
+    } })
+}
+
+fn apps_spec() -> Value {
+    json!({ "type": "function", "function": {
+        "name": APPS,
+        "description": "この PC の KsanHub のアプリの一覧を見る（読み取り専用）。id・名前・説明・入っているかが分かる。開くときは app_open を使う。",
+        "parameters": { "type": "object", "properties": {} }
+    } })
+}
+
+fn app_open_spec() -> Value {
+    json!({ "type": "function", "function": {
+        "name": APP_OPEN,
+        "description": "KsanHub のアプリを開く（持ち主の確認が要る）。id は apps の一覧にあったものだけを使う。Altair 自身は開かない。",
+        "parameters": { "type": "object", "properties": {
+            "id": { "type": "string", "description": "apps の一覧の id" }
+        }, "required": ["id"] }
+    } })
+}
+
+fn remind_spec() -> Value {
+    json!({ "type": "function", "function": {
+        "name": REMIND,
+        "description": "指定した分だけ後に、画面と声で知らせる。タイマーや「あとで教えて」に使う。",
+        "parameters": { "type": "object", "properties": {
+            "minutes": { "type": "integer", "description": "何分後か（1〜1440）" },
+            "text": { "type": "string", "description": "知らせる文（短く）" }
+        }, "required": ["minutes", "text"] }
+    } })
+}
+
+/// いまの会話に渡す仕様。外へ出さない会話・ローカルのモデル・能力・設定の「使わない」で絞る
+pub fn specs(
+    app: &Shared,
+    conversation_id: &str,
+    research: bool,
+    model: &str,
+    search_key: bool,
+) -> Vec<Value> {
+    let settings = app.settings();
+    let local_chat = crate::memory::local_only(app, conversation_id);
+    let local_model = model.starts_with("local/");
+    let model_tools = crate::ai::judge_in(
+        &crate::ai::models(app),
+        model,
+        &crate::ai::capability::Needs {
+            tools: true,
+            ..Default::default()
+        },
+    )
+    .is_empty();
+    if !model_tools && !research {
+        return Vec::new();
+    }
+    catalog()
+        .into_iter()
+        .filter(|d| {
+            !settings.tools.disabled.iter().any(|n| n == d.name)
+                && !(research && d.no_research)
+                && !(local_model && d.no_local_model)
+                && !(local_chat && d.outbound && !local_model)
+                && !(d.needs_search_key && !search_key)
+        })
+        .map(|d| d.spec)
+        .filter(|s| !s.is_null())
+        .collect()
+}
+
+/// 道具を動かす。知らない名前なら None。確認が要る道具は、持ち主の答えを待つ
+pub async fn run(
+    app: &Shared,
+    name: &str,
+    arguments: &str,
+    local_chat: bool,
+    conversation_id: &str,
+    tx: &mpsc::Sender<Event>,
+) -> Option<String> {
+    let def = catalog().into_iter().find(|d| d.name == name)?;
+    if def.confirm && !confirm(app, name, arguments, tx).await {
+        return Some(
+            json!({ "cancelled": true, "note": "持ち主が確認しませんでした" }).to_string(),
+        );
+    }
+    let started = crate::now_ms();
+    let result = execute(app, name, arguments, local_chat, conversation_id).await;
+    let elapsed = (crate::now_ms() - started).max(0);
+    let ok = !result.trim_start().starts_with("{\"error\"");
+    let _ = app
+        .store
+        .record_tool_event(conversation_id, name, started, elapsed, result.len(), ok);
+    Some(result)
+}
+
+/// 確認を取る。画面へ送り、持ち主が「はい」と答えたら true
+async fn confirm(app: &Shared, name: &str, arguments: &str, tx: &mpsc::Sender<Event>) -> bool {
+    let summary = confirm_summary(name, arguments);
+    let id = crate::new_id();
+    let rx = app.ask_confirm(&id);
+    if tx
+        .send(Event::Confirm {
+            id: id.clone(),
+            tool: name.to_string(),
+            summary,
+        })
+        .await
+        .is_err()
+    {
+        app.drop_confirm(&id);
+        return false;
+    }
+    match tokio::time::timeout(Duration::from_millis(CONFIRM_MS), rx).await {
+        Ok(Ok(yes)) => yes,
+        _ => {
+            app.drop_confirm(&id);
+            false
+        }
+    }
+}
+
+fn confirm_summary(name: &str, arguments: &str) -> String {
+    let v: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
+    match name {
+        MEMORY_ADD => format!(
+            "覚える：{}",
+            v["text"]
+                .as_str()
+                .unwrap_or_default()
+                .chars()
+                .take(80)
+                .collect::<String>()
+        ),
+        APP_OPEN => format!("アプリを開く：{}", v["id"].as_str().unwrap_or_default()),
+        _ => format!("{name} を実行します"),
+    }
+}
+
+async fn execute(
+    app: &Shared,
+    name: &str,
+    arguments: &str,
+    local_chat: bool,
+    conversation_id: &str,
+) -> String {
+    let v: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
+    match name {
+        MEMORY_ADD => {
+            let text = v["text"].as_str().unwrap_or_default().trim();
+            if text.is_empty() {
+                return json!({ "error": "覚えることを入れてください" }).to_string();
+            }
+            match crate::memory::remember_now(app, conversation_id, text) {
+                Ok((said, _)) => json!({ "saved": true, "said": said }).to_string(),
+                Err(e) => json!({ "error": e.to_string() }).to_string(),
+            }
+        }
+        TASKS => {
+            let assignee = v["assignee"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| *s == "me" || *s == "altair");
+            let status = v["status"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let limit = v["limit"].as_u64().unwrap_or(8).clamp(1, 20) as usize;
+            let list = app.store.tasks(assignee, status).unwrap_or_default();
+            let out: Vec<Value> = list
+                .into_iter()
+                .take(limit)
+                .map(|t| {
+                    json!({
+                        "id": t.id,
+                        "title": t.title,
+                        "assignee": t.assignee,
+                        "status": t.status,
+                        "dueMs": t.due_ms,
+                    })
+                })
+                .collect();
+            json!({ "tasks": out }).to_string()
+        }
+        SPEND => {
+            let (year, month) = crate::clock::month_jst(crate::now_ms());
+            match crate::server::spend::spend_report(app, year, month) {
+                Ok(report) => report.to_string(),
+                Err(e) => json!({ "error": e.to_string() }).to_string(),
+            }
+        }
+        APPS => {
+            let Some(home) = app.home() else {
+                return json!({ "error": "ホームのフォルダーが分かりません" }).to_string();
+            };
+            let vars = env_vars();
+            let (apps, reason) = crate::ksanhub::list(&home, &vars);
+            json!({ "apps": apps, "reason": reason }).to_string()
+        }
+        APP_OPEN => {
+            let id = v["id"].as_str().unwrap_or_default().trim();
+            if id.is_empty() {
+                return json!({ "error": "開くアプリの id を入れてください" }).to_string();
+            }
+            if id == "altair" {
+                return json!({ "error": "Altair 自身は Altair からは開けません" }).to_string();
+            }
+            let Some(home) = app.home() else {
+                return json!({ "error": "ホームのフォルダーが分かりません" }).to_string();
+            };
+            let vars = env_vars();
+            let Some(target) = crate::ksanhub::launch_target(&home, &vars, id) else {
+                return json!({ "error": "そのアプリは見つからないか、入っていません" }).to_string();
+            };
+            match crate::ksanhub::open_target(&target) {
+                Ok(()) => json!({ "opened": id }).to_string(),
+                Err(e) => json!({ "error": format!("アプリを開けませんでした: {e}") }).to_string(),
+            }
+        }
+        REMIND => {
+            let minutes = v["minutes"].as_i64().unwrap_or(0).clamp(1, 1_440);
+            let text = v["text"].as_str().unwrap_or_default().trim().to_string();
+            if text.is_empty() {
+                return json!({ "error": "知らせる文を入れてください" }).to_string();
+            }
+            let app2 = app.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(minutes as u64 * 60)).await;
+                let n = crate::notify::Notice::new(
+                    "reminder",
+                    "リマインダー",
+                    text,
+                    format!("reminder:{}", crate::new_id()),
+                );
+                crate::notify::send(&app2, n, crate::now_ms()).await;
+            });
+            json!({ "scheduled": true, "minutes": minutes }).to_string()
+        }
+        _ => match crate::work::assist::run(
+            app,
+            name,
+            arguments,
+            local_chat,
+            Some(conversation_id),
+        )
+        .await
+        {
+            Some(r) => r,
+            None => json!({ "error": "その道具はありません" }).to_string(),
+        },
+    }
+}
+
+/// 本物の環境変数（KsanHub の `%名前%` の展開に渡す）
+fn env_vars() -> std::collections::BTreeMap<String, String> {
+    std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect()
+}
