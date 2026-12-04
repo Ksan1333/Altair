@@ -11,6 +11,7 @@ mod keys;
 mod ksanhub;
 mod live;
 mod memories;
+mod models;
 mod notices;
 mod pairing;
 mod repos;
@@ -88,7 +89,8 @@ pub struct AppState {
     /// 記憶の候補作りを進めているか（1 つの Altair で 1 つだけ。試験ではそれぞれ別に持つ）
     pub(crate) memory_tick_busy: AtomicBool,
     /// GitHub から取ったコミットの差分（worktree を消したあとの作業。コミットは変わらないので覚えておく）
-    github_compares: std::sync::Mutex<std::collections::HashMap<String, Vec<crate::github::GhFile>>>,
+    github_compares:
+        std::sync::Mutex<std::collections::HashMap<String, Vec<crate::github::GhFile>>>,
 }
 
 pub type Shared = Arc<AppState>;
@@ -199,7 +201,10 @@ impl AppState {
 
     /// GitHub から取った差分を覚えておく（画面は 4 秒ごとに読むので、毎回 gh を動かさない）
     pub(crate) fn remember_github_compare(&self, key: &str, files: &[crate::github::GhFile]) {
-        let mut g = self.github_compares.lock().unwrap_or_else(|e| e.into_inner());
+        let mut g = self
+            .github_compares
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if g.len() >= 50 {
             g.clear();
         }
@@ -432,6 +437,10 @@ pub fn router(state: Shared) -> Router {
         .route("/api/keys", get(keys::list))
         .route("/api/keys/{name}", put(keys::put).delete(keys::remove))
         .route("/api/work-user/setup", post(keys::setup_work_user))
+        // モデルの能力の表（見るのは誰でも。Ollama を読み直す・準備するのは持ち主だけ）
+        .route("/api/models", get(models::list))
+        .route("/api/models/refresh", post(models::refresh))
+        .route("/api/models/local", post(models::prepare))
         // 画像・PDF を付けられるので、受ける大きさを広げる（base64 で 5 つまで）
         .route(
             "/api/chat",

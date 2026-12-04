@@ -110,14 +110,57 @@ async fn 送り先がローカルだけのリポジトリは外部のモデル�
     let dir = tempfile::tempdir().unwrap();
     for dest in ["local", "no_retention"] {
         let (st, repo) = app_with(dir.path(), dest);
+        // 作業に使えるローカルのモデルがなければ、外のモデルにも頼まず断る
         let e = start_edit(&st, req(&repo)).await.unwrap_err();
         assert!(
-            matches!(&e, WorkError::Refused(m) if m.contains("deepseek")),
+            matches!(&e, WorkError::Refused(m) if m.contains("ローカルのモデル")),
             "{e}"
         );
         assert!(st.store.tasks(None, None).unwrap().is_empty());
+        // 外のモデルは、名指ししても（やり直しの道でも）使わない
+        let e = super::check_model(&st, &repo, "deepseek/deepseek-flash").unwrap_err();
+        assert!(e.to_string().contains("deepseek"), "{e}");
         std::fs::remove_dir_all(dir.path().join("repo")).unwrap();
     }
+}
+
+#[tokio::test]
+async fn 送り先がローカルだけなら準備したローカルのモデルで作業を作り_選んだわけを残す() {
+    use crate::ai::capability::{Fact, ModelCaps, Source};
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "local");
+    // 窓の足りないもの（Ollama の既定 4096）と、準備した派生モデル（道具を試して通った・32k）
+    for (id, ctx, tools) in [
+        ("local/qwen3:8b", 4096, Source::Provider),
+        ("local/altair-qwen3-8b:32k", 32_768, Source::Probe),
+    ] {
+        let m = ModelCaps {
+            tool_calling: Fact::known(true, tools, Some(1)),
+            context_tokens: Fact::known(ctx, Source::Provider, Some(1)),
+            ..ModelCaps::new(id)
+        };
+        st.store.put_model_caps(&m, tools, 1).unwrap();
+    }
+    let t = start_edit(
+        &st,
+        EditRequest {
+            start: Start::At(crate::now_ms() + 3_600_000),
+            ..req(&repo)
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(t.model, "local/altair-qwen3-8b:32k");
+    let ev = st.store.task_events(&t.id).unwrap();
+    let (_, _, b) = ev
+        .iter()
+        .find(|(_, k, _)| k == "model.selected")
+        .expect("選んだわけを残す");
+    assert_eq!(b["model"], "local/altair-qwen3-8b:32k");
+    assert!(b["why"].as_str().unwrap().contains("ローカル"));
+    // 窓の足りないローカルのモデルは、名指ししても作業に使わない
+    let e = super::check_model(&st, &repo, "local/qwen3:8b").unwrap_err();
+    assert!(e.to_string().contains("窓の長さ"), "{e}");
 }
 
 #[tokio::test]
@@ -407,12 +450,12 @@ async fn 計画の承認待ちでない作業には答えられず_止めて聞�
         .await
         .unwrap_err();
     assert!(e.to_string().contains("直してほしい点"));
-    // 止めて聞いている作業でも、料金表にないモデルではやり直さない
+    // 止めて聞いている作業でも、勧めていないモデルではやり直さない（同じモデルか勧めた上のモデルだけ。2026-12-04）
     st.store.set_task_status(&t.id, "stuck", &[], None).unwrap();
-    let e = retry(&st, &t.id, Some("deepseek/unknown"))
-        .await
-        .unwrap_err();
-    assert!(e.to_string().contains("料金表"));
+    for m in ["deepseek/unknown", "moonshotai/kimi-k3.1-pro"] {
+        let e = retry(&st, &t.id, Some(m)).await.unwrap_err();
+        assert!(e.to_string().contains("同じモデル"), "{m}: {e}");
+    }
     assert_eq!(st.store.task(&t.id).unwrap().unwrap().status, "stuck");
 }
 
@@ -1323,6 +1366,144 @@ async fn ブランチの記録がなくworktreeがあれば捨てたことにし
     ));
     assert_eq!(st.store.task(&t.id).unwrap().unwrap().status, "failed");
     assert!(wt.exists());
+}
+
+#[tokio::test]
+async fn 格上げを聞いたことと答えを出来事に残し_外へ出さないリポジトリでは勧めない() {
+    use crate::ai::events::{ESCALATION_APPROVED, ESCALATION_REJECTED, ESCALATION_REQUESTED};
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    let mk = |model: &str| {
+        st.store
+            .insert_task(&Task {
+                title: "[作業]".into(),
+                assignee: "altair".into(),
+                status: "checking".into(),
+                repo_id: Some(repo.id.clone()),
+                model: model.into(),
+                ..Default::default()
+            })
+            .unwrap()
+    };
+    let kinds = |id: &str| -> Vec<String> {
+        st.store
+            .task_events(id)
+            .unwrap()
+            .into_iter()
+            .map(|(_, k, _)| k)
+            .filter(|k| k.starts_with("model.escalation"))
+            .collect()
+    };
+    // ふだんのモデルで 3 回落ちた → 上のモデルを勧めて聞く（料金も残す）
+    let a = mk(crate::opencode::config::DEFAULT_MODEL);
+    assert!(super::limits::to_stuck(
+        &st,
+        &a.id,
+        super::Why::Check,
+        &["checking"]
+    ));
+    assert_eq!(kinds(&a.id), vec![ESCALATION_REQUESTED]);
+    let ev = st.store.task_events(&a.id).unwrap();
+    let (_, _, b) = ev
+        .iter()
+        .find(|(_, k, _)| k == ESCALATION_REQUESTED)
+        .unwrap();
+    assert_eq!(b["to"], super::UPPER_MODEL);
+    assert!(b["price"].as_str().unwrap().contains("円"), "{b}");
+    // 承認した（OpenCode がないので続きは失敗するが、答えは残る）
+    let _ = retry(&st, &a.id, Some(super::UPPER_MODEL)).await;
+    assert_eq!(
+        kinds(&a.id),
+        vec![ESCALATION_REQUESTED, ESCALATION_APPROVED]
+    );
+    // 同じモデルでやり直すのは「選ばなかった」
+    let b2 = mk(crate::opencode::config::DEFAULT_MODEL);
+    assert!(super::limits::to_stuck(
+        &st,
+        &b2.id,
+        super::Why::Check,
+        &["checking"]
+    ));
+    let _ = retry(&st, &b2.id, None).await;
+    assert_eq!(
+        kinds(&b2.id),
+        vec![ESCALATION_REQUESTED, ESCALATION_REJECTED]
+    );
+    // 上のモデルで落ちたら、もう勧めない
+    let c = mk(super::UPPER_MODEL);
+    assert!(super::limits::to_stuck(
+        &st,
+        &c.id,
+        super::Why::Check,
+        &["checking"]
+    ));
+    assert!(kinds(&c.id).is_empty());
+    // 外へ出さないリポジトリ（ローカルのモデル）では外の上のモデルを勧めず、やり直しでも選べない
+    let (st2, local_repo) = app_with(&dir.path().join("l"), "local");
+    let d = st2
+        .store
+        .insert_task(&Task {
+            title: "[作業]".into(),
+            assignee: "altair".into(),
+            status: "checking".into(),
+            repo_id: Some(local_repo.id.clone()),
+            model: "local/altair-qwen3-8b:32k".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(super::limits::to_stuck(
+        &st2,
+        &d.id,
+        super::Why::Check,
+        &["checking"]
+    ));
+    let saved = st2.store.task(&d.id).unwrap().unwrap();
+    assert!(saved.result.contains("切り替えません"), "{}", saved.result);
+    assert!(
+        !st2.store
+            .task_events(&d.id)
+            .unwrap()
+            .iter()
+            .any(|(_, k, _)| k == ESCALATION_REQUESTED)
+    );
+    let e = retry(&st2, &d.id, Some(super::UPPER_MODEL))
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("同じモデル"), "{e}");
+}
+
+#[tokio::test]
+async fn モデルの出来事はやりとりのタブにaltairの注として並ぶ() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    let t = st
+        .store
+        .insert_task(&Task {
+            title: "[作業]".into(),
+            assignee: "altair".into(),
+            status: "done".into(),
+            repo_id: Some(repo.id.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+    crate::ai::events::record(
+        &st,
+        &t.id,
+        crate::ai::events::FALLBACK,
+        crate::ai::events::fallback_body("deepseek/deepseek-flash", "local/x", "http_429"),
+        1,
+    );
+    st.store
+        .add_task_event(&t.id, "stuck", &json!({ "why": "check" }))
+        .unwrap();
+    let (list, _) = super::talk::transcript(&st, &t.id).await.unwrap();
+    let notes: Vec<&str> = list
+        .iter()
+        .filter(|e| e["who"] == "altair" && e["kind"] == "note")
+        .filter_map(|e| e["text"].as_str())
+        .collect();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].contains("混雑") && notes[0].contains("local/x"));
 }
 
 fn call(provider: &str, model: &str, status: &str, note: Option<&str>) -> crate::db::CallRow {

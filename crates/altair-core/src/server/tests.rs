@@ -887,11 +887,12 @@ async fn 自分のtodoは足して変えて消せ_作業はローカルだけの
     )
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
+    // 外へ出さない設定なのでローカルのモデルで作業するが、作業に使えるローカルのモデルがまだない
     assert!(
         j["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("ローカルだけ"),
+            .contains("ローカルのモデル"),
         "{j}"
     );
     let (_, _, j) = send(

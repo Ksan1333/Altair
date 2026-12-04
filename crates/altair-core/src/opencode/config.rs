@@ -287,28 +287,52 @@ pub fn session_rules(allow_commands: &[String]) -> Value {
     Value::Array(rules)
 }
 
-/// OpenCode の設定全体（`OPENCODE_CONFIG_CONTENT` で渡す）。鍵は入れない（中継の合言葉だけ）
+/// ローカルのモデルの 1 回の出力の上限（窓 32k のうち、指示・道具・やりとりの分を残す）
+pub const LOCAL_OUTPUT_LIMIT: u32 = 4_096;
+
+/// OpenCode の設定全体（`OPENCODE_CONFIG_CONTENT` で渡す）。鍵は入れない（中継の合言葉だけ）。
+/// `local_models` は作業に使えると確かめたローカルのモデル（名前と窓の長さ。能力の表から。2026-12-04）。
+/// 空ならローカルのプロバイダーは見せない
 pub fn opencode_config(
     providers: &[ProviderLink],
     model: &str,
     instructions: &[String],
     webfetch: &str,
+    local_models: &[(String, u32)],
 ) -> Value {
     let permission = permission(webfetch);
     let mut provider = Map::new();
+    let mut enabled = Vec::new();
     for p in providers {
-        // 文脈の大きさを小さめに見せて、早めに要約させる（DeepSeek は 100 万トークンまで受けるので、そのままだと要約しないまま
-        // 毎回 6.5〜16 万トークンを送り直していた。2026-12-01 の記録）
-        let models: Map<String, Value> = crate::pricing::default_prices()
-            .keys()
-            .filter_map(|k| k.strip_prefix(&format!("{}/", p.id)).map(str::to_string))
-            .map(|m| {
-                (
-                    m,
-                    json!({ "limit": { "context": CONTEXT_LIMIT, "output": OUTPUT_LIMIT } }),
-                )
-            })
-            .collect();
+        let models: Map<String, Value> = if p.id == "local" {
+            // ローカルは能力の表の窓の長さで見せる（OpenCode が窓に合わせて要約する）
+            local_models
+                .iter()
+                .map(|(m, ctx)| {
+                    (
+                        m.clone(),
+                        json!({ "limit": { "context": (*ctx).min(CONTEXT_LIMIT), "output": LOCAL_OUTPUT_LIMIT } }),
+                    )
+                })
+                .collect()
+        } else {
+            // 文脈の大きさを小さめに見せて、早めに要約させる（DeepSeek は 100 万トークンまで受けるので、そのままだと要約しないまま
+            // 毎回 6.5〜16 万トークンを送り直していた。2026-12-01 の記録）
+            crate::pricing::default_prices()
+                .keys()
+                .filter_map(|k| k.strip_prefix(&format!("{}/", p.id)).map(str::to_string))
+                .map(|m| {
+                    (
+                        m,
+                        json!({ "limit": { "context": CONTEXT_LIMIT, "output": OUTPUT_LIMIT } }),
+                    )
+                })
+                .collect()
+        };
+        if models.is_empty() {
+            continue;
+        }
+        enabled.push(p.id.clone());
         provider.insert(
             p.id.clone(),
             json!({ "options": { "baseURL": p.base_url, "apiKey": p.api_key }, "models": models }),
@@ -325,7 +349,7 @@ pub fn opencode_config(
         "model": model,
         "small_model": model,
         "default_agent": "altair",
-        "enabled_providers": providers.iter().map(|p| p.id.clone()).collect::<Vec<_>>(),
+        "enabled_providers": enabled,
         "instructions": instructions,
         "provider": provider,
         // 全体の規則も同じにして、既定の build などのエージェントでも緩くならないようにする
@@ -428,7 +452,7 @@ mod tests {
             base_url: "http://127.0.0.1:5000/deepseek".into(),
             api_key: "token".into(),
         }];
-        let c = opencode_config(&links, DEFAULT_MODEL, &[], "ask");
+        let c = opencode_config(&links, DEFAULT_MODEL, &[], "ask", &[]);
         assert_eq!(
             c["provider"]["deepseek"]["options"]["baseURL"],
             "http://127.0.0.1:5000/deepseek"
@@ -448,5 +472,31 @@ mod tests {
         assert_eq!(plan["bash"]["*"], "deny");
         assert_eq!(plan["bash"]["git log *"], "allow");
         assert_eq!(plan["bash"]["git commit *"], Value::Null);
+    }
+
+    #[test]
+    fn ローカルは作業に使えると確かめたモデルだけを窓の長さで見せる() {
+        let link = |id: &str| ProviderLink {
+            id: id.into(),
+            base_url: format!("http://127.0.0.1:5000/{id}"),
+            api_key: "token".into(),
+        };
+        let links = [link("deepseek"), link("local")];
+        // 使えるローカルのモデルがなければ、ローカルのプロバイダーは見せない
+        let c = opencode_config(&links, DEFAULT_MODEL, &[], "ask", &[]);
+        assert_eq!(c["enabled_providers"], json!(["deepseek"]));
+        assert!(c["provider"]["local"].is_null());
+        let c = opencode_config(
+            &links,
+            DEFAULT_MODEL,
+            &[],
+            "ask",
+            &[("altair-qwen3-8b:32k".into(), 32_768)],
+        );
+        assert_eq!(c["enabled_providers"], json!(["deepseek", "local"]));
+        let m = &c["provider"]["local"]["models"]["altair-qwen3-8b:32k"]["limit"];
+        assert_eq!(m["context"], 32_768);
+        assert_eq!(m["output"], LOCAL_OUTPUT_LIMIT);
+        assert_eq!(c["provider"]["local"]["options"]["apiKey"], "token");
     }
 }

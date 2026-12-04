@@ -95,9 +95,10 @@ async fn fake_handler(
         )
             .into_response();
     }
+    // 0 円のモデル（free-…）と、Altair が作るローカルの派生モデル（altair-…）は、筋書きの失敗を返さない
     let free = req["model"]
         .as_str()
-        .is_some_and(|m| m.starts_with("free-"));
+        .is_some_and(|m| m.starts_with("free-") || m.starts_with("altair-"));
     let fail = if free {
         None
     } else {
@@ -207,7 +208,33 @@ async fn env() -> Env {
 /// 0 円のモデルの道も付けた中継（偽の上流は同じ）
 async fn env_with_fallback(settings: Settings) -> Env {
     let (url, seen) = fake_upstream().await;
+    let chain = settings.fallback.chain.clone();
     let st = AppState::new(Store::open_in_memory().unwrap(), settings, None, None);
+    // 能力の表（G-6）：chain のモデルの能力を記録しておく。OpenRouter の無料は道具あり・長い窓、
+    // ローカルは Ollama の既定のまま（道具あり・窓 4096。派生モデルを準備していない）
+    for id in chain {
+        let local = id.starts_with("local/");
+        let caps = crate::ai::capability::ModelCaps {
+            tool_calling: crate::ai::capability::Fact::known(
+                true,
+                crate::ai::capability::Source::Probe,
+                Some(1),
+            ),
+            context_tokens: crate::ai::capability::Fact::known(
+                if local {
+                    crate::ai::capability::OLLAMA_DEFAULT_CTX
+                } else {
+                    131_072
+                },
+                crate::ai::capability::Source::Provider,
+                Some(1),
+            ),
+            ..crate::ai::capability::ModelCaps::new(&id)
+        };
+        st.store
+            .put_model_caps(&caps, crate::ai::capability::Source::Probe, 1)
+            .unwrap();
+    }
     let routes = vec![
         Route {
             provider: "deepseek".into(),
@@ -1047,7 +1074,7 @@ async fn 作業はローカルの0円モデルへ切り替えない() {
 }
 
 #[tokio::test]
-async fn 作業は外の0円モデルには切り替えてもローカルは飛ばす() {
+async fn 作業は窓の足りないローカルを能力で外して外の0円モデルに切り替える() {
     let mut settings = Settings::default();
     settings.fallback.chain = vec![
         "local/free-local".into(),
@@ -1070,6 +1097,91 @@ async fn 作業は外の0円モデルには切り替えてもローカルは飛�
     let seen = e.seen();
     assert_eq!(seen.len(), 2);
     assert_eq!(seen[1].body["model"], "free-open:free");
+    // ローカル（Ollama の既定の窓 4096）は作業の窓（32k）に足りないので外し、そのわけと、予備に切り替えたことを残す（G-6・G-7）
+    let ev = e.st.store.task_events(&t.id).unwrap();
+    let kinds: Vec<&str> = ev.iter().map(|(_, k, _)| k.as_str()).collect();
+    let (_, _, rej) = ev
+        .iter()
+        .find(|(_, k, _)| k == "model.capability_rejected")
+        .expect("能力で外した記録");
+    assert_eq!(rej["model"], "local/free-local");
+    assert!(
+        rej["reasons"].as_str().unwrap().contains("窓の長さ"),
+        "{rej}"
+    );
+    let (_, _, fb) = ev
+        .iter()
+        .find(|(_, k, _)| k == "model.fallback")
+        .expect("予備に切り替えた記録");
+    assert_eq!(fb["from"], "deepseek/deepseek-flash");
+    assert_eq!(fb["to"], "openrouter/free-open:free");
+    assert_eq!(fb["reason"], "http_429");
+    assert!(kinds.contains(&"model.unavailable"), "{kinds:?}");
+}
+
+#[tokio::test]
+async fn 作業は準備した派生モデル_窓32kならローカルへ切り替える() {
+    let mut settings = Settings::default();
+    settings.fallback.chain = vec!["local/qwen3:8b".into()];
+    let e = env_with_fallback(settings).await;
+    // 持ち主が「準備」した派生モデル（道具を試して通った・窓 32k）
+    let derived = crate::ai::capability::ModelCaps {
+        tool_calling: crate::ai::capability::Fact::known(
+            true,
+            crate::ai::capability::Source::Probe,
+            Some(1),
+        ),
+        context_tokens: crate::ai::capability::Fact::known(
+            32_768,
+            crate::ai::capability::Source::Provider,
+            Some(1),
+        ),
+        ..crate::ai::capability::ModelCaps::new("local/altair-qwen3-8b:32k")
+    };
+    e.st.store
+        .put_model_caps(&derived, crate::ai::capability::Source::Probe, 1)
+        .unwrap();
+    let t =
+        e.st.store
+            .insert_task(&crate::db::Task {
+                title: "[作業]".into(),
+                assignee: "altair".into(),
+                status: "running".into(),
+                oc_session: Some("ses_d".into()),
+                ..Default::default()
+            })
+            .unwrap();
+    let (s, _) = e.call(&ask("busy"), Some("ses_d")).await;
+    assert_eq!(s, StatusCode::OK);
+    let seen = e.seen();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[1].body["model"], "altair-qwen3-8b:32k");
+    assert_eq!(seen[1].authorization, "", "ローカルには鍵を付けない");
+    let ev = e.st.store.task_events(&t.id).unwrap();
+    assert!(
+        ev.iter()
+            .any(|(_, k, b)| k == "model.fallback" && b["to"] == "local/altair-qwen3-8b:32k")
+    );
+}
+
+#[tokio::test]
+async fn ローカルのモデルを直接使うときは鍵も予算も見ずに0円で通す() {
+    // 月の予算を 0 円にしても、ローカル（0 円）は断らない
+    let mut settings = Settings::default();
+    settings.budget.monthly_yen = 0;
+    let e = env_with_fallback(settings).await;
+    let r = e
+        .post(
+            "local",
+            &json!({ "model": "altair-qwen3-8b:32k", "messages": [{ "role": "user", "content": "x" }] }),
+            None,
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let seen = e.seen();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].authorization, "");
+    assert_eq!(seen[0].body["model"], "altair-qwen3-8b:32k");
 }
 
 #[tokio::test]

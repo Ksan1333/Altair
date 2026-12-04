@@ -241,9 +241,9 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
         return Err(WorkError::Refused(why));
     }
     let settings = app.settings();
-    // 作業のモデルは持ち主が選ばず、Altair が決める（2026-12-04 持ち主の決定）。計画も実装もふだんのモデルで、
-    // 上のモデルを使うのは、確認に落ちたあとの承認つきのやり直し（3+2。flow::retry）だけ
-    let model = check_model(app, &repo, config::DEFAULT_MODEL)?;
+    // 作業のモデルは持ち主が選ばず、Altair が決める（2026-12-04 持ち主の決定）。計画も実装もふだんのモデル
+    // （送り先が外へ出さない設定ならローカルのモデル）で、上のモデルを使うのは、確認に落ちたあとの承認つきのやり直し（3+2。flow::retry）だけ
+    let (model, why) = task_model(app, &repo)?;
     if let Some(y) = req.limit_yen
         && !(1..=100_000).contains(&y)
     {
@@ -308,6 +308,13 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
             ..Default::default()
         })
         .map_err(fail)?;
+    crate::ai::events::record(
+        app,
+        &task.id,
+        crate::ai::events::SELECTED,
+        json!({ "model": model, "why": why }),
+        crate::now_ms(),
+    );
     if let Some(t) = at {
         let _ = store.add_task_event(
             &task.id,
@@ -721,31 +728,68 @@ async fn preflight(
     Ok(())
 }
 
-/// 頼めるモデルか確かめる（送り先・使えるプロバイダー・料金表）。返すのは「プロバイダー/モデル」
+/// 作業のモデルを決める（持ち主は選ばない。2026-12-04）。送り先が「制限なし」ならふだんのモデル、
+/// 「ローカルだけ」「記録を残さない経路だけ」なら、作業に使えると確かめたローカルのモデル（窓が長い順）。
+/// 返すのは「プロバイダー/モデル」と選んだわけ。段階 5 の Model Router に置き換えるまでの決まり
+pub(crate) fn task_model(app: &AppState, repo: &Repo) -> Result<(String, &'static str), WorkError> {
+    if repo.destination == "open" {
+        return Ok((
+            check_model(app, repo, config::DEFAULT_MODEL)?,
+            "ふだんのモデル",
+        ));
+    }
+    let table = crate::ai::models(app);
+    let Some(local) = crate::ai::local_for_task(&table) else {
+        return Err(WorkError::Refused(
+            "このリポジトリの送り先は外へ出さない設定なので、ローカルのモデルで作業します。作業に使えるローカルのモデル（道具を呼べて窓が 32k 以上）がまだありません。設定の「モデル」で Ollama のモデルを準備してください".into(),
+        ));
+    };
+    Ok((
+        check_model(app, repo, &local)?,
+        "送り先が外へ出さない設定なので、ローカルのモデル",
+    ))
+}
+
+/// 頼めるモデルか確かめる（送り先・使えるプロバイダー・料金表・能力）。返すのは「プロバイダー/モデル」
 pub(crate) fn check_model(app: &AppState, repo: &Repo, model: &str) -> Result<String, WorkError> {
     let Some((provider, _)) = model.split_once('/') else {
         return Err(WorkError::Refused(
             "モデルは「プロバイダー/モデル」の形で選んでください".into(),
         ));
     };
-    if external_provider(provider) && repo.destination != "open" {
+    // ローカル（Ollama）は 0 円で、この PC から出ない
+    let local = provider == "local";
+    if !local && !external_provider(provider) {
+        return Err(WorkError::Refused(format!(
+            "{provider} のモデルはまだ使えません（使えるのは DeepSeek・Kimi と、準備したローカルのモデル）"
+        )));
+    }
+    if !local && repo.destination != "open" {
         let why = if repo.destination == "local" {
             "「ローカルだけ」"
         } else {
             "「記録を残さない経路だけ」"
         };
         return Err(WorkError::Refused(format!(
-            "このリポジトリの送り先は{why}なので、{provider} には頼めません（送り先は設定のリポジトリで変えられます。ローカルのモデルと記録を残さない経路は M2 以降）"
+            "このリポジトリの送り先は{why}なので、{provider} には頼めません（ローカルのモデルを使います。送り先は設定のリポジトリで変えられます）"
         )));
     }
-    if !external_provider(provider) {
-        return Err(WorkError::Refused(format!(
-            "{provider} のモデルはまだ使えません（使えるのは DeepSeek と Kimi だけ）"
-        )));
-    }
-    if !crate::pricing::price_table(&app.settings().prices).contains_key(model) {
+    if !local && !crate::pricing::price_table(&app.settings().prices).contains_key(model) {
         return Err(WorkError::Refused(format!(
             "{model} は料金表にないので、使った額を数えられません。設定の料金表に足すと使えます"
+        )));
+    }
+    // 能力（G-6）：作業には道具の呼び出しと窓の長さが要る。分からないものは使わない
+    let table = crate::ai::models(app);
+    let rejected = crate::ai::judge_in(
+        &table,
+        model,
+        &crate::ai::capability::task_needs(repo.destination != "open"),
+    );
+    if !rejected.is_empty() {
+        return Err(WorkError::Refused(format!(
+            "{model} はこの作業に使えません（{}）",
+            crate::ai::reasons(&rejected)
         )));
     }
     Ok(model.to_string())
@@ -886,20 +930,16 @@ pub(crate) fn fallback_note(task_model: &str, calls: &[crate::db::CallRow]) -> O
         .iter()
         .find(|c| c.provider == own_provider && !answered(c))
         .map(|c| match c.note.as_deref().unwrap_or_default() {
-            "balance" => "残高切れ".to_string(),
-            "auth" => "鍵が通らない".to_string(),
-            "daily_limit" => "一日の上限".to_string(),
-            "nokey" => "鍵が登録されていない".to_string(),
-            "month_cap" => "今月の上限".to_string(),
-            "task_cap" => "この作業の上限".to_string(),
-            "network" => "つながらない".to_string(),
-            "http_429" => "混雑".to_string(),
             "" => c.status.clone(),
-            other => other.to_string(),
+            note => crate::ai::events::reason_text(note),
         });
     Some(match reason {
-        Some(r) => format!("いつものモデル（{task_model}）が使えなかった（{r}）ので、0 円のモデル（{used}）で動かしました"),
-        None => format!("いつものモデル（{task_model}）ではなく、0 円のモデル（{used}）で動かしました"),
+        Some(r) => format!(
+            "いつものモデル（{task_model}）が使えなかった（{r}）ので、0 円のモデル（{used}）で動かしました"
+        ),
+        None => {
+            format!("いつものモデル（{task_model}）ではなく、0 円のモデル（{used}）で動かしました")
+        }
     })
 }
 
@@ -996,9 +1036,11 @@ pub async fn discard(app: &Shared, task_id: &str) -> Result<Task, WorkError> {
         .and_then(|id| app.store.repo(id).ok().flatten());
     // 先に消せるかを決める。消えていないのに「捨てた」と言わない
     let target = match (repo, t.worktree.clone(), t.branch.clone()) {
-        (Some(repo), Some(wt), Some(branch)) if Path::new(&wt).exists() => {
-            Some((checked_source(app, &repo).map_err(WorkError::Failed)?, wt, branch))
-        }
+        (Some(repo), Some(wt), Some(branch)) if Path::new(&wt).exists() => Some((
+            checked_source(app, &repo).map_err(WorkError::Failed)?,
+            wt,
+            branch,
+        )),
         (repo, Some(wt), branch) if Path::new(&wt).exists() => {
             let why = if repo.is_none() {
                 "この作業のリポジトリが登録されていない"
@@ -1014,6 +1056,16 @@ pub async fn discard(app: &Shared, task_id: &str) -> Result<Task, WorkError> {
         _ => None,
     };
     talk::snapshot(app, &t).await;
+    // 格上げを聞いていたなら、選ばれなかったことを残す（G-7）
+    if limits::escalation_pending(&app.store.task_events(task_id).unwrap_or_default()) {
+        crate::ai::events::record(
+            app,
+            task_id,
+            crate::ai::events::ESCALATION_REJECTED,
+            json!({ "from": t.model, "choice": "やめる（捨てる）" }),
+            crate::now_ms(),
+        );
+    }
     if LIVE_OR_PAUSED.contains(&t.status.as_str()) {
         stop(app, task_id).await?;
     }

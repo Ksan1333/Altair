@@ -330,19 +330,44 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
         return refuse(StatusCode::BAD_REQUEST, "altair_unreadable", MSG_UNREADABLE);
     };
     let prices = pricing::price_table(&settings.prices);
-    let Some(price) = prices.get(&format!("{}/{model}", route.provider)).copied() else {
+    // ローカルのモデル（Ollama）は 0 円（料金表に載せない。2026-12-04）
+    let local_primary = route.provider == "local";
+    let Some(price) = (if local_primary {
+        Some(ZERO_PRICE)
+    } else {
+        prices.get(&format!("{}/{model}", route.provider)).copied()
+    }) else {
         let mut rec = rec_for(&route.provider, &model);
         rec.status = "unpriced";
         record(&ctx.app, &rec);
         return refuse(StatusCode::BAD_REQUEST, "altair_unpriced", MSG_UNPRICED);
     };
+    let primary_id = format!("{}/{model}", route.provider);
+    // 作業の出来事（G-7）：モデルが使えなかった・予備に切り替えた・能力で外した
+    let task_event = |kind: &str, body: Value| {
+        if let Some(t) = task.as_ref() {
+            crate::ai::events::record(&ctx.app, &t.id, kind, body, at_ms);
+        }
+    };
+    let mut first_reason: Option<String> = None;
 
     // いつものモデルが使えないときは、0 円のモデルを順に試す（Issue #3。設定の fallback）。
     // 送り先が「ローカルだけ」のリポジトリでは、外のモデルへは切り替えない
     let mut candidates: Vec<Candidate> = Vec::new();
     let mut first_fail: Option<Fail> = None;
-    match over_budget(&ctx.app, &settings, task.as_ref(), at_ms) {
-        Ok(None) => match (ctx.keys)(&route.credential) {
+    // 0 円のモデルは予算の上限に数えない（月・作業の上限で断らない）
+    let budget = if local_primary {
+        Ok(None)
+    } else {
+        over_budget(&ctx.app, &settings, task.as_ref(), at_ms)
+    };
+    let primary_key = if route.credential.trim().is_empty() {
+        Some(String::new())
+    } else {
+        (ctx.keys)(&route.credential)
+    };
+    match budget {
+        Ok(None) => match primary_key {
             Some(key) => candidates.push(Candidate {
                 route: route.clone(),
                 model: model.clone(),
@@ -358,6 +383,7 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
                     "中継: 資格情報マネージャーに {} がありません",
                     route.credential
                 );
+                first_reason = Some("nokey".into());
                 first_fail = Some(Fail::Refuse(
                     StatusCode::PAYMENT_REQUIRED,
                     "altair_stop",
@@ -371,6 +397,7 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
             rec.note = Some(reason.into());
             record(&ctx.app, &rec);
             tracing::info!("中継: 上限に達したので断りました（{reason}）");
+            first_reason = Some(reason.into());
             let message = match reason {
                 "task_cap" => MSG_TASK_CAP,
                 "month_cap" => MSG_MONTH_CAP,
@@ -390,6 +417,14 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
     if settings.fallback.enabled && settings.fallback.max_attempts > 0 {
         let external_ok = allow_external_fallback(&ctx.app, task.as_ref(), conversation.as_deref());
         let max = usize::from(settings.fallback.max_attempts.min(5));
+        let table = crate::ai::models(&ctx.app);
+        let mut needs = needs_of(&json, body.len());
+        // 作業（OpenCode）のやりとりは長くなっていくので、この 1 回が小さくても、作業に要る道具と窓（32k）を求める
+        if task.is_some() {
+            let t = crate::ai::capability::task_needs(false);
+            needs.tools = true;
+            needs.context_tokens = needs.context_tokens.max(t.context_tokens);
+        }
         let mut added = 0;
         for entry in &settings.fallback.chain {
             if added >= max {
@@ -398,16 +433,35 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
             let Some((provider, fallback_model)) = entry.split_once('/') else {
                 continue;
             };
+            // ローカルの元のモデル（`local/qwen3:8b`）は、準備した派生モデル（窓 32k）があればそちらを使う
+            let derived;
+            let fallback_model = if provider == "local"
+                && !fallback_model.starts_with(crate::ai::ollama::PREFIX)
+                && table.contains_key(&format!(
+                    "local/{}",
+                    crate::ai::ollama::derived_name(fallback_model)
+                )) {
+                derived = crate::ai::ollama::derived_name(fallback_model);
+                derived.as_str()
+            } else {
+                fallback_model
+            };
             if provider == route.provider && fallback_model == model {
                 continue;
             }
             if !external_ok && provider != "local" {
                 continue;
             }
-            // 作業（OpenCode）はローカルの小さいモデルに切り替えない。OpenCode の指示とツールの一覧が
-            // Ollama の窓（既定 4096）に入りきらず、モデルがツールを呼べないまま「何も変えずに終わる」ため
-            // （2026-12-03：DeepSeek の残高切れで qwen2.5-coder:7b に回り、入力が約 2048 で切られていた）
-            if task.is_some() && provider == "local" {
+            // 能力の表で、この頼みに要るもの（道具・窓の長さ）を満たすモデルだけに切り替える（G-6）。
+            // 2026-12-03：DeepSeek の残高切れで作業が qwen2.5-coder:7b（Ollama の既定の窓 4096）に回り、
+            // OpenCode の指示とツールの一覧が入りきらず、ツールを呼べないまま「何も変えずに終わった」
+            let id = format!("{provider}/{fallback_model}");
+            let rejected = crate::ai::judge_in(&table, &id, &needs);
+            if !rejected.is_empty() {
+                task_event(
+                    crate::ai::events::CAPABILITY_REJECTED,
+                    json!({ "model": id, "reasons": crate::ai::reasons(&rejected), "detail": rejected }),
+                );
                 continue;
             }
             // 0 円と確認できないモデルは 0 円として扱わず、フォールバックに使わない（G-5）。
@@ -433,17 +487,18 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
             candidates.push(Candidate {
                 route: fallback_route,
                 model: fallback_model.to_string(),
-                price: Price {
-                    hit: 0.0,
-                    miss: 0.0,
-                    output: 0.0,
-                    cache_write: 0.0,
-                    peak_multiplier: 1.0,
-                },
+                price: ZERO_PRICE,
                 key,
             });
             added += 1;
         }
+    }
+    // いつものモデルを試す前に断った（鍵がない・上限）
+    if let Some(r) = first_reason.as_deref() {
+        task_event(
+            crate::ai::events::UNAVAILABLE,
+            json!({ "model": primary_id, "reason": r }),
+        );
     }
     if candidates.is_empty() {
         return fail_response(first_fail.unwrap_or(Fail::Refuse(
@@ -470,6 +525,19 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
     for (i, cand) in candidates.into_iter().enumerate() {
         let more = i + 1 < total;
         let started = Instant::now();
+        let cand_id = format!("{}/{}", cand.route.provider, cand.model);
+        let is_primary = cand_id == primary_id;
+        let mut note_fail = |reason: &str| {
+            if first_reason.is_none() {
+                first_reason = Some(reason.to_string());
+            }
+            if is_primary {
+                task_event(
+                    crate::ai::events::UNAVAILABLE,
+                    json!({ "model": cand_id, "reason": reason }),
+                );
+            }
+        };
         let mut body_json = json.clone();
         body_json["model"] = Value::String(cand.model.clone());
         let body = serde_json::to_vec(&body_json)
@@ -506,6 +574,7 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
             Err(e) => {
                 tracing::warn!("中継: {} につながりません: {e}", cand.route.provider);
                 call.fail("network");
+                note_fail("network");
                 if first_fail.is_none() {
                     first_fail = Some(Fail::Refuse(
                         StatusCode::BAD_GATEWAY,
@@ -530,6 +599,7 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
             );
             if let Some(kind) = kind {
                 call.fail(kind);
+                note_fail(kind);
                 if kind == "balance" && cand.route.provider == "deepseek" {
                     let app = ctx.app.clone();
                     tokio::spawn(async move {
@@ -551,6 +621,7 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
                 return fail_response(first_fail.take().unwrap());
             }
             call.fail(&format!("http_{}", status.as_u16()));
+            note_fail(&format!("http_{}", status.as_u16()));
             // 待てば直る失敗（429・混雑）と、残高・鍵・一日の上限は、次の 0 円のモデルを試す。
             // 頼みの誤り（400 など）は、モデルを替えても直らないのでそのまま返す
             if retryable_status(status) {
@@ -575,6 +646,17 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
             }
             return (status, pass, Body::from(text)).into_response();
         }
+        // 予備のモデルが答えた（いつものモデルは使えなかった）
+        if !is_primary {
+            task_event(
+                crate::ai::events::FALLBACK,
+                crate::ai::events::fallback_body(
+                    &primary_id,
+                    &cand_id,
+                    first_reason.as_deref().unwrap_or(""),
+                ),
+            );
+        }
         let tap = Tap {
             inner: resp.bytes_stream().boxed(),
             buf: Vec::new(),
@@ -589,6 +671,33 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
         "altair_network",
         MSG_NETWORK,
     )))
+}
+
+/// 0 円のモデルの料金（ローカルと、0 円と確かめた予備のモデル）
+const ZERO_PRICE: Price = Price {
+    hit: 0.0,
+    miss: 0.0,
+    output: 0.0,
+    cache_write: 0.0,
+    peak_multiplier: 1.0,
+};
+
+/// この頼みに要るもの：道具（tools があれば）と窓の長さ（本文の長さからの見積り＋書く長さ）。
+/// トークンは本文のバイト数の 1/3 と見る（日本語は 1 文字 3 バイトでほぼ 1 トークン、英語では多めに出る＝安全側）。
+/// 書く長さを決めていない頼みは 1,024 と見る（会話の 1 回の答え）
+pub(crate) fn needs_of(json: &Value, body_len: usize) -> crate::ai::capability::Needs {
+    let tools = json["tools"].as_array().is_some_and(|t| !t.is_empty());
+    let out = json["max_tokens"]
+        .as_u64()
+        .or_else(|| json["max_completion_tokens"].as_u64())
+        .unwrap_or(1024)
+        .min(32_768) as u32;
+    let input = u32::try_from(body_len / 3).unwrap_or(u32::MAX);
+    crate::ai::capability::Needs {
+        tools,
+        context_tokens: Some(input.saturating_add(out)),
+        ..Default::default()
+    }
 }
 
 /// 0 円のモデルへ切り替える 1 つの候補
@@ -663,9 +772,7 @@ fn is_free_model(
     }
     prices
         .get(&format!("{provider}/{model}"))
-        .is_some_and(|p| {
-            p.hit == 0.0 && p.miss == 0.0 && p.output == 0.0 && p.cache_write == 0.0
-        })
+        .is_some_and(|p| p.hit == 0.0 && p.miss == 0.0 && p.output == 0.0 && p.cache_write == 0.0)
 }
 
 /// 上限に達しているか。作業の上限（なければ設定の既定）と、月の上限（日本時間の月。API の分だけで、月額の契約は入れない）

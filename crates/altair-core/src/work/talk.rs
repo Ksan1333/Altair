@@ -235,6 +235,17 @@ pub async fn transcript(app: &AppState, task_id: &str) -> Result<(Vec<Value>, bo
     out.extend(approval_entries(
         app.store.task_approvals(task_id).map_err(fail)?,
     ));
+    // モデルの出来事（選んだ・使えなかった・予備に切り替えた・能力で外した・格上げ。G-7）も Altair の注として並べる
+    out.extend(
+        app.store
+            .task_events(task_id)
+            .map_err(fail)?
+            .into_iter()
+            .filter_map(|(at, kind, body)| {
+                crate::ai::events::text(&kind, &body)
+                    .map(|text| json!({ "at": at, "who": "altair", "kind": "note", "text": text }))
+            }),
+    );
     out.sort_by_key(|e| e["at"].as_i64().unwrap_or_default());
     Ok((out, live))
 }

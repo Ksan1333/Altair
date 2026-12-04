@@ -10,6 +10,24 @@ use std::collections::BTreeMap;
 /// 試した結果が古いとみなす長さ（確からしさを 1 段下げる）
 pub const STALE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
+/// 作業（OpenCode）に要る窓の長さ。OpenCode の指示と道具の一覧だけで 1 万トークンを超え、
+/// Ollama の既定の 4096 では入りきらずに何も変えずに終わった（2026-12-03）
+pub const TASK_MIN_CONTEXT: u32 = 32_768;
+
+/// Ollama がモデルを動かすときの既定の窓（num_ctx）。この PC の Ollama 0.40.19 で `/api/ps` が 4096 を返した（2026-12-04）。
+/// OpenAI 互換の窓口（/v1）は頼みの num_ctx を無視するので、広げるには Altair 専用の派生モデルを作る（[`super::ollama`]）
+pub const OLLAMA_DEFAULT_CTX: u32 = 4096;
+
+/// 作業に要るもの（道具・窓の長さ。送り先が「ローカルだけ」なら外へ出ないこと）
+pub fn task_needs(local_only: bool) -> Needs {
+    Needs {
+        tools: true,
+        context_tokens: Some(TASK_MIN_CONTEXT),
+        local_only,
+        ..Needs::default()
+    }
+}
+
 /// 既定の表を公式の文書・models.dev で確かめた日（2026-12-04 0 時 JST）
 const CHECKED_DOCS_MS: i64 = 1_796_310_000_000;
 /// M0 の比べ（2026-11-30）で、OpenCode からの道具呼び出しが本物のモデルで通った日
@@ -361,6 +379,22 @@ pub fn registry(layers: &[ModelCaps], now_ms: i64) -> BTreeMap<String, ModelCaps
     t.into_iter().map(|(k, v)| (k, v.aged(now_ms))).collect()
 }
 
+/// Ollama の `/api/show` の parameters（`num_ctx 32768` のような行）から、そのモデルを動かす窓の長さ。
+/// 書いていなければ Ollama の既定（[`OLLAMA_DEFAULT_CTX`]）で動く
+pub fn run_ctx_of(show: &Value) -> u32 {
+    show.get("parameters")
+        .and_then(Value::as_str)
+        .and_then(|p| {
+            p.lines().find_map(|l| {
+                let mut it = l.split_whitespace();
+                (it.next() == Some("num_ctx"))
+                    .then(|| it.next().and_then(|v| v.parse().ok()))
+                    .flatten()
+            })
+        })
+        .unwrap_or(OLLAMA_DEFAULT_CTX)
+}
+
 /// Ollama の `/api/show` の応答から能力を作る（出どころ provider）。
 /// `run_ctx` は Altair が動かす窓の長さ（num_ctx）。モデルの上限と小さいほうを窓の長さにする。
 /// `capabilities` がない古い版では、道具・画像は「分からない」のまま
@@ -596,6 +630,25 @@ mod tests {
         // 形が違う
         assert!(from_ollama_show("a", &json!("oops"), None, 1).is_err());
         assert!(from_ollama_show("a", &Value::Null, None, 1).is_err());
+    }
+
+    #[test]
+    fn 動かす窓の長さをparametersから読み_なければollamaの既定() {
+        let derived = json!({ "parameters": "temperature 0.6\nnum_ctx                        32768\ntop_k 20" });
+        assert_eq!(run_ctx_of(&derived), 32_768);
+        assert_eq!(
+            run_ctx_of(&json!({ "parameters": "top_k 20" })),
+            OLLAMA_DEFAULT_CTX
+        );
+        assert_eq!(run_ctx_of(&json!({})), OLLAMA_DEFAULT_CTX);
+        // 既定の窓のモデルは作業に使えない（2026-12-03 の失敗）
+        let show =
+            json!({ "capabilities": ["tools"], "model_info": { "q.context_length": 40960 } });
+        let m = from_ollama_show("qwen3:8b", &show, Some(run_ctx_of(&show)), 1).unwrap();
+        assert_eq!(
+            judge(&m, &task_needs(false)),
+            vec![Reject::Lacks(Cap::Context)]
+        );
     }
 
     #[test]

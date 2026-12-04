@@ -5,7 +5,7 @@
 //! - 進める：分けた作業は 1 つ目だけを始め、残りは順番待ちで置く。前の作業が終わって取り込まれたら（done）、見張りが次を始める。
 //!   前の作業が止まっている・失敗した間は、次は始めない（「今すぐ始める」で飛ばせる）
 
-use super::{EditRequest, Start, WorkError, check_model, fail, start_edit};
+use super::{EditRequest, Start, WorkError, fail, start_edit, task_model};
 use crate::db::{Chain, Repo, Task};
 use crate::server::{AppState, Shared};
 use serde_json::{Value, json};
@@ -94,9 +94,9 @@ pub async fn split(
             "頼むことは 1〜20,000 文字で入れてください".into(),
         ));
     }
-    // 送り先が「ローカルだけ」などのリポジトリの頼みは、外のモデルに出さない。
+    // 送り先が「ローカルだけ」などのリポジトリの頼みは、外のモデルに出さない（ローカルのモデルで分ける）。
     // 分けるのもふだんのモデル（2026-12-04 持ち主の決定：承認なしに上のモデルを使わない。G-10）
-    let model = check_model(app, repo, crate::opencode::config::DEFAULT_MODEL)?;
+    let (model, _) = task_model(app, repo)?;
     let (provider, model_id) = model.split_once('/').unwrap_or_default();
     let link = app
         .chat_link()

@@ -31,6 +31,7 @@ pub const KINDS: &[(&str, &str)] = &[
     ("tidy", "片づけ忘れ"),
     ("due", "タスクの期限"),
     ("summary", "朝のまとめ"),
+    ("model", "モデルの切り替え"),
 ];
 
 /// 出したい知らせ
@@ -325,6 +326,13 @@ pub fn from_event(
             format!("終わりました：{title}"),
             "モデルが終わりました（確認のコマンドがないので、確かめていません）",
             key,
+        ),
+        // 予備のモデルで続けている（G-7）。同じ作業では 1 日 1 回
+        crate::ai::events::FALLBACK => Notice::new(
+            "model",
+            format!("予備のモデルで続けています：{title}"),
+            crate::ai::events::text(kind, body).unwrap_or_default(),
+            format!("model.fallback:{task_id}"),
         ),
         _ => return None,
     };

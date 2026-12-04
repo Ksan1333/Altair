@@ -45,7 +45,9 @@ pub fn pdf_text(bytes: &[u8]) -> Result<String, String> {
         Ok(Ok(t)) => t,
         Ok(Err(e)) => return Err(format!("PDF を読めませんでした（{e}）")),
         Err(_) => {
-            return Err("PDF を読めませんでした（中身が壊れているか、対応していない形です）".into());
+            return Err(
+                "PDF を読めませんでした（中身が壊れているか、対応していない形です）".into(),
+            );
         }
     };
     // 行末の空白と、3 行以上続く空行を詰める

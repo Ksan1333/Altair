@@ -202,10 +202,7 @@ pub fn next_after_check(passed: bool, fails_before: i64, upper: bool) -> (Next, 
     } else {
         MAX_FIX_ATTEMPTS
     };
-    (
-        if n >= limit { Next::Stuck } else { Next::Fix },
-        n,
-    )
+    (if n >= limit { Next::Stuck } else { Next::Fix }, n)
 }
 
 /// 作業のセッションに頼む（system は毎回入れる）
@@ -673,14 +670,17 @@ pub async fn retry(app: &Shared, id: &str, model: Option<&str>) -> Result<Task, 
         .as_deref()
         .and_then(|r| app.store.repo(r).ok().flatten())
         .ok_or_else(|| WorkError::NotFound("リポジトリが見つかりません".into()))?;
-    let model = check_model(
-        app,
-        &repo,
-        model
-            .map(str::trim)
-            .filter(|m| !m.is_empty())
-            .unwrap_or(&t.model),
-    )?;
+    let wanted = model
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .unwrap_or(&t.model);
+    // やり直せるのは、同じモデルか、Altair が勧めた上のモデル（3+2）だけ。ほかのモデルは選べない（2026-12-04）
+    if wanted != t.model && !(wanted == UPPER_MODEL && super::limits::upgradable(app, &t)) {
+        return Err(WorkError::Refused(
+            "やり直せるのは、同じモデルか、勧めた上のモデルだけです".into(),
+        ));
+    }
+    let model = check_model(app, &repo, wanted)?;
     if !app
         .store
         .set_task_status(id, "running", &["stuck"], None)
@@ -689,6 +689,21 @@ pub async fn retry(app: &Shared, id: &str, model: Option<&str>) -> Result<Task, 
         return Err(WorkError::Refused(
             "やり直せるのは、止めて聞いている作業だけです".into(),
         ));
+    }
+    // 格上げを聞いていたなら、その答えを残す（G-7）
+    if super::limits::escalation_pending(&app.store.task_events(id).unwrap_or_default()) {
+        let (kind, body) = if model == UPPER_MODEL {
+            (
+                crate::ai::events::ESCALATION_APPROVED,
+                json!({ "from": t.model, "to": model }),
+            )
+        } else {
+            (
+                crate::ai::events::ESCALATION_REJECTED,
+                json!({ "from": t.model, "choice": "同じモデルでやり直す" }),
+            )
+        };
+        crate::ai::events::record(app, id, kind, body, crate::now_ms());
     }
     app.store.set_task_model(id, &model).map_err(fail)?;
     app.store.set_check_fails(id, 0).map_err(fail)?;

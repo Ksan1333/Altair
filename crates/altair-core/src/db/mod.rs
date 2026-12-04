@@ -176,7 +176,10 @@ mod tests {
             plan.contains("usage_task"),
             "usage を作業の索引で引いていません: {plan}"
         );
-        assert!(!plan.contains("SCAN usage"), "usage 全体を走査しています: {plan}");
+        assert!(
+            !plan.contains("SCAN usage"),
+            "usage 全体を走査しています: {plan}"
+        );
     }
 
     #[test]

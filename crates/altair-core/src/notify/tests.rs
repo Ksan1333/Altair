@@ -331,3 +331,26 @@ async fn 残高が少なければ知らせる() {
         ("balance", "残り $3.20（知らせる額 $5.00）")
     );
 }
+
+#[test]
+fn 予備のモデルへの切り替えは作業ごとに1日1回知らせ_能力で外しただけでは知らせない() {
+    let body = crate::ai::events::fallback_body("deepseek/deepseek-flash", "local/x", "balance");
+    let n = from_event(9, "t1", "[題名]", "", crate::ai::events::FALLBACK, &body).unwrap();
+    assert_eq!(n.kind, "model");
+    assert_eq!(n.key, "model.fallback:t1");
+    assert!(n.title.contains("予備のモデル"));
+    assert!(n.body.contains("残高切れ"), "{}", n.body);
+    assert_eq!(n.link, "#/work/t1");
+    assert!(!n.urgent);
+    assert!(KINDS.iter().any(|(k, _)| *k == "model"));
+    for k in [
+        crate::ai::events::CAPABILITY_REJECTED,
+        crate::ai::events::UNAVAILABLE,
+        crate::ai::events::SELECTED,
+    ] {
+        assert!(
+            from_event(10, "t1", "t", "", k, &Value::Null).is_none(),
+            "{k}"
+        );
+    }
+}

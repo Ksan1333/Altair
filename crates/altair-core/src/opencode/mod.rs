@@ -120,8 +120,14 @@ impl LaunchPlan {
         } else {
             PathBuf::from(opencode_path.trim())
         };
+        // ローカル（Ollama）も中継を通す。使えるモデルがなければ設定では見せない（opencode_config）
         let providers = crate::relay::default_routes()
             .into_iter()
+            .chain(
+                crate::relay::fallback_routes()
+                    .into_iter()
+                    .filter(|r| r.provider == "local"),
+            )
             .map(|r| config::ProviderLink {
                 base_url: relay.base_url(&r.provider),
                 api_key: relay.token().to_string(),
@@ -324,6 +330,24 @@ impl Running {
         drop(self._job.take());
         self.child.kill().await;
     }
+}
+
+/// 作業に使えると確かめたローカルのモデル（`local/` を除いた名前と窓の長さ。名前の順）
+pub fn local_task_models(
+    table: &std::collections::BTreeMap<String, crate::ai::capability::ModelCaps>,
+) -> Vec<(String, u32)> {
+    let needs = crate::ai::capability::task_needs(false);
+    table
+        .values()
+        .filter(|m| m.location == crate::ai::capability::Location::Local)
+        .filter(|m| crate::ai::capability::judge(m, &needs).is_empty())
+        .filter_map(|m| {
+            Some((
+                m.id.strip_prefix("local/")?.to_string(),
+                m.context_tokens.value?,
+            ))
+        })
+        .collect()
 }
 
 /// OpenCode を 1 つ持つ。いくつもの作業（worktree）を 1 つの OpenCode で回す
@@ -554,9 +578,20 @@ impl OpenCode {
                 .map_err(|e| format!("{} を作れません: {e}", dir.display()))?;
         }
         let password = crate::server::auth::new_secret();
-        let config_json =
-            config::opencode_config(&p.providers, config::DEFAULT_MODEL, &[], &p.webfetch)
-                .to_string();
+        // 作業に使えると確かめたローカルのモデル（能力の表から。起こすときに読むので、準備したら OpenCode を起こし直す）
+        let local_models = self
+            .app
+            .upgrade()
+            .map(|app| local_task_models(&crate::ai::models(&app)))
+            .unwrap_or_default();
+        let config_json = config::opencode_config(
+            &p.providers,
+            config::DEFAULT_MODEL,
+            &[],
+            &p.webfetch,
+            &local_models,
+        )
+        .to_string();
         let env_plan = env::EnvPlan {
             root: &p.root,
             password: &password,

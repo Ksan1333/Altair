@@ -88,11 +88,22 @@ pub(crate) fn stop_if_too_many_approvals(app: &Shared, id: &str) {
 
 /// 確認に落ちて止めたときの文（3+2）。ふだんのモデルなら承認制で上のモデルを、上のモデルなら停止を伝える。
 /// 持ち主が決められるように、モデル名・料金・残りの上限を出す（2026-12-03）
-fn check_message(t: &Task, yen_limit: i64, s: &crate::settings::Settings) -> String {
+fn check_message(
+    t: &Task,
+    yen_limit: i64,
+    s: &crate::settings::Settings,
+    upgradable: bool,
+) -> String {
     use super::flow::{MAX_FIX_ATTEMPTS, MAX_UPPER_ATTEMPTS, UPPER_MODEL};
     if t.model == UPPER_MODEL {
         return format!(
             "確認のコマンドが上のモデル（{UPPER_MODEL}）でも {MAX_UPPER_ATTEMPTS} 回落ちました。やめる（捨てる）か、同じモデルでもう一度やり直すかを選んでください"
+        );
+    }
+    // 送り先が外へ出さない設定（ローカルのモデルで作業している）なら、外の上のモデルは勧めない
+    if !upgradable {
+        return format!(
+            "確認のコマンドが {MAX_FIX_ATTEMPTS} 回続けて落ちました。このリポジトリは外へ出さない設定なので、上のモデルへは切り替えません。同じモデルでもう一度やり直すか、やめる（捨てる）かを選んでください"
         );
     }
     let note = crate::pricing::price_table(&s.prices)
@@ -131,14 +142,21 @@ impl Why {
         yen_limit: i64,
         min_limit: i64,
         s: &crate::settings::Settings,
+        upgradable: bool,
     ) -> String {
         match self {
-            Why::Check => check_message(t, yen_limit, s),
-            Why::Money => format!("1 つの作業の上限（{yen_limit} 円）に達したので止めました。上限を上げて続けるか、やめるかを選んでください"),
+            Why::Check => check_message(t, yen_limit, s, upgradable),
+            Why::Money => format!(
+                "1 つの作業の上限（{yen_limit} 円）に達したので止めました。上限を上げて続けるか、やめるかを選んでください"
+            ),
             Why::Month => "月の上限に達したので止めました。設定の予算を上げると続けられます".into(),
-            Why::Time => format!("時間の上限（{min_limit} 分）に達したので止めました。上限を延ばして続けるか、やめるかを選んでください"),
+            Why::Time => format!(
+                "時間の上限（{min_limit} 分）に達したので止めました。上限を延ばして続けるか、やめるかを選んでください"
+            ),
             Why::Conflict | Why::Workflow | Why::Push => "取り込めませんでした".into(),
-            Why::Approvals => format!("コマンドの承認を {MAX_APPROVALS} 回より多く聞いたので止めました（作業の場所がおかしいなどで、エージェントが探し回っているかもしれません）。出来事を見て、続けるか、やめるかを選んでください"),
+            Why::Approvals => format!(
+                "コマンドの承認を {MAX_APPROVALS} 回より多く聞いたので止めました（作業の場所がおかしいなどで、エージェントが探し回っているかもしれません）。出来事を見て、続けるか、やめるかを選んでください"
+            ),
         }
     }
 }
@@ -196,17 +214,71 @@ pub fn to_stuck(app: &AppState, id: &str, why: Why, from: &[&str]) -> bool {
         return false;
     };
     let (y, m) = limits(app, &t);
+    let upgradable = upgradable(app, &t);
     let moved = app
         .store
-        .set_task_status(id, "stuck", from, Some(&why.message(&t, y, m, &app.settings())))
+        .set_task_status(
+            id,
+            "stuck",
+            from,
+            Some(&why.message(&t, y, m, &app.settings(), upgradable)),
+        )
         .unwrap_or(false);
     if moved {
         let _ = app
             .store
             .add_task_event(id, "stuck", &json!({ "why": why.as_str() }));
+        // 上のモデルへの格上げを持ち主に聞いた（3+2。G-7）。料金も残す
+        if why == Why::Check && upgradable {
+            let s = app.settings();
+            let price = crate::pricing::price_table(&s.prices)
+                .get(super::flow::UPPER_MODEL)
+                .map_or_else(
+                    || "料金表にありません".to_string(),
+                    |p| {
+                        format!(
+                            "100 万トークンあたり入力 {:.0} 円・出力 {:.0} 円",
+                            p.miss * s.yen_per_usd,
+                            p.output * s.yen_per_usd
+                        )
+                    },
+                );
+            crate::ai::events::record(
+                app,
+                id,
+                crate::ai::events::ESCALATION_REQUESTED,
+                json!({ "from": t.model, "to": super::flow::UPPER_MODEL, "price": price, "attempts": super::flow::MAX_UPPER_ATTEMPTS }),
+                crate::now_ms(),
+            );
+        }
         tracing::info!("作業 {id} を止めて聞きます（{}）", why.as_str());
     }
     moved
+}
+
+/// 確認に落ちたとき、上のモデルへの格上げを勧めてよいか：今が上のモデルでなく、送り先が「制限なし」のとき
+/// （外へ出さない設定のリポジトリは、外の上のモデルを使えない）
+pub fn upgradable(app: &AppState, t: &Task) -> bool {
+    t.model != super::flow::UPPER_MODEL
+        && t.repo_id
+            .as_deref()
+            .and_then(|r| app.store.repo(r).ok().flatten())
+            .is_some_and(|r| r.destination == "open")
+}
+
+/// 格上げを聞いたまま、まだ答えていないか（最後のモデルの格上げの出来事が「聞いた」）
+pub fn escalation_pending(events: &[(i64, String, serde_json::Value)]) -> bool {
+    use crate::ai::events::{ESCALATION_APPROVED, ESCALATION_REJECTED, ESCALATION_REQUESTED};
+    events
+        .iter()
+        .rev()
+        .find(|(_, k, _)| {
+            matches!(
+                k.as_str(),
+                ESCALATION_REQUESTED | ESCALATION_APPROVED | ESCALATION_REJECTED
+            )
+        })
+        .is_some_and(|(_, k, _)| k == ESCALATION_REQUESTED)
 }
 
 /// 最後に止めて聞いたわけ
@@ -493,6 +565,8 @@ pub async fn watch(app: Weak<AppState>, awake: crate::power::KeepAwake) {
         crate::notify::scan(&st, now).await;
         super::sched::tick(&st, now).await;
         crate::memory::tick(&st, now).await;
+        // ローカルのモデル（Ollama）の一覧と能力を 6 時間に 1 回読み直す（動いていなければ何もしない）
+        crate::ai::ollama::tick(&st, now).await;
         awake.set_busy(busy);
         drop(st);
         tokio::time::sleep(TICK).await;
