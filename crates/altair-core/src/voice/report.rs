@@ -56,6 +56,11 @@ impl Cause {
             Cause::AnswerNo => "答え: いいえ（正常）",
         }
     }
+
+    /// 反応として正しかったもの（正常）。集計の「いちばん多い原因」から外す
+    pub fn is_normal(self) -> bool {
+        matches!(self, Cause::WakeMatched | Cause::AnswerYes | Cause::AnswerNo)
+    }
 }
 
 /// 集計の結果
@@ -173,6 +178,24 @@ pub fn markdown(s: &Summary) -> String {
         "- 読んだ行: {} / 記録として数えた行: {}",
         s.lines, s.total
     );
+    let top = s
+        .by_cause
+        .iter()
+        .filter(|(cause, n)| !cause.is_normal() && **n > 0)
+        .max_by_key(|(_, n)| **n);
+    match top {
+        Some((cause, n)) => {
+            let _ = writeln!(
+                out,
+                "- いちばん多い原因: {}（{} 件）",
+                cause.label(),
+                n
+            );
+        }
+        None => {
+            let _ = writeln!(out, "- 反応しなかった記録はありません");
+        }
+    }
     let _ = writeln!(out);
     let _ = writeln!(out, "| 原因 | 件数 | 例 |");
     let _ = writeln!(out, "| --- | ---: | --- |");
@@ -263,6 +286,25 @@ mod tests {
         assert_eq!(count(&s, Cause::AnswerNoise), 1);
         assert_eq!(count(&s, Cause::NoListen), 1);
         assert_eq!(count(&s, Cause::ListenSlow), 1);
+    }
+
+    #[test]
+    fn いちばん多い原因を書く() {
+        let ls = lines(&[
+            "声の判定: 経路=wake 結果=不一致 文字数=5 距離=None",
+            "声の判定: 経路=wake 結果=不一致 文字数=5 距離=None",
+            "声の判定: 経路=wake 結果=近いが不一致 文字=\"あるタイヤ\" 距離=Some(2)",
+            "声の判定: 経路=wake 結果=一致 文字=\"アルタイル\" 距離=Some(0)",
+        ]);
+        let md = markdown(&summarize(&ls, 1000));
+        assert!(md.contains("いちばん多い原因: 呼びかけ: 不一致（2 件）"));
+    }
+
+    #[test]
+    fn 反応しなかった記録がなければそう書く() {
+        let ls = lines(&["声の判定: 経路=wake 結果=一致 文字=\"アルタイル\" 距離=Some(0)"]);
+        let md = markdown(&summarize(&ls, 1000));
+        assert!(md.contains("反応しなかった記録はありません"));
     }
 
     #[test]
