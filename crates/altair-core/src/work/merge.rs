@@ -443,7 +443,7 @@ async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Re
     Ok(())
 }
 
-/// push のあと：結果の文を書いて終わりにし、それから worktree とブランチを消す。
+/// push のあと：結果の文を先に確定し、安全確認を通った場合だけ worktree を整理する。ブランチは残す。
 /// 先に終わりにする（2026-12-03）：後片付けで止まると、push は済んでいるのに取り込み中のまま残り、
 /// 再起動で中断になって、再開すると消えた worktree で確認を回して失敗になっていた
 async fn finish(app: &Shared, t: &Task, repo: &Repo, wt: &Path, head: &str, summary: &str) {
