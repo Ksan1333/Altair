@@ -444,8 +444,7 @@ async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Re
 }
 
 /// push のあと：結果の文を先に確定し、データ保護のため worktree は自動削除せず保持する。
-/// 先に終わりにする（2026-12-03）：後片付けで止まると、push は済んでいるのに取り込み中のまま残り、
-/// 再起動で中断になって、再開すると消えた worktree で確認を回して失敗になっていた
+/// push の成否を先に確定し、worktree は削除せず保持する。push 成功と作業場所の保持は別の状態として扱う。
 async fn finish(app: &Shared, t: &Task, repo: &Repo, head: &str, summary: &str) {
     let short: String = head.chars().take(7).collect();
     let mut text = format!(
