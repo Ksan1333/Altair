@@ -140,6 +140,11 @@ shots.push({ name: "pc-narrow-home-simple", vega: false, size: NARROW, look: { h
 shots.push({ name: "pc-narrow-work-detail", vega: false, size: NARROW, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work-detail" });
 shots.push({ name: "pc-narrow-home-sky", vega: false, size: NARROW, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/" });
 // 計画の承認待ちと、止めて聞いている作業（M2-1）
+// 設定の「モデル」（2026-12-04。能力の表・ローカルのモデルの準備）
+shots.push({ name: "pc-settings-models", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/models", wait: 1500 });
+shots.push({ name: "pc960-settings-models-light", vega: false, size: { w: 960, h: 800 }, look: { home: "simple", icon: "A", theme: "light" }, hash: "#/settings/models", wait: 1500 });
+shots.push({ name: "pc-settings-models-end", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/models", end: true });
+shots.push({ name: "vega-settings-models", vega: true, size: PHONE, look: { home: "simple", icon: "C", theme: "light" }, hash: "#/settings/models", wait: 1500 });
 // 詳しい画面の「変えたファイル」タブ（2026-12-04：push 済みなら上に「GitHub で差分を見る」を出す）
 shots.push({ name: "pc-work-files", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work-detail", eval: "[...document.querySelectorAll('[role=tab]')].find((b) => b.textContent.includes('変えたファイル'))?.click()", wait: 1200 });
 shots.push({ name: "pc-work-plan", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/work-plan" });

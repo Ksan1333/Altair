@@ -8,7 +8,7 @@ import { api, type AppIcon, type HomeLook, type Look, type ThemeSetting } from "
 import { ago } from "../lib/format";
 import { useLive } from "../lib/live";
 import { routeHash, type SettingsSection } from "../lib/route";
-import type { Device, Repo, TailscaleInfo } from "../lib/types";
+import type { Device, Fact, ModelInfo, Repo, TailscaleInfo } from "../lib/types";
 import { useData } from "../lib/useData";
 import { UpdateSettings } from "./UpdateSettings";
 import { VoiceSettingsView } from "./VoiceSettings";
@@ -18,6 +18,7 @@ const SECTIONS: { key: SettingsSection; label: string }[] = [
   { key: "voice", label: "声" },
   { key: "devices", label: "端末と Vega" },
   { key: "agent", label: "エージェント" },
+  { key: "models", label: "モデル" },
 ];
 
 const BODIES: Record<SettingsSection, ComponentType> = {
@@ -25,6 +26,7 @@ const BODIES: Record<SettingsSection, ComponentType> = {
   voice: VoiceSettingsView,
   devices: DeviceSettings,
   agent: AgentSettings,
+  models: ModelSettings,
 };
 
 /** 項目の場所（ページの中の印） */
@@ -873,6 +875,95 @@ function AgentSettings() {
       <p className="sub">OpenCode には push・タグ・Release・Actions の操作をさせません。push は確認のコマンドが通ったあと Altair が行います（M2）。</p>
       </section>
       <UpdateSettings />
+    </>
+  );
+}
+
+// ---------- モデル（能力の表。docs/AI_SYSTEM.md 1・3 章） ----------
+
+const SOURCE: Record<Fact<unknown>["source"], string> = {
+  builtin: "既定の表",
+  docs: "公式の文書",
+  owner: "設定",
+  provider: "Ollama が返した値",
+  probe: "Altair が試した",
+};
+
+/** 道具の呼び出し：ある・ない・分からない（どこで確かめたか） */
+function toolText(f: Fact<boolean>): string {
+  if (f.value === null) return "道具の呼び出し：分かりません";
+  return `道具の呼び出し：${f.value ? "できます" : "できません"}（${SOURCE[f.source]}）`;
+}
+
+function ModelSettings() {
+  const live = useLive();
+  const toast = useToast();
+  const list = useData<{ models: ModelInfo[]; localContext: number }>("/api/models");
+  const [busy, setBusy] = useState<string | null>(null);
+  const models = list.data?.models ?? [];
+  const cloud = models.filter((m) => m.caps.location === "cloud");
+  const local = models.filter((m) => m.caps.location === "local");
+  const run = async (key: string, path: string, body: unknown, done: (r: never) => string) => {
+    setBusy(key);
+    try {
+      const r = await api<never>(path, { method: "POST", body });
+      toast({ text: done(r) });
+    } catch (e) {
+      toast({ text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(null);
+      list.reload();
+    }
+  };
+  const row = (m: ModelInfo) => (
+    <li key={m.id} className="device">
+      <span className="row-main">
+        <span className="strong">{m.id}</span>
+        <span className="sub">
+          窓：{m.caps.contextTokens.value === null ? "分かりません" : `${m.caps.contextTokens.value.toLocaleString()} トークン`}
+        </span>
+        <span className="sub">{toolText(m.caps.toolCalling)}</span>
+        <span className="sub">{m.task.ok ? "作業に使えます" : `作業には使いません（${m.task.reasons}）`}</span>
+      </span>
+      {!live.vega && m.preparable && (
+        <span className="row-actions">
+          <button
+            type="button"
+            className="btn"
+            disabled={busy !== null}
+            onClick={() =>
+              void run(m.id, "/api/models/local", { model: m.id.replace(/^local\//, "") }, (r: { model: ModelInfo; openCodeRestarted: boolean }) =>
+                r.model.task.ok ? `${r.model.id} を作業に使えるようにしました` : `${r.model.id} を作りましたが、作業には使えません（${r.model.task.reasons}）`,
+              )
+            }
+          >
+            {busy === m.id ? "準備しています" : "作業用に準備"}
+          </button>
+        </span>
+      )}
+    </li>
+  );
+  return (
+    <>
+      <section className="section">
+        <h3>外のモデル</h3>
+        <p className="sub">作業のモデルは Altair が決めます。分からない能力は使える扱いにしません。</p>
+        {cloud.length > 0 && <ul className="rows">{cloud.map(row)}</ul>}
+      </section>
+      <section className="section">
+        <h3>この PC のモデル（Ollama）</h3>
+        <p className="sub">
+          送り先が「ローカルだけ」のリポジトリの作業と、ローカルのモデルを選んだ会話に使います。外へは送りません。Ollama の既定の窓では作業の指示が入りきらないので、作業に使うには「作業用に準備」で窓 {(list.data?.localContext ?? 32768).toLocaleString()} の Altair 用のモデルを作り、道具を呼べるか試します（初めは 1〜2 分かかります）。
+        </p>
+        {local.length === 0 ? <p className="sub">まだ読んでいません。Ollama が動いていれば「読み直す」で一覧を読みます。</p> : <ul className="rows">{local.map(row)}</ul>}
+        {!live.vega && (
+          <div className="form-actions">
+            <button type="button" className="btn" disabled={busy !== null} onClick={() => void run("refresh", "/api/models/refresh", undefined, (r: { count: number }) => `Ollama のモデルを ${r.count} 個読みました`)}>
+              {busy === "refresh" ? "読んでいます" : "読み直す"}
+            </button>
+          </div>
+        )}
+      </section>
     </>
   );
 }

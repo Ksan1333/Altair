@@ -20,6 +20,7 @@ import type { Repo } from "../lib/types";
 import { useData } from "../lib/useData";
 import { answerProposal, creditOf, focusConversation, STATE_LABEL, useVoice, type VoiceProposal } from "../lib/voice";
 import { MODELS, requestNewWork } from "./Work";
+import type { ModelInfo } from "../lib/types";
 
 const MODEL_KEY = "altair.chat.model";
 /** 返事の最初の言葉がこれより遅いと謝る（本体の chat::SLOW_AFTER と同じ） */
@@ -32,7 +33,13 @@ const STOP_EMPTY = "（返事を書く前に止めました）";
 /** 新しい会話で作ったアーティファクトは、会話の道に移ったあとで開く（画面が作り直されるため） */
 let openAfterStart: { id: string; version: number } | null = null;
 
+/** この PC のモデル（Ollama）の表示名 */
+function localLabel(id: string): string {
+  return `この PC：${id.replace(/^local\//, "")}`;
+}
+
 function modelLabel(id: string | null): string {
+  if (id?.startsWith("local/")) return localLabel(id);
   return MODELS.find((m) => m.id === id)?.label ?? id ?? "";
 }
 
@@ -310,6 +317,9 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
     setFiles(next);
   };
   const [model, setModel] = useState(() => localStorage.getItem(MODEL_KEY) ?? MODELS[0].id);
+  // この PC のモデル（Ollama）。会話に使えるものだけ選べる（2026-12-04。外へは送らない）
+  const modelList = useData<{ models: ModelInfo[] }>("/api/models");
+  const localModels = (modelList.data?.models ?? []).filter((m) => m.caps.location === "local" && m.chat.ok);
   const [error, setError] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
   const busy = streaming !== null;
@@ -601,9 +611,14 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
             ))}
           </ul>
         )}
-        {files.some((f) => f.preview) && !model.startsWith("moonshotai/") && (
+        {files.some((f) => f.preview) && !model.startsWith("moonshotai/") && !model.startsWith("local/") && (
           <p className="sub" role="status">
             画像は Kimi が読みます（DeepSeek は画像を読めないので、画像のある間は Kimi に頼みます。Kimi の料金がかかります）。
+          </p>
+        )}
+        {files.some((f) => f.preview) && model.startsWith("local/") && (
+          <p className="sub" role="status">
+            この PC のモデルで話しているので、画像を外のモデルへは送りません（画像を読めないモデルなら、画像は読みません）。
           </p>
         )}
         {editing && (
@@ -639,6 +654,13 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
                 {m.label}
               </option>
             ))}
+            {localModels.map((m) => (
+              <option key={m.id} value={m.id}>
+                {localLabel(m.id)}
+              </option>
+            ))}
+            {/* 前に選んだローカルのモデルが一覧にない（Ollama が止まっている）ときも、選んだままにする */}
+            {model.startsWith("local/") && !localModels.some((m) => m.id === model) && <option value={model}>{localLabel(model)}</option>}
           </select>
           <input
             ref={fileInput}

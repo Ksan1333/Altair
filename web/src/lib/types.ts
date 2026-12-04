@@ -85,6 +85,30 @@ export interface TaskDetail extends Task {
   compareUrl?: string | null;
 }
 
+/** 能力の 1 つ（value が null なら「分からない」） */
+export interface Fact<T> {
+  value: T | null;
+  source: "builtin" | "docs" | "owner" | "provider" | "probe";
+  checkedMs: number | null;
+  confidence: "low" | "medium" | "high";
+}
+
+/** モデルの能力の表の 1 行（GET /api/models） */
+export interface ModelInfo {
+  id: string;
+  caps: {
+    location: "cloud" | "local";
+    toolCalling: Fact<boolean>;
+    vision: Fact<boolean>;
+    contextTokens: Fact<number>;
+  };
+  derived: boolean;
+  preparable: boolean;
+  task: { ok: boolean; reasons: string };
+  localOnlyTask: { ok: boolean; reasons: string };
+  chat: { ok: boolean; reasons: string };
+}
+
 export interface Approval {
   id: number;
   taskId: string | null;

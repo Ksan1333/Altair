@@ -153,6 +153,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::error::Error>> {
     let now = altair_core::now_ms();
     let min = 60_000;
+    // ローカルのモデル（架空の Ollama の読み取り）：既定の窓のままの元のモデルと、作業用に準備した派生モデル
+    {
+        use altair_core::ai::capability::{Fact, ModelCaps, Source};
+        for (id, ctx, tools) in [
+            ("local/sample-coder:7b", 4096, Source::Provider),
+            ("local/altair-sample-coder-7b:32k", 32_768, Source::Probe),
+        ] {
+            let m = ModelCaps {
+                tool_calling: Fact::known(true, tools, Some(now)),
+                vision: Fact::known(false, Source::Provider, Some(now)),
+                context_tokens: Fact::known(ctx, Source::Provider, Some(now)),
+                ..ModelCaps::new(id)
+            };
+            s.put_model_caps(&m, tools, now)?;
+        }
+    }
     let repo = |name: &str| -> Result<Repo, Box<dyn std::error::Error>> {
         Ok(s.add_repo(&Repo {
             id: String::new(),
