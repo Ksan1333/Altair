@@ -236,6 +236,52 @@ async fn 見てからのリポジトリは承認を待ち_承認したらpushし
     ));
 }
 
+#[tokio::test]
+async fn push後でも無視ファイルがあれば自動整理せずworktree参照を残す() {
+    use crate::db::Store;
+    use crate::settings::Settings;
+    let r = repos();
+    let st = AppState::new(
+        Store::open_in_memory().unwrap(),
+        Settings::default(),
+        None,
+        None,
+    );
+    let repo_path = r.wt.parent().unwrap().join("repo");
+    let repo = st
+        .store
+        .add_repo(&Repo {
+            check_command: String::new(),
+            ..crate::db::sample_repo(&repo_path.to_string_lossy())
+        })
+        .unwrap();
+    let t = st
+        .store
+        .insert_task(&Task {
+            title: "整理の安全確認".into(),
+            assignee: "altair".into(),
+            repo_id: Some(repo.id.clone()),
+            status: "done".into(),
+            worktree: Some(r.wt.to_string_lossy().into_owned()),
+            branch: Some("altair/m1".into()),
+            base_commit: Some(r.base.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+    std::fs::write(repo_path.join(".git").join("info").join("exclude"), "*.cache\n").unwrap();
+    std::fs::write(r.wt.join("leftover.cache"), "ユーザーのファイル").unwrap();
+
+    clean_up(&st, &t, repo, r.wt.clone()).await;
+
+    let saved = st.store.task(&t.id).unwrap().unwrap();
+    assert_eq!(saved.worktree.as_deref(), Some(r.wt.to_string_lossy().as_ref()));
+    assert!(r.wt.join("leftover.cache").exists());
+    let event = st.store.task_events(&t.id).unwrap();
+    let cleaned = event.iter().find(|(_, kind, _)| kind == "cleaned").unwrap();
+    assert_eq!(cleaned.2["worktreeRemoved"], false);
+    assert!(cleaned.2["reason"].as_str().is_some());
+}
+
 #[test]
 fn ワークフローを名前を変えて外へ出しても拾う() {
     let r = repos();
