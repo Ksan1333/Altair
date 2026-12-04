@@ -1180,4 +1180,17 @@ fn sweepは古い失敗worktreeとDB参照を保持する() {
     assert_eq!(saved.worktree.as_deref(), Some(wt.to_string_lossy().as_ref()));
     assert_eq!(std::fs::read_to_string(wt.join("keep.txt")).unwrap(), "持ち主が確認する内容");
     assert_eq!(crate::git::run(&wt, &["branch", "--show-current"]).unwrap().trim(), "altair/old-failed");
+
+    // リポジトリ参照を解決できない古い作業も、worktree パスを解除しない。
+    let orphan = st.store.insert_task(&Task {
+        title: "参照元不明の失敗作業".into(), assignee: "altair".into(), status: "failed".into(),
+        worktree: Some(wt.to_string_lossy().into_owned()), updated_ms: old,
+        ..Default::default()
+    }).unwrap();
+    sweep(&st, crate::now_ms());
+    assert_eq!(
+        st.store.task(&orphan.id).unwrap().unwrap().worktree.as_deref(),
+        Some(wt.to_string_lossy().as_ref())
+    );
+    assert!(wt.join("keep.txt").exists());
 }
