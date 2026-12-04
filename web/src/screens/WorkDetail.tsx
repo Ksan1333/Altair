@@ -54,7 +54,7 @@ export function WorkDetail({ id, embedded = false }: { id: string; embedded?: bo
   const times = stageTimes(t, started);
 
   return (
-    <div className={embedded ? "detail" : "page detail"}>
+    <div className={`${embedded ? "detail" : "page detail"}${tab === "talk" ? " talk-open" : ""}`}>
       <header className="page-head">
         <div>
           {!embedded && !live.vega && (
@@ -128,7 +128,7 @@ export function WorkDetail({ id, embedded = false }: { id: string; embedded?: bo
               変えたファイル{t.files ? `（${t.files.length}）` : ""}
             </button>
           </div>
-          <div className={tab === "request" ? "tab-panel request-panel" : "tab-panel"}>
+          <div className={tab === "request" ? "tab-panel request-panel" : tab === "talk" ? "tab-panel talk-panel" : "tab-panel"}>
             {tab === "request" && <Request task={t} />}
             {tab === "talk" && <TaskTalk task={t} live={running || t.status === "failed"} onSaid={reload} />}
             {tab === "files" && <Files task={t} />}

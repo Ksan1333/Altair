@@ -182,14 +182,38 @@ export function TaskTalk({ task, live, onSaid }: { task: TaskDetail; live: boole
   const [answered, setAnswered] = useState<Record<number, boolean>>({});
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
+  const [away, setAway] = useState(false);
   const entries = d.data?.entries ?? [];
   const hint = sayHint(task.status);
 
-  // 下のほうを見ているときだけ、新しい行に合わせて下へ送る
+  // 下のほうを見ているときだけ、新しい行や高さの変化に合わせて下へ送る
+  useEffect(() => {
+    if (!atBottom.current) return;
+    const raf = requestAnimationFrame(() => {
+      const el = scroller.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [d.data]);
+
+  // 承認カードや Markdown・道具の出力が開いて高さが変わっても、下のほうを見ていれば送る
   useEffect(() => {
     const el = scroller.current;
-    if (el && atBottom.current) el.scrollTop = el.scrollHeight;
-  }, [entries.length]);
+    const inner = el?.firstElementChild;
+    if (!el || !inner || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (atBottom.current) el.scrollTop = el.scrollHeight;
+    });
+    ro.observe(inner);
+    return () => ro.disconnect();
+  }, [d.data]);
+
+  const jumpToLatest = () => {
+    atBottom.current = true;
+    setAway(false);
+    const el = scroller.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  };
 
   const send = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -201,6 +225,7 @@ export function TaskTalk({ task, live, onSaid }: { task: TaskDetail; live: boole
       setText("");
       toast({ text: task.status === "plan" ? "計画を直してもらっています" : "作業に伝えました" });
       atBottom.current = true;
+      setAway(false);
       d.reload();
       onSaid();
     } catch (err) {
@@ -215,39 +240,48 @@ export function TaskTalk({ task, live, onSaid }: { task: TaskDetail; live: boole
 
   return (
     <div className="task-talk">
-      <div
-        className="talk-scroll"
-        ref={scroller}
-        tabIndex={0}
-        role="log"
-        aria-label="作業のやりとり"
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-        }}
-      >
-        {d.error && !d.data && <p className="error">{d.error.message}</p>}
-        {!d.data && !d.error && <p className="sub">読み込んでいます</p>}
-        {d.data && entries.length === 0 && <p className="sub">まだやりとりはありません。始まると、モデルの文と道具の使い方がここに流れます。</p>}
-        <ol className="messages">
-          {groupRows(entries).map((r, i) =>
-            r.kind === "tools" ? (
-              <Tools key={i} list={r.list} />
-            ) : (
-              <Entry
-                key={i}
-                e={r.e}
-                vega={vega}
-                hidden={r.e.approval ? !!answered[r.e.approval.id] : false}
-                onHide={(id, h) => setAnswered((prev) => ({ ...prev, [id]: h }))}
-                onDone={() => {
-                  d.reload();
-                  onSaid();
-                }}
-              />
-            ),
-          )}
-        </ol>
+      <div className="talk-view">
+        <div
+          className="talk-scroll"
+          ref={scroller}
+          tabIndex={0}
+          role="log"
+          aria-label="作業のやりとり"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+            atBottom.current = bottom;
+            setAway(!bottom);
+          }}
+        >
+          {d.error && !d.data && <p className="error">{d.error.message}</p>}
+          {!d.data && !d.error && <p className="sub">読み込んでいます</p>}
+          {d.data && entries.length === 0 && <p className="sub">まだやりとりはありません。始まると、モデルの文と道具の使い方がここに流れます。</p>}
+          <ol className="messages">
+            {groupRows(entries).map((r, i) =>
+              r.kind === "tools" ? (
+                <Tools key={i} list={r.list} />
+              ) : (
+                <Entry
+                  key={i}
+                  e={r.e}
+                  vega={vega}
+                  hidden={r.e.approval ? !!answered[r.e.approval.id] : false}
+                  onHide={(id, h) => setAnswered((prev) => ({ ...prev, [id]: h }))}
+                  onDone={() => {
+                    d.reload();
+                    onSaid();
+                  }}
+                />
+              ),
+            )}
+          </ol>
+        </div>
+        {away && (
+          <button type="button" className="btn small talk-latest" onClick={jumpToLatest}>
+            最新へ
+          </button>
+        )}
       </div>
       {hint ? (
         <form className="composer" onSubmit={(e) => void send(e)} aria-label="作業に話しかける">

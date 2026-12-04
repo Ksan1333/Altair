@@ -3227,6 +3227,29 @@ details.more li + li {
   max-height: 50vh;
   overflow-y: auto;
 }
+/* やりとりも、タブと下の入力欄は止めて履歴だけを動かす（2026-12-04） */
+.app.pc .detail-main > .tab-panel.talk-panel {
+  display: flex;
+  overflow: hidden;
+}
+.app.pc .talk-panel .task-talk {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.app.pc .talk-panel .talk-view {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.app.pc .talk-panel .talk-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+}
+.app.pc .talk-panel .composer,
+.app.pc .talk-panel .talk-closed {
+  flex: none;
+}
 /* 作業の一覧の右に出す幅で、右の列が下に回るとき（1500px 未満）は、右の列が高くて
    タブの中身が潰れるので、今までどおり画面全体（タブの中身と右の列）を動かす */
 @media (max-width: 1499px) {
@@ -3250,10 +3273,19 @@ details.more li + li {
     overflow: visible;
   }
 }
-/* やりとりはタブの中身を動かすので、中のもう 1 つのスクロールはやめる */
-.app.pc .detail-grid .talk-scroll {
-  max-height: none;
-  overflow: visible;
+/* 右の列がない 1 列のタブ（やりとり・変えたファイル）は、狭い窓でもタブの中だけを
+   動かす（2026-12-04） */
+@media (max-width: 1499px) {
+  .app.pc .work-main .detail > .detail-grid.single {
+    overflow: hidden;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .app.pc .work-main .detail-grid.single .detail-main > .tab-panel {
+    overflow-y: auto;
+  }
+  .app.pc .work-main .detail-grid.single .detail-main > .tab-panel.talk-panel {
+    overflow: hidden;
+  }
 }
 
 /* ---------- 作業の一覧：日にちの見出しと、行のどこでも開く（2026-12-03） ---------- */
@@ -3518,6 +3550,20 @@ details.more li + li {
   flex-direction: column;
   gap: var(--space-2);
 }
+.talk-view {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+/* 上へ遡読しているときに出す。履歴の右下に重ね、下の入力欄は動かさない（2026-12-04） */
+.talk-latest {
+  position: absolute;
+  right: var(--space-3);
+  bottom: var(--space-3);
+  z-index: 1;
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+}
 .talk-scroll {
   max-height: min(64vh, 720px);
   overflow-y: auto;
@@ -3565,6 +3611,56 @@ details.more li + li {
 }
 [data-surface="vega"] .talk-scroll {
   max-height: none;
+}
+/* Vega のやりとりは、キーボードを出しても下の入力欄を残し、履歴だけを動かす
+   （2026-12-04） */
+.app.vega .page.detail.talk-open {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 80px - env(safe-area-inset-bottom) - 2 * var(--film-gap));
+  overflow: hidden;
+}
+.app.vega .page.detail.talk-open > .page-head,
+.app.vega .page.detail.talk-open > .section,
+.app.vega .page.detail.talk-open > .approval,
+.app.vega .page.detail.talk-open > .detail-grid {
+  flex: none;
+}
+.app.vega .page.detail.talk-open > .detail-grid {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+}
+.app.vega .page.detail.talk-open .detail-main {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+}
+.app.vega .page.detail.talk-open .tab-panel.talk-panel {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.app.vega .page.detail.talk-open .talk-panel .task-talk {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.app.vega .page.detail.talk-open .talk-panel .talk-view {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.app.vega .page.detail.talk-open .talk-panel .talk-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+}
+.app.vega .page.detail.talk-open .talk-panel .composer,
+.app.vega .page.detail.talk-open .talk-panel .talk-closed {
+  flex: none;
 }
 [data-surface="vega"] .talk-tools summary,
 [data-surface="vega"] .talk-think summary,
