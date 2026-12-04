@@ -401,7 +401,8 @@ pub fn remove_worktree_if_clean(repo: &Path, path: &Path, expected_branch: &str)
         return Err(refuse(".git が通常の worktree 参照ファイルではありません"));
     }
 
-    let common = common_dir(repo).map_err(|e| refuse(&format!("共通の Git フォルダーを確認できません: {e}")))?;
+    let common = common_dir(repo)
+        .map_err(|e| refuse(&format!("共通の Git フォルダーを確認できません: {e}")))?;
     let wt = worktree(&common, &canonical)
         .map_err(|e| refuse(&format!("worktree の Git メタデータが一致しません: {e}")))?;
     if !valid_branch(repo, expected_branch) {
@@ -417,7 +418,9 @@ pub fn remove_worktree_if_clean(repo: &Path, path: &Path, expected_branch: &str)
         .map_err(|e| refuse(&format!("登録済み worktree を確認できません: {e}")))?;
     let registered = listed.split("\n\n").any(|block| {
         let listed_path = block.lines().find_map(|line| line.strip_prefix("worktree "));
-        let listed_branch = block.lines().find_map(|line| line.strip_prefix("branch refs/heads/"));
+        let listed_branch = block
+            .lines()
+            .find_map(|line| line.strip_prefix("branch refs/heads/"));
         listed_path.is_some_and(|p| same_path(p, &canonical))
             && listed_branch == Some(expected_branch)
     });
@@ -427,7 +430,12 @@ pub fn remove_worktree_if_clean(repo: &Path, path: &Path, expected_branch: &str)
 
     let status = run_wt(
         &wt,
-        &["status", "--porcelain=v1", "--ignored=matching", "--untracked-files=all"],
+        &[
+            "status",
+            "--porcelain=v1",
+            "--ignored=matching",
+            "--untracked-files=all",
+        ],
     )
     .map_err(|e| refuse(&format!("変更・未追跡・無視ファイルを確認できません: {e}")))?;
     if !status.trim().is_empty() {
@@ -442,8 +450,10 @@ pub fn remove_worktree_if_clean(repo: &Path, path: &Path, expected_branch: &str)
     }) {
         return Err(refuse("assume-unchanged または skip-worktree のファイルがあります"));
     }
-    if wt.git_dir.join("index.lock").exists() {
-        return Err(refuse("Git の index.lock が残っています"));
+    match std::fs::symlink_metadata(wt.git_dir.join("index.lock")) {
+        Ok(_) => return Err(refuse("Git の index.lock が残っています")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(refuse(&format!("index.lock の有無を確認できません: {e}"))),
     }
 
     let p = canonical.to_string_lossy();
@@ -455,7 +465,9 @@ pub fn remove_worktree_if_clean(repo: &Path, path: &Path, expected_branch: &str)
     let remaining = run(repo, &["worktree", "list", "--porcelain"])
         .map_err(|e| refuse(&format!("削除後の worktree 登録を確認できません: {e}")))?;
     if remaining.split("\n\n").any(|block| {
-        block.lines().find_map(|line| line.strip_prefix("worktree "))
+        block
+            .lines()
+            .find_map(|line| line.strip_prefix("worktree "))
             .is_some_and(|p| same_path(p, &canonical))
     }) {
         return Err(refuse("フォルダーは消えましたが Git の登録が残っています"));
