@@ -683,6 +683,39 @@ mod tests {
     }
 
     #[test]
+    fn push済み作業の差分対象はstatの基点とmergedのコミットを使う() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo_path = crate::git::tests::sample_repo(dir.path());
+        let store = crate::db::Store::open_in_memory().unwrap();
+        let repo = store
+            .add_repo(&crate::db::sample_repo(&repo_path.to_string_lossy()))
+            .unwrap();
+        let task = store
+            .insert_task(&Task {
+                assignee: "altair".into(),
+                repo_id: Some(repo.id),
+                base_commit: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let recorded_base = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let pushed_head = "cccccccccccccccccccccccccccccccccccccccc";
+        store.add_task_event(&task.id, "stat", &json!({ "base": recorded_base })).unwrap();
+        store.add_task_event(&task.id, "merged", &json!({ "commit": pushed_head })).unwrap();
+        let app = AppState::new(
+            store,
+            crate::settings::Settings::default(),
+            None,
+            None,
+        );
+
+        let (path, base, head) = github_target(&app, &task).unwrap();
+        assert_eq!(path, repo_path);
+        assert_eq!(base, recorded_base);
+        assert_eq!(head, pushed_head);
+    }
+
+    #[test]
     fn githubのファイルを画面の形に直す() {
         let f = changed_from_github(&[
             github::GhFile {
