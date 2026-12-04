@@ -9,7 +9,7 @@ import { TaskTalk } from "../components/TaskTalk";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
 import { clock, duration, isWaiting, percent, statusLabel, yen } from "../lib/format";
-import { RUNNING, STOPPABLE, useLive } from "../lib/live";
+import { RESUMABLE_WHY, RUNNING, STOPPABLE, useLive } from "../lib/live";
 import { routeHash } from "../lib/route";
 import type { ChangedFile, TaskDetail } from "../lib/types";
 import { useData } from "../lib/useData";
@@ -81,9 +81,15 @@ export function WorkDetail({ id, embedded = false }: { id: string; embedded?: bo
               止める
             </button>
           )}
-          {t.status === "interrupted" && (
+          {(t.status === "interrupted" ||
+            (t.status === "stuck" && RESUMABLE_WHY.includes(t.stuckWhy ?? ""))) && (
             <button type="button" className="btn primary" onClick={() => void act("resume", "再開しました")}>
               再開
+            </button>
+          )}
+          {t.status === "stuck" && t.stuckWhy === "check" && (
+            <button type="button" className="btn primary" onClick={() => void act("retry", "やり直します")}>
+              やり直す
             </button>
           )}
           <button

@@ -8,7 +8,7 @@ import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
 import { dayGroups } from "../lib/chat";
 import { duration, isWaiting, statusLabel, tokens, yen } from "../lib/format";
-import { RUNNING, STOPPABLE, useLive } from "../lib/live";
+import { RESUMABLE_WHY, RUNNING, STOPPABLE, useLive } from "../lib/live";
 import { go, routeHash } from "../lib/route";
 import { clearSplit, editParts, runSplit, shouldSplit, splitSnapshot, titleFromGoal, useSplit } from "../lib/split";
 import type { Repo, Spend, Task } from "../lib/types";
@@ -47,9 +47,12 @@ export function taskMenu(t: Task, reload: () => void, toast: ReturnType<typeof u
       .finally(reload);
   return [
     { label: "開く", onSelect: () => go({ name: "work-detail", id: t.id }) },
-    t.status === "interrupted"
-      ? { label: "再開", onSelect: () => void post(`/api/tasks/${t.id}/resume`, "再開しました") }
-      : { label: "止める", disabled: !live, onSelect: () => void post(`/api/tasks/${t.id}/stop`, "止めました（再開で続けられます）") },
+    ...(t.status === "interrupted" || (t.status === "stuck" && RESUMABLE_WHY.includes(t.stuckWhy ?? ""))
+      ? [{ label: "再開", onSelect: () => void post(`/api/tasks/${t.id}/resume`, "再開しました") }]
+      : [{ label: "止める", disabled: !live, onSelect: () => void post(`/api/tasks/${t.id}/stop`, "止めました（再開で続けられます）") }]),
+    ...(t.status === "stuck" && t.stuckWhy === "check"
+      ? [{ label: "やり直す", onSelect: () => void post(`/api/tasks/${t.id}/retry`, "やり直します") }]
+      : []),
     {
       label: "ブランチ名をコピー",
       disabled: !t.branch,
