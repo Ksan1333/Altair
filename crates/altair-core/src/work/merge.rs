@@ -439,7 +439,7 @@ async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Re
             return Ok(());
         }
     };
-    finish(app, &t, &repo, &wt.dir, &head, &summary).await;
+    finish(app, &t, &repo, &head, &summary).await;
     Ok(())
 }
 
