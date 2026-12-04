@@ -439,13 +439,15 @@ async fn run(app: &Shared, id: &str, approved: bool, allow_workflow: bool) -> Re
             return Ok(());
         }
     };
-    finish(app, &t, &repo, &head, &summary).await;
+    finish(app, &t, &repo, &head, &summary);
+    // push・状態・merged 記録を確定した後でロックを解放し、遅い OpenCode 会話取得を待つ。
+    drop(_guard);
+    super::talk::snapshot(app, &t).await;
     Ok(())
 }
 
-/// push のあと：結果の文を先に確定し、データ保護のため worktree は自動削除せず保持する。
-/// push の成否を先に確定し、worktree は削除せず保持する。push 成功と作業場所の保持は別の状態として扱う。
-async fn finish(app: &Shared, t: &Task, repo: &Repo, head: &str, summary: &str) {
+/// push の成否を確定し、worktree は削除せず保持する。push 成功と作業場所の保持は別の状態として扱う。
+fn finish(app: &Shared, t: &Task, repo: &Repo, head: &str, summary: &str) {
     let short: String = head.chars().take(7).collect();
     let mut text = format!(
         "{} の {} に push しました（{short}）。",
@@ -477,9 +479,6 @@ async fn finish(app: &Shared, t: &Task, repo: &Repo, head: &str, summary: &str) 
         &json!({ "commit": head, "summary": summary }),
     );
     tracing::info!("作業 {} を取り込みました（{short}）", t.id);
-    // worktree は残すが、会話の記録は push 完了時点で保存する。
-    super::talk::snapshot(app, t).await;
-
 }
 
 /// 「見てから」の作業を取り込む（承認）か、止めて聞いている取り込みをもう一度試す
