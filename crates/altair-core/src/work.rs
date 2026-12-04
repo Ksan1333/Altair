@@ -992,7 +992,7 @@ pub fn sweepable(t: &Task, now_ms: i64) -> bool {
 static SWEEPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static LAST_SWEEP: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
-/// 見張りから：古くなった失敗・やめた作業の worktree を安全確認して整理する（1 時間に 1 回、裏で。消せなかったものは次の回にまた試す）
+/// 見張りから：古くなった失敗・やめた作業の後片付け記録を残す。データ保護のため worktree は自動削除しない
 pub fn sweep(app: &Shared, now_ms: i64) {
     use std::sync::atomic::Ordering;
     if now_ms - LAST_SWEEP.load(Ordering::SeqCst) < 60 * 60 * 1000 {
@@ -1063,17 +1063,17 @@ pub fn sweep(app: &Shared, now_ms: i64) {
                     &json!({ "worktreeRemoved": true, "why": "old" }),
                 );
                 tracing::info!(
-                    "作業 {} の worktree を整理しました（{KEEP_FAILED_DAYS} 日たった失敗・やめた作業）",
+                    "作業 {} の自動削除を見送りました（{KEEP_FAILED_DAYS} 日たった失敗・やめた作業）",
                     current.id
                 );
             } else {
                 let _ = app.store.add_task_event(
                     &current.id,
                     "cleaned",
-                    &json!({ "worktreeRemoved": false, "why": "old", "reason": "安全確認に失敗したか削除できませんでした" }),
+                    &json!({ "worktreeRemoved": false, "why": "old", "reason": "自動削除は無効です。明示的な discard まで保持します" }),
                 );
                 tracing::warn!(
-                    "作業 {} の古い worktree（{wt}）は安全確認に失敗したため残しました",
+                    "作業 {} の古い worktree（{wt}）は自動削除を無効にしているため保持します",
                     current.id
                 );
             }
