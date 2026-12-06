@@ -218,13 +218,9 @@ fn run_rebase(app: &Shared, t: &Task, s: &Step) -> Value {
         }
         Ok(super::merge::Refreshed::Moved(base)) => {
             if let (Some(dir), Some(branch)) = (&t.worktree, &t.branch) {
-                let _ = app.store.set_task_work(
-                    &t.id,
-                    dir,
-                    branch,
-                    &base,
-                    t.oc_session.as_deref(),
-                );
+                let _ = app
+                    .store
+                    .set_task_work(&t.id, dir, branch, &base, t.oc_session.as_deref());
             }
             let short: String = base.chars().take(8).collect();
             json!({ "ok": true, "note": format!("最新（{short}）を取り込みました") })
@@ -454,8 +450,12 @@ pub async fn advance(app: Shared, task_id: String, stage: String) {
             Action::Check(_) | Action::Recheck => {
                 if matches!(action, Action::Recheck) {
                     // 取り込みの前の手順が直した（または確認のあとに中身が変わった）ので、もう一度確かめる
-                    tracing::info!("作業 {task_id} は手順で直したので、もう一度確認のコマンドを回します");
-                    let _ = app.store.add_task_event(&task_id, "steps.recheck", &json!({}));
+                    tracing::info!(
+                        "作業 {task_id} は手順で直したので、もう一度確認のコマンドを回します"
+                    );
+                    let _ = app
+                        .store
+                        .add_task_event(&task_id, "steps.recheck", &json!({}));
                 }
                 if to_checking(&app, &t) {
                     super::flow::check_and_next(app.clone(), task_id.clone()).await;
@@ -507,9 +507,9 @@ pub async fn advance(app: Shared, task_id: String, stage: String) {
                     .set_task_status(&task_id, "done", &["running", "approval", "checking"], Some("モデルが終わりました（確認のコマンドが登録されていないので、Altair は確かめていません）"))
                     .unwrap_or(false);
                 if done {
-                    let _ = app
-                        .store
-                        .add_task_event(&task_id, "done", &json!({ "checked": false }));
+                    let _ =
+                        app.store
+                            .add_task_event(&task_id, "done", &json!({ "checked": false }));
                 }
                 return;
             }
@@ -553,7 +553,12 @@ pub async fn after_check(app: Shared, task_id: String) {
     let stage = match check {
         Some(s) => {
             if !st.done.contains(&s.id) {
-                record(&app, &t, &s, json!({ "ok": true, "note": "確認のコマンドが通りました" }));
+                record(
+                    &app,
+                    &t,
+                    &s,
+                    json!({ "ok": true, "note": "確認のコマンドが通りました" }),
+                );
             }
             s.stage
         }
@@ -619,7 +624,13 @@ mod tests {
         let ids: Vec<&str> = s.list.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(
             ids,
-            ["mine", "builtin-check", "builtin-rebase", "builtin-rules", "builtin-docs"]
+            [
+                "mine",
+                "builtin-check",
+                "builtin-rebase",
+                "builtin-rules",
+                "builtin-docs"
+            ]
         );
         assert_eq!(s.list[1].action, CHECK);
         assert_eq!(s.list[1].stage, END, "段階は動かせる");
@@ -628,13 +639,25 @@ mod tests {
     #[test]
     fn 出来事から様子を読む() {
         let events = vec![
-            ev(1, "step.done", json!({ "id": "builtin-rebase", "stage": START })),
+            ev(
+                1,
+                "step.done",
+                json!({ "id": "builtin-rebase", "stage": START }),
+            ),
             ev(5, "started", json!({})),
             // 実行より前の after_impl・end の手順は数えない（やり直したら回し直す）
             ev(3, "step.done", json!({ "id": "old", "stage": END })),
-            ev(10, "step.done", json!({ "id": "builtin-check", "stage": AFTER_IMPL })),
+            ev(
+                10,
+                "step.done",
+                json!({ "id": "builtin-check", "stage": AFTER_IMPL }),
+            ),
             ev(11, "steps.checked", json!({ "snap": "aaa" })),
-            ev(12, "step.started", json!({ "id": "builtin-rules", "stage": END, "snap": "aaa" })),
+            ev(
+                12,
+                "step.started",
+                json!({ "id": "builtin-rules", "stage": END, "snap": "aaa" }),
+            ),
         ];
         let st = state(&events, 5);
         assert_eq!(st.done, ["builtin-rebase", "builtin-check"]);
@@ -644,7 +667,11 @@ mod tests {
         );
         assert_eq!(st.checked.as_deref(), Some("aaa"));
         let mut more = events.clone();
-        more.push(ev(13, "step.done", json!({ "id": "builtin-rules", "stage": END, "changed": true })));
+        more.push(ev(
+            13,
+            "step.done",
+            json!({ "id": "builtin-rules", "stage": END, "changed": true }),
+        ));
         let st = state(&more, 5);
         assert!(st.open.is_none());
         assert!(st.done.contains(&"builtin-rules".to_string()));
@@ -709,7 +736,14 @@ mod tests {
             0,
             step("mine-start", "始めに読む", START, AGENT, "", "読んで"),
         );
-        s.list.push(step("mine-after", "実装のあと", AFTER_IMPL, AGENT, "", "見直して"));
+        s.list.push(step(
+            "mine-after",
+            "実装のあと",
+            AFTER_IMPL,
+            AGENT,
+            "",
+            "見直して",
+        ));
         assert_eq!(
             simulate(&s, true, &[]),
             [

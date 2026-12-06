@@ -224,8 +224,12 @@ async fn asking(
         .map(|m| m["content"].as_str().unwrap_or_default().to_string());
     f.lock().unwrap().push(body);
     let out = match answer {
-        Some(a) => serde_json::json!({ "choices": [{ "delta": { "content": format!("分かりました（{a}）") } }] }),
-        None => serde_json::json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "id": "call_a", "type": "function", "function": { "name": tools::ASK, "arguments": "{\"question\":\"どちらにしますか\",\"options\":[\"明日\",\"来週\"]}" } }] } }] }),
+        Some(a) => {
+            serde_json::json!({ "choices": [{ "delta": { "content": format!("分かりました（{a}）") } }] })
+        }
+        None => {
+            serde_json::json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "id": "call_a", "type": "function", "function": { "name": tools::ASK, "arguments": "{\"question\":\"どちらにしますか\",\"options\":[\"明日\",\"来週\"]}" } }] } }] })
+        }
     };
     (
         [("content-type", "text/event-stream")],
@@ -242,10 +246,20 @@ async fn 偽のモデルが_ask_で聞き_画面で答えると返事が続く()
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let st = AppState::new(Store::open_in_memory().unwrap(), Settings::default(), None, Some("owner".into()));
-    st.set_chat_link(Some(crate::chat::ChatLink { base: url, token: "t".into() }));
+    let st = AppState::new(
+        Store::open_in_memory().unwrap(),
+        Settings::default(),
+        None,
+        Some("owner".into()),
+    );
+    st.set_chat_link(Some(crate::chat::ChatLink {
+        base: url,
+        token: "t".into(),
+    }));
     let conv = st.store.add_conversation("試し", "pc").unwrap();
-    st.store.add_message(&conv.id, "user", "予定を入れたい", None, None, "ok").unwrap();
+    st.store
+        .add_message(&conv.id, "user", "予定を入れたい", None, None, "ok")
+        .unwrap();
     let (tx, mut rx) = mpsc::channel(64);
     let app = st.clone();
     let cid = conv.id.clone();
@@ -267,4 +281,79 @@ async fn 偽のモデルが_ask_で聞き_画面で答えると返事が続く()
     let m = job.await.unwrap().unwrap();
     assert!(m.text.contains("来週"), "{}", m.text);
     assert_eq!(f.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn スクリプトは決まりで止めているものなら確認を出さずに断る() {
+    let (st, id) = env();
+    let (tx, mut rx) = mpsc::channel(8);
+    let out = tools::run(
+        &st,
+        crate::pctools::PC_SCRIPT,
+        r#"{"purpose":"公開する","script":"git push origin main"}"#,
+        false,
+        &id,
+        &tx,
+    )
+    .await
+    .unwrap();
+    assert!(out.contains("git push"), "{out}");
+    assert!(rx.try_recv().is_err(), "確認を出してはいけない");
+}
+
+#[tokio::test]
+async fn スクリプトは確認の画面に中身を出し_断ったら動かさない() {
+    let (st, id) = env();
+    let (tx, mut rx) = mpsc::channel(8);
+    let app = st.clone();
+    let conv = id.clone();
+    let job = tokio::spawn(async move {
+        tools::run(
+            &app,
+            crate::pctools::PC_SCRIPT,
+            r#"{"purpose":"ダウンロードの一覧","script":"Get-ChildItem $env:USERPROFILE/Downloads"}"#,
+            false,
+            &conv,
+            &tx,
+        )
+        .await
+    });
+    let Some(first) = rx.recv().await else {
+        panic!("確認が来ないまま終わった: {:?}", job.await);
+    };
+    let confirm_id = match first {
+        Event::Confirm { id, tool, summary } => {
+            assert_eq!(tool, crate::pctools::PC_SCRIPT);
+            assert!(
+                summary.starts_with("スクリプトを動かす：ダウンロードの一覧\n\n"),
+                "{summary}"
+            );
+            assert!(summary.contains("Get-ChildItem"), "{summary}");
+            id
+        }
+        other => panic!("確認が来ない: {other:?}"),
+    };
+    assert!(st.answer_confirm(&confirm_id, false));
+    let out = job.await.unwrap().unwrap();
+    assert!(out.contains("\"cancelled\":true"), "{out}");
+}
+
+#[test]
+fn pc_の道具は学習に使うモデルの開いた道具に入らない() {
+    for (name, ..) in crate::pctools::specs() {
+        assert!(!crate::ai::OPEN_TOOLS.contains(&name), "{name}");
+        assert!(
+            tools::catalog()
+                .iter()
+                .any(|d| d.name == name && d.outbound),
+            "{name}"
+        );
+    }
+    let confirm: Vec<&str> = tools::catalog()
+        .iter()
+        .filter(|d| d.confirm)
+        .map(|d| d.name)
+        .collect();
+    assert!(confirm.contains(&crate::pctools::PC_SCRIPT));
+    assert!(confirm.contains(&crate::pctools::PC_APP_OPEN));
 }

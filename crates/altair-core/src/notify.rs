@@ -221,7 +221,15 @@ pub enum Answer {
 }
 
 /// 答えを決める（モデルは使わない）。明日＝あすの朝のまとめの時刻まで、無視＝30 日
-pub fn answer_effect(kind: &str, key: &str, title: &str, link: &str, choice: &str, now: i64, morning_hour: u8) -> Option<Answer> {
+pub fn answer_effect(
+    kind: &str,
+    key: &str,
+    title: &str,
+    link: &str,
+    choice: &str,
+    now: i64,
+    morning_hour: u8,
+) -> Option<Answer> {
     if !asks(kind) {
         return None;
     }
@@ -255,7 +263,8 @@ pub fn answer_effect(kind: &str, key: &str, title: &str, link: &str, choice: &st
 
 /// 止めている知らせか
 pub fn snoozed(list: &[crate::settings::Snooze], key: &str, now: i64) -> bool {
-    list.iter().any(|s| s.until_ms > now && key.starts_with(&s.key))
+    list.iter()
+        .any(|s| s.until_ms > now && key.starts_with(&s.key))
 }
 
 /// 決まりに当てる（DB に書く前）

@@ -16,8 +16,8 @@ mod notices;
 mod pairing;
 mod repos;
 pub(crate) mod spend;
-mod tasks;
 pub(crate) mod steps;
+mod tasks;
 pub(crate) mod tools;
 mod update;
 mod voice;
@@ -561,10 +561,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/search-image", get(chat::search_image))
         .route("/api/conversations/{id}/regenerate", post(chat::regenerate))
         .route("/api/conversations/{id}/stop", post(chat::stop))
-        .route(
-            "/api/conversations/{id}/ask/{ask}",
-            post(chat::answer_ask),
-        )
+        .route("/api/conversations/{id}/ask/{ask}", post(chat::answer_ask))
         .route(
             "/api/conversations/{id}/confirm/{confirm}",
             post(chat::confirm),
@@ -576,6 +573,7 @@ pub fn router(state: Shared) -> Router {
         )
         .route("/api/tools", get(tools::list))
         .route("/api/tools/{name}", put(tools::put))
+        .route("/api/tools-config", put(tools::put_config))
         .route("/api/artifacts/{id}", get(artifacts::detail))
         .route("/api/artifacts/{id}/{version}", get(artifacts::version))
         .route("/api/artifacts/{id}/{version}/view", get(artifacts::view))

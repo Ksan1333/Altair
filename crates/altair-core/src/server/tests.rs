@@ -1365,7 +1365,20 @@ async fn 鍵は持ち主だけが入れて消せ_中身は返さない() {
         .iter()
         .map(|k| k["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["deepseek", "moonshot", "anthropic", "gemini", "openrouter", "groq", "tavily", "work-user"]);
+    assert_eq!(
+        names,
+        [
+            "deepseek",
+            "moonshot",
+            "anthropic",
+            "gemini",
+            "openrouter",
+            "groq",
+            "tavily",
+            "calendar-ics",
+            "work-user"
+        ]
+    );
     assert!(
         j["keys"]
             .as_array()
@@ -1402,14 +1415,9 @@ async fn 鍵は持ち主だけが入れて消せ_中身は返さない() {
         StatusCode::BAD_REQUEST
     );
     assert_eq!(
-        send(
-            &st,
-            LOOPBACK,
-            req("PUT", "/api/keys/openai"),
-            body(secret)
-        )
-        .await
-        .0,
+        send(&st, LOOPBACK, req("PUT", "/api/keys/openai"), body(secret))
+            .await
+            .0,
         StatusCode::NOT_FOUND
     );
 
@@ -1946,7 +1954,13 @@ async fn 決まった手順の一覧は_pcの窓からだけ変えられ_最初�
         .collect();
     assert_eq!(
         ids,
-        ["mine", "builtin-docs", "builtin-rebase", "builtin-check", "builtin-rules"]
+        [
+            "mine",
+            "builtin-docs",
+            "builtin-rebase",
+            "builtin-check",
+            "builtin-rules"
+        ]
     );
     assert_eq!(j["steps"]["list"][1]["enabled"], false);
     assert_eq!(st.settings().steps.repo_off["r1"], ["mine"]);

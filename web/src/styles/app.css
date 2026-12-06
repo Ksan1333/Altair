@@ -4093,3 +4093,20 @@ details.more li + li {
 .side-status.sub {
   color: var(--sub);
 }
+
+/* 道具の確認のスクリプトの中身（T5。2026-12-06）。長ければ枠の中だけで流す */
+.confirm-detail {
+  margin: var(--space-2) 0;
+  padding: var(--space-3);
+  max-height: 320px;
+  overflow: auto;
+  font-family: var(--font-code);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}

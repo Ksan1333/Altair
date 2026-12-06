@@ -171,9 +171,11 @@ pub fn is_parent(app: &AppState, task_id: &str) -> bool {
 }
 
 pub fn record_link(app: &AppState, task_id: &str, link: &Link) {
-    let _ = app
-        .store
-        .add_task_event(task_id, LINK, &serde_json::to_value(link).unwrap_or_default());
+    let _ = app.store.add_task_event(
+        task_id,
+        LINK,
+        &serde_json::to_value(link).unwrap_or_default(),
+    );
 }
 
 /// 頼む中身（画面から）
@@ -190,7 +192,11 @@ pub struct MultiRequest {
 }
 
 /// 選んだリポジトリを確かめる（主が先頭の並びにする）
-pub fn checked_repos(app: &AppState, primary: &str, ids: &[String]) -> Result<Vec<Repo>, WorkError> {
+pub fn checked_repos(
+    app: &AppState,
+    primary: &str,
+    ids: &[String],
+) -> Result<Vec<Repo>, WorkError> {
     let mut order: Vec<String> = vec![primary.to_string()];
     for id in ids {
         if !order.contains(id) {
@@ -310,7 +316,12 @@ pub async fn create_children(
                     group: link.group.clone(),
                     role: PART.into(),
                     repos: link.repos.clone(),
-                    read: link.repos.iter().filter(|r| **r != repo.id).cloned().collect(),
+                    read: link
+                        .repos
+                        .iter()
+                        .filter(|r| **r != repo.id)
+                        .cloned()
+                        .collect(),
                     destination: link.destination.clone(),
                     parent: parent.id.clone(),
                 }),
@@ -325,7 +336,10 @@ pub async fn create_children(
             Ok(t) => t,
             Err(e) if out.is_empty() => return Err(e),
             Err(e) => {
-                tracing::warn!("リポジトリごとの作業の {} 個目を置けませんでした: {e:?}", i + 1);
+                tracing::warn!(
+                    "リポジトリごとの作業の {} 個目を置けませんでした: {e:?}",
+                    i + 1
+                );
                 break;
             }
         };
@@ -474,7 +488,10 @@ pub fn read_worktrees(app: &AppState, task: &Task) -> Vec<(String, PathBuf)> {
         }
         let _ = std::fs::create_dir_all(&root);
         let d = dir.to_string_lossy().into_owned();
-        match crate::git::run(&src, &["worktree", "add", "--detach", &d, &repo.default_branch]) {
+        match crate::git::run(
+            &src,
+            &["worktree", "add", "--detach", &d, &repo.default_branch],
+        ) {
             Ok(_) => out.push((repo.name.clone(), dir)),
             Err(e) => tracing::warn!("{} の読むだけの worktree を作れません: {e}", repo.name),
         }
@@ -492,16 +509,21 @@ pub fn prune_reads(app: &AppState) {
     };
     for e in rd.flatten() {
         let id = e.file_name().to_string_lossy().into_owned();
-        let done = app
-            .store
-            .task(&id)
-            .ok()
-            .flatten()
-            .is_none_or(|t| !super::limits::ACTIVE.contains(&t.status.as_str()) && t.status != "queued" && t.status != "plan" && t.status != "stuck" && t.status != "review");
+        let done = app.store.task(&id).ok().flatten().is_none_or(|t| {
+            !super::limits::ACTIVE.contains(&t.status.as_str())
+                && t.status != "queued"
+                && t.status != "plan"
+                && t.status != "stuck"
+                && t.status != "review"
+        });
         if done && e.path().starts_with(&base) {
             let _ = std::fs::remove_dir_all(e.path());
             if let Some(link) = link_of(app, &id) {
-                for r in link.read.iter().filter_map(|r| app.store.repo(r).ok().flatten()) {
+                for r in link
+                    .read
+                    .iter()
+                    .filter_map(|r| app.store.repo(r).ok().flatten())
+                {
                     let _ = crate::git::run(&super::source_repo(app, &r), &["worktree", "prune"]);
                 }
             }
@@ -569,7 +591,10 @@ mod tests {
         let parts = parse_plan(plan, &repos).unwrap();
         assert_eq!(parts.len(), 2);
         assert_eq!(parts[0].0.name, "sample-lib");
-        assert_eq!(parts[1].0.name, "sample-app", "名前の大文字と小文字は区別しない");
+        assert_eq!(
+            parts[1].0.name, "sample-app",
+            "名前の大文字と小文字は区別しない"
+        );
         assert_eq!(parts[1].1.title, "format を使う", "題名がなければ中身から");
         let bad = "```json\n{\"parts\":[{\"repo\":\"other\",\"title\":\"x\",\"goal\":\"y\"}]}\n```";
         assert!(parse_plan(bad, &repos).unwrap_err().contains("other"));
@@ -578,7 +603,10 @@ mod tests {
 
     #[test]
     fn 計画の頼みにリポジトリの一覧と書き方が入る() {
-        let g = group_goal("日付の書式をそろえる", &[repo("sample-lib", "open"), repo("sample-app", "local")]);
+        let g = group_goal(
+            "日付の書式をそろえる",
+            &[repo("sample-lib", "open"), repo("sample-app", "local")],
+        );
         assert!(g.starts_with("日付の書式をそろえる"));
         assert!(g.contains("sample-lib（主）") && g.contains("sample-app"));
         assert!(g.contains("```json") && g.contains("使われる側 → 使う側"));
@@ -594,7 +622,10 @@ mod tests {
 
     #[test]
     fn 読むだけの決まりは読めて書けない() {
-        let r = read_rules(&[("sample-lib".into(), PathBuf::from(r"C:\w\read\t\sample-lib"))]);
+        let r = read_rules(&[(
+            "sample-lib".into(),
+            PathBuf::from(r"C:\w\read\t\sample-lib"),
+        )]);
         assert_eq!(r[0]["permission"], "external_directory");
         assert_eq!(r[0]["action"], "allow");
         assert_eq!(r[1]["permission"], "edit");

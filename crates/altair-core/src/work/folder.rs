@@ -171,11 +171,21 @@ pub fn prepare(
         })
         .map_err(fail)?;
     remember(app, &repo.id, COPY, &c.path, &dir.to_string_lossy())?;
-    tracing::info!("フォルダー {} を写して作業します（{}）", c.path, copy.display());
+    tracing::info!(
+        "フォルダー {} を写して作業します（{}）",
+        c.path,
+        copy.display()
+    );
     Ok(repo)
 }
 
-fn remember(app: &AppState, repo_id: &str, kind: &str, source: &str, copy_dir: &str) -> Result<(), WorkError> {
+fn remember(
+    app: &AppState,
+    repo_id: &str,
+    kind: &str,
+    source: &str,
+    copy_dir: &str,
+) -> Result<(), WorkError> {
     app.update_settings(|s| {
         s.temp_repos.insert(
             repo_id.into(),
@@ -231,7 +241,11 @@ pub fn ready(app: &AppState, id: &str) {
 }
 
 fn changed(app: &AppState, id: &str) -> Result<Vec<String>, String> {
-    let t = app.store.task(id).map_err(|e| e.to_string())?.ok_or("作業がありません")?;
+    let t = app
+        .store
+        .task(id)
+        .map_err(|e| e.to_string())?
+        .ok_or("作業がありません")?;
     let repo = t
         .repo_id
         .as_deref()
@@ -348,12 +362,10 @@ pub fn settle(app: &AppState, repo_id: &str, keep: bool) -> Result<(), WorkError
         return Err(WorkError::NotFound("仮の登録ではありません".into()));
     }
     if !keep {
-        let busy = app
-            .store
-            .tasks(None, None)
-            .map_err(fail)?
-            .iter()
-            .any(|t| t.repo_id.as_deref() == Some(repo_id) && super::limits::ACTIVE.contains(&t.status.as_str()));
+        let busy = app.store.tasks(None, None).map_err(fail)?.iter().any(|t| {
+            t.repo_id.as_deref() == Some(repo_id)
+                && super::limits::ACTIVE.contains(&t.status.as_str())
+        });
         if busy {
             return Err(WorkError::Refused(
                 "このフォルダーで動いている作業があるので、まだ消せません".into(),
@@ -367,7 +379,11 @@ pub fn settle(app: &AppState, repo_id: &str, keep: bool) -> Result<(), WorkError
     .map_err(fail)?;
     tracing::info!(
         "フォルダーの仮の登録を{}",
-        if keep { "残しました" } else { "消しました" }
+        if keep {
+            "残しました"
+        } else {
+            "消しました"
+        }
     );
     Ok(())
 }
@@ -433,7 +449,10 @@ mod tests {
         let d = scratch();
         let st = app(d.path());
         for p in [r"C:\Windows", r"C:\", r"C:\Program Files"] {
-            assert!(matches!(check(&st, Path::new(p)), Err(WorkError::Refused(_))), "{p}");
+            assert!(
+                matches!(check(&st, Path::new(p)), Err(WorkError::Refused(_))),
+                "{p}"
+            );
         }
         // 作業の場所の中も選べない
         std::fs::create_dir_all(d.path().join("work").join("x")).unwrap();
@@ -465,17 +484,34 @@ mod tests {
         std::fs::write(wt.join("index.html"), "<p>new</p>").unwrap();
         std::fs::write(wt.join("docs/b.md"), "b").unwrap();
         // 作業中は元を触らない
-        assert_eq!(std::fs::read_to_string(src.join("index.html")).unwrap(), "<p>old</p>");
+        assert_eq!(
+            std::fs::read_to_string(src.join("index.html")).unwrap(),
+            "<p>old</p>"
+        );
         reflect(&st, &t.id).unwrap();
         let got = st.store.task(&t.id).unwrap().unwrap();
         assert_eq!(got.status, "done", "{}", got.result);
-        assert_eq!(std::fs::read_to_string(src.join("index.html")).unwrap(), "<p>new</p>");
+        assert_eq!(
+            std::fs::read_to_string(src.join("index.html")).unwrap(),
+            "<p>new</p>"
+        );
         assert!(src.join("docs/b.md").exists());
         let rec = record(&st, &t.id).unwrap();
         assert_eq!((rec.modified.len(), rec.added.len()), (1, 1));
-        assert!(d.path().join("data").join("backups").join(&t.id).join("files").join("index.html").exists());
+        assert!(
+            d.path()
+                .join("data")
+                .join("backups")
+                .join(&t.id)
+                .join("files")
+                .join("index.html")
+                .exists()
+        );
         assert_eq!(undo(&st, &t.id).unwrap(), 2);
-        assert_eq!(std::fs::read_to_string(src.join("index.html")).unwrap(), "<p>old</p>");
+        assert_eq!(
+            std::fs::read_to_string(src.join("index.html")).unwrap(),
+            "<p>old</p>"
+        );
         assert!(!src.join("docs/b.md").exists());
     }
 
@@ -493,11 +529,20 @@ mod tests {
         assert!(reflect(&st, &t.id).is_err());
         let got = st.store.task(&t.id).unwrap().unwrap();
         assert_eq!(got.status, "stuck");
-        assert_eq!(super::super::limits::last_why(&st, &t.id).as_deref(), Some("folder_changed"));
-        assert_eq!(std::fs::read_to_string(src.join("index.html")).unwrap(), "<p>old</p>");
+        assert_eq!(
+            super::super::limits::last_why(&st, &t.id).as_deref(),
+            Some("folder_changed")
+        );
+        assert_eq!(
+            std::fs::read_to_string(src.join("index.html")).unwrap(),
+            "<p>old</p>"
+        );
         // 確かめてもう一度押したら、元を控えてから書き戻す
         reflect(&st, &t.id).unwrap();
-        assert_eq!(std::fs::read_to_string(src.join("index.html")).unwrap(), "<p>new</p>");
+        assert_eq!(
+            std::fs::read_to_string(src.join("index.html")).unwrap(),
+            "<p>new</p>"
+        );
         assert_eq!(st.store.task(&t.id).unwrap().unwrap().status, "done");
     }
 
@@ -517,7 +562,10 @@ mod tests {
         assert!(temp(&st, &repo.id).is_none());
         let again = prepare(&st, &src, "", false).unwrap();
         settle(&st, &again.id, true).unwrap();
-        assert!(st.store.repo(&again.id).unwrap().is_some(), "残したら登録はそのまま");
+        assert!(
+            st.store.repo(&again.id).unwrap().is_some(),
+            "残したら登録はそのまま"
+        );
         assert!(temp(&st, &again.id).is_none());
     }
 }

@@ -868,9 +868,18 @@ pub async fn multi(
     State(st): State<Shared>,
     Json(b): Json<MultiBody>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    tracing::info!("{} から複数のリポジトリにまたがる作業を頼まれました", caller.name());
+    tracing::info!(
+        "{} から複数のリポジトリにまたがる作業を頼まれました",
+        caller.name()
+    );
     let title = if b.title.trim().is_empty() {
-        b.goal.lines().next().unwrap_or_default().chars().take(30).collect()
+        b.goal
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .take(30)
+            .collect()
     } else {
         b.title
     };

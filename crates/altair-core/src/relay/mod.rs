@@ -443,9 +443,10 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
     let Some(price) = (if local_primary {
         Some(ZERO_PRICE)
     } else {
-        prices.get(&primary_id_for_price).copied().or_else(|| {
-            pricing::free_by_rule(&primary_id_for_price).then_some(ZERO_PRICE)
-        })
+        prices
+            .get(&primary_id_for_price)
+            .copied()
+            .or_else(|| pricing::free_by_rule(&primary_id_for_price).then_some(ZERO_PRICE))
     }) else {
         let mut rec = rec_for(&route.provider, &model);
         rec.status = "unpriced";
@@ -458,9 +459,10 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
         .as_deref()
         .is_some_and(|c| crate::ai::personal_chat(&ctx.app, c));
     let trains_of = |id: &str| {
-        table
-            .get(id)
-            .map_or_else(|| crate::ai::capability::trains_rule(id), |m| m.trains_on_input)
+        table.get(id).map_or_else(
+            || crate::ai::capability::trains_rule(id),
+            |m| m.trains_on_input,
+        )
     };
     if personal && trains_of(&primary_id) {
         let mut rec = rec_for(&route.provider, &model);
@@ -742,7 +744,11 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
             .post(format!(
                 "{}/{}",
                 cand.route.upstream.trim_end_matches('/'),
-                if anthropic { "messages" } else { "chat/completions" }
+                if anthropic {
+                    "messages"
+                } else {
+                    "chat/completions"
+                }
             ))
             .header(header::CONTENT_TYPE, "application/json")
             .header(header::ACCEPT, accept.clone())

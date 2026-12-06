@@ -1032,7 +1032,7 @@ interface ToolInfo {
 function ToolsSettings() {
   const live = useLive();
   const toast = useToast();
-  const list = useData<{ tools: ToolInfo[] }>("/api/tools");
+  const list = useData<{ tools: ToolInfo[]; config?: ToolConfig }>("/api/tools");
   const [busy, setBusy] = useState<string | null>(null);
   const tools = list.data?.tools ?? [];
   const toggle = async (t: ToolInfo) => {
@@ -1093,6 +1093,68 @@ function ToolsSettings() {
         </ul>
       )}
       {live.vega && <p className="sub">道具の入切は PC の Altair の窓から行います。</p>}
+      {list.data?.config && !live.vega && <ToolConfigForm key={JSON.stringify(list.data.config)} config={list.data.config} onSaved={list.reload} />}
     </section>
+  );
+}
+
+interface ToolConfig {
+  folders: string[];
+  weatherPlace: string;
+  weatherLat: number | null;
+  weatherLon: number | null;
+}
+
+/** 道具の設定（T5）：file_find・file_read で探すフォルダーと、天気の場所。PC の窓だけ */
+function ToolConfigForm({ config, onSaved }: { config: ToolConfig; onSaved: () => void }) {
+  const toast = useToast();
+  const [folders, setFolders] = useState(config.folders.join("\n"));
+  const [place, setPlace] = useState(config.weatherPlace);
+  const [lat, setLat] = useState(config.weatherLat?.toString() ?? "");
+  const [lon, setLon] = useState(config.weatherLon?.toString() ?? "");
+  const [busy, setBusy] = useState(false);
+  const num = (v: string) => (v.trim() === "" ? null : Number(v));
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api("/api/tools-config", {
+        method: "PUT",
+        body: { folders: folders.split("\n").map((x) => x.trim()).filter(Boolean), weatherPlace: place, weatherLat: num(lat), weatherLon: num(lon) },
+      });
+      toast({ text: "道具の設定を変えました" });
+      onSaved();
+    } catch (err) {
+      toast({ text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="form" onSubmit={save}>
+      <h3>道具の設定</h3>
+      <label className="field">
+        <span>ファイルを探すフォルダー（1 行に 1 つ。10 個まで）</span>
+        <textarea className="mono" rows={3} value={folders} onChange={(e) => setFolders(e.target.value)} placeholder="C:\Users\[ユーザー名]\Documents\メモ" />
+        <span className="sub">会話の file_find・file_read は、ここに入れたフォルダーの中だけを探して読みます。鍵らしいファイルは読みません。フォルダーを選ぶ作業で選べない場所（Windows・ユーザーのフォルダーの直下など）は入れられません。</span>
+      </label>
+      <label className="field">
+        <span>天気の場所の名前</span>
+        <input value={place} maxLength={40} onChange={(e) => setPlace(e.target.value)} placeholder="[地名]" />
+      </label>
+      <div className="field">
+        <span>緯度と経度（天気の予報を取るのに Open-Meteo へ送るのはこの 2 つだけ）</span>
+        <div className="inline-form">
+          <input aria-label="緯度" inputMode="decimal" value={lat} onChange={(e) => setLat(e.target.value)} placeholder="緯度（例 35.68）" />
+          <input aria-label="経度" inputMode="decimal" value={lon} onChange={(e) => setLon(e.target.value)} placeholder="経度（例 139.77）" />
+        </div>
+      </div>
+      <p className="sub">予定（calendar）は、鍵の置き場に Google カレンダーの「iCal 形式の非公開アドレス」を入れると使えます。スクリプト（pc_script）は、毎回画面で中身を見て「実行する」を押したときだけ動きます（声だけでは動きません）。</p>
+      <div className="form-actions">
+        <button type="submit" className="btn primary" disabled={busy}>
+          {busy ? "変えています…" : "道具の設定を変える"}
+        </button>
+      </div>
+    </form>
   );
 }

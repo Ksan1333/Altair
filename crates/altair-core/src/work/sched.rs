@@ -111,11 +111,7 @@ async fn begin(app: &Shared, id: &str) -> bool {
         Some(_) => false,
         None => temp || super::plan_needed(&app.settings(), &t.goal, &t.model),
     };
-    let status = if plan {
-        "planning"
-    } else {
-        "running"
-    };
+    let status = if plan { "planning" } else { "running" };
     if !app
         .store
         .set_task_status(id, status, &["queued"], Some(""))

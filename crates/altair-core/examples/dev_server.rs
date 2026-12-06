@@ -418,11 +418,13 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     let g1 = task("書式の関数を足す", &tool, "done", 25, 300)?;
     let g2 = task("書式の関数を使う", &app, "stuck", 10, 300)?;
     let g3 = task("画面の日付を直す", &web, "queued", 9, 300)?;
-    let link = |role: &str, parent: &str| {
-        json!({ "group": "sample-group", "role": role, "repos": [app.id, tool.id, web.id], "read": [], "destination": "open", "parent": parent })
-    };
+    let link = |role: &str, parent: &str| json!({ "group": "sample-group", "role": role, "repos": [app.id, tool.id, web.id], "read": [], "destination": "open", "parent": parent });
     s.add_task_event(&gp.id, "multi.link", &link("parent", ""))?;
-    s.add_task_event(&gp.id, "multi.children", &json!({ "ids": [g1.id, g2.id, g3.id] }))?;
+    s.add_task_event(
+        &gp.id,
+        "multi.children",
+        &json!({ "ids": [g1.id, g2.id, g3.id] }),
+    )?;
     for g in [&g1, &g2, &g3] {
         s.add_task_event(&g.id, "multi.link", &link("part", &gp.id))?;
     }

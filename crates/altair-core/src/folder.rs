@@ -69,11 +69,22 @@ pub struct Ctx {
 impl Ctx {
     /// この PC の場所から作る
     pub fn from_env(home: Option<PathBuf>, extra: &[PathBuf]) -> Self {
-        let mut protected: Vec<PathBuf> = ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData"]
-            .iter()
-            .filter_map(|k| std::env::var_os(k).map(PathBuf::from))
-            .collect();
-        for p in [r"C:\Windows", r"C:\Program Files", r"C:\Program Files (x86)", r"C:\ProgramData"] {
+        let mut protected: Vec<PathBuf> = [
+            "SystemRoot",
+            "ProgramFiles",
+            "ProgramFiles(x86)",
+            "ProgramW6432",
+            "ProgramData",
+        ]
+        .iter()
+        .filter_map(|k| std::env::var_os(k).map(PathBuf::from))
+        .collect();
+        for p in [
+            r"C:\Windows",
+            r"C:\Program Files",
+            r"C:\Program Files (x86)",
+            r"C:\ProgramData",
+        ] {
             protected.push(PathBuf::from(p));
         }
         if let Some(h) = &home {
@@ -109,11 +120,10 @@ pub fn refuse_reason(path: &Path, ctx: &Ctx) -> Option<String> {
     if path.parent().is_none() || p.len() <= 2 {
         return Some("ドライブの直下は選べません".into());
     }
-    if let Some(name) = p
-        .split('\\')
-        .find(|c| BLOCKED_NAMES.contains(c))
-    {
-        return Some(format!("「{name}」の中は選べません（設定・鍵・データの置き場です）"));
+    if let Some(name) = p.split('\\').find(|c| BLOCKED_NAMES.contains(c)) {
+        return Some(format!(
+            "「{name}」の中は選べません（設定・鍵・データの置き場です）"
+        ));
     }
     if let Some(home) = &ctx.home {
         let h = norm(home);
@@ -133,7 +143,9 @@ pub fn refuse_reason(path: &Path, ctx: &Ctx) -> Option<String> {
             continue;
         }
         if inside(&p, &q) {
-            return Some(format!("{q} の中は選べません（Windows・アプリ・Altair と Deneb のデータ・作業の場所です）"));
+            return Some(format!(
+                "{q} の中は選べません（Windows・アプリ・Altair と Deneb のデータ・作業の場所です）"
+            ));
         }
         if inside(&q, &p) {
             return Some(format!("{q} を含むフォルダーは選べません"));
@@ -324,7 +336,11 @@ pub fn reflect(
     force: bool,
 ) -> Result<Record, String> {
     // force：元が変わっていたと聞いたうえで、持ち主がもう一度「反映する」を押した（変わった所も上書きする。元は控えに取る）
-    let moved = if force { Vec::new() } else { source_changes(source, at_copy)? };
+    let moved = if force {
+        Vec::new()
+    } else {
+        source_changes(source, at_copy)?
+    };
     if !moved.is_empty() {
         return Err(format!(
             "写しを作ってから元のフォルダーが変わっているので、書き戻しません（{}）",
@@ -378,7 +394,8 @@ pub fn reflect(
 
 fn write_record(backup: &Path, rec: &Record) -> Result<(), String> {
     let text = serde_json::to_string_pretty(rec).map_err(|e| e.to_string())?;
-    std::fs::write(backup.join("record.json"), text).map_err(|e| format!("控えの記録を書けません: {e}"))
+    std::fs::write(backup.join("record.json"), text)
+        .map_err(|e| format!("控えの記録を書けません: {e}"))
 }
 
 pub fn read_record(backup: &Path) -> Option<Record> {
@@ -497,9 +514,15 @@ mod tests {
         assert_eq!(scan(d.path()).key_file.as_deref(), Some("conf/release.jks"));
         assert!(is_key_file(".env") && is_key_file(".env.local") && !is_key_file(".env.example"));
         assert!(is_key_file("id_ed25519.pub") && !is_key_file("readme.md"));
-        let big = Scan { files: MAX_FILES + 1, ..Scan::default() };
+        let big = Scan {
+            files: MAX_FILES + 1,
+            ..Scan::default()
+        };
         assert!(big.large());
-        let heavy = Scan { bytes: MAX_BYTES + 1, ..Scan::default() };
+        let heavy = Scan {
+            bytes: MAX_BYTES + 1,
+            ..Scan::default()
+        };
         assert!(heavy.large());
     }
 
@@ -513,7 +536,11 @@ mod tests {
     #[test]
     fn 写しで作業して元を触らず_反映して_控えから戻せる() {
         let d = tempfile::tempdir().unwrap();
-        let (src, copy, backup) = (d.path().join("src"), d.path().join("copy"), d.path().join("backup"));
+        let (src, copy, backup) = (
+            d.path().join("src"),
+            d.path().join("copy"),
+            d.path().join("backup"),
+        );
         sample(&src);
         let at_copy = copy_tree(&src, &copy).unwrap();
         assert_eq!(at_copy.len(), 3);
@@ -521,18 +548,34 @@ mod tests {
         std::fs::write(copy.join("index.html"), "<p>new</p>").unwrap();
         std::fs::write(copy.join("docs/b.md"), "b").unwrap();
         std::fs::remove_file(copy.join("gone.txt")).unwrap();
-        assert_eq!(std::fs::read_to_string(src.join("index.html")).unwrap(), "<p>old</p>");
+        assert_eq!(
+            std::fs::read_to_string(src.join("index.html")).unwrap(),
+            "<p>old</p>"
+        );
         assert!(source_changes(&src, &at_copy).unwrap().is_empty());
-        let changed = vec!["index.html".to_string(), "docs/b.md".into(), "gone.txt".into()];
+        let changed = vec![
+            "index.html".to_string(),
+            "docs/b.md".into(),
+            "gone.txt".into(),
+        ];
         let rec = reflect(&src, &copy, &changed, &at_copy, &backup, 1, false).unwrap();
-        assert_eq!((rec.modified.len(), rec.added.len(), rec.deleted.len()), (1, 1, 1));
-        assert_eq!(std::fs::read_to_string(src.join("index.html")).unwrap(), "<p>new</p>");
+        assert_eq!(
+            (rec.modified.len(), rec.added.len(), rec.deleted.len()),
+            (1, 1, 1)
+        );
+        assert_eq!(
+            std::fs::read_to_string(src.join("index.html")).unwrap(),
+            "<p>new</p>"
+        );
         assert!(src.join("docs/b.md").exists() && !src.join("gone.txt").exists());
         // 2 度は反映しない
         assert!(reflect(&src, &copy, &changed, &at_copy, &backup, 2, false).is_err());
         // 元に戻す
         assert_eq!(undo(&backup, 3).unwrap(), 3);
-        assert_eq!(std::fs::read_to_string(src.join("index.html")).unwrap(), "<p>old</p>");
+        assert_eq!(
+            std::fs::read_to_string(src.join("index.html")).unwrap(),
+            "<p>old</p>"
+        );
         assert!(!src.join("docs/b.md").exists());
         assert_eq!(std::fs::read_to_string(src.join("gone.txt")).unwrap(), "x");
         assert!(undo(&backup, 4).is_err(), "2 度は戻さない");
@@ -541,21 +584,52 @@ mod tests {
     #[test]
     fn 元が変わっていたら書き戻さない() {
         let d = tempfile::tempdir().unwrap();
-        let (src, copy, backup) = (d.path().join("src"), d.path().join("copy"), d.path().join("backup"));
+        let (src, copy, backup) = (
+            d.path().join("src"),
+            d.path().join("copy"),
+            d.path().join("backup"),
+        );
         sample(&src);
         let at_copy = copy_tree(&src, &copy).unwrap();
         std::fs::write(copy.join("index.html"), "<p>new</p>").unwrap();
         // 作業のあいだに、持ち主が元を直した
         std::fs::write(src.join("docs/a.md"), "edited").unwrap();
-        let e = reflect(&src, &copy, &["index.html".into()], &at_copy, &backup, 1, false).unwrap_err();
+        let e = reflect(
+            &src,
+            &copy,
+            &["index.html".into()],
+            &at_copy,
+            &backup,
+            1,
+            false,
+        )
+        .unwrap_err();
         assert!(e.contains("docs/a.md"), "{e}");
-        assert_eq!(std::fs::read_to_string(src.join("index.html")).unwrap(), "<p>old</p>");
+        assert_eq!(
+            std::fs::read_to_string(src.join("index.html")).unwrap(),
+            "<p>old</p>"
+        );
         assert!(!backup.exists());
         // 持ち主が確かめてもう一度押したら、元を控えに取ってから上書きする
-        reflect(&src, &copy, &["index.html".into()], &at_copy, &backup, 2, true).unwrap();
-        assert_eq!(std::fs::read_to_string(src.join("index.html")).unwrap(), "<p>new</p>");
+        reflect(
+            &src,
+            &copy,
+            &["index.html".into()],
+            &at_copy,
+            &backup,
+            2,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(src.join("index.html")).unwrap(),
+            "<p>new</p>"
+        );
         undo(&backup, 3).unwrap();
-        assert_eq!(std::fs::read_to_string(src.join("index.html")).unwrap(), "<p>old</p>");
+        assert_eq!(
+            std::fs::read_to_string(src.join("index.html")).unwrap(),
+            "<p>old</p>"
+        );
     }
 
     #[test]

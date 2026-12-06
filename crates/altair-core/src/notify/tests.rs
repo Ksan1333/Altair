@@ -446,8 +446,22 @@ fn 問いの知らせの3つの答え() {
     use crate::notify::{Answer, answer_effect, snoozed};
     let now = 1_765_000_000_000; // 任意の時刻
     // 今やる：Release 忘れは作業の提案、片づけ忘れは画面を開く
-    match answer_effect("release", "release:r1", "Release がまだです：[リポジトリ]", "#/work", "今やる", now, 8).unwrap() {
-        Answer::Propose { repo_id, title, goal } => {
+    match answer_effect(
+        "release",
+        "release:r1",
+        "Release がまだです：[リポジトリ]",
+        "#/work",
+        "今やる",
+        now,
+        8,
+    )
+    .unwrap()
+    {
+        Answer::Propose {
+            repo_id,
+            title,
+            goal,
+        } => {
             assert_eq!(repo_id, "r1");
             assert_eq!(title, "Release の準備：[リポジトリ]");
             assert!(goal.contains("タグと Release は作らない"));
@@ -456,21 +470,30 @@ fn 問いの知らせの3つの答え() {
     }
     assert_eq!(
         answer_effect("tidy", "tidy:r1", "t", "#/work", "今やる", now, 8),
-        Some(Answer::Open { link: "#/work".into() })
+        Some(Answer::Open {
+            link: "#/work".into()
+        })
     );
     // 明日：あすの朝 8 時（日本時間）まで止める
-    let Some(Answer::Snooze { key, until_ms }) = answer_effect("release", "release:r1", "t", "", "明日", now, 8) else {
+    let Some(Answer::Snooze { key, until_ms }) =
+        answer_effect("release", "release:r1", "t", "", "明日", now, 8)
+    else {
         panic!()
     };
     assert_eq!(key, "release:r1");
     assert!(until_ms > now && until_ms - now <= 2 * 86_400_000);
     assert_eq!(crate::notify::hour_jst(until_ms), 8);
-    let list = vec![crate::settings::Snooze { key: key.clone(), until_ms }];
+    let list = vec![crate::settings::Snooze {
+        key: key.clone(),
+        until_ms,
+    }];
     assert!(snoozed(&list, "release:r1", now));
     assert!(!snoozed(&list, "release:r1", until_ms));
     assert!(!snoozed(&list, "release:r2", now));
     // 無視：30 日。期限はキーの日付を外して止める（翌日のキーも止まる）
-    let Some(Answer::Snooze { key, until_ms }) = answer_effect("due", "due:t9:2026-12-06", "t", "", "無視", now, 8) else {
+    let Some(Answer::Snooze { key, until_ms }) =
+        answer_effect("due", "due:t9:2026-12-06", "t", "", "無視", now, 8)
+    else {
         panic!()
     };
     assert_eq!(until_ms - now, 30 * 86_400_000);
@@ -478,6 +501,12 @@ fn 問いの知らせの3つの答え() {
     assert!(snoozed(&list, "due:t9:2026-12-07", now));
     assert!(!snoozed(&list, "due:t90:2026-12-07", now));
     // 問いにしない種類・知らない答えは断る
-    assert_eq!(answer_effect("approval", "k", "t", "", "明日", now, 8), None);
-    assert_eq!(answer_effect("release", "release:r1", "t", "", "あとで", now, 8), None);
+    assert_eq!(
+        answer_effect("approval", "k", "t", "", "明日", now, 8),
+        None
+    );
+    assert_eq!(
+        answer_effect("release", "release:r1", "t", "", "あとで", now, 8),
+        None
+    );
 }

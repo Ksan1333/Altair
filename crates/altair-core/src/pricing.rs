@@ -76,8 +76,14 @@ pub fn default_prices() -> BTreeMap<String, Price> {
         // Claude（T3。2026-12-06）。Anthropic の料金の表（Claude Code の claude-api の手引きの 2026-11-03 の写し）の値。
         // hit はキャッシュの読み込み（Opus $0.20・Sonnet $0.10・Haiku $0.01）、cache_write は 5 分のキャッシュの書き込み（入力の 1.25 倍）。
         // Haiku 5.5 は入力が 10 万トークンを超えると、入力 $0.50・出力 $2.50（5 倍）。キャッシュの値も同じ倍率と見ている（未確認）
-        ("anthropic/claude-opus-5-5".into(), claude(4.0, 20.0, 0.20, 0, 1.0)),
-        ("anthropic/claude-sonnet-5-5".into(), claude(2.0, 10.0, 0.10, 0, 1.0)),
+        (
+            "anthropic/claude-opus-5-5".into(),
+            claude(4.0, 20.0, 0.20, 0, 1.0),
+        ),
+        (
+            "anthropic/claude-sonnet-5-5".into(),
+            claude(2.0, 10.0, 0.10, 0, 1.0),
+        ),
         (
             "anthropic/claude-haiku-5-5".into(),
             claude(0.10, 0.50, 0.01, 100_000, 5.0),

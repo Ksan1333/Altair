@@ -18,15 +18,15 @@ mod flow;
 pub use batch::{Part, split, start_batch};
 pub use flow::{INTERPRET_HEAD, UPPER_MODEL, interpretation_of};
 pub mod assist;
+pub mod folder;
 pub(crate) mod limits;
 mod merge;
 pub mod model;
-pub mod folder;
 pub mod multi;
 pub mod question;
-pub mod steps;
 mod sched;
 pub mod shots;
+pub mod steps;
 mod talk;
 pub use claude::hand_to_claude;
 pub use flow::{Next, answer_plan, last_assistant_text, next_after_check, plan_request, retry};
@@ -438,7 +438,15 @@ pub fn wrong_repo(repo: &Repo, goal: &str, repos: &[Repo]) -> Option<String> {
 /// 引用を除いた頼みが 12 文字に満たないとき（「直して」「いい感じに」だけの頼みなど）
 pub fn vague_goal(goal: &str) -> bool {
     const VAGUE: [&str; 9] = [
-        "いい感じ", "いいかんじ", "適当に", "よしなに", "なんとか", "なんか", "うまいこと", "それっぽく", "おまかせ",
+        "いい感じ",
+        "いいかんじ",
+        "適当に",
+        "よしなに",
+        "なんとか",
+        "なんか",
+        "うまいこと",
+        "それっぽく",
+        "おまかせ",
     ];
     let g = goal.trim();
     if g.is_empty() {
@@ -608,13 +616,7 @@ async fn prepare_and_prompt(
     let client = oc.ensure().await?;
     oc.watch(&dir).await?;
     let session = client
-        .create_session(
-            &dir,
-            &task.title,
-            AGENT,
-            model,
-            Some(rules),
-        )
+        .create_session(&dir, &task.title, AGENT, model, Some(rules))
         .await
         .map_err(|e| e.to_string())?;
     // 頼む前にセッションを作業に結びつける（最初の呼び出しから作業の金額に入れる）

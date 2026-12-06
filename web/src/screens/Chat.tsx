@@ -636,7 +636,9 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
                 <span className="approval-tag">確認</span>
                 <span className="sub">{c.tool}</span>
               </div>
-              <p className="approval-q">{c.summary}</p>
+              {/* スクリプトなどは 1 行目が目的、空行のあとが中身（コードとして出す。T5） */}
+              <p className="approval-q">{c.summary.split("\n\n")[0]}</p>
+              {c.summary.includes("\n\n") && <pre className="code confirm-detail">{c.summary.slice(c.summary.indexOf("\n\n") + 2)}</pre>}
               <div className="approval-actions">
                 <button type="button" className="btn primary" onClick={() => answerConfirm(c, true)}>
                   実行する
@@ -645,7 +647,7 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
                   やめる
                 </button>
               </div>
-              <p className="sub">声で「はい」「いいえ」と答えても同じです。</p>
+              <p className="sub">{c.tool === "pc_script" ? "スクリプトは画面で中身を確かめてから押してください（声では答えられません）。" : "声で「はい」「いいえ」と答えても同じです。"}</p>
             </section>
           </li>
         ))}

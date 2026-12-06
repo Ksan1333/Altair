@@ -122,7 +122,9 @@ pub fn text(kind: &str, body: &Value) -> Option<String> {
             }
         }
         "step.failed" => format!("手順「{}」が通りませんでした：{}", s("name"), s("note")),
-        "steps.recheck" => "取り込みの前の手順で直したので、もう一度確認のコマンドを回します".to_string(),
+        "steps.recheck" => {
+            "取り込みの前の手順で直したので、もう一度確認のコマンドを回します".to_string()
+        }
         FALLBACK => format!(
             "いつものモデル（{}）が使えなかった（{}）ので、予備のモデル（{}）で答えました。{}",
             s("from"),

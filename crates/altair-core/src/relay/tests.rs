@@ -1734,7 +1734,8 @@ async fn 見つからないリポジトリの印の頼みと計画の承認待�
 }
 
 #[tokio::test]
-async fn 無料のクラウドが混雑したら無料の予備へ切り替え_個人の話の会話は学習に使うモデルへ送らない() {
+async fn 無料のクラウドが混雑したら無料の予備へ切り替え_個人の話の会話は学習に使うモデルへ送らない()
+{
     let (url, seen) = fake_upstream().await;
     let mut settings = Settings::default();
     settings.fallback.chain = vec![
@@ -1744,20 +1745,44 @@ async fn 無料のクラウドが混雑したら無料の予備へ切り替え_�
     let st = AppState::new(Store::open_in_memory().unwrap(), settings, None, None);
     register_local(&st, "local/altair-free:32k");
     let caps = crate::ai::capability::ModelCaps {
-        tool_calling: crate::ai::capability::Fact::known(true, crate::ai::capability::Source::Probe, Some(1)),
-        context_tokens: crate::ai::capability::Fact::known(131_072, crate::ai::capability::Source::Provider, Some(1)),
+        tool_calling: crate::ai::capability::Fact::known(
+            true,
+            crate::ai::capability::Source::Probe,
+            Some(1),
+        ),
+        context_tokens: crate::ai::capability::Fact::known(
+            131_072,
+            crate::ai::capability::Source::Provider,
+            Some(1),
+        ),
         ..crate::ai::capability::ModelCaps::new("openrouter/free-open:free")
     };
-    st.store.put_model_caps(&caps, crate::ai::capability::Source::Probe, 1).unwrap();
+    st.store
+        .put_model_caps(&caps, crate::ai::capability::Source::Probe, 1)
+        .unwrap();
     let routes = vec![
-        Route { provider: "gemini".into(), upstream: url.clone(), credential: "altair.gemini".into() },
-        Route { provider: "openrouter".into(), upstream: format!("{url}/v1"), credential: "altair.openrouter".into() },
-        Route { provider: "local".into(), upstream: format!("{url}/v1"), credential: String::new() },
+        Route {
+            provider: "gemini".into(),
+            upstream: url.clone(),
+            credential: "altair.gemini".into(),
+        },
+        Route {
+            provider: "openrouter".into(),
+            upstream: format!("{url}/v1"),
+            credential: "altair.openrouter".into(),
+        },
+        Route {
+            provider: "local".into(),
+            upstream: format!("{url}/v1"),
+            credential: String::new(),
+        },
     ];
     let keys: KeySource = Arc::new(|name: &str| {
         matches!(name, "altair.gemini" | "altair.openrouter").then(|| UPSTREAM_KEY.to_string())
     });
-    let relay = start(st.clone(), RelayConfig { routes, keys }).await.unwrap();
+    let relay = start(st.clone(), RelayConfig { routes, keys })
+        .await
+        .unwrap();
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
     let send = |conv: String| {
         let http = http.clone();
@@ -1776,25 +1801,47 @@ async fn 無料のクラウドが混雑したら無料の予備へ切り替え_�
     };
     // 個人の話でない会話：Gemini（料金表になくても 0 円）→ 429 → OpenRouter の無料
     let plain = st.store.add_conversation("[会話]", "pc").unwrap();
-    st.store.add_message(&plain.id, "user", "busy", None, None, "ok").unwrap();
+    st.store
+        .add_message(&plain.id, "user", "busy", None, None, "ok")
+        .unwrap();
     let res = send(plain.id.clone()).await;
     assert_eq!(res.status(), StatusCode::OK);
-    let models: Vec<String> = seen.lock().unwrap().iter().map(|s| s.body["model"].as_str().unwrap_or_default().to_string()).collect();
+    let models: Vec<String> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|s| s.body["model"].as_str().unwrap_or_default().to_string())
+        .collect();
     assert_eq!(models, ["gemini-3.8-flash", "free-open:free"]);
     seen.lock().unwrap().clear();
     // 個人の話の会話：Gemini には送らずに断る（境目）。名指しされなければルーターも選ばない
     let personal = st.store.add_conversation("[会話]", "pc").unwrap();
-    st.store.add_message(&personal.id, "user", "明日の病院の予定を教えて", None, None, "ok").unwrap();
+    st.store
+        .add_message(
+            &personal.id,
+            "user",
+            "明日の病院の予定を教えて",
+            None,
+            None,
+            "ok",
+        )
+        .unwrap();
     let res = send(personal.id.clone()).await;
     assert_eq!(res.status(), StatusCode::PAYMENT_REQUIRED);
-    assert!(seen.lock().unwrap().is_empty(), "学習に使うモデルへは何も送らない");
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "学習に使うモデルへは何も送らない"
+    );
     assert!(crate::ai::personal_chat(&st, &personal.id));
     assert!(!crate::ai::personal_chat(&st, &plain.id));
 }
 
 #[test]
 fn 無料枠の回数が8割を超えたプロバイダーを後ろへ回す() {
-    let daily = std::collections::BTreeMap::from([("openrouter".to_string(), 10), ("groq".to_string(), 100)]);
+    let daily = std::collections::BTreeMap::from([
+        ("openrouter".to_string(), 10),
+        ("groq".to_string(), 100),
+    ]);
     let row = |m: &str, s: &str| (m.to_string(), s.to_string(), None::<String>);
     let mut today: Vec<_> = (0..8).map(|_| row("openrouter/x:free", "ok")).collect();
     today.push(row("groq/y", "error"));
@@ -1812,7 +1859,15 @@ fn 無料枠のプロバイダーは0円_料金表に値を書けばそちら() 
     assert!(!is_free_model("deepseek", "unknown", &prices));
     prices.insert(
         "gemini/gemini-3.8-flash".to_string(),
-        Price { hit: 0.01, miss: 0.1, output: 0.4, cache_write: 0.0, peak_multiplier: 1.0, long_from: 0, long_multiplier: 1.0 },
+        Price {
+            hit: 0.01,
+            miss: 0.1,
+            output: 0.4,
+            cache_write: 0.0,
+            peak_multiplier: 1.0,
+            long_from: 0,
+            long_multiplier: 1.0,
+        },
     );
     assert!(!is_free_model("gemini", "gemini-3.8-flash", &prices));
 }
@@ -1950,7 +2005,10 @@ async fn claude_の道は_messages_をそのまま通し_キャッシュの書�
         (r.provider.as_str(), r.model.as_str(), r.status.as_str()),
         ("anthropic", "claude-sonnet-5-5", "ok")
     );
-    assert_eq!((r.miss, r.cache_write, r.hit, r.output), (50, 2000, 8000, 300));
+    assert_eq!(
+        (r.miss, r.cache_write, r.hit, r.output),
+        (50, 2000, 8000, 300)
+    );
     // Sonnet 5.5：入力 $2・書き込み $2.50・読み込み $0.10・出力 $10（100 万トークンあたり）
     let want = (50.0 * 2.0 + 2000.0 * 2.5 + 8000.0 * 0.1 + 300.0 * 10.0) / 1e6;
     assert!((r.usd - want).abs() < 1e-12, "{} != {want}", r.usd);
@@ -1967,7 +2025,8 @@ async fn claude_の道は_messages_をそのまま通し_キャッシュの書�
     let _ = res.bytes().await;
     let rows = env.wait_rows(2).await;
     let p = pricing::default_prices()["anthropic/claude-haiku-5-5"];
-    let small = (120_000.0 * p.miss + 2000.0 * p.cache_write + 8000.0 * p.hit + 300.0 * p.output) / 1e6;
+    let small =
+        (120_000.0 * p.miss + 2000.0 * p.cache_write + 8000.0 * p.hit + 300.0 * p.output) / 1e6;
     assert!((rows[1].usd - small * 5.0).abs() < 1e-12, "{}", rows[1].usd);
     // クレジット切れは「残高切れ」として 402 で止める（OpenCode にやり直させない）
     let res = send("claude-sonnet-5-5", "nocredit", false).await.unwrap();
@@ -1977,7 +2036,10 @@ async fn claude_の道は_messages_をそのまま通し_キャッシュの書�
     // OpenAI 互換の道（chat/completions）では Claude を受けない
     let res = env
         .http
-        .post(format!("{}/chat/completions", env.relay.base_url(ANTHROPIC)))
+        .post(format!(
+            "{}/chat/completions",
+            env.relay.base_url(ANTHROPIC)
+        ))
         .bearer_auth(env.relay.token())
         .body("{}")
         .send()
@@ -2000,15 +2062,26 @@ async fn claude_の道は_messages_をそのまま通し_キャッシュの書�
 fn claude_の料金はキャッシュの書き込みを入力の_1_25_倍で数える() {
     let t = pricing::default_prices();
     let s = t["anthropic/claude-sonnet-5-5"];
-    assert_eq!((s.miss, s.output, s.cache_write, s.hit), (2.0, 10.0, 2.5, 0.10));
+    assert_eq!(
+        (s.miss, s.output, s.cache_write, s.hit),
+        (2.0, 10.0, 2.5, 0.10)
+    );
     let o = t["anthropic/claude-opus-5-5"];
     assert_eq!((o.miss, o.output, o.cache_write), (4.0, 20.0, 5.0));
     assert!((o.hit - 0.2).abs() < 1e-12);
     let h = t["anthropic/claude-haiku-5-5"];
-    assert_eq!((h.miss, h.output, h.long_from, h.long_multiplier), (0.10, 0.50, 100_000, 5.0));
+    assert_eq!(
+        (h.miss, h.output, h.long_from, h.long_multiplier),
+        (0.10, 0.50, 100_000, 5.0)
+    );
     assert!((h.cache_write - 0.125).abs() < 1e-12 && (h.hit - 0.01).abs() < 1e-12);
     // 10 万ちょうどは安いほう、超えたら 5 倍
-    let u = |prompt: i64| Usage { prompt, miss: prompt, output: 0, ..Default::default() };
+    let u = |prompt: i64| Usage {
+        prompt,
+        miss: prompt,
+        output: 0,
+        ..Default::default()
+    };
     assert!((pricing::call_cost_usd(&h, &u(100_000), false) - 0.01).abs() < 1e-12);
     assert!((pricing::call_cost_usd(&h, &u(100_001), false) - 100_001.0 * 0.5 / 1e6).abs() < 1e-12);
 }
@@ -2056,7 +2129,11 @@ async fn claude_の呼び出しは使い道を残し_財布の_1_回の上限で
     let _ = res.bytes().await;
     let rows = env.wait_rows(1).await;
     assert_eq!(
-        (rows[0].status.as_str(), rows[0].note.as_deref(), rows[0].task_id.as_deref()),
+        (
+            rows[0].status.as_str(),
+            rows[0].note.as_deref(),
+            rows[0].task_id.as_deref()
+        ),
         ("ok", Some("upgrade"), Some("t1"))
     );
     assert!(env.st.settings().claude_wallet.start_month.is_some());

@@ -576,13 +576,19 @@ mod tests {
 
     #[test]
     fn 声で選択肢を選ぶ() {
-        let o: Vec<String> = ["今やる", "明日", "無視"].iter().map(|s| s.to_string()).collect();
+        let o: Vec<String> = ["今やる", "明日", "無視"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         assert_eq!(pick("明日で", &o), Some(1));
         assert_eq!(pick("今やる。", &o), Some(0));
         assert_eq!(pick("最後のやつ", &o), Some(2));
         assert_eq!(pick("2つ目", &o), Some(1));
         assert_eq!(pick("天気は？", &o), None);
-        let p: Vec<String> = ["作業の一覧", "会話の一覧"].iter().map(|s| s.to_string()).collect();
+        let p: Vec<String> = ["作業の一覧", "会話の一覧"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         // 「一覧」だけでは決めない
         assert_eq!(pick("一覧", &p), None);
         assert_eq!(pick("会話のほう", &p), None);

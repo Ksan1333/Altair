@@ -1067,18 +1067,34 @@ fn 計画の_1_行目から解釈を取り出す() {
 fn あいまいな頼みは計画を省かず_先に聞く() {
     use crate::settings::Settings;
     assert!(super::vague_goal("直して"));
-    assert!(super::vague_goal("ホームの見た目をいい感じにしてほしい。色も含めて全体的に"));
-    assert!(!super::vague_goal("設定の画面に、データを書き出すボタンを足す"));
+    assert!(super::vague_goal(
+        "ホームの見た目をいい感じにしてほしい。色も含めて全体的に"
+    ));
+    assert!(!super::vague_goal(
+        "設定の画面に、データを書き出すボタンを足す"
+    ));
     let mut s = Settings {
         plan_first: false,
         ..Default::default()
     };
     // 計画を省く設定でも、あいまいな頼みは聞くために計画を置く
-    assert!(super::plan_needed(&s, "直して", crate::opencode::config::DEFAULT_MODEL));
-    assert!(!super::plan_needed(&s, "設定の画面に、データを書き出すボタンを足す", crate::opencode::config::DEFAULT_MODEL));
+    assert!(super::plan_needed(
+        &s,
+        "直して",
+        crate::opencode::config::DEFAULT_MODEL
+    ));
+    assert!(!super::plan_needed(
+        &s,
+        "設定の画面に、データを書き出すボタンを足す",
+        crate::opencode::config::DEFAULT_MODEL
+    ));
     // 聞く設定を切れば、今までどおり
     s.ask_first = false;
-    assert!(!super::plan_needed(&s, "直して", crate::opencode::config::DEFAULT_MODEL));
+    assert!(!super::plan_needed(
+        &s,
+        "直して",
+        crate::opencode::config::DEFAULT_MODEL
+    ));
 }
 
 #[tokio::test]
@@ -2097,7 +2113,8 @@ async fn 問いの答えを待つあいだは時間の上限を数えない() {
 }
 
 #[tokio::test]
-async fn 複数のリポジトリの計画を承認すると_順に結んだ作業を作り_送り先はいちばん厳しいものに揃う() {
+async fn 複数のリポジトリの計画を承認すると_順に結んだ作業を作り_送り先はいちばん厳しいものに揃う()
+{
     use crate::ai::capability::{Fact, ModelCaps, Source};
     let dir = tempfile::tempdir().unwrap();
     let (st, app_repo) = app_with(dir.path(), "open");
@@ -2139,7 +2156,10 @@ async fn 複数のリポジトリの計画を承認すると_順に結んだ作�
             role: multi::PARENT.into(),
             repos: vec![app_repo.id.clone(), lib.id.clone()],
             read: vec![lib.id.clone()],
-            destination: multi::strictest([app_repo.destination.as_str(), lib.destination.as_str()]),
+            destination: multi::strictest([
+                app_repo.destination.as_str(),
+                lib.destination.as_str(),
+            ]),
             parent: String::new(),
         },
     );
@@ -2151,13 +2171,28 @@ async fn 複数のリポジトリの計画を承認すると_順に結んだ作�
     assert_eq!(kids[1].repo_id.as_deref(), Some(app_repo.id.as_str()));
     for k in &kids {
         assert_eq!(k.status, "queued", "見張りが順に始める");
-        assert!(k.model.starts_with("local/"), "制限なしのリポジトリもローカルのモデル：{}", k.model);
+        assert!(
+            k.model.starts_with("local/"),
+            "制限なしのリポジトリもローカルのモデル：{}",
+            k.model
+        );
         let l = multi::link_of(&st, &k.id).unwrap();
-        assert_eq!((l.role.as_str(), l.parent.as_str()), (multi::PART, parent.id.as_str()));
-        assert!(!l.read.contains(k.repo_id.as_ref().unwrap()), "自分のリポジトリは読むだけにしない");
+        assert_eq!(
+            (l.role.as_str(), l.parent.as_str()),
+            (multi::PART, parent.id.as_str())
+        );
+        assert!(
+            !l.read.contains(k.repo_id.as_ref().unwrap()),
+            "自分のリポジトリは読むだけにしない"
+        );
     }
     assert_eq!(
-        st.store.task_chain(&kids[1].id).unwrap().unwrap().after_id.as_deref(),
+        st.store
+            .task_chain(&kids[1].id)
+            .unwrap()
+            .unwrap()
+            .after_id
+            .as_deref(),
         Some(kids[0].id.as_str())
     );
     assert_eq!(st.store.task(&parent.id).unwrap().unwrap().status, "done");
@@ -2187,15 +2222,24 @@ fn 計画は_claude_の鍵があれば_sonnet_で書き_実行は作業のモデ
     };
     let flash = task("deepseek/deepseek-flash", &repo.id);
     // 鍵がなければ、計画も作業のモデルのまま。格上げの先は DeepSeek V4 Pro
-    assert_eq!(super::flow::plan_model(&st, &flash), "deepseek/deepseek-flash");
+    assert_eq!(
+        super::flow::plan_model(&st, &flash),
+        "deepseek/deepseek-flash"
+    );
     assert_eq!(super::flow::upper_model(&st), super::UPPER_MODEL);
     st.keys()
         .write(&crate::keys::target("anthropic"), "fake-anthropic-key")
         .unwrap();
     // 鍵があれば計画は Sonnet 5.5、格上げの先も Sonnet 5.5（格上げは今どおり承認つき）
-    assert_eq!(super::flow::plan_model(&st, &flash), super::flow::CLAUDE_UPPER);
+    assert_eq!(
+        super::flow::plan_model(&st, &flash),
+        super::flow::CLAUDE_UPPER
+    );
     assert_eq!(super::flow::upper_model(&st), super::flow::CLAUDE_UPPER);
-    assert!(super::flow::is_upper(super::flow::CLAUDE_UPPER) && super::flow::is_upper(super::UPPER_MODEL));
+    assert!(
+        super::flow::is_upper(super::flow::CLAUDE_UPPER)
+            && super::flow::is_upper(super::UPPER_MODEL)
+    );
     // ローカルのモデルの作業と、外へ出さないリポジトリは Claude に送らない
     assert_eq!(
         super::flow::plan_model(&st, &task("local/altair-qwen3_8b:32k", &repo.id)),

@@ -934,13 +934,20 @@ pub fn refresh(wt: &git::Wt, default_branch: &str) -> Result<Refreshed, String> 
         .to_string();
     let _ = g(
         wt,
-        &["update-ref", &format!("refs/remotes/origin/{default_branch}"), &target],
+        &[
+            "update-ref",
+            &format!("refs/remotes/origin/{default_branch}"),
+            &target,
+        ],
     );
     let mb = g(wt, &["merge-base", "HEAD", &target])?.trim().to_string();
     if mb == target {
         return Ok(Refreshed::UpToDate);
     }
-    match g(wt, &["-c", "core.editor=true", "rebase", "--autostash", &target]) {
+    match g(
+        wt,
+        &["-c", "core.editor=true", "rebase", "--autostash", &target],
+    ) {
         Ok(_) => Ok(Refreshed::Moved(target)),
         Err(e) => {
             let files: Vec<String> = g(wt, &["diff", "--name-only", "--diff-filter=U"])

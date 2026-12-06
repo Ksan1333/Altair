@@ -52,7 +52,10 @@ pub const CLAUDE_UPPER: &str = "anthropic/claude-sonnet-5-5";
 
 /// 今使う上のモデル：Claude の鍵があれば Sonnet 5.5、なければ DeepSeek V4 Pro
 pub fn upper_model(app: &AppState) -> &'static str {
-    if app.keys().has(&crate::keys::target(crate::relay::ANTHROPIC)) {
+    if app
+        .keys()
+        .has(&crate::keys::target(crate::relay::ANTHROPIC))
+    {
         CLAUDE_UPPER
     } else {
         UPPER_MODEL
@@ -485,7 +488,9 @@ pub async fn answer_plan(
     }
     // 複数のリポジトリにまたがる作業の計画を承認した：リポジトリごとの作業を作って順に結ぶ（2026-12-06。multi.rs）
     if approve && super::multi::is_parent(app, id) {
-        let _ = app.store.add_task_event(id, "plan.approved", &json!({ "note": note }));
+        let _ = app
+            .store
+            .add_task_event(id, "plan.approved", &json!({ "note": note }));
         super::multi::approve_parent(app, &t).await?;
         return Ok(app.store.task(id).map_err(fail)?.unwrap_or(t));
     }

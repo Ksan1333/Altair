@@ -200,7 +200,10 @@ pub fn decide(req: &Request, world: &World) -> Decision {
             .quota_low
             .contains(capability::provider_of(&id))
             .then(|| Health::Degraded("今日の無料枠の残りが少ない".into()));
-        match low.as_ref().unwrap_or(world.health.get(&id).unwrap_or(&Health::Ok)) {
+        match low
+            .as_ref()
+            .unwrap_or(world.health.get(&id).unwrap_or(&Health::Ok))
+        {
             Health::Unavailable(r) => {
                 candidates.push(reject(format!("使えません（{r}）")));
             }
@@ -354,7 +357,9 @@ mod tests {
             "groq/openai/gpt-oss-120b".to_string(),
         ];
         let low = std::collections::HashSet::new();
-        let mk = |health: &HashMap<String, Health>, low: &std::collections::HashSet<String>, r: &Request| {
+        let mk = |health: &HashMap<String, Health>,
+                  low: &std::collections::HashSet<String>,
+                  r: &Request| {
             decide(
                 r,
                 &World {
@@ -373,24 +378,43 @@ mod tests {
         assert_eq!(d.chosen.as_deref(), Some("gemini/gemini-3.8-flash"));
         assert_eq!(d.why, "無料枠のクラウドのモデル");
         let order: Vec<&str> = d.candidates.iter().map(|c| c.model.as_str()).collect();
-        assert_eq!(order, ["gemini/gemini-3.8-flash", "groq/openai/gpt-oss-120b", FLASH, "local/q:8b"]);
+        assert_eq!(
+            order,
+            [
+                "gemini/gemini-3.8-flash",
+                "groq/openai/gpt-oss-120b",
+                FLASH,
+                "local/q:8b"
+            ]
+        );
         // 付き物には Groq を使わない
         let d = mk(&h, &low, &req(Kind::Side, false));
         assert!(!d.candidates.iter().any(|c| c.model.starts_with("groq/")));
         // 個人の話：学習に使うものを外して DeepSeek
-        let personal = Request { no_training: true, ..req(Kind::Chat, false) };
+        let personal = Request {
+            no_training: true,
+            ..req(Kind::Chat, false)
+        };
         let d = mk(&h, &low, &personal);
         assert_eq!(d.chosen.as_deref(), Some(FLASH));
-        assert!(d.candidates[0].why.contains("学習"), "{:?}", d.candidates[0]);
+        assert!(
+            d.candidates[0].why.contains("学習"),
+            "{:?}",
+            d.candidates[0]
+        );
         // 外へ出さない会話：無料のクラウドは候補にも入れない
         let d = mk(&h, &low, &req(Kind::Chat, true));
         assert!(d.candidates.iter().all(|c| c.model.starts_with("local/")));
         // 混雑（429 が続いた）・今日の枠が少ない Gemini は後ろへ → 次の無料（Groq）
         let mut busy = HashMap::new();
-        busy.insert("gemini/gemini-3.8-flash".to_string(), Health::Degraded("混雑".into()));
+        busy.insert(
+            "gemini/gemini-3.8-flash".to_string(),
+            Health::Degraded("混雑".into()),
+        );
         let d = mk(&busy, &low, &req(Kind::Chat, false));
         assert_eq!(d.chosen.as_deref(), Some("groq/openai/gpt-oss-120b"));
-        let low2: std::collections::HashSet<String> = ["gemini".to_string(), "groq".to_string()].into();
+        let low2: std::collections::HashSet<String> =
+            ["gemini".to_string(), "groq".to_string()].into();
         let d = mk(&h, &low2, &req(Kind::Chat, false));
         assert_eq!(d.chosen.as_deref(), Some(FLASH));
         // 作業は今までどおり（無料のクラウドを候補に入れない）

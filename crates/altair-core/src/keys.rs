@@ -59,6 +59,12 @@ pub const KEY_SLOTS: &[KeySlot] = &[
         url: "https://app.tavily.com/home",
     },
     KeySlot {
+        name: "calendar-ics",
+        label: "Google カレンダーの非公開 URL（iCal）",
+        hint: "会話で予定を読むのに使う（読むだけ）。Google カレンダーの設定 › カレンダーの設定 › 「iCal 形式の非公開アドレス」をコピーして貼る。この URL を知っている人は予定を読めるので、鍵と同じに扱う",
+        url: "https://calendar.google.com/calendar/r/settings",
+    },
+    KeySlot {
         name: "work-user",
         label: "作業用ユーザーの合言葉",
         hint: "作業用の Windows ユーザー（altair-work）のパスワード。OpenCode をそのユーザーで起こすときに使う",

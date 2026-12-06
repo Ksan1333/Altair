@@ -6,7 +6,12 @@ use crate::db::{Store, UsageRecord};
 use crate::settings::Settings;
 
 fn app() -> crate::server::Shared {
-    AppState::new(Store::open_in_memory().unwrap(), Settings::default(), None, None)
+    AppState::new(
+        Store::open_in_memory().unwrap(),
+        Settings::default(),
+        None,
+        None,
+    )
 }
 
 /// Claude に使った 1 回を帳簿に書く（円で渡す。レートは既定の 159 円）
@@ -35,7 +40,15 @@ fn start(app: &AppState, month: &str) {
 fn 月初に足し_余りを繰り越し_上限で切る() {
     // 1 か月目 1,000 円で 200 使う → 800。2 か月目 1,800。3 か月目は使わず 2,800。4 か月目は 3,000 で切る
     let l = ledger(1000.0, 3000.0, &[200.0, 0.0, 0.0, 0.0]);
-    assert_eq!(l, vec![(1000.0, 800.0), (1800.0, 1800.0), (2800.0, 2800.0), (3000.0, 3000.0)]);
+    assert_eq!(
+        l,
+        vec![
+            (1000.0, 800.0),
+            (1800.0, 1800.0),
+            (2800.0, 2800.0),
+            (3000.0, 3000.0)
+        ]
+    );
     // 使いすぎた月の負は、翌月の 1,000 円で埋める
     assert_eq!(ledger(1000.0, 3000.0, &[1200.0, 0.0])[1], (800.0, 800.0));
     // 帳簿から：12 月に 300 円、1 月に 100 円 → 1 月の始めは 1,700、残り 1,600（年をまたぐ）
@@ -51,7 +64,9 @@ fn 月初に足し_余りを繰り越し_上限で切る() {
     assert_eq!(st.months_used, 1);
     assert!(st.fixed);
     // 配分は計画 70%・格上げ 30%
-    assert!((st.plan_budget_yen - 1190.0).abs() < 1e-6 && (st.upgrade_budget_yen - 510.0).abs() < 1e-6);
+    assert!(
+        (st.plan_budget_yen - 1190.0).abs() < 1e-6 && (st.upgrade_budget_yen - 510.0).abs() < 1e-6
+    );
 }
 
 #[test]
@@ -92,7 +107,8 @@ fn 残りが_300_円を切ったら計画に使わず_配分を使い切って�
     spend(&b, jst(2026, 12, 20, 12, 0), 700.0, PLAN, None);
     assert_eq!(plan_gate(&status(&b, late).unwrap()), Err("wallet_share"));
     // 止めた財布はどちらも使わない
-    b.update_settings(|s| s.claude_wallet.enabled = false).unwrap();
+    b.update_settings(|s| s.claude_wallet.enabled = false)
+        .unwrap();
     let st = status(&b, late).unwrap();
     assert_eq!(plan_gate(&st), Err("wallet_off"));
     assert_eq!(call_gate(&st, UPGRADE, 0.0), Err("wallet_off"));
@@ -152,7 +168,12 @@ fn 効き目は通った率の差を_1_件の_claude_代で割る() {
         ..Default::default()
     });
     let e = effects(&xs, rate);
-    let get = |u: &str, s: &str| e.iter().find(|x| x.use_ == u && x.size == s).unwrap().clone();
+    let get = |u: &str, s: &str| {
+        e.iter()
+            .find(|x| x.use_ == u && x.size == s)
+            .unwrap()
+            .clone()
+    };
     let all = get(PLAN, "all");
     // 格上げの 2 件は計画を使っていないので「使わない」に入る（4 件＋2 件）
     assert_eq!((all.with_n, all.without_n), (4, 6));
@@ -162,12 +183,21 @@ fn 効き目は通った率の差を_1_件の_claude_代で割る() {
     assert!((all.per_yen.unwrap() - want).abs() < 1e-12);
     // 大きさで分ける：小さい作業は使った 2/2・使わない 1/4（格上げの 2 件は 0 行で小さいほう）
     let small = get(PLAN, "small");
-    assert_eq!((small.with_n, small.without_n, small.with_rate), (2, 4, Some(1.0)));
+    assert_eq!(
+        (small.with_n, small.without_n, small.with_rate),
+        (2, 4, Some(1.0))
+    );
     let large = get(PLAN, "large");
-    assert_eq!((large.with_n, large.with_rate, large.without_rate), (2, Some(0.5), Some(0.0)));
+    assert_eq!(
+        (large.with_n, large.with_rate, large.without_rate),
+        (2, Some(0.5), Some(0.0))
+    );
     // 格上げは「後で通った」で比べる（1 回目の率では比べない）
     let up = get(UPGRADE, "all");
-    assert_eq!((up.with_n, up.without_n, up.with_rate, up.without_rate), (1, 1, Some(1.0), Some(0.0)));
+    assert_eq!(
+        (up.with_n, up.without_n, up.with_rate, up.without_rate),
+        (1, 1, Some(1.0), Some(0.0))
+    );
     assert!((up.per_yen.unwrap() - 1.0 / 159.0).abs() < 1e-12);
 }
 
@@ -192,11 +222,20 @@ fn 配分は最初の_3_か月と件数が足りないときは変えず_変え�
     // 4 か月目から：計画のほうが効くので 70 → 84（+20%）
     assert_eq!(propose(70, &good_plan, 3), Some(84));
     // 格上げのほうが効くなら 70 → 56（-20%）
-    assert_eq!(propose(70, &[eff(PLAN, 12, 0.001), eff(UPGRADE, 12, 0.02)], 5), Some(56));
+    assert_eq!(
+        propose(70, &[eff(PLAN, 12, 0.001), eff(UPGRADE, 12, 0.02)], 5),
+        Some(56)
+    );
     // どちらかが 10 件未満なら変えない
-    assert_eq!(propose(70, &[eff(PLAN, 10, 0.02), eff(UPGRADE, 9, 0.001)], 5), None);
+    assert_eq!(
+        propose(70, &[eff(PLAN, 10, 0.02), eff(UPGRADE, 9, 0.001)], 5),
+        None
+    );
     // 同じなら変えない。上下は 10〜90%
-    assert_eq!(propose(70, &[eff(PLAN, 10, 0.01), eff(UPGRADE, 10, 0.01)], 5), None);
+    assert_eq!(
+        propose(70, &[eff(PLAN, 10, 0.01), eff(UPGRADE, 10, 0.01)], 5),
+        None
+    );
     assert_eq!(propose(84, &good_plan, 5), Some(90));
 }
 
@@ -245,12 +284,24 @@ fn 帳簿から効き目の材料を読む() {
     crate::db::add_task(&a.store, "t2", "[作業 2]", None, None);
     let ev = |t: &str, k: &str, v: serde_json::Value| a.store.add_task_event(t, k, &v).unwrap();
     // t1：計画に Claude、1 回目に通る、120 行。t2：1 回目に落ち、格上げを勧めて Claude で格上げ、後で通る
-    ev("t1", "plan.model", serde_json::json!({ "model": "anthropic/claude-sonnet-5-5" }));
+    ev(
+        "t1",
+        "plan.model",
+        serde_json::json!({ "model": "anthropic/claude-sonnet-5-5" }),
+    );
     ev("t1", "check", serde_json::json!({ "passed": true }));
-    ev("t1", "stat", serde_json::json!({ "added": 100, "removed": 20 }));
+    ev(
+        "t1",
+        "stat",
+        serde_json::json!({ "added": 100, "removed": 20 }),
+    );
     ev("t2", "check", serde_json::json!({ "passed": false }));
     ev("t2", "model.escalation_requested", serde_json::json!({}));
-    ev("t2", "model.escalation_approved", serde_json::json!({ "to": "anthropic/claude-sonnet-5-5" }));
+    ev(
+        "t2",
+        "model.escalation_approved",
+        serde_json::json!({ "to": "anthropic/claude-sonnet-5-5" }),
+    );
     ev("t2", "check", serde_json::json!({ "passed": true }));
     spend(&a, crate::now_ms(), 0.3 * rate, PLAN, Some("t1"));
     let xs = a.store.wallet_samples(0, i64::MAX).unwrap();
@@ -262,5 +313,10 @@ fn 帳簿から効き目の材料を読む() {
     let t2 = xs.iter().find(|s| s.task_id == "t2").unwrap();
     assert!(!t2.first_pass && t2.escalated && t2.upgrade_claude && t2.passed_later);
     // 期間の外（最初の確認がそれより前）は入れない
-    assert!(a.store.wallet_samples(i64::MAX - 1, i64::MAX).unwrap().is_empty());
+    assert!(
+        a.store
+            .wallet_samples(i64::MAX - 1, i64::MAX)
+            .unwrap()
+            .is_empty()
+    );
 }

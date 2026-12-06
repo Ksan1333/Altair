@@ -253,6 +253,8 @@ shots.push({ name: "pc-narrow-home-sky", vega: false, size: NARROW, look: { home
 shots.push({ name: "pc-settings-models", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/models", wait: 1500 });
 shots.push({ name: "pc960-settings-models-light", vega: false, size: { w: 960, h: 800 }, look: { home: "simple", icon: "A", theme: "light" }, hash: "#/settings/models", wait: 1500 });
 shots.push({ name: "pc-settings-models-end", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/models", end: true });
+// 道具の設定（T5。探すフォルダー・天気の場所）
+shots.push({ name: "pc-settings-tools", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/agent", eval: "[...document.querySelectorAll('h3')].find((h) => h.textContent === '道具の設定')?.scrollIntoView({ block: 'start' })", wait: 1500 });
 // 左のナビの会話と作業の一覧（2026-12-06）。狭い窓・明るい表示・シンプル
 shots.push({ name: "pc960-side-light", vega: false, size: { w: 960, h: 800 }, look: { home: "simple", icon: "A", theme: "light" }, hash: "#/chat-detail", wait: 1500 });
 // 鍵の置き場（PC の窓だけ。ブラックホールを押して開く）。鍵ごとのサイトへのリンク（2026-12-06）

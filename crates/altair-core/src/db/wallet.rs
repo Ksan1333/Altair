@@ -86,10 +86,14 @@ impl Store {
                 "check" => s.passed_later |= v["passed"].as_bool() == Some(true),
                 "model.escalation_requested" => s.escalated = true,
                 "plan.model" => {
-                    s.plan_claude |= v["model"].as_str().is_some_and(|m| m.starts_with("anthropic/"))
+                    s.plan_claude |= v["model"]
+                        .as_str()
+                        .is_some_and(|m| m.starts_with("anthropic/"))
                 }
                 "model.escalation_approved" => {
-                    s.upgrade_claude |= v["to"].as_str().is_some_and(|m| m.starts_with("anthropic/"))
+                    s.upgrade_claude |= v["to"]
+                        .as_str()
+                        .is_some_and(|m| m.starts_with("anthropic/"))
                 }
                 "stat" => {
                     s.lines = v["added"].as_i64().unwrap_or(0) + v["removed"].as_i64().unwrap_or(0)

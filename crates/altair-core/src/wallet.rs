@@ -78,7 +78,11 @@ pub fn pace(spent: f64, start_balance: f64, elapsed: f64, days_in_month: f64) ->
     if start_balance <= 0.0 {
         return f64::INFINITY;
     }
-    let floor = if days_in_month > 0.0 { 1.0 / days_in_month } else { 0.0 };
+    let floor = if days_in_month > 0.0 {
+        1.0 / days_in_month
+    } else {
+        0.0
+    };
     (spent / start_balance) / elapsed.max(floor).max(f64::MIN_POSITIVE)
 }
 
@@ -334,7 +338,11 @@ pub fn monthly(app: &AppState, now_ms: i64) -> Option<u8> {
     let prev = if m == 1 { (y - 1, 12) } else { (y, m - 1) };
     let (from, to) = clock::month_range_jst(prev.0, prev.1);
     let samples = app.store.wallet_samples(from, to).ok()?;
-    let next = propose(st.plan_share, &effects(&samples, app.settings().yen_per_usd), st.months_used)?;
+    let next = propose(
+        st.plan_share,
+        &effects(&samples, app.settings().yen_per_usd),
+        st.months_used,
+    )?;
     let month = st.month.clone();
     app.update_settings(|s| {
         s.claude_wallet.proposal = Some(crate::settings::WalletProposal {

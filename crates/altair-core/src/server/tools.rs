@@ -13,7 +13,8 @@ pub async fn list(_caller: Caller, State(st): State<Shared>) -> ApiResult<Json<V
 }
 
 fn view(st: &Shared) -> Value {
-    let disabled = st.settings().tools.disabled;
+    let t = st.settings().tools;
+    let disabled = t.disabled.clone();
     let tools: Vec<Value> = crate::tools::catalog()
         .into_iter()
         .map(|d| {
@@ -26,7 +27,68 @@ fn view(st: &Shared) -> Value {
             })
         })
         .collect();
-    json!({ "tools": tools })
+    json!({ "tools": tools, "config": {
+        "folders": t.folders,
+        "weatherPlace": t.weather_place,
+        "weatherLat": t.weather_lat,
+        "weatherLon": t.weather_lon,
+    } })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Config {
+    folders: Vec<String>,
+    weather_place: String,
+    weather_lat: Option<f64>,
+    weather_lon: Option<f64>,
+}
+
+/// 探すフォルダーは 10 個まで
+pub const FOLDERS_MAX: usize = 10;
+
+/// 道具の設定（探すフォルダー・天気の場所）を変える（持ち主だけ。T5）。選べないフォルダーはフォルダーを選ぶ作業と同じ決まりで断る
+pub async fn put_config(
+    _owner: Owner,
+    State(st): State<Shared>,
+    Json(c): Json<Config>,
+) -> ApiResult<Json<Value>> {
+    let ctx = crate::work::folder::ctx(&st);
+    let mut folders: Vec<String> = Vec::new();
+    for raw in c.folders.iter().map(|f| f.trim()).filter(|f| !f.is_empty()) {
+        let p = crate::work::folder::clean_path(raw);
+        if !p.is_dir() {
+            return Err(ApiError::bad_request(format!(
+                "フォルダーがありません：{raw}"
+            )));
+        }
+        if let Some(why) = crate::folder::refuse_reason(&p, &ctx) {
+            return Err(ApiError::bad_request(format!("{raw}：{why}")));
+        }
+        let s = p.to_string_lossy().to_string();
+        if !folders.contains(&s) {
+            folders.push(s);
+        }
+    }
+    if folders.len() > FOLDERS_MAX {
+        return Err(ApiError::bad_request(format!(
+            "探すフォルダーは {FOLDERS_MAX} 個までです"
+        )));
+    }
+    let lat = c.weather_lat.filter(|v| (-90.0..=90.0).contains(v));
+    let lon = c.weather_lon.filter(|v| (-180.0..=180.0).contains(v));
+    if c.weather_lat.is_some() != lat.is_some() || c.weather_lon.is_some() != lon.is_some() {
+        return Err(ApiError::bad_request(
+            "緯度は -90〜90、経度は -180〜180 で入れてください",
+        ));
+    }
+    st.update_settings(|s| {
+        s.tools.folders = folders.clone();
+        s.tools.weather_place = c.weather_place.trim().chars().take(40).collect();
+        s.tools.weather_lat = lat;
+        s.tools.weather_lon = lon;
+    })?;
+    Ok(Json(view(&st)))
 }
 
 #[derive(Deserialize)]

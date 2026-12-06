@@ -342,9 +342,9 @@ pub async fn say(app: &Shared, id: &str, text: &str) -> Result<Task, WorkError> 
             .rev()
             .find(|(_, k, _)| k == "started")
             .is_some_and(|(_, _, b)| {
-                b["planning"].as_bool().unwrap_or_else(|| {
-                    super::plan_needed(&app.settings(), &t.goal, &t.model)
-                })
+                b["planning"]
+                    .as_bool()
+                    .unwrap_or_else(|| super::plan_needed(&app.settings(), &t.goal, &t.model))
             });
     let (to, agent) = if was_planning {
         ("planning", PLAN_AGENT)

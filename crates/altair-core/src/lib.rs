@@ -40,6 +40,7 @@ mod memory_tests;
 pub mod notify;
 pub mod opencode;
 pub mod pc_window;
+pub mod pctools;
 pub mod power;
 pub mod pricing;
 pub mod relay;

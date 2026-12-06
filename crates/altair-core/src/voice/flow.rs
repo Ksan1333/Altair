@@ -556,6 +556,15 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
                 continue;
             }
             // 道具の確認：画面と同じ問いを声でも聞く（答えは次のひとことで受ける）
+            // スクリプトは中身を見ずに声だけで通さない：画面で確かめてもらう（T5）
+            Event::Confirm { tool, summary, .. } if tool == crate::tools::SCRIPT_TOOL => {
+                let head = summary.lines().next().unwrap_or_default().to_string();
+                app.voice().announce(
+                    format!("{head}。中身を画面で確かめてから、実行するを押してください。"),
+                    None,
+                );
+                continue;
+            }
             Event::Confirm { id, summary, .. } => {
                 app.voice().announce(
                     format!("{summary}。実行してよいですか？"),

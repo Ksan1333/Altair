@@ -141,8 +141,30 @@ pub const OPEN_TOOLS: [&str; 3] = [crate::search::TOOL, crate::tools::REMIND, cr
 
 /// 個人の話とみなす言葉（T2。モデルを使わず言葉で決める。足りない分は記憶・道具を渡さないことで守る）
 const PERSONAL_WORDS: [&str; 24] = [
-    "予定", "病院", "通院", "薬", "体調", "健康", "体重", "お金", "支出", "給料", "口座", "カード", "借金", "返済",
-    "住所", "電話番号", "パスワード", "家族", "妻", "夫", "子ども", "子供", "仕事の", "現場",
+    "予定",
+    "病院",
+    "通院",
+    "薬",
+    "体調",
+    "健康",
+    "体重",
+    "お金",
+    "支出",
+    "給料",
+    "口座",
+    "カード",
+    "借金",
+    "返済",
+    "住所",
+    "電話番号",
+    "パスワード",
+    "家族",
+    "妻",
+    "夫",
+    "子ども",
+    "子供",
+    "仕事の",
+    "現場",
 ];
 
 /// 個人の話の会話か（入力を学習に使うモデルへ送らない。T2）。外へ出さない会話、個人に触れる道具を使った会話、
@@ -193,9 +215,7 @@ pub async fn probe_cloud(app: &crate::server::Shared, id: &str) -> Result<ModelC
     if provider == "local" || !crate::pricing::free_by_rule(id) {
         return Err("試せるのは無料枠のクラウドのモデルだけです".into());
     }
-    let link = app
-        .chat_link()
-        .ok_or("モデルへの中継が動いていません")?;
+    let link = app.chat_link().ok_or("モデルへの中継が動いていません")?;
     let client = reqwest::Client::builder()
         .no_proxy()
         .timeout(std::time::Duration::from_secs(120))
@@ -211,7 +231,9 @@ pub async fn probe_cloud(app: &crate::server::Shared, id: &str) -> Result<ModelC
     let status = r.status();
     let v: serde_json::Value = r.json().await.unwrap_or_default();
     if !status.is_success() {
-        let msg = v["error"]["message"].as_str().unwrap_or("理由は分かりません");
+        let msg = v["error"]["message"]
+            .as_str()
+            .unwrap_or("理由は分かりません");
         return Err(format!("試せませんでした（{}・{msg}）", status.as_u16()));
     }
     let ok = ollama::called_add(&v);
@@ -231,7 +253,11 @@ pub async fn probe_cloud(app: &crate::server::Shared, id: &str) -> Result<ModelC
     {
         let _ = app.store.put_model_caps(
             &ModelCaps {
-                context_tokens: capability::Fact::known(ctx, capability::Source::Provider, Some(now)),
+                context_tokens: capability::Fact::known(
+                    ctx,
+                    capability::Source::Provider,
+                    Some(now),
+                ),
                 ..ModelCaps::new(id)
             },
             capability::Source::Provider,

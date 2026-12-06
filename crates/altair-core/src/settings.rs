@@ -432,6 +432,12 @@ pub struct TempRepo {
 pub struct Tools {
     /// 使わない道具の名前（`crate::tools::catalog()` の名前）
     pub disabled: Vec<String>,
+    /// file_find・file_read で探してよいフォルダー（T5。2026-12-06）
+    pub folders: Vec<String>,
+    /// 天気の場所（名前・緯度・経度。外へ出るのは緯度・経度だけ）
+    pub weather_place: String,
+    pub weather_lat: Option<f64>,
+    pub weather_lon: Option<f64>,
 }
 
 impl Tools {

@@ -23,6 +23,8 @@ pub const APP_OPEN: &str = "app_open";
 pub const REMIND: &str = "remind";
 /// 選択肢つきで持ち主に聞く（T1。2026-12-06）
 pub const ASK: &str = "ask";
+/// その場で書くスクリプト（T5）。声だけでは承認しない
+pub const SCRIPT_TOOL: &str = crate::pctools::PC_SCRIPT;
 /// 聞いた答えを待つ長さ（返事を止めて待つ。過ぎたら「答えなし」でモデルに返す）
 pub const ASK_MS: u64 = 300_000;
 
@@ -139,6 +141,19 @@ pub fn catalog() -> Vec<ToolDef> {
             spec: ask_spec(),
         },
     ];
+    // PC・ファイル・GitHub・天気・予定の道具（T5）。どれも個人に触れ、結果がモデルに渡るので「外へ出る」
+    for (name, summary, confirm, spec) in crate::pctools::specs() {
+        out.push(ToolDef {
+            name,
+            summary,
+            outbound: true,
+            confirm,
+            no_research: true,
+            no_local_model: false,
+            needs_search_key: false,
+            spec,
+        });
+    }
     // 作業の道具（work::assist）は、まとめて作った仕様から名前で選ぶ
     let assist = crate::work::assist::tool_specs();
     for (name, summary) in [
@@ -182,8 +197,13 @@ fn ask_spec() -> Value {
 
 /// ask の引数を読む（問い・選択肢 2〜4 個。空・重なり・長すぎるものは断る）
 pub fn parse_ask(arguments: &str) -> Result<(String, Vec<String>), String> {
-    let v: Value = serde_json::from_str(arguments).map_err(|_| "引数が JSON ではありません".to_string())?;
-    let question = v["question"].as_str().unwrap_or_default().trim().to_string();
+    let v: Value =
+        serde_json::from_str(arguments).map_err(|_| "引数が JSON ではありません".to_string())?;
+    let question = v["question"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
     if question.is_empty() {
         return Err("question が空です".into());
     }
@@ -339,6 +359,13 @@ pub async fn run(
     tx: &mpsc::Sender<Event>,
 ) -> Option<String> {
     let def = catalog().into_iter().find(|d| d.name == name)?;
+    // スクリプトは、決まりで止めているものを確認の前に断る（断るものを持ち主に聞かない）
+    if name == crate::pctools::PC_SCRIPT {
+        let v: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
+        if let Some(why) = crate::pctools::script_denied(v["script"].as_str().unwrap_or_default()) {
+            return Some(json!({ "error": why }).to_string());
+        }
+    }
     if def.confirm && !confirm(app, name, arguments, tx).await {
         return Some(
             json!({ "cancelled": true, "note": "持ち主が確認しませんでした" }).to_string(),
@@ -397,7 +424,8 @@ fn confirm_summary(name: &str, arguments: &str) -> String {
                 .collect::<String>()
         ),
         APP_OPEN => format!("アプリを開く：{}", v["id"].as_str().unwrap_or_default()),
-        _ => format!("{name} を実行します"),
+        _ => crate::pctools::confirm_summary(name, &v)
+            .unwrap_or_else(|| format!("{name} を実行します")),
     }
 }
 
@@ -500,6 +528,12 @@ async fn execute(
                 crate::notify::send(&app2, n, crate::now_ms()).await;
             });
             json!({ "scheduled": true, "minutes": minutes }).to_string()
+        }
+        _ if crate::pctools::specs().iter().any(|(n, ..)| *n == name) => {
+            crate::pctools::run(app, name, &v)
+                .await
+                .unwrap_or(Value::Null)
+                .to_string()
         }
         _ => {
             match crate::work::assist::run(app, name, arguments, local_chat, Some(conversation_id))

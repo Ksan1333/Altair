@@ -290,11 +290,12 @@ async fn reply_full(
     }
     // 固定した記憶と、関係しそうな記憶を添える（MEM-03。送り先が「ローカルだけ」の会話では添えない）
     // 入力を学習に使うモデル（無料枠のクラウド）には記憶を添えない（T2）
-    let mut used = if crate::memory::local_only(app, conversation_id) || crate::ai::trains(app, &model) {
-        Vec::new()
-    } else {
-        crate::memory::related(app, &last_user)
-    };
+    let mut used =
+        if crate::memory::local_only(app, conversation_id) || crate::ai::trains(app, &model) {
+            Vec::new()
+        } else {
+            crate::memory::related(app, &last_user)
+        };
     let Some((provider, model_id)) = model.split_once('/') else {
         return fail("モデルの名前は「プロバイダー/モデル」の形で選んでください");
     };

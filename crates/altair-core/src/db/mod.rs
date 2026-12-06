@@ -29,8 +29,8 @@ pub use subscriptions::Subscription;
 pub use tasks::{Chain, Task, TaskUsage};
 pub use tool_events::ToolEvent;
 pub use uploads::Upload;
-pub use wallet::WalletSample;
 pub use usage::{CallRow, ModelSpend, SpendRows, TaskBudget, TaskSpend, UsageRecord};
+pub use wallet::WalletSample;
 
 #[cfg(test)]
 pub(crate) use repos::sample as sample_repo;

@@ -249,7 +249,10 @@ fn wallet_note(app: &AppState) -> String {
         crate::wallet::UPGRADE_CALL_YEN
     );
     if st.pace > crate::wallet::PACE_LIMIT {
-        note.push_str(&format!("。今月の使うペースが速めです（{:.1} 倍）", st.pace));
+        note.push_str(&format!(
+            "。今月の使うペースが速めです（{:.1} 倍）",
+            st.pace
+        ));
     }
     note
 }
@@ -269,7 +272,14 @@ pub fn to_stuck(app: &AppState, id: &str, why: Why, from: &[&str]) -> bool {
             from,
             Some(&format!(
                 "{}{}",
-                why.message(&t, y, m, &app.settings(), upgradable, super::flow::upper_model(app)),
+                why.message(
+                    &t,
+                    y,
+                    m,
+                    &app.settings(),
+                    upgradable,
+                    super::flow::upper_model(app)
+                ),
                 if why == Why::Check && upgradable {
                     wallet_note(app)
                 } else {

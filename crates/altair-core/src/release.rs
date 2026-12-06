@@ -155,7 +155,10 @@ pub fn bump_files(clone: &Path, from: &str, to: &str, date: &str) -> Result<(), 
     write("src-tauri/tauri.conf.json", &tauri)?;
     write("CHANGELOG.md", &changelog)?;
     write("docs/APP_SPECIFICATION.md", &spec)?;
-    write("docs/RELEASE_NOTES.md", &release_notes(to, &notes_body, None))?;
+    write(
+        "docs/RELEASE_NOTES.md",
+        &release_notes(to, &notes_body, None),
+    )?;
     Ok(())
 }
 
@@ -229,8 +232,9 @@ impl Status {
 }
 
 /// コマンドを動かす口（試験では差し替える。本物は cmd で窓を出さずに動かす）
-pub type Runner =
-    Arc<dyn Fn(PathBuf, String) -> Pin<Box<dyn Future<Output = (bool, String)> + Send>> + Send + Sync>;
+pub type Runner = Arc<
+    dyn Fn(PathBuf, String) -> Pin<Box<dyn Future<Output = (bool, String)> + Send>> + Send + Sync,
+>;
 
 pub fn real_runner() -> Runner {
     Arc::new(|dir: PathBuf, line: String| {
@@ -264,7 +268,9 @@ pub fn start(app: &Shared, bump: Bump, expect: &str) -> Result<Status, String> {
         return Err("いま Release している途中です".into());
     }
     if app.update_status().busy() {
-        return Err("いま Altair を最新にしている途中です。終わってから Release してください".into());
+        return Err(
+            "いま Altair を最新にしている途中です。終わってから Release してください".into(),
+        );
     }
     let exe =
         std::env::current_exe().map_err(|e| format!("Altair の exe の場所が分かりません: {e}"))?;
@@ -359,20 +365,24 @@ pub async fn flow(clone: &Path, p: &Preview, date: &str, run: Runner, report: Re
     }
     let (ok, out) = go(&format!("git tag -l {}", p.tag)).await;
     if !ok || !out.trim().is_empty() {
-        return failed(
-            &report,
-            &format!("タグ {} がもうあります", p.tag),
-            &out,
-        );
+        return failed(&report, &format!("タグ {} がもうあります", p.tag), &out);
     }
     // 2. 確かめる
-    step(&report, "checking", "確かめています（npm run check。数分かかります）");
+    step(
+        &report,
+        "checking",
+        "確かめています（npm run check。数分かかります）",
+    );
     let (ok, out) = go("npm run check").await;
     if !ok {
         return failed(&report, "npm run check が落ちたので Release しません", &out);
     }
     // 3. 版を上げてコミット
-    step(&report, "bumping", &format!("版を {} に上げています", p.next));
+    step(
+        &report,
+        "bumping",
+        &format!("版を {} に上げています", p.next),
+    );
     if let Err(e) = bump_files(clone, &p.current, &p.next, date) {
         return failed(&report, &format!("版を上げられません: {e}"), "");
     }
@@ -390,7 +400,11 @@ pub async fn flow(clone: &Path, p: &Preview, date: &str, run: Runner, report: Re
         return failed(&report, "版を上げたコミットを作れませんでした", &out);
     }
     // 4. インストーラーを作る
-    step(&report, "building", "インストーラーを作っています（数分かかります）");
+    step(
+        &report,
+        "building",
+        "インストーラーを作っています（数分かかります）",
+    );
     let (ok, out) = go("npx --yes @tauri-apps/cli@2 build --bundles nsis").await;
     let installer = clone
         .join("target")
@@ -415,12 +429,18 @@ pub async fn flow(clone: &Path, p: &Preview, date: &str, run: Runner, report: Re
     let changelog = std::fs::read_to_string(clone.join("CHANGELOG.md")).unwrap_or_default();
     let body = section(&changelog, &p.next);
     let notes = release_notes(&p.next, &body, Some((&p.installer, &hash)));
-    let notes_file = clone.join("target").join(format!("release-notes-{}.md", p.next));
+    let notes_file = clone
+        .join("target")
+        .join(format!("release-notes-{}.md", p.next));
     if let Err(e) = std::fs::write(&notes_file, notes) {
         return failed(&report, &format!("Release の本文を書けません: {e}"), "");
     }
     // 5. タグ・push・gh release create
-    step(&report, "publishing", "タグを付けて push し、Release を作っています");
+    step(
+        &report,
+        "publishing",
+        "タグを付けて push し、Release を作っています",
+    );
     for line in [
         format!("git tag {}", p.tag),
         "git push origin main".to_string(),
@@ -496,7 +516,11 @@ mod tests {
     fn changelogの書き換え() {
         assert_eq!(unreleased(LOG), "### Added\n\n- 新しいこと");
         let out = changelog_released(LOG, "0.4.1", "2026-12-06").unwrap();
-        assert!(out.starts_with("# Changelog\n\n## [Unreleased]\n\n## [0.4.1] - 2026-12-06\n\n### Added"));
+        assert!(
+            out.starts_with(
+                "# Changelog\n\n## [Unreleased]\n\n## [0.4.1] - 2026-12-06\n\n### Added"
+            )
+        );
         assert!(out.contains("## [0.4.0] - 2026-12-02"));
         assert_eq!(unreleased(&out), "");
         assert_eq!(section(&out, "0.4.1"), "### Added\n\n- 新しいこと");
@@ -509,9 +533,17 @@ mod tests {
         std::fs::write(dir.join("package.json"), "{\n  \"name\": \"altair\",\n  \"version\": \"0.4.0\",\n  \"dependencies\": { \"x\": { \"version\": \"0.4.0\" } }\n}\n").unwrap();
         std::fs::write(dir.join("package-lock.json"), "{\n  \"name\": \"altair\",\n  \"version\": \"0.4.0\",\n  \"packages\": { \"\": { \"version\": \"0.4.0\" }, \"node_modules/x\": { \"version\": \"0.4.0\" } }\n}\n").unwrap();
         std::fs::write(dir.join("Cargo.toml"), "[workspace]\nmembers = []\n\n[workspace.package]\nedition = \"2024\"\nversion = \"0.4.0\"\n\n[workspace.dependencies]\nx = { version = \"0.4.0\" }\n").unwrap();
-        std::fs::write(dir.join("src-tauri/tauri.conf.json"), "{\n  \"productName\": \"Altair\",\n  \"version\": \"0.4.0\"\n}\n").unwrap();
+        std::fs::write(
+            dir.join("src-tauri/tauri.conf.json"),
+            "{\n  \"productName\": \"Altair\",\n  \"version\": \"0.4.0\"\n}\n",
+        )
+        .unwrap();
         std::fs::write(dir.join("CHANGELOG.md"), LOG).unwrap();
-        std::fs::write(dir.join("docs/APP_SPECIFICATION.md"), "# 仕様書\n\n対象の版：**0.4.0**（説明）\n").unwrap();
+        std::fs::write(
+            dir.join("docs/APP_SPECIFICATION.md"),
+            "# 仕様書\n\n対象の版：**0.4.0**（説明）\n",
+        )
+        .unwrap();
         std::fs::write(dir.join("docs/RELEASE_NOTES.md"), "# Altair 0.4.0\n").unwrap();
     }
 
@@ -520,18 +552,26 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         sample_clone(dir.path());
         let p = preview(dir.path(), Bump::Patch).unwrap();
-        assert_eq!((p.current.as_str(), p.next.as_str(), p.tag.as_str()), ("0.4.0", "0.4.1", "v0.4.1"));
+        assert_eq!(
+            (p.current.as_str(), p.next.as_str(), p.tag.as_str()),
+            ("0.4.0", "0.4.1", "v0.4.1")
+        );
         assert_eq!(p.installer, "Altair_0.4.1_x64-setup.exe");
         assert_eq!(p.unreleased, "### Added\n\n- 新しいこと");
         bump_files(dir.path(), "0.4.0", "0.4.1", "2026-12-06").unwrap();
         let read = |f: &str| std::fs::read_to_string(dir.path().join(f)).unwrap();
         // 自分の版だけを変え、依存の版は変えない
-        assert!(read("package.json").contains("\"version\": \"0.4.1\",\n  \"dependencies\": { \"x\": { \"version\": \"0.4.0\" }"));
+        assert!(read("package.json").contains(
+            "\"version\": \"0.4.1\",\n  \"dependencies\": { \"x\": { \"version\": \"0.4.0\" }"
+        ));
         let lock = read("package-lock.json");
         assert_eq!(lock.matches("0.4.1").count(), 2);
         assert!(lock.contains("\"node_modules/x\": { \"version\": \"0.4.0\" }"));
         let cargo = read("Cargo.toml");
-        assert!(cargo.contains("edition = \"2024\"\nversion = \"0.4.1\"") && cargo.contains("x = { version = \"0.4.0\" }"));
+        assert!(
+            cargo.contains("edition = \"2024\"\nversion = \"0.4.1\"")
+                && cargo.contains("x = { version = \"0.4.0\" }")
+        );
         assert!(read("src-tauri/tauri.conf.json").contains("\"version\": \"0.4.1\""));
         assert!(read("CHANGELOG.md").contains("## [0.4.1] - 2026-12-06"));
         assert!(read("docs/APP_SPECIFICATION.md").contains("対象の版：**0.4.1**（説明）"));
@@ -550,7 +590,9 @@ mod tests {
             let (ok, out) = answers
                 .iter()
                 .find(|(p, _, _)| line.starts_with(p))
-                .map_or((true, String::new()), |(_, ok, out)| (*ok, (*out).to_string()));
+                .map_or((true, String::new()), |(_, ok, out)| {
+                    (*ok, (*out).to_string())
+                });
             Box::pin(async move { (ok, out) })
         });
         (r, log)
@@ -559,7 +601,10 @@ mod tests {
     fn reporter() -> (Report, Arc<Mutex<Status>>) {
         let st = Arc::new(Mutex::new(Status::default()));
         let st2 = st.clone();
-        (Arc::new(move |f: &dyn Fn(&mut Status)| f(&mut st2.lock().unwrap())), st)
+        (
+            Arc::new(move |f: &dyn Fn(&mut Status)| f(&mut st2.lock().unwrap())),
+            st,
+        )
     }
 
     #[tokio::test]
@@ -575,7 +620,11 @@ mod tests {
         flow(dir.path(), &p, "2026-12-06", run, report).await;
         let s = st.lock().unwrap().clone();
         assert_eq!(s.state, "failed");
-        assert!(s.message.contains("コミットしていない変更"), "{}", s.message);
+        assert!(
+            s.message.contains("コミットしていない変更"),
+            "{}",
+            s.message
+        );
         assert_eq!(log.lock().unwrap().len(), 2, "そこで止める");
         assert_eq!(current_version(dir.path()).as_deref(), Some("0.4.0"));
     }
@@ -594,9 +643,17 @@ mod tests {
         let (report, st) = reporter();
         flow(dir.path(), &p, "2026-12-06", run, report).await;
         let s = st.lock().unwrap().clone();
-        assert_eq!((s.state.as_str(), s.tail.as_str()), ("failed", "test failed"));
+        assert_eq!(
+            (s.state.as_str(), s.tail.as_str()),
+            ("failed", "test failed")
+        );
         assert!(s.message.contains("npm run check"));
-        assert!(!log.lock().unwrap().iter().any(|l| l.starts_with("git commit") || l.starts_with("gh ")));
+        assert!(
+            !log.lock()
+                .unwrap()
+                .iter()
+                .any(|l| l.starts_with("git commit") || l.starts_with("gh "))
+        );
         assert_eq!(current_version(dir.path()).as_deref(), Some("0.4.0"));
     }
 
@@ -612,7 +669,12 @@ mod tests {
         ]);
         let (report, st) = reporter();
         flow(dir.path(), &p, "2026-12-06", run, report).await;
-        assert!(st.lock().unwrap().message.contains("リモートの main と違います"));
+        assert!(
+            st.lock()
+                .unwrap()
+                .message
+                .contains("リモートの main と違います")
+        );
     }
 
     #[tokio::test]
@@ -629,15 +691,26 @@ mod tests {
             ("git rev-parse --abbrev-ref", true, "main\n"),
             ("git rev-parse HEAD", true, "abc\n"),
             ("git rev-parse origin/main", true, "abc\n"),
-            ("gh release create", true, "https://github.com/[持ち主]/Altair/releases/tag/v0.5.0\n"),
+            (
+                "gh release create",
+                true,
+                "https://github.com/[持ち主]/Altair/releases/tag/v0.5.0\n",
+            ),
         ]);
         let (report, st) = reporter();
         flow(dir.path(), &p, "2026-12-06", run, report).await;
         let s = st.lock().unwrap().clone();
         assert_eq!(s.state, "done", "{} {}", s.message, s.tail);
-        assert_eq!(s.url.as_deref(), Some("https://github.com/[持ち主]/Altair/releases/tag/v0.5.0"));
+        assert_eq!(
+            s.url.as_deref(),
+            Some("https://github.com/[持ち主]/Altair/releases/tag/v0.5.0")
+        );
         let log = log.lock().unwrap().clone();
-        let at = |p: &str| log.iter().position(|l| l.starts_with(p)).unwrap_or_else(|| panic!("{p} がない: {log:?}"));
+        let at = |p: &str| {
+            log.iter()
+                .position(|l| l.starts_with(p))
+                .unwrap_or_else(|| panic!("{p} がない: {log:?}"))
+        };
         assert!(at("git status") < at("npm run check"));
         assert!(at("npm run check") < at("git commit"));
         assert!(at("git commit") < at("npx --yes @tauri-apps/cli@2 build --bundles nsis"));
@@ -645,9 +718,14 @@ mod tests {
         assert!(at("git tag v0.5.0") < at("git push origin main"));
         assert!(at("git push origin v0.5.0") < at("gh release create v0.5.0"));
         let gh = &log[at("gh release create")];
-        assert!(gh.contains("--title \"Altair 0.5.0\"") && gh.contains("Altair_0.5.0_x64-setup.exe") && gh.contains("--notes-file"));
+        assert!(
+            gh.contains("--title \"Altair 0.5.0\"")
+                && gh.contains("Altair_0.5.0_x64-setup.exe")
+                && gh.contains("--notes-file")
+        );
         // 本文は CHANGELOG の版の中身とインストーラーの SHA-256
-        let notes = std::fs::read_to_string(dir.path().join("target/release-notes-0.5.0.md")).unwrap();
+        let notes =
+            std::fs::read_to_string(dir.path().join("target/release-notes-0.5.0.md")).unwrap();
         assert!(notes.contains("- 新しいこと") && notes.contains("SHA-256"));
         assert_eq!(current_version(dir.path()).as_deref(), Some("0.5.0"));
     }
