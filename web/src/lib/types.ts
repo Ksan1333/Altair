@@ -21,6 +21,16 @@ export interface Task {
   startedMs?: number;
   /** 止めて聞いているわけ（check・money・month・time） */
   stuckWhy?: string;
+  /** 複数のリポジトリにまたがる作業（2026-12-06）。parent はまとめた作業、part はリポジトリごとの作業 */
+  group?: {
+    role: "parent" | "part";
+    destination: string;
+    repos?: string[];
+    state?: "planning" | "running" | "stuck" | "done";
+    children?: { id: string; title: string; status: string; repoName: string | null }[];
+    parentId?: string;
+    parentTitle?: string | null;
+  };
   /** フォルダーを選んで頼んだ作業（2026-12-06）。kind は git（仮の登録）か copy（写し） */
   folder?: { kind: "git" | "copy"; source: string; record: { modified: string[]; added: string[]; deleted: string[]; atMs: number; undoneMs: number | null } | null };
   /** 上のモデルでのやり直しを勧めていて、まだ答えていない（3+2。本体が決める） */

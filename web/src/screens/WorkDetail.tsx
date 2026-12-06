@@ -5,6 +5,7 @@ import { Markdown } from "../components/Markdown";
 import { Menu, useMenu } from "../components/Menu";
 import { ModelPicker } from "../components/ModelPicker";
 import { FolderCard } from "../components/FolderCard";
+import { GroupCard } from "../components/GroupCard";
 import { MergeCard, PlanCard, QueuedCard, StuckCard } from "../components/PlanCard";
 import { Stage, StageNames } from "../components/Stage";
 import { TaskTalk } from "../components/TaskTalk";
@@ -138,6 +139,7 @@ export function WorkDetail({ id, embedded = false }: { id: string; embedded?: bo
       {t.status === "queued" && <QueuedCard task={t} onDone={reload} />}
       {t.status === "review" && <MergeCard task={t} onDone={reload} onFiles={() => setTab("files")} />}
       {t.folder && t.status !== "review" && <FolderCard task={t} onDone={reload} />}
+      {t.group && <GroupCard task={t} />}
 
       <div className={`detail-grid${tab === "request" ? "" : " single"}`}>
         <div className="detail-main">

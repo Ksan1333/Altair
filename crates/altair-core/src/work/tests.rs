@@ -2074,3 +2074,83 @@ async fn 問いの答えを待つあいだは時間の上限を数えない() {
     limits::tick(&st, now).await;
     assert_eq!(st.store.task(&t2.id).unwrap().unwrap().status, "stuck");
 }
+
+#[tokio::test]
+async fn 複数のリポジトリの計画を承認すると_順に結んだ作業を作り_送り先はいちばん厳しいものに揃う() {
+    use crate::ai::capability::{Fact, ModelCaps, Source};
+    let dir = tempfile::tempdir().unwrap();
+    let (st, app_repo) = app_with(dir.path(), "open");
+    let lib_dir = crate::git::tests::sample_repo(&dir.path().join("lib"));
+    let lib = st
+        .store
+        .add_repo(&Repo {
+            name: "sample-lib".into(),
+            destination: "local".into(),
+            ..sample_repo(&lib_dir.to_string_lossy())
+        })
+        .unwrap();
+    let m = ModelCaps {
+        tool_calling: Fact::known(true, Source::Probe, Some(1)),
+        context_tokens: Fact::known(32_768, Source::Provider, Some(1)),
+        ..ModelCaps::new("local/altair-qwen3_8b:32k")
+    };
+    st.store.put_model_caps(&m, Source::Probe, 1).unwrap();
+    let plan = format!(
+        "## sample-lib\n足す\n## {}\n使う\n```json\n{{\"parts\":[{{\"repo\":\"sample-lib\",\"title\":\"関数を足す\",\"goal\":\"format を足す\"}},{{\"repo\":\"{}\",\"title\":\"使う\",\"goal\":\"format を使う\"}}]}}\n```",
+        app_repo.name, app_repo.name
+    );
+    let parent = st
+        .store
+        .insert_task(&Task {
+            title: "日付をそろえる".into(),
+            assignee: "altair".into(),
+            repo_id: Some(app_repo.id.clone()),
+            status: "plan".into(),
+            plan,
+            ..Default::default()
+        })
+        .unwrap();
+    multi::record_link(
+        &st,
+        &parent.id,
+        &multi::Link {
+            group: "g1".into(),
+            role: multi::PARENT.into(),
+            repos: vec![app_repo.id.clone(), lib.id.clone()],
+            read: vec![lib.id.clone()],
+            destination: multi::strictest([app_repo.destination.as_str(), lib.destination.as_str()]),
+            parent: String::new(),
+        },
+    );
+    let parent = st.store.task(&parent.id).unwrap().unwrap();
+    let kids = multi::approve_parent(&st, &parent).await.unwrap();
+    assert_eq!(kids.len(), 2);
+    // 計画の順（使われる側 → 使う側）
+    assert_eq!(kids[0].repo_id.as_deref(), Some(lib.id.as_str()));
+    assert_eq!(kids[1].repo_id.as_deref(), Some(app_repo.id.as_str()));
+    for k in &kids {
+        assert_eq!(k.status, "queued", "見張りが順に始める");
+        assert!(k.model.starts_with("local/"), "制限なしのリポジトリもローカルのモデル：{}", k.model);
+        let l = multi::link_of(&st, &k.id).unwrap();
+        assert_eq!((l.role.as_str(), l.parent.as_str()), (multi::PART, parent.id.as_str()));
+        assert!(!l.read.contains(k.repo_id.as_ref().unwrap()), "自分のリポジトリは読むだけにしない");
+    }
+    assert_eq!(
+        st.store.task_chain(&kids[1].id).unwrap().unwrap().after_id.as_deref(),
+        Some(kids[0].id.as_str())
+    );
+    assert_eq!(st.store.task(&parent.id).unwrap().unwrap().status, "done");
+    // 順どおり：1 つ目が終わるまで 2 つ目は始めない。1 つ目が失敗したら 2 つ目は始めず（取り込まない）、まとめた作業も止めて聞く
+    assert!(batch::ready(&st, &kids[0].id));
+    assert!(!batch::ready(&st, &kids[1].id));
+    st.store
+        .set_task_status(&kids[0].id, "failed", &[], Some("x"))
+        .unwrap();
+    assert!(!batch::ready(&st, &kids[1].id));
+    assert_eq!(multi::view(&st, &parent.id).unwrap()["state"], "stuck");
+    st.store
+        .set_task_status(&kids[0].id, "done", &[], None)
+        .unwrap();
+    assert!(batch::ready(&st, &kids[1].id));
+    assert_eq!(multi::view(&st, &parent.id).unwrap()["state"], "running");
+}

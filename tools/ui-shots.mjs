@@ -217,6 +217,12 @@ const OPEN_NEW_FOLDER = "[...document.querySelectorAll('button')].find((b) => b.
 shots.push({ name: "pc-work-new-folder", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work", eval: OPEN_NEW_FOLDER, wait: 1200 });
 const OPEN_FOLDER_TASK = "[...document.querySelectorAll('button,a')].find((b) => b.textContent.includes('見出しの色を直す'))?.click()";
 shots.push({ name: "pc-work-folder-review", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work", eval: OPEN_FOLDER_TASK, wait: 1200 });
+// 複数のリポジトリ（2026-12-06）：新しい作業の欄と、まとめた作業
+const OPEN_NEW_MULTI = "[...document.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith('新しい作業'))?.click(); setTimeout(() => { [...document.querySelectorAll('input[name=target]')][1]?.click(); setTimeout(() => [...document.querySelectorAll('.multi-repos input[type=checkbox]')].slice(0, 2).forEach((c) => c.click()), 300); }, 400)";
+shots.push({ name: "pc-work-new-multi", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work", eval: OPEN_NEW_MULTI, wait: 1500 });
+shots.push({ name: "vega-work-new-multi", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work", eval: OPEN_NEW_MULTI, wait: 1500 });
+const OPEN_GROUP = "[...document.querySelectorAll('button,a')].find((b) => b.textContent.includes('日付の書式を全体でそろえる'))?.click()";
+shots.push({ name: "pc-work-group", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work", eval: OPEN_GROUP, wait: 1200 });
 // Release する（2026-12-06。PC の窓だけ）：設定のエージェントの終わりと、確かめの枠
 const OPEN_RELEASE = "document.getElementById('h-release')?.scrollIntoView({ block: 'start' }); setTimeout(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Release する')?.click(), 300)";
 shots.push({ name: "pc-settings-release", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/settings/agent", eval: "document.getElementById('h-release')?.scrollIntoView({ block: 'center' })", wait: 800 });

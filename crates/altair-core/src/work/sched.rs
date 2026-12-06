@@ -104,7 +104,14 @@ async fn begin(app: &Shared, id: &str) -> bool {
         .repo_id
         .as_deref()
         .is_some_and(|r| super::folder::temp(app, r).is_some());
-    let status = if temp || super::needs_plan(app.settings().plan_first, &t.goal, &t.model) {
+    // 複数のリポジトリにまたがる作業：まとめた作業は計画を必ず書かせ、承認した計画から作った作業は書かせない（multi.rs）
+    let role = super::multi::link_of(app, id).map(|l| l.role);
+    let plan = match role.as_deref() {
+        Some(super::multi::PARENT) => true,
+        Some(_) => false,
+        None => temp || super::needs_plan(app.settings().plan_first, &t.goal, &t.model),
+    };
+    let status = if plan {
         "planning"
     } else {
         "running"

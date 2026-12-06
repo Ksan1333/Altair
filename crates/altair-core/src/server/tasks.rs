@@ -28,6 +28,10 @@ pub(super) fn view(st: &AppState, t: &Task) -> Value {
     v["yen"] = json!((t.spent_usd * rate * 100.0).round() / 100.0);
     v["repoDestination"] = json!(repo.as_ref().map(|r| r.destination.clone()));
     v["repoName"] = json!(repo.map(|r| r.name));
+    // 複数のリポジトリにまたがる作業（まとめた作業なら中の作業の並びと様子。2026-12-06）
+    if let Some(g) = work::multi::view(st, &t.id) {
+        v["group"] = g;
+    }
     // フォルダーを選んで頼んだ作業（仮の登録・写し・反映した記録。2026-12-06）
     if let Some(tr) = t.repo_id.as_deref().and_then(|r| work::folder::temp(st, r)) {
         v["folder"] = json!({
@@ -842,6 +846,50 @@ pub async fn answer_question(
 pub struct ModelBody {
     /// 準備したローカルのモデル（`local/…`）。なし・空なら「自動」（Altair が決め直す）
     model: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MultiBody {
+    repo_ids: Vec<String>,
+    primary_id: String,
+    #[serde(default)]
+    title: String,
+    goal: String,
+    limit_yen: Option<i64>,
+    limit_min: Option<i64>,
+    conversation_id: Option<String>,
+    model: Option<String>,
+}
+
+/// 複数のリポジトリにまたがる作業を頼む（2026-12-06。まず主のリポジトリで計画を書かせる）
+pub async fn multi(
+    caller: Caller,
+    State(st): State<Shared>,
+    Json(b): Json<MultiBody>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    tracing::info!("{} から複数のリポジトリにまたがる作業を頼まれました", caller.name());
+    let title = if b.title.trim().is_empty() {
+        b.goal.lines().next().unwrap_or_default().chars().take(30).collect()
+    } else {
+        b.title
+    };
+    let t = work::multi::start(
+        &st,
+        work::multi::MultiRequest {
+            repos: b.repo_ids,
+            primary: b.primary_id,
+            title,
+            goal: b.goal,
+            limit_yen: b.limit_yen,
+            limit_min: b.limit_min,
+            conversation_id: b.conversation_id,
+            model: b.model,
+        },
+    )
+    .await
+    .map_err(work_error)?;
+    Ok((StatusCode::CREATED, Json(view(&st, &t))))
 }
 
 #[derive(Deserialize)]

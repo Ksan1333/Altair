@@ -413,6 +413,24 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
             )
         ],
     )?;
+    // 複数のリポジトリにまたがる作業（2026-12-06）：まとめた作業と、リポジトリごとの作業（1 つ目は取り込み済み、2 つ目は止めて聞いている）
+    let gp = task("日付の書式を全体でそろえる", &app, "done", 30, 300)?;
+    let g1 = task("書式の関数を足す", &tool, "done", 25, 300)?;
+    let g2 = task("書式の関数を使う", &app, "stuck", 10, 300)?;
+    let g3 = task("画面の日付を直す", &web, "queued", 9, 300)?;
+    let link = |role: &str, parent: &str| {
+        json!({ "group": "sample-group", "role": role, "repos": [app.id, tool.id, web.id], "read": [], "destination": "open", "parent": parent })
+    };
+    s.add_task_event(&gp.id, "multi.link", &link("parent", ""))?;
+    s.add_task_event(&gp.id, "multi.children", &json!({ "ids": [g1.id, g2.id, g3.id] }))?;
+    for g in [&g1, &g2, &g3] {
+        s.add_task_event(&g.id, "multi.link", &link("part", &gp.id))?;
+    }
+    s.add_task_event(&g2.id, "stuck", &json!({ "why": "check" }))?;
+    s.conn().execute(
+        "UPDATE tasks SET result = 'リポジトリごとに 3 個の作業に分けました。前の作業が取り込めてから、次を始めます' WHERE id = ?1",
+        rusqlite::params![gp.id],
+    )?;
     // フォルダーの写しで作業し、反映を待っている作業（2026-12-06。仮の登録は main で設定に書く）
     let site = repo("sample-site（フォルダーの写し）")?;
     let fr = task("見出しの色を直す", &site, "review", 7, 100)?;

@@ -6,6 +6,7 @@ import { Menu, useMenu, type MenuItem } from "../components/Menu";
 import { Stage } from "../components/Stage";
 import { emptyFolder, FolderPicker, folderReady, type FolderChoice } from "../components/FolderPicker";
 import { ModelPicker } from "../components/ModelPicker";
+import { MultiRepoPicker, strictest } from "../components/MultiRepoPicker";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
 import { dayGroups } from "../lib/chat";
@@ -432,9 +433,14 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
   const [error, setError] = useState("");
   const repo = list.find((r) => r.id === repoId) ?? list[0];
   // リポジトリの代わりにフォルダーを選ぶ（2026-12-06。PC の窓だけ）
-  const [target, setTarget] = useState<"repo" | "folder">("repo");
+  const [target, setTarget] = useState<"repo" | "folder" | "multi">("repo");
   const [folder, setFolder] = useState<FolderChoice>(emptyFolder);
   const byFolder = target === "folder" && !live.vega;
+  // 複数のリポジトリにまたがる作業（2026-12-06）。主のリポジトリで計画を書かせ、承認したらリポジトリごとに順に進める
+  const multi = target === "multi";
+  const [picked, setPicked] = useState<string[]>([]);
+  const [primary, setPrimary] = useState("");
+  const multiReady = picked.length >= 2 && picked.includes(primary);
   // 大きな頼みを分けて順に進める（2026-12-03）。Altair が分けた案を見て、直してから頼む。
   // 分ける途中は lib/split で持つので、画面を移っても分けた結果は消えない（2026-12-03）
   const parts = s.parts;
@@ -459,7 +465,26 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if ((!byFolder && !repo) || s.splitting || !goal.trim()) return;
+    if ((!byFolder && !multi && !repo) || s.splitting || !goal.trim()) return;
+    if (multi) {
+      if (!multiReady) {
+        setError("リポジトリを 2 つ以上選び、主のリポジトリを決めてください");
+        return;
+      }
+      setBusy(true);
+      try {
+        const t = await api<Task>("/api/tasks/multi", { method: "POST", body: { repoIds: picked, primaryId: primary, title: title.trim(), goal: goal.trim(), conversationId: conversationId || undefined, model: model || undefined, ...limitBody() } });
+        toast({ text: `「${t.title}」を頼みました（まず計画を書きます）` });
+        live.reload();
+        onClose();
+        go({ name: "work-detail", id: t.id });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     if (byFolder && !folderReady(folder)) {
       setError("フォルダーを確かめてから頼んでください");
       return;
@@ -470,7 +495,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
     // ボタンは「頼む」1 つ。今すぐ頼む長い頼みは、先に分けさせる（2026-12-03 ユーザーの希望。2026-12-04 から分けるのもふだんのモデル）。
     // 「分けずに依頼する」に印が付いていれば分けない。2 つ以上に分かれたら分け方を見せて確かめ、1 つならそのまま頼む
     let fallback = "";
-    if (!byFolder && repo && start === "now" && !noSplit && shouldSplit(goal)) {
+    if (!byFolder && !multi && repo && start === "now" && !noSplit && shouldSplit(goal)) {
       await runSplit({ repoId: repo.id, goal: goal.trim(), title: titleText, limitYen, limitMin, conversationId });
       const r = splitSnapshot();
       if (!r.active) return; // 分けている間に閉じた
@@ -532,21 +557,27 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
         </>
       ) : (
         <form className="form" onSubmit={submit} aria-label="新しい作業">
-          {!live.vega && (
-            <fieldset className="field">
-              <legend>頼む先</legend>
-              <div className="radios">
+          <fieldset className="field">
+            <legend>頼む先</legend>
+            <div className="radios">
+              <label className="radio">
+                <input type="radio" name="target" checked={target === "repo"} onChange={() => setTarget("repo")} />
+                登録したリポジトリ
+              </label>
+              {list.length >= 2 && (
                 <label className="radio">
-                  <input type="radio" name="target" checked={target === "repo"} onChange={() => setTarget("repo")} />
-                  登録したリポジトリ
+                  <input type="radio" name="target" checked={multi} onChange={() => setTarget("multi")} />
+                  複数のリポジトリ
                 </label>
+              )}
+              {!live.vega && (
                 <label className="radio">
                   <input type="radio" name="target" checked={target === "folder"} onChange={() => setTarget("folder")} />
                   フォルダーを選ぶ
                 </label>
-              </div>
-            </fieldset>
-          )}
+              )}
+            </div>
+          </fieldset>
           {!byFolder && repos.data && list.length === 0 ? (
             <p className="sub">
               まだリポジトリを登録していません。
@@ -566,6 +597,8 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
             <>
               {byFolder ? (
                 <FolderPicker value={folder} onChange={setFolder} />
+              ) : multi ? (
+                <MultiRepoPicker repos={list} picked={picked} primary={primary} onPicked={setPicked} onPrimary={setPrimary} />
               ) : (
                 <label className="field">
                   <span>リポジトリ</span>
@@ -581,7 +614,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
               )}
               <label className="field">
                 <span>モデル</span>
-                <ModelPicker value={model} destination={byFolder ? folder.destination : repo?.destination ?? "open"} onChange={setModel} />
+                <ModelPicker value={model} destination={byFolder ? folder.destination : multi ? strictest(list.filter((r) => picked.includes(r.id)).map((r) => r.destination)) : repo?.destination ?? "open"} onChange={setModel} />
                 <span className="sub">ふだんは自動のままで構いません。この PC のモデル（設定の「モデル」で作業用に準備したもの）を選ぶと 0 円で作業します。大きいモデルほど賢く、遅くなります。作業の途中でも替えられます。</span>
               </label>
               <label className="field">
@@ -640,7 +673,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
             </>
           )}
           <div className="form-actions">
-            <button type="submit" className="btn primary" disabled={busy || splitting || (byFolder ? !folderReady(folder) : !repo) || !goal.trim() || (start === "at" && !startAt)}>
+            <button type="submit" className="btn primary" disabled={busy || splitting || (byFolder ? !folderReady(folder) : multi ? !multiReady : !repo) || !goal.trim() || (start === "at" && !startAt)}>
               {splitting ? "分けるか見ています…" : busy ? "頼んでいます" : start === "now" ? "頼む" : "予約する"}
             </button>
             <button type="button" className="btn" onClick={onClose}>

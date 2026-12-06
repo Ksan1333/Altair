@@ -553,6 +553,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/tasks", get(tasks::list).post(tasks::create))
         .route("/api/tasks/split", post(tasks::split))
         .route("/api/tasks/batch", post(tasks::batch))
+        .route("/api/tasks/multi", post(tasks::multi))
         .route(
             "/api/tasks/{id}",
             get(tasks::detail).put(tasks::update).delete(tasks::remove),

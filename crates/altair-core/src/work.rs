@@ -22,6 +22,7 @@ pub(crate) mod limits;
 mod merge;
 pub mod model;
 pub mod folder;
+pub mod multi;
 pub mod question;
 pub mod steps;
 mod sched;
@@ -60,6 +61,21 @@ pub struct EditRequest {
     pub conversation_id: Option<String>,
     /// 持ち主が選んだモデル（準備したローカルのモデルだけ。None なら Altair が決める。2026-12-06）
     pub model: Option<String>,
+}
+
+/// 画面からは渡さない、頼み方の決まり（複数のリポジトリにまたがる作業。2026-12-06。multi.rs）
+#[derive(Debug, Clone, Default)]
+pub struct Extra {
+    /// まとめた作業との結び
+    pub link: Option<multi::Link>,
+    /// 設定によらず計画を書かせる
+    pub force_plan: bool,
+    /// 計画を書かせない（もう承認した計画から作った作業）
+    pub skip_plan: bool,
+    /// すぐには始めず、順番待ちに置く（見張りが始める）
+    pub hold: bool,
+    /// リポジトリより厳しい送り先にそろえる（モデルの選び方に効く）
+    pub destination: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -232,6 +248,15 @@ pub fn read_common_rules(path: Option<&Path>) -> Option<String> {
 
 /// 編集を頼む。worktree とセッションを作り、頼んだところで返る（終わりは出来事で知る）
 pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkError> {
+    start_edit_with(app, req, Extra::default()).await
+}
+
+/// 編集を頼む（決まりつき）
+pub async fn start_edit_with(
+    app: &Shared,
+    req: EditRequest,
+    extra: Extra,
+) -> Result<Task, WorkError> {
     let store = &app.store;
     let repo = store
         .repo(&req.repo_id)
@@ -261,6 +286,14 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
     // 作業のモデルは持ち主が選ばず、Altair が決める（2026-12-04 持ち主の決定）。計画も実装もふだんのモデル
     // （送り先が外へ出さない設定ならローカルのモデル）で、上のモデルを使うのは、確認に落ちたあとの承認つきのやり直し（3+2。flow::retry）だけ
     // ただし準備したローカルのモデル（0 円）は、持ち主が選べる（2026-12-06 持ち主の希望。model.rs）
+    // 複数のリポジトリにまたがる作業は、いちばん厳しい送り先でモデルを選ぶ（2026-12-06。multi.rs）
+    let model_repo = match extra.destination.as_deref() {
+        Some(d) if multi::stricter(d, &repo.destination) => Repo {
+            destination: d.to_string(),
+            ..repo.clone()
+        },
+        _ => repo.clone(),
+    };
     let (model, decision) = match req
         .model
         .as_deref()
@@ -268,11 +301,11 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
         .filter(|m| !m.is_empty())
     {
         Some(m) => {
-            let m = model::check_owner_model(app, &repo, m)?;
+            let m = model::check_owner_model(app, &model_repo, m)?;
             let d = model::owner_decision(&m);
             (m, d)
         }
-        None => task_model(app, &repo, crate::ai::router::Kind::Task)?,
+        None => task_model(app, &model_repo, crate::ai::router::Kind::Task)?,
     };
     if let Some(y) = req.limit_yen
         && !(1..=100_000).contains(&y)
@@ -296,7 +329,7 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
     let full = at.is_none() && busy_count(app) >= usize::from(settings.max_running.clamp(1, 4));
     let at = if full { Some(crate::now_ms()) } else { at };
     // 分けた作業の 2 つ目からは、前の作業が終わるまで順番待ち
-    let chained = req.after.is_some();
+    let chained = req.after.is_some() || extra.hold;
     let at = if chained {
         Some(at.unwrap_or_else(crate::now_ms))
     } else {
@@ -308,7 +341,10 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
         ));
     }
     // フォルダーを選んで頼んだ（仮の登録の）ときは、設定で計画を省いていても計画の承認を必ず通す（2026-12-06）
-    let plan = needs_plan(settings.plan_first, goal, &model) || folder::temp(app, &repo.id).is_some();
+    let plan = (needs_plan(settings.plan_first, goal, &model)
+        || folder::temp(app, &repo.id).is_some()
+        || extra.force_plan)
+        && !extra.skip_plan;
     let status = match (at, plan) {
         (Some(_), _) => "queued",
         // 計画を先に書かせる（設定の planFirst。既定は書かせる。短い頼みは省く）
@@ -327,7 +363,7 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
             limit_min: Some(req.limit_min.unwrap_or(i64::from(settings.budget.task_min))),
             start_at_ms: at,
             conversation_id: req.conversation_id.clone(),
-            result: if chained {
+            result: if req.after.is_some() {
                 "前の作業が終わって取り込まれたら始めます".to_string()
             } else if full {
                 format!(
@@ -341,6 +377,9 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
             ..Default::default()
         })
         .map_err(fail)?;
+    if let Some(link) = &extra.link {
+        multi::record_link(app, &task.id, link);
+    }
     crate::ai::record(app, &decision, Some(&task.id), None);
     crate::ai::events::record(
         app,
@@ -539,6 +578,15 @@ async fn prepare_and_prompt(
     } else {
         prepare_env(app, oc, repo, task, &wt, &base, work_root).await?;
     }
+    // 複数のリポジトリにまたがる作業：ほかのリポジトリを読むだけの worktree で渡す（2026-12-06。multi.rs）
+    let (app3, task3) = (app.clone(), task.clone());
+    let reads = tokio::task::spawn_blocking(move || multi::read_worktrees(&app3, &task3))
+        .await
+        .unwrap_or_default();
+    let mut rules = config::session_rules(&session_allow(repo));
+    if let Some(a) = rules.as_array_mut() {
+        a.extend(multi::read_rules(&reads));
+    }
     let client = oc.ensure().await?;
     oc.watch(&dir).await?;
     let session = client
@@ -547,7 +595,7 @@ async fn prepare_and_prompt(
             &task.title,
             AGENT,
             model,
-            Some(config::session_rules(&session_allow(repo))),
+            Some(rules),
         )
         .await
         .map_err(|e| e.to_string())?;
@@ -560,6 +608,7 @@ async fn prepare_and_prompt(
         .map_err(|e| e.to_string())?;
     let rules = read_common_rules(app.common_rules().as_deref());
     let mut system = system_text(repo, &wt, &branch, rules.as_deref());
+    system.push_str(&multi::read_text(&reads));
     // 先回りして文脈を集める（Issue #3）。git とファイルを読むだけで、変更はしない
     if let Ok(wt_git) = worktree_of(app, repo, &wt) {
         let ahead = ahead::collect(repo, &wt_git, &task.goal);
