@@ -22,8 +22,8 @@ import { WorkDetail } from "./WorkDetail";
 // Ctrl+N（ほかの画面からも）で新しい作業の欄を開く
 let pendingNew = false;
 /** 新しい作業の欄に先に入れておくもの（会話の「作業にする」から） */
-let prefill: { title: string; goal: string; conversationId?: string } | null = null;
-export function requestNewWork(fill?: { title: string; goal: string; conversationId?: string }) {
+let prefill: { title: string; goal: string; conversationId?: string; repoId?: string } | null = null;
+export function requestNewWork(fill?: { title: string; goal: string; conversationId?: string; repoId?: string }) {
   pendingNew = true;
   prefill = fill ?? null;
   go({ name: "work" });
@@ -406,7 +406,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
   const repos = useData<{ repos: Repo[] }>("/api/repos");
   const list = repos.data?.repos ?? [];
   // 前に頼んだリポジトリを覚えておく（並びの先頭のまま違うリポジトリに頼んでしまったため。2026-12-01）
-  const [repoId, setRepoIdState] = useState(() => (s.active && s.repoId ? s.repoId : localStorage.getItem(LAST_REPO) ?? ""));
+  const [repoId, setRepoIdState] = useState(() => (s.active && s.repoId ? s.repoId : prefill?.repoId ?? localStorage.getItem(LAST_REPO) ?? ""));
   const setRepoId = (id: string) => {
     setRepoIdState(id);
     localStorage.setItem(LAST_REPO, id);

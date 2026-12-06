@@ -86,6 +86,8 @@ pub struct AppState {
     chat_stops: std::sync::Mutex<std::collections::HashSet<String>>,
     /// 確認を待っている道具（確認の id → 答えを返す口。2026-12-04）
     tool_confirms: std::sync::Mutex<std::collections::HashMap<String, oneshot::Sender<bool>>>,
+    /// 会話の道具 ask の答えを待つ口（T1。2026-12-06）
+    tool_asks: std::sync::Mutex<std::collections::HashMap<String, oneshot::Sender<String>>>,
     /// Altair を最新にする様子（selfupdate.rs）
     update: std::sync::Mutex<crate::selfupdate::Status>,
     /// Altair を Release する様子（release.rs。2026-12-06）
@@ -133,6 +135,7 @@ impl AppState {
             voice: crate::voice::VoiceHub::default(),
             chat_stops: std::sync::Mutex::default(),
             tool_confirms: std::sync::Mutex::default(),
+            tool_asks: std::sync::Mutex::default(),
             update: std::sync::Mutex::default(),
             release: std::sync::Mutex::default(),
             quit_hook: RwLock::new(None),
@@ -185,6 +188,41 @@ impl AppState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .contains_key(id)
+    }
+
+    /// ask の答えを待つ口を開く
+    pub(crate) fn ask_choice(&self, id: &str) -> oneshot::Receiver<String> {
+        let (tx, rx) = oneshot::channel();
+        self.tool_asks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.to_string(), tx);
+        rx
+    }
+
+    /// ask に答える（画面・声から）。待っているものがなければ false
+    pub fn answer_choice(&self, id: &str, answer: &str) -> bool {
+        let tx = self
+            .tool_asks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+        tx.is_some_and(|t| t.send(answer.to_string()).is_ok())
+    }
+
+    /// まだ ask の答えを待っているか
+    pub fn choice_open(&self, id: &str) -> bool {
+        self.tool_asks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(id)
+    }
+
+    pub(crate) fn drop_choice(&self, id: &str) {
+        self.tool_asks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
     }
 
     /// 待つのをやめる（返事を作る仕事が落ちたとき）
@@ -523,10 +561,18 @@ pub fn router(state: Shared) -> Router {
         .route("/api/conversations/{id}/regenerate", post(chat::regenerate))
         .route("/api/conversations/{id}/stop", post(chat::stop))
         .route(
+            "/api/conversations/{id}/ask/{ask}",
+            post(chat::answer_ask),
+        )
+        .route(
             "/api/conversations/{id}/confirm/{confirm}",
             post(chat::confirm),
         )
         .route("/api/steps", get(steps::get).put(steps::put))
+        .route(
+            "/api/work/ask-first",
+            get(steps::get_ask_first).put(steps::put_ask_first),
+        )
         .route("/api/tools", get(tools::list))
         .route("/api/tools/{name}", put(tools::put))
         .route("/api/artifacts/{id}", get(artifacts::detail))
@@ -582,6 +628,7 @@ pub fn router(state: Shared) -> Router {
         )
         .route("/api/notices", get(notices::list))
         .route("/api/notices/read", post(notices::read_all))
+        .route("/api/notices/{id}/answer", post(notices::answer))
         .route("/api/notices/settings", put(notices::put_settings))
         .route("/api/notices/test", post(notices::test))
         .route("/api/push/key", get(notices::key))

@@ -513,7 +513,7 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
     )?;
     s.read_all_notices(now - 100 * min)?;
     s.conn().execute(
-        "UPDATE notifications SET read_ms = NULL WHERE key IN ('s3', 's4')",
+        "UPDATE notifications SET read_ms = NULL WHERE key IN ('s3', 's4', 's6')",
         [],
     )?;
     s.add_approval(

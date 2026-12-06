@@ -19,7 +19,21 @@ fn kinds() -> Value {
 
 /// 履歴（新しい順に 50 件）・読んでいない数・設定
 pub async fn list(caller: Caller, State(st): State<Shared>) -> ApiResult<Json<Value>> {
-    let items = st.store.notices(50).map_err(ApiError::internal)?;
+    let now = crate::now_ms();
+    let items: Vec<Value> = st
+        .store
+        .notices(50)
+        .map_err(ApiError::internal)?
+        .into_iter()
+        .map(|n| {
+            let mut v = json!(n);
+            // 問いにする知らせには、答えるまで選択肢を付ける（読んだだけでは消さない。T1）
+            if notify::asks(&n.kind) && n.state != "answered" && now - n.at_ms < notify::ASK_FRESH_MS {
+                v["choices"] = json!(notify::CHOICES);
+            }
+            v
+        })
+        .collect();
     let unread = st.store.unread_notices().map_err(ApiError::internal)?;
     let subscribed = match &caller {
         Caller::Device { id, .. } => st.store.device_has_push(*id).map_err(ApiError::internal)?,
@@ -57,11 +71,52 @@ pub async fn put_settings(
         ));
     }
     body.daily_max = body.daily_max.min(100);
+    // 問いへの答えで止めているものは、設定の画面から消さない
+    body.snoozed = st.settings().notify.snoozed;
     let s = st
         .update_settings(|s| s.notify = body)
         .map_err(ApiError::internal)?;
     tracing::info!("{} が知らせの設定を変えました", caller.name());
     Ok(Json(json!(s.notify)))
+}
+
+#[derive(Deserialize)]
+pub struct Choice {
+    choice: String,
+}
+
+/// 問いの知らせに答える（今やる・明日・無視。T1）。うるさくしない向きの操作なので Vega からもできる
+pub async fn answer(
+    caller: Caller,
+    State(st): State<Shared>,
+    axum::extract::Path(id): axum::extract::Path<i64>,
+    Json(c): Json<Choice>,
+) -> ApiResult<Json<Value>> {
+    let (kind, key, title, link) = st
+        .store
+        .notice_meta(id)
+        .map_err(ApiError::internal)?
+        .ok_or_else(|| ApiError::not_found("その知らせはありません"))?;
+    let now = crate::now_ms();
+    let s = st.settings().notify;
+    let effect = notify::answer_effect(&kind, &key, &title, &link, c.choice.trim(), now, s.morning_hour)
+        .ok_or_else(|| ApiError::bad_request("この知らせには、その答えはありません"))?;
+    st.store.answer_notice(id, now).map_err(ApiError::internal)?;
+    tracing::info!("{} が知らせ {id}（{kind}）に「{}」と答えました", caller.name(), c.choice.trim());
+    Ok(Json(match effect {
+        notify::Answer::Propose { repo_id, title, goal } => {
+            json!({ "propose": { "repoId": repo_id, "title": title, "goal": goal } })
+        }
+        notify::Answer::Open { link } => json!({ "open": link }),
+        notify::Answer::Snooze { key, until_ms } => {
+            st.update_settings(|s| {
+                s.notify.snoozed.retain(|x| x.until_ms > now && x.key != key);
+                s.notify.snoozed.push(crate::settings::Snooze { key: key.clone(), until_ms });
+            })
+            .map_err(ApiError::internal)?;
+            json!({ "snoozedUntil": until_ms })
+        }
+    }))
 }
 
 /// VAPID の公開鍵

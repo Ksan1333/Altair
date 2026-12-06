@@ -109,7 +109,7 @@ async fn begin(app: &Shared, id: &str) -> bool {
     let plan = match role.as_deref() {
         Some(super::multi::PARENT) => true,
         Some(_) => false,
-        None => temp || super::needs_plan(app.settings().plan_first, &t.goal, &t.model),
+        None => temp || super::plan_needed(&app.settings(), &t.goal, &t.model),
     };
     let status = if plan {
         "planning"

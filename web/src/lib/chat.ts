@@ -32,6 +32,7 @@ export type ChatEvent =
   | { type: "searching"; query: string }
   | { type: "thinking" }
   | { type: "confirm"; id: string; tool: string; summary: string }
+  | { type: "ask"; id: string; question: string; options: string[] }
   | { type: "done"; message: ChatMessage }
   | { type: "error"; message: string };
 

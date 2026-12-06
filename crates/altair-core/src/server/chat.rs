@@ -381,6 +381,33 @@ pub async fn confirm(
     Ok(Json(json!({ "ok": true, "yes": a.yes })))
 }
 
+/// 道具 ask への答え（T1。選択肢のどれか、または「ほかの答え」の文）
+#[derive(Deserialize)]
+pub struct AskAnswer {
+    #[serde(default)]
+    answer: String,
+}
+
+/// 待っている ask に答える
+pub async fn answer_ask(
+    _caller: Caller,
+    State(st): State<Shared>,
+    Path((id, ask)): Path<(String, String)>,
+    Json(a): Json<AskAnswer>,
+) -> ApiResult<Json<Value>> {
+    st.store
+        .conversation(&id)?
+        .ok_or_else(|| ApiError::not_found("その会話はありません"))?;
+    let answer: String = a.answer.trim().chars().take(200).collect();
+    if answer.is_empty() {
+        return Err(ApiError::bad_request("答えを選ぶか書いてください"));
+    }
+    if !st.answer_choice(&ask, &answer) {
+        return Err(ApiError::not_found("その問いは、もう終わっています"));
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
 #[derive(Deserialize)]
 pub struct SearchQuery {
     #[serde(default)]
@@ -543,6 +570,13 @@ fn stream_reply(
                 Event::Thinking => json!({ "type": "thinking" }),
                 Event::Confirm { id, tool, summary } => {
                     json!({ "type": "confirm", "id": id, "tool": tool, "summary": summary })
+                }
+                Event::Ask {
+                    id,
+                    question,
+                    options,
+                } => {
+                    json!({ "type": "ask", "id": id, "question": question, "options": options })
                 }
             };
             if open && out_tx.send(sse(&v)).await.is_err() {

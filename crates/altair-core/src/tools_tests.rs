@@ -165,3 +165,106 @@ async fn 使った道具を記録する() {
     assert_eq!(events[0].conversation_id, id);
     assert!(events[0].ok);
 }
+
+#[tokio::test]
+async fn ask_は答えを待って返す() {
+    let (st, id) = env();
+    let (tx, mut rx) = mpsc::channel(8);
+    let app = st.clone();
+    let conv = id.clone();
+    let job = tokio::spawn(async move {
+        tools::run(
+            &app,
+            tools::ASK,
+            r#"{"question":"どちらの画面ですか","options":["作業の一覧","会話の一覧"]}"#,
+            false,
+            &conv,
+            &tx,
+        )
+        .await
+    });
+    let ask_id = match rx.recv().await.unwrap() {
+        Event::Ask { id, options, .. } => {
+            assert_eq!(options, vec!["作業の一覧", "会話の一覧"]);
+            id
+        }
+        other => panic!("問いが来ない: {other:?}"),
+    };
+    assert!(st.choice_open(&ask_id));
+    assert!(st.answer_choice(&ask_id, "会話の一覧"));
+    let out = job.await.unwrap().unwrap();
+    assert!(out.contains("会話の一覧"), "{out}");
+    assert!(!st.choice_open(&ask_id));
+}
+
+#[test]
+fn ask_の引数を確かめる() {
+    assert!(tools::parse_ask(r#"{"question":"","options":["a","b"]}"#).is_err());
+    assert!(tools::parse_ask(r#"{"question":"q","options":["a"]}"#).is_err());
+    // 重なりは 1 つにする（1 つになれば断る）
+    assert!(tools::parse_ask(r#"{"question":"q","options":["a","a"]}"#).is_err());
+    assert!(tools::parse_ask(r#"{"question":"q","options":["a","b","c","d","e"]}"#).is_err());
+    let (q, o) = tools::parse_ask(r#"{"question":" q ","options":["a"," b "]}"#).unwrap();
+    assert_eq!(q, "q");
+    assert_eq!(o, vec!["a", "b"]);
+}
+
+type Bodies = std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>;
+
+/// 偽のモデル：1 回目は ask を呼び、道具の答えが来たら、その答えを使って返事する
+async fn asking(
+    axum::extract::State(f): axum::extract::State<Bodies>,
+    axum::Json(body): axum::Json<serde_json::Value>,
+) -> impl axum::response::IntoResponse {
+    let answer = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["role"] == "tool")
+        .map(|m| m["content"].as_str().unwrap_or_default().to_string());
+    f.lock().unwrap().push(body);
+    let out = match answer {
+        Some(a) => serde_json::json!({ "choices": [{ "delta": { "content": format!("分かりました（{a}）") } }] }),
+        None => serde_json::json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "id": "call_a", "type": "function", "function": { "name": tools::ASK, "arguments": "{\"question\":\"どちらにしますか\",\"options\":[\"明日\",\"来週\"]}" } }] } }] }),
+    };
+    (
+        [("content-type", "text/event-stream")],
+        format!("data: {out}\n\ndata: [DONE]\n\n"),
+    )
+}
+
+#[tokio::test]
+async fn 偽のモデルが_ask_で聞き_画面で答えると返事が続く() {
+    let f: Bodies = Default::default();
+    let router = axum::Router::new()
+        .route("/deepseek/chat/completions", axum::routing::post(asking))
+        .with_state(f.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let st = AppState::new(Store::open_in_memory().unwrap(), Settings::default(), None, Some("owner".into()));
+    st.set_chat_link(Some(crate::chat::ChatLink { base: url, token: "t".into() }));
+    let conv = st.store.add_conversation("試し", "pc").unwrap();
+    st.store.add_message(&conv.id, "user", "予定を入れたい", None, None, "ok").unwrap();
+    let (tx, mut rx) = mpsc::channel(64);
+    let app = st.clone();
+    let cid = conv.id.clone();
+    let job = tokio::spawn(async move {
+        crate::chat::reply(&app, &cid, Some(crate::opencode::config::DEFAULT_MODEL), tx).await
+    });
+    // 画面に問いが出るまで、返事は止まっている
+    let ask_id = loop {
+        match rx.recv().await.expect("問いが来ない") {
+            Event::Ask { id, options, .. } => {
+                assert_eq!(options, vec!["明日", "来週"]);
+                break id;
+            }
+            _ => continue,
+        }
+    };
+    assert_eq!(f.lock().unwrap().len(), 1);
+    assert!(st.answer_choice(&ask_id, "来週"));
+    let m = job.await.unwrap().unwrap();
+    assert!(m.text.contains("来週"), "{}", m.text);
+    assert_eq!(f.lock().unwrap().len(), 2);
+}

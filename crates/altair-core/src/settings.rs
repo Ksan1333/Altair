@@ -148,6 +148,16 @@ pub struct Notify {
     pub balance_floor_usd: f64,
     /// 朝のまとめを出す時（日本時間。M4-2）。期限の知らせもこの時を過ぎてから出す
     pub morning_hour: u8,
+    /// 問いの知らせに「明日」「無視」と答えたもの（キーの頭と、また出してよい時刻。T1。2026-12-06）
+    pub snoozed: Vec<Snooze>,
+}
+
+/// 知らせを止めておく（問いの知らせへの答え）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snooze {
+    pub key: String,
+    pub until_ms: i64,
 }
 
 impl Default for Notify {
@@ -159,6 +169,7 @@ impl Default for Notify {
             night_to: 7,
             balance_floor_usd: 5.0,
             morning_hour: 8,
+            snoozed: Vec::new(),
         }
     }
 }
@@ -387,6 +398,8 @@ pub struct Settings {
     pub work_root: String,
     /// 作業を頼んだら、先に計画を書かせて承認を待つか（7 章。慣れたら false で省ける）
     pub plan_first: bool,
+    /// 頼みがあいまい（ルールで判定）なら、計画の前に 1 問だけ聞かせるか（T1。2026-12-06。既定は聞く）
+    pub ask_first: bool,
     /// 作業・会話・付き物を、0 円のモデル（主に準備したローカルのモデル）だけで行うか。
     /// ルーターが決めるものだけに効き、持ち主が選んだモデルは変えない
     pub free_only: bool,
@@ -419,6 +432,7 @@ impl Default for Settings {
             work_user: String::new(),
             work_root: r"C:\AltairWork".into(),
             plan_first: true,
+            ask_first: true,
             free_only: false,
             fallback: Fallback::default(),
             auto_merge_safe: !cfg!(test),

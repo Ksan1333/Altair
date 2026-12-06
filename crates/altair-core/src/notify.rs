@@ -170,10 +170,82 @@ impl Fate {
     }
 }
 
+/// 問いにする知らせの選択肢（T1。2026-12-06）。Release 忘れ・片づけ忘れ・期限
+pub const CHOICES: [&str; 3] = ["今やる", "明日", "無視"];
+
+/// 問いにする種類か
+pub fn asks(kind: &str) -> bool {
+    matches!(kind, "release" | "tidy" | "due")
+}
+
+/// 選択肢を出すのは、出してからこの長さまで（古い知らせは問いにしない）
+pub const ASK_FRESH_MS: i64 = 3 * DAY_MS;
+
+/// 「無視」で止める長さ
+pub const IGNORE_MS: i64 = 30 * DAY_MS;
+
+/// 止めるときのキーの頭（期限はキーの日付を外す。毎日キーが変わるため）
+pub fn snooze_key(key: &str) -> String {
+    if key.starts_with("due:") {
+        key.split(':').take(2).collect::<Vec<_>>().join(":") + ":"
+    } else {
+        key.to_string()
+    }
+}
+
+/// 問いの知らせへの答えで、すること
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// 作業を頼む画面を開き、頼みを入れておく（Release 忘れ）
+    Propose {
+        repo_id: String,
+        title: String,
+        goal: String,
+    },
+    /// 画面を開く（片づけ忘れ・期限：Altair の作業にできないもの）
+    Open { link: String },
+    /// key の頭の知らせを until_ms まで出さない
+    Snooze { key: String, until_ms: i64 },
+}
+
+/// 答えを決める（モデルは使わない）。明日＝あすの朝のまとめの時刻まで、無視＝30 日
+pub fn answer_effect(kind: &str, key: &str, title: &str, link: &str, choice: &str, now: i64, morning_hour: u8) -> Option<Answer> {
+    if !asks(kind) {
+        return None;
+    }
+    match choice {
+        "今やる" => Some(match (kind, key.strip_prefix("release:")) {
+            ("release", Some(repo)) => Answer::Propose {
+                repo_id: repo.to_string(),
+                title: format!("Release の準備：{}", title.trim_start_matches("Release がまだです：")),
+                goal: "Release の準備をする。版を SemVer で上げて版の定義をそろえ、CHANGELOG の [Unreleased] を新しい版にまとめる。タグと Release は作らない（持ち主が行う）。".into(),
+            },
+            _ => Answer::Open { link: link.to_string() },
+        }),
+        "明日" => Some(Answer::Snooze {
+            key: snooze_key(key),
+            until_ms: day_start_jst(now) + DAY_MS + i64::from(morning_hour) * HOUR_MS,
+        }),
+        "無視" => Some(Answer::Snooze {
+            key: snooze_key(key),
+            until_ms: now + IGNORE_MS,
+        }),
+        _ => None,
+    }
+}
+
+/// 止めている知らせか
+pub fn snoozed(list: &[crate::settings::Snooze], key: &str, now: i64) -> bool {
+    list.iter().any(|s| s.until_ms > now && key.starts_with(&s.key))
+}
+
 /// 決まりに当てる（DB に書く前）
 pub fn decide(app: &AppState, n: &Notice, now: i64) -> crate::Result<Fate> {
     let s = app.settings().notify;
     if s.muted.iter().any(|k| k == n.kind) {
+        return Ok(Fate::Drop);
+    }
+    if snoozed(&s.snoozed, &n.key, now) {
         return Ok(Fate::Drop);
     }
     if app

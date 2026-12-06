@@ -11,7 +11,7 @@ import { routeHash, type SettingsSection } from "../lib/route";
 import type { Device, Fact, ModelInfo, Repo, TailscaleInfo } from "../lib/types";
 import { useData } from "../lib/useData";
 import { ReleaseSettings } from "./ReleaseSettings";
-import { StepsSettings } from "./StepsSettings";
+import { AskFirstSetting, StepsSettings } from "./StepsSettings";
 import { UpdateSettings } from "./UpdateSettings";
 import { VoiceSettingsView } from "./VoiceSettings";
 
@@ -878,6 +878,7 @@ function AgentSettings() {
       </dl>
       <p className="sub">OpenCode には push・タグ・Release・Actions の操作をさせません。push は確認のコマンドが通ったあと Altair が行います（M2）。</p>
       </section>
+      <AskFirstSetting />
       <StepsSettings />
       <UpdateSettings />
       {/* Release は PC の窓だけ（2026-12-06） */}

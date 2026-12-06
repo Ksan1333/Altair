@@ -5,6 +5,7 @@ import { api } from "../lib/api";
 import { ago } from "../lib/format";
 import { useLive } from "../lib/live";
 import { useData } from "../lib/useData";
+import { requestNewWork } from "./Work";
 
 export interface NoticeItem {
   id: number;
@@ -16,6 +17,8 @@ export interface NoticeItem {
   link: string;
   state: string;
   readMs: number | null;
+  /** 問いの知らせの選択肢（今やる・明日・無視。T1） */
+  choices?: string[];
 }
 
 export interface NotifySettings {
@@ -70,8 +73,25 @@ function useMuteKind(list: NoticeList, onChanged: () => void) {
   };
 }
 
+/** 問いの知らせに答える（今やる＝作業の提案か画面を開く・明日・無視） */
+function useAnswerNotice(onChanged: () => void) {
+  const toast = useToast();
+  return (n: NoticeItem, choice: string) => {
+    api<{ propose?: { repoId: string; title: string; goal: string }; open?: string; snoozedUntil?: number }>(`/api/notices/${n.id}/answer`, { method: "POST", body: { choice } })
+      .then((r) => {
+        if (r.propose) requestNewWork(r.propose);
+        else if (r.open) location.hash = r.open;
+        else if (choice === "明日") toast({ text: "あすの朝にまた聞きます" });
+        else toast({ text: "30 日のあいだ、この知らせは出しません" });
+      })
+      .catch((e: unknown) => toast({ text: message(e) }))
+      .finally(onChanged);
+  };
+}
+
 function NoticeRows({ items, list, onChanged }: { items: NoticeItem[]; list: NoticeList; onChanged: () => void }) {
   const mute = useMuteKind(list, onChanged);
+  const answer = useAnswerNotice(onChanged);
   const can = (kind: string) => list.kinds.some((k) => k.kind === kind) && !list.settings.muted.includes(kind);
   return (
     <ul className="rows notices">
@@ -90,6 +110,15 @@ function NoticeRows({ items, list, onChanged }: { items: NoticeItem[]; list: Not
             </span>
             <span className="sub">{ago(n.atMs)}</span>
           </a>
+          {n.choices && (
+            <div className="notice-choices" role="group" aria-label="答える">
+              {n.choices.map((c, i) => (
+                <button key={c} type="button" className={i === 0 ? "btn primary" : "btn"} onClick={() => answer(n, c)}>
+                  {c}
+                </button>
+              ))}
+            </div>
+          )}
           {can(n.kind) && (
             <button type="button" className="link mute" onClick={() => mute(n.kind)}>
               もう知らせない

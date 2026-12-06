@@ -341,7 +341,7 @@ pub async fn start_edit_with(
         ));
     }
     // フォルダーを選んで頼んだ（仮の登録の）ときは、設定で計画を省いていても計画の承認を必ず通す（2026-12-06）
-    let plan = (needs_plan(settings.plan_first, goal, &model)
+    let plan = (plan_needed(&settings, goal, &model)
         || folder::temp(app, &repo.id).is_some()
         || extra.force_plan)
         && !extra.skip_plan;
@@ -432,6 +432,24 @@ pub fn wrong_repo(repo: &Repo, goal: &str, repos: &[Repo]) -> Option<String> {
         "「{}」は {} にはなく、{} にあります。リポジトリを {} にして頼んでください",
         paths[0], repo.name, other.name, other.name
     ))
+}
+
+/// 頼みがあいまいか（T1。モデルは使わず、言葉で決める）。あいまいな言い回しがあるか、
+/// 引用を除いた頼みが 12 文字に満たないとき（「直して」「いい感じに」だけの頼みなど）
+pub fn vague_goal(goal: &str) -> bool {
+    const VAGUE: [&str; 9] = [
+        "いい感じ", "いいかんじ", "適当に", "よしなに", "なんとか", "なんか", "うまいこと", "それっぽく", "おまかせ",
+    ];
+    let g = goal.trim();
+    if g.is_empty() {
+        return false;
+    }
+    VAGUE.iter().any(|w| g.contains(w)) || g.chars().filter(|c| !c.is_whitespace()).count() < 12
+}
+
+/// 計画の段を置くか（設定込み）。あいまいな頼みは、設定で聞くなら計画を省かない（計画の前に 1 問だけ聞かせるため）
+pub fn plan_needed(s: &crate::settings::Settings, goal: &str, model: &str) -> bool {
+    needs_plan(s.plan_first, goal, model) || (s.ask_first && vague_goal(goal))
 }
 
 /// 計画の段を置くか。設定で書かせないなら置かない。短い頼み（100 文字まで・2 行まで）は省く
@@ -646,7 +664,14 @@ async fn prepare_and_prompt(
     let (agent, text) = if let Some(step) = steps::take_start_agent(app, &task.id) {
         (AGENT, step)
     } else if task.status == "planning" {
-        (PLAN_AGENT, plan_request(&task.goal, &repo.check_command))
+        (
+            PLAN_AGENT,
+            plan_request(
+                &task.goal,
+                &repo.check_command,
+                app.settings().ask_first && vague_goal(&task.goal),
+            ),
+        )
     } else {
         (AGENT, task.goal.clone())
     };

@@ -2498,6 +2498,17 @@ code.select {
   flex: none;
   margin: 0;
 }
+/* 問いの知らせの答え（今やる・明日・無視。T1）：行の下に並べる */
+.notices > li:has(.notice-choices) {
+  flex-wrap: wrap;
+}
+.notice-choices {
+  order: 3;
+  flex-basis: 100%;
+  display: flex;
+  gap: var(--space-2);
+  padding-bottom: var(--space-2);
+}
 
 /* 承認の画面（M2-6） */
 .waiting-item + .waiting-item {
@@ -3996,4 +4007,15 @@ details.more li + li {
   display: inline-flex;
   align-items: center;
   min-height: 48px;
+}
+
+/* 会話の道具 ask の「ほかの答え」（T1） */
+.ask-other {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+.ask-other input {
+  flex: 1;
+  min-width: 0;
 }

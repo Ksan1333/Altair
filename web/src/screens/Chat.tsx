@@ -366,6 +366,9 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
   const abort = useRef<AbortController | null>(null);
   // 実行前に確かめる道具（2026-12-04）。押すか、声で「はい／いいえ」と答えるまで待つ
   const [confirms, setConfirms] = useState<{ id: string; tool: string; summary: string }[]>([]);
+  // 道具 ask の問い（T1。2026-12-06）。選択肢を押すか、ほかの答えを書くか、声で選ぶまで返事は止まる
+  const [asks, setAsks] = useState<{ id: string; question: string; options: string[] }[]>([]);
+  const [askOther, setAskOther] = useState<Record<string, string>>({});
   // 今の返事の会話（新しい会話は、送ってから id が決まる）
   const streamConv = useRef<string | null>(null);
   const answerConfirm = (c: { id: string; tool: string; summary: string }, yes: boolean) => {
@@ -373,6 +376,16 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
     const cid = id ?? streamConv.current;
     if (!cid) return;
     api(`/api/conversations/${cid}/confirm/${encodeURIComponent(c.id)}`, { method: "POST", body: { yes } }).catch((e: unknown) =>
+      setError(e instanceof Error ? e.message : String(e)),
+    );
+  };
+
+  const answerAsk = (askId: string, answer: string) => {
+    if (!answer.trim()) return;
+    setAsks((xs) => xs.filter((x) => x.id !== askId));
+    const cid = id ?? streamConv.current;
+    if (!cid) return;
+    api(`/api/conversations/${cid}/ask/${encodeURIComponent(askId)}`, { method: "POST", body: { answer } }).catch((e: unknown) =>
       setError(e instanceof Error ? e.message : String(e)),
     );
   };
@@ -385,6 +398,7 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
     const ctl = new AbortController();
     abort.current = ctl;
     setConfirms([]);
+    setAsks([]);
     streamConv.current = null;
     let started: Conversation | null = null;
     // 直す・作り直すときは、その後ろを画面からも先に消す
@@ -413,6 +427,8 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
           setSearching(ev.query);
         } else if (ev.type === "thinking") {
           setThinking(true);
+        } else if (ev.type === "ask") {
+          setAsks((xs) => [...xs, { id: ev.id, question: ev.question, options: ev.options }]);
         } else if (ev.type === "confirm") {
           setConfirms((cs) => [...cs, { id: ev.id, tool: ev.tool, summary: ev.summary }]);
         } else if (ev.type === "delta") {
@@ -439,6 +455,7 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
       setThinking(false);
       setSlow(false);
       setConfirms([]);
+      setAsks([]);
       // 使った記憶・覚えたことを読み直す
       if (id) detail.reload();
       onChanged();
@@ -576,6 +593,40 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
             <MessageBody text={streaming ?? ""} artifacts={artifacts} opened={opened} onOpen={setOpened} />
           </li>
         )}
+        {asks.map((a) => (
+          <li key={a.id} className="msg msg-assistant">
+            <section className="approval" aria-label="Altair からの問い">
+              <div className="approval-head">
+                <span className="approval-tag">質問</span>
+              </div>
+              <p className="approval-q">{a.question}</p>
+              <div className="approval-actions">
+                {a.options.map((o) => (
+                  <button key={o} type="button" className="btn" onClick={() => answerAsk(a.id, o)}>
+                    {o}
+                  </button>
+                ))}
+              </div>
+              <label className="sub" htmlFor={`ask-${a.id}`}>
+                ほかの答え
+              </label>
+              <div className="ask-other">
+                <input
+                  id={`ask-${a.id}`}
+                  value={askOther[a.id] ?? ""}
+                  onChange={(e) => setAskOther((m) => ({ ...m, [a.id]: e.target.value }))}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) answerAsk(a.id, askOther[a.id] ?? "");
+                  }}
+                />
+                <button type="button" className="btn" disabled={!(askOther[a.id] ?? "").trim()} onClick={() => answerAsk(a.id, askOther[a.id] ?? "")}>
+                  答える
+                </button>
+              </div>
+              <p className="sub">声で選択肢を言っても同じです（5 分で答えなしとして続きます）。</p>
+            </section>
+          </li>
+        ))}
         {confirms.map((c) => (
           <li key={c.id} className="msg msg-assistant">
             <section className="approval" aria-label="道具の確認">

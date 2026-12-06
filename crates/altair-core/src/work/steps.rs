@@ -487,7 +487,11 @@ pub async fn advance(app: Shared, task_id: String, stage: String) {
                 let (agent, text) = if t.status == "planning" {
                     (
                         crate::opencode::PLAN_AGENT,
-                        super::flow::plan_request(&t.goal, &repo.check_command),
+                        super::flow::plan_request(
+                            &t.goal,
+                            &repo.check_command,
+                            app.settings().ask_first && super::vague_goal(&t.goal),
+                        ),
                     )
                 } else {
                     (crate::opencode::AGENT, t.goal.clone())

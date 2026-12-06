@@ -22,6 +22,28 @@ export interface Steps {
   repoOff: Record<string, string[]>;
 }
 
+/** あいまいな頼みは、計画の前に 1 問だけ聞く（T1。2026-12-06） */
+export function AskFirstSetting() {
+  const live = useLive();
+  const toast = useToast();
+  const { data, reload } = useData<{ askFirst: boolean }>("/api/work/ask-first");
+  const save = (v: boolean) =>
+    api("/api/work/ask-first", { method: "PUT", body: { askFirst: v } })
+      .then(() => toast({ text: v ? "あいまいな頼みは、計画の前に 1 問だけ聞きます" : "計画の前に聞くのをやめました" }))
+      .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
+      .finally(reload);
+  return (
+    <section className="section" aria-labelledby="h-ask-first">
+      <h3 id="h-ask-first">頼みがあいまいなとき</h3>
+      <label className="radio">
+        <input type="checkbox" checked={data?.askFirst ?? true} disabled={live.vega || !data} onChange={(e) => void save(e.target.checked)} />
+        計画の前に 1 問だけ聞く
+      </label>
+      <p className="sub">「直して」「いい感じに」のような短い・あいまいな頼みは、計画を省く設定でも計画を書かせ、その前にエージェントが選択肢つきで 1 問だけ聞きます。答えは作業の「やりとり」と承認の一覧で返せます。</p>
+    </section>
+  );
+}
+
 export const STAGES: [Step["stage"], string][] = [
   ["start", "始め"],
   ["after_impl", "実装のあと"],

@@ -47,7 +47,12 @@ pub fn interpretation_of(plan: &str) -> Option<String> {
 pub const UPPER_MODEL: &str = "deepseek/deepseek-v4-pro";
 
 /// 計画を頼む文
-pub fn plan_request(goal: &str, check_command: &str) -> String {
+/// 頼みがあいまいなとき、計画の前に 1 問だけ聞かせる文（T1。question の道具はタスク 7 のもの）
+pub const ASK_FIRST: &str = "この依頼はあいまいです。計画を書く前に、question の道具で持ち主に 1 問だけ聞いてください（選択肢を 2〜4 個。いちばん外れやすい点を聞く）。答えを受けてから、それに沿って計画を書きます。
+
+";
+
+pub fn plan_request(goal: &str, check_command: &str, ask_first: bool) -> String {
     let check = if check_command.trim().is_empty() {
         "確かめ方".to_string()
     } else {
@@ -56,8 +61,9 @@ pub fn plan_request(goal: &str, check_command: &str) -> String {
             check_command.trim()
         )
     };
+    let ask = if ask_first { ASK_FIRST } else { "" };
     format!(
-        "次の依頼の計画だけを書いてください。まだファイルは変えません（今のあなたは読むことしかできません）。\n\
+        "{ask}次の依頼の計画だけを書いてください。まだファイルは変えません（今のあなたは読むことしかできません）。\n\
          持ち主が計画を読んで承認してから、変更に進みます。\n\
          書く前に、このリポジトリの AGENTS.md・README と、AGENTS.md が指す文書（仕様書 docs/APP_SPECIFICATION.md など）があれば読み、\
          関係するコードを実際に開いて確かめてください（推測で書かない）。\n\

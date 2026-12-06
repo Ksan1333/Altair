@@ -126,6 +126,12 @@ pub enum Event {
         tool: String,
         summary: String,
     },
+    /// 道具 ask：選択肢つきで持ち主に聞き、答えを待っている（T1。2026-12-06）
+    Ask {
+        id: String,
+        question: String,
+        options: Vec<String>,
+    },
 }
 
 /// 返事の最初の言葉がこれより遅いと「時間がかかってる」と伝える（声は読み上げ、文字は画面に出す。2026-12-02 ユーザーの希望）

@@ -21,6 +21,10 @@ pub const SPEND: &str = "spend";
 pub const APPS: &str = "apps";
 pub const APP_OPEN: &str = "app_open";
 pub const REMIND: &str = "remind";
+/// 選択肢つきで持ち主に聞く（T1。2026-12-06）
+pub const ASK: &str = "ask";
+/// 聞いた答えを待つ長さ（返事を止めて待つ。過ぎたら「答えなし」でモデルに返す）
+pub const ASK_MS: u64 = 300_000;
 
 /// 道具の定義
 pub struct ToolDef {
@@ -124,6 +128,16 @@ pub fn catalog() -> Vec<ToolDef> {
             needs_search_key: false,
             spec: remind_spec(),
         },
+        ToolDef {
+            name: ASK,
+            summary: "選択肢（2〜4 個）をつけて持ち主に聞き、答えを待つ",
+            outbound: false,
+            confirm: false,
+            no_research: true,
+            no_local_model: false,
+            needs_search_key: false,
+            spec: ask_spec(),
+        },
     ];
     // 作業の道具（work::assist）は、まとめて作った仕様から名前で選ぶ
     let assist = crate::work::assist::tool_specs();
@@ -153,6 +167,67 @@ pub fn catalog() -> Vec<ToolDef> {
         });
     }
     out
+}
+
+fn ask_spec() -> Value {
+    json!({ "type": "function", "function": {
+        "name": ASK,
+        "description": "持ち主に選択肢つきで 1 問だけ聞き、答えが来るまで待つ。頼みがあいまいで、決めつけると外れそうなときだけ使う（聞かなくても分かることは聞かない）。答えは画面のボタン・Vega・声で返ってくる。",
+        "parameters": { "type": "object", "properties": {
+            "question": { "type": "string", "description": "聞くこと（1 文。短く）" },
+            "options": { "type": "array", "items": { "type": "string" }, "minItems": 2, "maxItems": 4, "description": "選択肢（2〜4 個。それぞれ 20 文字くらいまで）" }
+        }, "required": ["question", "options"] }
+    } })
+}
+
+/// ask の引数を読む（問い・選択肢 2〜4 個。空・重なり・長すぎるものは断る）
+pub fn parse_ask(arguments: &str) -> Result<(String, Vec<String>), String> {
+    let v: Value = serde_json::from_str(arguments).map_err(|_| "引数が JSON ではありません".to_string())?;
+    let question = v["question"].as_str().unwrap_or_default().trim().to_string();
+    if question.is_empty() {
+        return Err("question が空です".into());
+    }
+    let mut options: Vec<String> = Vec::new();
+    for o in v["options"].as_array().into_iter().flatten() {
+        let o = o.as_str().unwrap_or_default().trim();
+        if o.is_empty() || options.iter().any(|x| x == o) {
+            continue;
+        }
+        options.push(o.chars().take(40).collect());
+    }
+    if !(2..=4).contains(&options.len()) {
+        return Err("options は 2〜4 個にしてください".into());
+    }
+    Ok((question.chars().take(200).collect(), options))
+}
+
+/// 持ち主に聞いて、答えを待つ（画面・Vega・声）。待つ長さを過ぎたら「答えなし」
+async fn ask(app: &Shared, arguments: &str, tx: &mpsc::Sender<Event>) -> String {
+    let (question, options) = match parse_ask(arguments) {
+        Ok(x) => x,
+        Err(e) => return json!({ "error": e }).to_string(),
+    };
+    let id = crate::new_id();
+    let rx = app.ask_choice(&id);
+    if tx
+        .send(Event::Ask {
+            id: id.clone(),
+            question,
+            options,
+        })
+        .await
+        .is_err()
+    {
+        app.drop_choice(&id);
+        return json!({ "error": "画面に問いを出せませんでした" }).to_string();
+    }
+    match tokio::time::timeout(Duration::from_millis(ASK_MS), rx).await {
+        Ok(Ok(answer)) => json!({ "answer": answer }).to_string(),
+        _ => {
+            app.drop_choice(&id);
+            json!({ "answered": false, "note": "時間内に答えがありませんでした。決めつけずに、分かっている範囲で答えてください" }).to_string()
+        }
+    }
 }
 
 fn memory_add_spec() -> Value {
@@ -267,7 +342,11 @@ pub async fn run(
         );
     }
     let started = crate::now_ms();
-    let result = execute(app, name, arguments, local_chat, conversation_id).await;
+    let result = if name == ASK {
+        ask(app, arguments, tx).await
+    } else {
+        execute(app, name, arguments, local_chat, conversation_id).await
+    };
     let elapsed = (crate::now_ms() - started).max(0);
     let ok = !result.trim_start().starts_with("{\"error\"");
     let _ = app

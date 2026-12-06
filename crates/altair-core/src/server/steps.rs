@@ -23,3 +23,23 @@ pub async fn put(
     st.update_settings(|s| s.steps = steps.clone().clamped())?;
     Ok(Json(view(&st)))
 }
+
+/// あいまいな頼みは計画の前に 1 問だけ聞くか（T1。2026-12-06）
+pub async fn get_ask_first(_caller: Caller, State(st): State<Shared>) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({ "askFirst": st.settings().ask_first })))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskFirst {
+    ask_first: bool,
+}
+
+pub async fn put_ask_first(
+    _owner: Owner,
+    State(st): State<Shared>,
+    Json(b): Json<AskFirst>,
+) -> ApiResult<Json<Value>> {
+    let s = st.update_settings(|s| s.ask_first = b.ask_first)?;
+    Ok(Json(json!({ "askFirst": s.ask_first })))
+}

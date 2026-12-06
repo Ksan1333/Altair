@@ -89,6 +89,26 @@ impl Store {
         )?)
     }
 
+    /// 知らせ 1 つの種類・キー・題名・開く画面（問いの知らせに答えるとき）
+    pub fn notice_meta(&self, id: i64) -> Result<Option<(String, String, String, String)>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT kind, key, title, link FROM notifications WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?)
+    }
+
+    /// 問いの知らせに答えたことにする（同じキーの前の知らせも。読んだことにもする。状態を answered にし、選択肢を出さない）
+    pub fn answer_notice(&self, id: i64, at_ms: i64) -> Result<usize> {
+        Ok(self.conn().execute(
+            "UPDATE notifications SET read_ms = COALESCE(read_ms, ?1), state = 'answered' WHERE key = (SELECT key FROM notifications WHERE id = ?2)",
+            rusqlite::params![at_ms, id],
+        )?)
+    }
+
     /// 新しい順
     pub fn notices(&self, limit: i64) -> Result<Vec<Notice>> {
         let c = self.conn();

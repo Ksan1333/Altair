@@ -31,6 +31,11 @@ pub enum Ask {
         id: String,
         summary: String,
     },
+    /// 会話の道具 ask の問い（選択肢を声で答える。T1。2026-12-06）
+    Choice {
+        id: String,
+        options: Vec<String>,
+    },
 }
 
 impl Ask {
@@ -42,6 +47,7 @@ impl Ask {
             Ask::Commands { .. } => "commands",
             Ask::Merge { .. } => "merge",
             Ask::Tool { .. } => "tool",
+            Ask::Choice { .. } => "choice",
         }
     }
 }
@@ -190,6 +196,84 @@ pub fn still_open(app: &Shared, ask: &Ask) -> bool {
                 .is_some_and(|a| a.status == "pending")
         }),
         Ask::Tool { id, .. } => app.confirm_open(id),
+        Ask::Choice { id, .. } => app.choice_open(id),
+    }
+}
+
+/// ask の問いを読み上げる文
+pub fn choice_line(question: &str, options: &[String]) -> String {
+    format!("{question}　{}　のどれにしますか？", options.join("、"))
+}
+
+/// 声の答えから選択肢を選ぶ（選択肢の言葉を含む・「2 つ目」「最後」など）。決められなければ None
+pub fn pick(text: &str, options: &[String]) -> Option<usize> {
+    let norm = |s: &str| -> String {
+        s.chars()
+            .filter(|c| !c.is_whitespace() && !"、。！？!?・「」".contains(*c))
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let t = norm(text);
+    if t.is_empty() {
+        return None;
+    }
+    // 選択肢の言葉を含む（いちばん長く当たったもの。2 つが同じ長さで当たれば決めない）
+    let mut best: Option<(usize, usize)> = None;
+    let mut tie = false;
+    for (i, o) in options.iter().enumerate() {
+        let o = norm(o);
+        if o.is_empty() {
+            continue;
+        }
+        let hit = if t.contains(&o) {
+            o.chars().count()
+        } else if t.chars().count() >= 2 && o.contains(&t) {
+            t.chars().count()
+        } else {
+            0
+        };
+        if hit == 0 {
+            continue;
+        }
+        match best {
+            Some((_, n)) if n > hit => {}
+            Some((_, n)) if n == hit => tie = true,
+            _ => {
+                best = Some((i, hit));
+                tie = false;
+            }
+        }
+    }
+    if let (Some((i, _)), false) = (best, tie) {
+        return Some(i);
+    }
+    let ordinals: [&[&str]; 4] = [
+        &["1つ目", "一つ目", "ひとつめ", "1番", "一番目", "最初"],
+        &["2つ目", "二つ目", "ふたつめ", "2番", "二番"],
+        &["3つ目", "三つ目", "みっつめ", "3番", "三番"],
+        &["4つ目", "四つ目", "よっつめ", "4番", "四番"],
+    ];
+    if t.contains("最後") {
+        return options.len().checked_sub(1);
+    }
+    ordinals
+        .iter()
+        .take(options.len())
+        .position(|words| words.iter().any(|w| t.contains(&norm(w))))
+}
+
+/// ask への声の答え。選んだ選択肢を返して、読み上げる返事を返す
+pub fn answer_choice(app: &Shared, ask: &Ask, text: &str) -> String {
+    let Ask::Choice { id, options } = ask else {
+        return String::new();
+    };
+    let Some(i) = pick(text, options) else {
+        return "どれか分かりませんでした。画面で選んでください。".into();
+    };
+    if app.answer_choice(id, &options[i]) {
+        format!("{}ですね。", options[i])
+    } else {
+        "その問いには、もう答えてあります。".into()
     }
 }
 
@@ -368,6 +452,7 @@ pub async fn answer(app: &Shared, ask: &Ask, yes: bool) -> String {
                 "その確認は、もう終わっています。".into()
             }
         }
+        Ask::Choice { .. } => String::new(),
         Ask::Merge { task_id } => {
             if !yes {
                 return "取り込まずに置いておきます。".into();
@@ -487,5 +572,20 @@ mod tests {
         assert_eq!(yes_no("はい"), Some(true));
         assert_eq!(yes_no("いいえ"), Some(false));
         assert_eq!(yes_no("今日の天気は？"), None);
+    }
+
+    #[test]
+    fn 声で選択肢を選ぶ() {
+        let o: Vec<String> = ["今やる", "明日", "無視"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(pick("明日で", &o), Some(1));
+        assert_eq!(pick("今やる。", &o), Some(0));
+        assert_eq!(pick("最後のやつ", &o), Some(2));
+        assert_eq!(pick("2つ目", &o), Some(1));
+        assert_eq!(pick("天気は？", &o), None);
+        let p: Vec<String> = ["作業の一覧", "会話の一覧"].iter().map(|s| s.to_string()).collect();
+        // 「一覧」だけでは決めない
+        assert_eq!(pick("一覧", &p), None);
+        assert_eq!(pick("会話のほう", &p), None);
+        assert_eq!(pick("会話の一覧で", &p), Some(1));
     }
 }

@@ -551,7 +551,7 @@ fn 計画は最後のモデルの文を取り出す() {
         "1. README.md を変える\n2. 確かめる"
     );
     assert_eq!(last_assistant_text(&json!([])), "");
-    let p = plan_request(" README を直す ", "npm run check");
+    let p = plan_request(" README を直す ", "npm run check", false);
     assert!(
         p.contains("`npm run check` が通ること")
             && p.ends_with("README を直す")
@@ -1056,8 +1056,29 @@ fn 計画の_1_行目から解釈を取り出す() {
     );
     assert_eq!(interpretation_of("1. 変えるファイル\n2. 手順"), None);
     // 計画を頼む文に、解釈の頭・読むもの・質問の書き場所がある
-    let p = super::plan_request("ボタンを足す", "npm run check");
+    let p = super::plan_request("ボタンを足す", "npm run check", false);
     assert!(p.contains(INTERPRET_HEAD) && p.contains("AGENTS.md") && p.contains("質問"));
+    assert!(!p.contains("question の道具"));
+    // あいまいな頼みは、計画の前に 1 問だけ聞かせる
+    assert!(super::plan_request("いい感じに", "", true).starts_with(super::flow::ASK_FIRST));
+}
+
+#[test]
+fn あいまいな頼みは計画を省かず_先に聞く() {
+    use crate::settings::Settings;
+    assert!(super::vague_goal("直して"));
+    assert!(super::vague_goal("ホームの見た目をいい感じにしてほしい。色も含めて全体的に"));
+    assert!(!super::vague_goal("設定の画面に、データを書き出すボタンを足す"));
+    let mut s = Settings {
+        plan_first: false,
+        ..Default::default()
+    };
+    // 計画を省く設定でも、あいまいな頼みは聞くために計画を置く
+    assert!(super::plan_needed(&s, "直して", crate::opencode::config::DEFAULT_MODEL));
+    assert!(!super::plan_needed(&s, "設定の画面に、データを書き出すボタンを足す", crate::opencode::config::DEFAULT_MODEL));
+    // 聞く設定を切れば、今までどおり
+    s.ask_first = false;
+    assert!(!super::plan_needed(&s, "直して", crate::opencode::config::DEFAULT_MODEL));
 }
 
 #[tokio::test]

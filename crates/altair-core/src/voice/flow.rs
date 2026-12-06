@@ -167,7 +167,8 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
                 let text = text.trim().to_string();
                 // 物音・聞き違い・自分の声は捨てる（会話に入れない。黙って終える）
                 let answer = intent::answer_of(&text) != Answer::Other
-                    || super::ask::yes_no(&text).is_some();
+                    || super::ask::yes_no(&text).is_some()
+                    || matches!(hub.pending_ask(), Some(super::ask::Ask::Choice { options, .. }) if super::ask::pick(&text, &options).is_some());
                 if !text.is_empty()
                     && super::wake::is_noise(&text, &hub.prev_said(), logprob, req.follow, answer)
                 {
@@ -266,7 +267,13 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
     // 声で問いかけた承認（計画・コマンド・取り込み）への答えか（ask.rs）。
     // 「はい」だけで新しい会話を作らない：明示された会話か、いま続いている PC の声の会話があるときだけ残す（2026-12-02）
     let pending = hub.pending_ask().map(|a| {
-        let yes = super::ask::yes_no(&text);
+        // ask の問いは、選択肢のどれかを言えば答え（yes は「答えた」の印）
+        let yes = match &a {
+            super::ask::Ask::Choice { options, .. } => {
+                super::ask::pick(&text, options).map(|_| true)
+            }
+            _ => super::ask::yes_no(&text),
+        };
         let open = super::ask::still_open(app, &a);
         let t = hub.pending_ask_times().unwrap_or_default();
         let heard_at = crate::now_ms();
@@ -319,7 +326,11 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
             .await;
         // 画面で先に答えていたら、声では答えない
         let reply = if super::ask::still_open(app, &a) {
-            super::ask::answer(app, &a, yes).await
+            if matches!(a, super::ask::Ask::Choice { .. }) {
+                super::ask::answer_choice(app, &a, &text)
+            } else {
+                super::ask::answer(app, &a, yes).await
+            }
         } else {
             "それには、もう答えてあります。".to_string()
         };
@@ -549,6 +560,18 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
                 app.voice().announce(
                     format!("{summary}。実行してよいですか？"),
                     Some(crate::voice::ask::Ask::Tool { id, summary }),
+                );
+                continue;
+            }
+            // ask：画面と同じ問いを声でも聞く（選択肢のどれかを次のひとことで受ける）
+            Event::Ask {
+                id,
+                question,
+                options,
+            } => {
+                app.voice().announce(
+                    crate::voice::ask::choice_line(&question, &options),
+                    Some(crate::voice::ask::Ask::Choice { id, options }),
                 );
                 continue;
             }
