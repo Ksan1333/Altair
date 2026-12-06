@@ -12,8 +12,12 @@
     "artifact-libs": "node tools/artifact-libs.mjs"
   },
   "dependencies": {
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "react-markdown": "^10.1.0",
+    "rehype-highlight": "^7.0.2",
+    "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
     "@tailwindcss/browser": "^4.3.5",

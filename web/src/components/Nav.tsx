@@ -1,6 +1,7 @@
 // ナビ。PC は左の縦の一覧（幅 220px、いちばん下に設定）、Vega は下の 5 つのタブ（design-system.md「PC と Vega で分けること」）。
 import type { HomeLook } from "../lib/api";
 import { routeHash, type NavKey, type Route } from "../lib/route";
+import { BlackHole } from "./BlackHole";
 import { Icon, type IconName } from "./Icon";
 import { SideList } from "./SideList";
 
@@ -44,6 +45,11 @@ export function SideNav({ current, home, waiting, route }: { current: NavKey; ho
       <div className="nav-list">{items.map(link)}</div>
       <SideList route={route} />
       <div className="nav-list">{bottom.map(link)}</div>
+      {/* いちばん下のブラックホールから Deneb（完全ローカルの会話）へ（2026-12-07） */}
+      <div className="nav-deneb">
+        <BlackHole />
+        <span>Deneb</span>
+      </div>
     </nav>
   );
 }

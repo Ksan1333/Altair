@@ -2,21 +2,44 @@
   "compilerOptions": {
     "target": "ES2022",
     "useDefineForClassFields": true,
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "module": "ESNext",
     "skipLibCheck": true,
-
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,
     "jsx": "react-jsx",
-
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "noFallthroughCasesInSwitch": true
+    "noFallthroughCasesInSwitch": true,
+    "paths": {
+      "@tauri-apps/api/core": [
+        "./web/deneb/shim/core.ts"
+      ],
+      "@tauri-apps/api/event": [
+        "./web/deneb/shim/event.ts"
+      ],
+      "@tauri-apps/api/webview": [
+        "./web/deneb/shim/webview.ts"
+      ],
+      "@tauri-apps/api/window": [
+        "./web/deneb/shim/window.ts"
+      ],
+      "@tauri-apps/plugin-dialog": [
+        "./web/deneb/shim/dialog.ts"
+      ]
+    }
   },
-  "include": ["web/src", "vite.config.ts"]
+  "include": [
+    "web/src",
+    "web/deneb",
+    "vite.config.ts"
+  ]
 }

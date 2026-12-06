@@ -71,6 +71,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         out["tailscaleLogin"] = json!(SAMPLE_LOGIN);
     }
     let state = AppState::new(store, settings, Some(settings_path), Some(key.clone()));
+    // Deneb も渡したフォルダーの中に作る（本物の Deneb のデータは開かない）
+    state.use_deneb_dir(dir.join("deneb"));
     // 試し撮りでは本物の資格情報マネージャーに触れない（見本では架空の鍵が 1 つ入っている形）
     let keys = std::sync::Arc::new(altair_core::keys::MemoryStore::default());
     if sample {

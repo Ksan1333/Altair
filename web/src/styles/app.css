@@ -568,17 +568,6 @@ a.sb-item:hover {
   top: var(--space-6);
   margin-top: var(--space-6);
 }
-/* 項目の名前の下（エージェントの下）にブラックホール（鍵の置き場） */
-.settings-keys {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-1);
-  margin-top: var(--space-6);
-  width: max-content;
-  padding-left: var(--space-4);
-  font-size: var(--text-caption);
-}
 .app.pc .settings-toc {
   flex-direction: column;
   gap: 0;
@@ -2263,7 +2252,20 @@ code.select {
   accent-color: var(--accent);
 }
 
-/* ---------- ブラックホール（設定の画面） ---------- */
+/* ---------- ブラックホール（サイドバーのいちばん下。Deneb への入口。2026-12-07） ---------- */
+.nav-deneb {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  font-size: var(--text-caption);
+  color: var(--sub);
+}
+.nav-deneb .blackhole,
+.nav-deneb .blackhole canvas {
+  width: 40px;
+  height: 40px;
+}
 .blackhole {
   flex: none;
   width: 56px;
@@ -2293,14 +2295,6 @@ code.select {
     transform: none;
   }
 }
-[data-surface="vega"] .page-head .blackhole {
-  position: absolute;
-  top: var(--space-3);
-  right: var(--space-3);
-}
-[data-surface="vega"] .page-head {
-  position: relative;
-}
 .void {
   position: fixed;
   inset: 0;
@@ -2328,29 +2322,7 @@ code.select {
   height: 100%;
   display: block;
 }
-/* 鍵の置き場（ブラックホールの向こう） */
-.vault {
-  position: absolute;
-  left: var(--space-5);
-  top: var(--space-5);
-  width: 380px;
-  max-height: calc(100% - var(--space-5) * 2);
-  overflow: auto;
-  padding: var(--space-4);
-  color: var(--void-text);
-  background: var(--void-base);
-  border: 1px solid var(--void-line);
-  border-radius: var(--radius-surface);
-  font-size: var(--text-caption);
-}
-.vault h2 {
-  margin: 0 0 var(--space-2);
-  font-size: var(--text-body);
-  color: var(--void-star);
-}
-.vault p {
-  margin: 0 0 var(--space-3);
-}
+/* 鍵の置き場（2026-12-07 から設定の 1 節。ただの置き場） */
 .vault ul {
   list-style: none;
   margin: 0;
@@ -2358,28 +2330,34 @@ code.select {
 }
 .vault li {
   padding: var(--space-3) 0;
-  border-top: 1px solid var(--void-line);
+  border-top: 1px solid var(--line);
 }
 .vault-head {
   display: flex;
   justify-content: space-between;
   gap: var(--space-2);
-  color: var(--void-star);
   font-weight: 700;
 }
 .vault-set {
-  color: var(--void-ring);
+  color: var(--good);
   font-weight: 400;
 }
 .vault-unset {
+  color: var(--sub);
   font-weight: 400;
 }
 .vault .vault-hint {
   margin: var(--space-1) 0 var(--space-2);
+  color: var(--sub);
+  font-size: var(--text-caption);
 }
 .vault-row {
   display: flex;
   gap: var(--space-2);
+}
+.vault-row input {
+  flex: 1;
+  min-width: 0;
 }
 .vault-auto {
   display: flex;
@@ -2387,64 +2365,6 @@ code.select {
   align-items: flex-start;
   gap: var(--space-2);
   margin-top: var(--space-3);
-}
-.vault input {
-  flex: 1;
-  min-width: 0;
-  height: 36px;
-  padding: 0 var(--space-2);
-  font: inherit;
-  color: var(--void-star);
-  background: var(--void-base);
-  border: 1px solid var(--void-text);
-  border-radius: var(--radius-control);
-}
-.vault input::placeholder {
-  color: var(--void-text);
-}
-.vault button {
-  height: 36px;
-  padding: 0 var(--space-3);
-  font: inherit;
-  color: var(--void-text);
-  background: var(--void-base);
-  border: 1px solid var(--void-text);
-  border-radius: var(--radius-control);
-  cursor: pointer;
-}
-.vault button:hover {
-  color: var(--void-base);
-  background: var(--void-text);
-}
-[data-surface="vega"] .vault {
-  left: var(--space-3);
-  right: var(--space-3);
-  top: auto;
-  bottom: var(--space-3);
-  width: auto;
-  max-height: 45%;
-}
-[data-surface="vega"] .vault input,
-[data-surface="vega"] .vault button {
-  height: 48px;
-}
-.void-back {
-  position: absolute;
-  top: var(--space-4);
-  right: var(--space-4);
-  min-width: 72px;
-  height: 48px;
-  padding: 0 var(--space-4);
-  font: inherit;
-  color: var(--void-text);
-  background: var(--void-base);
-  border: 1px solid var(--void-text);
-  border-radius: var(--radius-control);
-  cursor: pointer;
-}
-.void-back:hover {
-  color: var(--void-base);
-  background: var(--void-text);
 }
 @media (prefers-reduced-motion: reduce) {
   .blackhole,

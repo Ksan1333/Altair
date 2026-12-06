@@ -1,0 +1,28 @@
+[package]
+name = "deneb-core"
+description = "Deneb の中核ロジック（推論エンジン連携、保存、VRAM判定、ベンチマーク）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["process", "io-util"] }
+tokio-util.workspace = true
+reqwest.workspace = true
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+async-trait = "0.1"
+futures-util = "0.3"
+uuid = { version = "1", features = ["v7"] }
+argon2 = { version = "0.5", features = ["std"] }
+password-hash = { version = "0.5", features = ["getrandom"] }
+url = "2"
+encoding_rs = "0.8"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["net", "io-util", "macros", "rt-multi-thread", "time", "sync"] }

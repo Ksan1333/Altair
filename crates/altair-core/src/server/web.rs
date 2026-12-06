@@ -31,6 +31,8 @@ pub async fn static_handler(method: Method, uri: Uri) -> Response {
     }
     let path = uri.path().trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
+    // Deneb のページ（/deneb・/deneb/〜）は web/deneb/index.html
+    let path = super::deneb::page_path(path).unwrap_or(path);
     let (file, name) = match Assets::get(path) {
         Some(f) => (f, path),
         // 拡張子のない道は画面の中の移動とみなし、index.html を返す

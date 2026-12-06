@@ -1,0 +1,101 @@
+/* 窓のいちばん上の帯（TitleBar.tsx）。Ksan1333 の PC アプリで共通の形。
+   色は各アプリのテーマで --tb-bg（地）・--tb-fg（文字）・--tb-muted（窓が裏にあるときの文字）を決める。 */
+:root {
+  --titlebar-h: 40px;
+}
+
+.ksan-titlebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  /* 暗い幕を出しているあいだも、窓を動かす・閉じるができるように、いちばん上に置く */
+  z-index: 10000;
+  height: var(--titlebar-h);
+  display: flex;
+  align-items: center;
+  padding-left: 12px;
+  background: var(--tb-bg);
+  color: var(--tb-fg);
+  font-size: 13px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ksan-titlebar.inactive .ksan-tb-brand,
+.ksan-titlebar.inactive .ksan-tb-ctl:not(:hover) {
+  color: var(--tb-muted);
+}
+
+.ksan-tb-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+
+.ksan-tb-logo {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.ksan-tb-logo img,
+.ksan-tb-logo svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+.ksan-tb-name {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ksan-tb-controls {
+  display: flex;
+  align-self: stretch;
+  flex: none;
+}
+
+.ksan-tb-ctl {
+  width: 46px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--tb-fg);
+  display: grid;
+  place-items: center;
+  cursor: default;
+}
+
+.ksan-tb-ctl:hover {
+  background: color-mix(in srgb, var(--tb-fg) 10%, transparent);
+}
+
+.ksan-tb-ctl:active {
+  background: color-mix(in srgb, var(--tb-fg) 18%, transparent);
+}
+
+.ksan-tb-ctl.close:hover {
+  background: #c42b1c;
+  color: #fff;
+}
+
+.ksan-tb-ctl.close:active {
+  background: #b0271a;
+  color: #fff;
+}
+
+.ksan-tb-ctl:focus-visible {
+  outline: 2px solid var(--tb-fg);
+  outline-offset: -2px;
+}

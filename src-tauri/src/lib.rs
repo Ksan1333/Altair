@@ -324,6 +324,8 @@ fn stop_server(app: &AppHandle) {
         return;
     };
     tauri::async_runtime::block_on(ctx.state.voice().engines.stop_all());
+    // Deneb（統合した完全ローカルの会話）が起こした Ollama も止める
+    ctx.state.deneb_shutdown();
     // 先に OpenCode（とその子）を止め、次に中継を止める（流している途中の答えは少しだけ待つ）
     if let Some(oc) = ctx.state.opencode() {
         tauri::async_runtime::block_on(oc.stop());

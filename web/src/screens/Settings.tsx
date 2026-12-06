@@ -2,7 +2,7 @@
 // （2026-12-02 ユーザーの希望「設定が見にくい。1 ページにまとめるとか」）。項目ごとに枠で囲む（同じ日「どの設定か分かりにくい」）。
 // 知らせは別の画面（#/notices。ナビの設定の上）。Vega では声の項目を出さない（Vega の押して話すはやめた）。ペアリングの番号・tailscale serve・リポジトリの登録は PC の窓だけ。
 import { useEffect, useRef, useState, type ComponentType, type FormEvent } from "react";
-import { BlackHole } from "../components/BlackHole";
+import { KeysSettings } from "../components/BlackHole";
 import { useToast } from "../components/Toast";
 import { api, type AppIcon, type HomeLook, type Look, type ThemeSetting } from "../lib/api";
 import { ago } from "../lib/format";
@@ -22,6 +22,7 @@ const SECTIONS: { key: SettingsSection; label: string }[] = [
   { key: "agent", label: "エージェント" },
   { key: "models", label: "モデル" },
   { key: "tools", label: "道具" },
+  { key: "keys", label: "鍵の置き場" },
 ];
 
 const BODIES: Record<SettingsSection, ComponentType> = {
@@ -31,6 +32,7 @@ const BODIES: Record<SettingsSection, ComponentType> = {
   agent: AgentSettings,
   models: ModelSettings,
   tools: ToolsSettings,
+  keys: KeysSettings,
 };
 
 /** 項目の場所（ページの中の印） */
@@ -38,7 +40,8 @@ const anchor = (s: SettingsSection) => `set-${s}`;
 
 export function Settings({ section }: { section?: SettingsSection }) {
   const live = useLive();
-  const sections = live.vega ? SECTIONS.filter((s) => s.key !== "voice") : SECTIONS;
+  // 鍵の置き場は PC の窓だけ（鍵を入れられるのは持ち主の窓から）
+  const sections = live.vega ? SECTIONS.filter((s) => s.key !== "voice" && s.key !== "keys") : SECTIONS;
   const [current, setCurrent] = useState<SettingsSection>(section ?? "look");
   const jump = (s: SettingsSection) => document.getElementById(anchor(s))?.scrollIntoView({ block: "start", behavior: "smooth" });
 
@@ -84,9 +87,8 @@ export function Settings({ section }: { section?: SettingsSection }) {
     <div className="page settings-page">
       <header className="page-head">
         <h1>設定</h1>
-        {live.vega && <BlackHole />}
       </header>
-      {/* PC は項目の名前とブラックホールを左に止めておく（動かしても見える。2026-12-02 ユーザーの希望「スクロールすると消える」） */}
+      {/* PC は項目の名前を左に止めておく（動かしても見える。2026-12-02 ユーザーの希望「スクロールすると消える」） */}
       <aside className="settings-side">
       <nav className="tabs-inline settings-toc" aria-label="設定の項目">
         {sections.map((s) => (
@@ -106,12 +108,6 @@ export function Settings({ section }: { section?: SettingsSection }) {
           </a>
         ))}
       </nav>
-      {!live.vega && (
-        <div className="settings-keys">
-          <BlackHole />
-          <span>鍵の置き場</span>
-        </div>
-      )}
       </aside>
       <div className="settings-body">
       {sections.map((s) => {

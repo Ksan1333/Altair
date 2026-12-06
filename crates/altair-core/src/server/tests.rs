@@ -2004,3 +2004,102 @@ async fn フォルダーを選んで頼めるのはpcの窓からだけ() {
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
 }
+
+#[tokio::test]
+async fn deneb_はpcの窓からだけ_命令の答えを1行ずつ流す() {
+    let st = state();
+    // 試験では本物の Deneb のデータに触れない（一時フォルダーに作る）
+    let dir = tempfile::tempdir().unwrap();
+    st.use_deneb_dir(dir.path().join("deneb"));
+    st.set_tailscale_login(Some(LOGIN.into()));
+    let args = || Body::from(json!({ "model": "qwen3:8b" }).to_string());
+    let (s, h, bytes) = send_raw(
+        &st,
+        LOOPBACK,
+        json_req("POST", "/api/deneb/invoke/conv_create", &owner_cookie()),
+        args(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(h[header::CONTENT_TYPE], "text/event-stream");
+    let lines: Vec<Value> = String::from_utf8(bytes)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert!(lines.last().unwrap()["ok"]["id"].is_string(), "{lines:?}");
+    // 失敗は err の行で返す
+    let (_, _, bytes) = send_raw(
+        &st,
+        LOOPBACK,
+        json_req("POST", "/api/deneb/invoke/conv_get", &owner_cookie()),
+        Body::from("{}"),
+    )
+    .await;
+    let last: Value =
+        serde_json::from_str(String::from_utf8(bytes).unwrap().lines().last().unwrap()).unwrap();
+    assert!(last["err"].is_string(), "{last}");
+    // 知らない命令は 404
+    let (s, _, _) = send(
+        &st,
+        LOOPBACK,
+        json_req("POST", "/api/deneb/invoke/no_such", &owner_cookie()),
+        Body::from("{}"),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    // Vega（ペアリングした端末）からは断る
+    let token = auth::new_secret();
+    st.store
+        .add_device("[端末名]", &auth::hash_secret(&token))
+        .unwrap();
+    let vega = json_req(
+        "POST",
+        "/api/deneb/invoke/conv_list",
+        &format!("{TOKEN_COOKIE}={token}"),
+    )
+    .header(TS_LOGIN_HEADER, LOGIN);
+    assert_eq!(
+        send(&st, LOOPBACK, vega, Body::from("{}")).await.0,
+        StatusCode::FORBIDDEN
+    );
+    // x-altair のヘッダーがなければ断る（他のサイトからのなりすまし）
+    let no_csrf = Request::builder()
+        .method("POST")
+        .uri("/api/deneb/invoke/conv_list")
+        .header(header::COOKIE, owner_cookie())
+        .header(header::CONTENT_TYPE, "application/json");
+    assert_eq!(
+        send(&st, LOOPBACK, no_csrf, Body::from("{}")).await.0,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+async fn deneb_のページと落としたファイルの名前() {
+    assert_eq!(deneb::page_path("deneb"), Some("deneb/index.html"));
+    assert_eq!(deneb::page_path("deneb/chat"), Some("deneb/index.html"));
+    assert_eq!(deneb::page_path("deneb/assets/a.js"), None);
+    assert_eq!(deneb::page_path("denebx"), None);
+    assert_eq!(deneb::safe_name(r"..\..\Windows\a.txt"), "a.txt");
+    assert_eq!(deneb::safe_name("x/y:z?.png"), "yz.png");
+    assert_eq!(deneb::safe_name(".."), "file");
+    let st = state();
+    let (s, _, j) = send(
+        &st,
+        LOOPBACK,
+        json_req(
+            "POST",
+            "/api/deneb/drop?name=%E3%83%A1%E3%83%A2.txt",
+            &owner_cookie(),
+        )
+        .header(header::CONTENT_TYPE, "application/octet-stream"),
+        Body::from("hello"),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let p = std::path::PathBuf::from(j["paths"][0].as_str().unwrap());
+    assert!(p.ends_with("メモ.txt"));
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "hello");
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+}

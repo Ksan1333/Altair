@@ -240,8 +240,11 @@ shots.push({ name: "pc-settings-agent-end", vega: false, size: PC, look: { home:
 shots.push({ name: "vega-settings-agent-end", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/settings/agent", end: true });
 // 設定の画面のブラックホールを押して、向こうの宇宙を開いたところ（明るい表示でも暗い宇宙）
 shots.push({ name: "pc-settings-look-light", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/settings/look" });
-shots.push({ name: "pc-settings-void", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/settings/look", click: ".blackhole" });
-shots.push({ name: "vega-settings-void", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/look", click: ".blackhole" });
+// サイドバーのいちばん下のブラックホールから Deneb（2026-12-07 に統合）へ。Deneb の画面は /deneb/（データは dev_server のフォルダーの中）
+shots.push({ name: "pc-deneb-enter", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", eval: "document.querySelector('.nav-deneb .blackhole')?.click()", wait: 450 });
+for (const [screen, label] of [["chat", "チャット"], ["compare", "比較"], ["memory", "メモリ"], ["models", "モデル"], ["presets", "プリセット"], ["bench", "ベンチ"], ["settings", "設定"]]) {
+  shots.push({ name: `pc-deneb-${screen}`, vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "deneb/", eval: `[...document.querySelectorAll('.rail-item')].find((b) => b.textContent.includes(${JSON.stringify(label)}))?.click()`, wait: 1200 });
+}
 for (const [name, hash, home] of [["work", "#/work", "simple"], ["work-detail", "#/work-detail", "simple"], ["chat", "#/chat-detail", "sky"], ["home-sky", "#/", "sky"], ["home-simple", "#/", "simple"]]) {
   shots.push({ name: `pc-wide-${name}`, vega: false, size: WIDE, look: { home, icon: "B", theme: "dark" }, hash });
 }
@@ -258,7 +261,7 @@ shots.push({ name: "pc-settings-tools", vega: false, size: PC, look: { home: "sk
 // 左のナビの会話と作業の一覧（2026-12-06）。狭い窓・明るい表示・シンプル
 shots.push({ name: "pc960-side-light", vega: false, size: { w: 960, h: 800 }, look: { home: "simple", icon: "A", theme: "light" }, hash: "#/chat-detail", wait: 1500 });
 // 鍵の置き場（PC の窓だけ。ブラックホールを押して開く）。鍵ごとのサイトへのリンク（2026-12-06）
-shots.push({ name: "pc-settings-keys", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings", eval: "document.querySelector('.blackhole')?.click(); setTimeout(() => document.querySelector('.vault')?.scrollIntoView(), 1200)", wait: 2500 });
+shots.push({ name: "pc-settings-keys", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/keys", wait: 800, eval: "document.getElementById('set-keys')?.scrollIntoView()" });
 shots.push({ name: "vega-settings-models", vega: true, size: PHONE, look: { home: "simple", icon: "C", theme: "light" }, hash: "#/settings/models", wait: 1500 });
 // 詳しい画面の「変えたファイル」タブ（2026-12-04：push 済みなら上に「GitHub で差分を見る」を出す）
 shots.push({ name: "pc-work-files", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work-detail", eval: "[...document.querySelectorAll('[role=tab]')].find((b) => b.textContent.includes('変えたファイル'))?.click()", wait: 1200 });

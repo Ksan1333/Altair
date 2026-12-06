@@ -1,11 +1,10 @@
-// 設定の画面に現れるブラックホール（design-system.md の「ブラックホール」）。鍵の置き場：押すと、ブラックホールの向こうの歪んだ宇宙を
-// 画面いっぱいに開き、API の鍵をそこへ落とす。入れた鍵は二度と出てこない。開いている間はセイレーンの歌を流す（設定の BGM が入っているときだけ。流す間は BGM を止める）。
-// 閉じるのは「戻る」・Esc・もう一度ブラックホールの中心を押す。
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
+// サイドバーのいちばん下のブラックホール（design-system.md の「ブラックホール」）。押すと、ブラックホールの向こうの歪んだ宇宙を
+// 画面いっぱいに開いて、その先の Deneb（完全ローカルの会話。2026-12-07 に統合）へ移る。PC の窓だけ（Vega には出さない）。
+// 鍵の置き場は、2026-12-07 から設定の「鍵の置き場」の節（KeysSettings。ただの置き場）。
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { api } from "../lib/api";
-import { startVoid, type VoidHandle } from "../lib/blackhole";
+import { startVoid } from "../lib/blackhole";
 import { useLive } from "../lib/live";
-import { Siren } from "../lib/siren";
 import { useToast } from "./Toast";
 
 /** 小さなブラックホール（押せる）。黒い円・光子の輪・回る円盤の線 */
@@ -64,10 +63,9 @@ function drawMini(c: HTMLCanvasElement, t: number) {
 
 export function BlackHole() {
   const live = useLive();
-  const [open, setOpen] = useState(false);
+  const [from, setFrom] = useState<{ x: number; y: number } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const mini = useRef<HTMLCanvasElement>(null);
-  const from = useRef({ x: 0, y: 0 });
   const motion = live.look.motion;
 
   // 小さなブラックホールの円盤をゆっくり回す
@@ -92,96 +90,39 @@ export function BlackHole() {
     return () => cancelAnimationFrame(raf);
   }, [motion]);
 
-  const show = () => {
+  // 押したら向こうの宇宙を開き、開き終わったら Deneb のページへ（動きを止めている設定ならすぐ）
+  const enter = () => {
+    const reduce = !motion || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduce) {
+      window.location.assign("/deneb/");
+      return;
+    }
     const r = button.current?.getBoundingClientRect();
-    if (r) from.current = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    setOpen(true);
-  };
-  const close = () => {
-    setOpen(false);
-    window.setTimeout(() => button.current?.focus(), 0);
+    setFrom(r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : { x: 0, y: window.innerHeight });
+    window.setTimeout(() => window.location.assign("/deneb/"), 900);
   };
 
   return (
     <>
-      <button ref={button} type="button" className="blackhole" onClick={show} aria-label="ブラックホールをのぞく" title="ブラックホールをのぞく">
+      <button ref={button} type="button" className="blackhole" onClick={enter} aria-label="Deneb を開く（完全ローカルの会話）" title="Deneb（完全ローカルの会話）">
         <canvas ref={mini} aria-hidden="true" />
       </button>
-      {open && <VoidView onClose={close} from={from.current} moving={motion} sound={live.look.sound} volume={live.look.volume} owner={!live.vega} />}
+      {from && <VoidView from={from} moving={motion} />}
     </>
   );
 }
 
-function VoidView({ onClose, from, moving, sound, volume, owner }: { onClose: () => void; from: { x: number; y: number }; moving: boolean; sound: boolean; volume: number; owner: boolean }) {
+/** 向こうの宇宙（Deneb へ移るまでの短い間だけ出す） */
+function VoidView({ from, moving }: { from: { x: number; y: number }; moving: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const handle = useRef<VoidHandle | null>(null);
-  const back = useRef<HTMLButtonElement>(null);
-  const vol = useRef(volume);
-  vol.current = volume;
-
   useEffect(() => {
     if (!canvas.current) return;
     const h = startVoid(canvas.current, moving);
-    handle.current = h;
-    back.current?.focus();
-    return () => {
-      h.stop();
-      handle.current = null;
-    };
+    return () => h.stop();
   }, [moving]);
-
-  // 歌：流す間は BGM を止める（useAmbience が altair:siren を聞く）
-  useEffect(() => {
-    if (!sound || vol.current <= 0) return;
-    const s = new Siren();
-    s.play(vol.current);
-    window.dispatchEvent(new CustomEvent("altair:siren", { detail: true }));
-    return () => {
-      s.stop();
-      window.dispatchEvent(new CustomEvent("altair:siren", { detail: false }));
-    };
-  }, [sound]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  // 中心（影）を押しても閉じる
-  const onCanvas = (e: MouseEvent<HTMLCanvasElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    const d = Math.hypot(e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2);
-    if (d < Math.min(r.width, r.height) * 0.16) onClose();
-  };
-
-  // 鍵を落とした所（画面の座標）から、光の粒を影へ
-  const swallow = (el: Element) => {
-    const c = canvas.current;
-    if (!c) return;
-    const a = el.getBoundingClientRect();
-    const b = c.getBoundingClientRect();
-    handle.current?.swallow(a.left + a.width / 2 - b.left, a.top + a.height / 2 - b.top);
-  };
-
   return (
-    <div
-      className="void"
-      role="dialog"
-      aria-modal="true"
-      aria-label="ブラックホールの向こう（鍵の置き場）"
-      style={{ "--from-x": `${from.x}px`, "--from-y": `${from.y}px` } as CSSProperties}
-    >
-      <canvas ref={canvas} className="void-canvas" onClick={onCanvas} aria-hidden="true" />
-      <KeyVault owner={owner} onSwallow={swallow} />
-      <button ref={back} type="button" className="void-back" onClick={onClose}>
-        戻る
-      </button>
+    <div className="void" role="status" aria-label="Deneb へ移っています" style={{ "--from-x": `${from.x}px`, "--from-y": `${from.y}px` } as CSSProperties}>
+      <canvas ref={canvas} className="void-canvas" aria-hidden="true" />
     </div>
   );
 }
@@ -194,8 +135,9 @@ interface KeyInfo {
   set: boolean;
 }
 
-/** 鍵の置き場：入れた鍵は二度と出てこない（画面にも出さない）。入れる・消す・入っているかだけ */
-function KeyVault({ owner, onSwallow }: { owner: boolean; onSwallow: (el: Element) => void }) {
+/** 設定の「鍵の置き場」：入れた鍵は二度と出てこない（画面にも出さない）。入れる・消す・入っているかだけ。PC の窓だけ */
+export function KeysSettings() {
+  const owner = !useLive().vega;
   const [keys, setKeys] = useState<KeyInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const toast = useToast();
@@ -208,12 +150,7 @@ function KeyVault({ owner, onSwallow }: { owner: boolean; onSwallow: (el: Elemen
   }, [owner]);
 
   if (!owner) {
-    return (
-      <section className="vault">
-        <h2>鍵の置き場</h2>
-        <p>Altair が使う API の鍵は、このブラックホールに落とします。入れた鍵は二度と出てきません。鍵を入れられるのは PC の窓からだけです。</p>
-      </section>
-    );
+    return <p className="sub">鍵を入れられるのは PC の窓からだけです。</p>;
   }
 
   const drop = async (k: KeyInfo, input: HTMLInputElement) => {
@@ -221,10 +158,9 @@ function KeyVault({ owner, onSwallow }: { owner: boolean; onSwallow: (el: Elemen
     if (!value.trim()) return;
     try {
       await api(`/api/keys/${k.name}`, { method: "PUT", body: { value } });
-      onSwallow(input);
       input.value = "";
       setKeys((ks) => ks?.map((x) => (x.name === k.name ? { ...x, set: true } : x)) ?? ks);
-      toast({ text: `${k.label}をブラックホールに落としました` });
+      toast({ text: `${k.label}を入れました` });
     } catch (e) {
       toast({ text: (e as Error).message });
     }
@@ -255,9 +191,8 @@ function KeyVault({ owner, onSwallow }: { owner: boolean; onSwallow: (el: Elemen
   };
 
   return (
-    <section className="vault" aria-labelledby="vault-title">
-      <h2 id="vault-title">鍵の置き場</h2>
-      <p>API の鍵は、このブラックホールに落とします。入れた鍵は二度と出てきません（画面にも出しません）。Altair がモデルを呼ぶときだけ、Windows の資格情報マネージャーから中で使います。</p>
+    <div className="vault">
+      <p className="sub">API の鍵は Windows の資格情報マネージャーに入れます。入れた鍵は二度と出てきません（画面にも出しません）。Altair がモデルを呼ぶときだけ、中で使います。</p>
       {error && <p className="error">{error}</p>}
       <ul>
         {keys?.map((k) => (
@@ -286,9 +221,9 @@ function KeyVault({ owner, onSwallow }: { owner: boolean; onSwallow: (el: Elemen
               </p>
               <div className="vault-row">
                 <input id={`key-${k.name}`} name="value" type="password" autoComplete="off" spellCheck={false} placeholder={k.set ? "入れ直すときだけ貼る" : "ここに貼る"} />
-                <button type="submit">落とす</button>
+                <button type="submit" className="btn primary">入れる</button>
                 {k.set && (
-                  <button type="button" onClick={() => void remove(k)}>
+                  <button type="button" className="btn" onClick={() => void remove(k)}>
                     消す
                   </button>
                 )}
@@ -297,7 +232,7 @@ function KeyVault({ owner, onSwallow }: { owner: boolean; onSwallow: (el: Elemen
             {k.name === "work-user" && (
               <div className="vault-auto">
                 <p className="vault-hint">合言葉を覚えなくても、Altair が用意できます。押すと Windows の「管理者として変更を許すか」が 1 回出るので「はい」を押してください。Altair が長い合言葉を作ってここに入れ、作業用ユーザーを作ります（あれば合言葉を入れ直します）。</p>
-                <button type="button" onClick={() => void prepareWorkUser()} disabled={preparing}>
+                <button type="button" className="btn" onClick={() => void prepareWorkUser()} disabled={preparing}>
                   {preparing ? "管理者の確認を待っています…" : "作業用ユーザーを用意する"}
                 </button>
               </div>
@@ -305,6 +240,6 @@ function KeyVault({ owner, onSwallow }: { owner: boolean; onSwallow: (el: Elemen
           </li>
         ))}
       </ul>
-    </section>
+    </div>
   );
 }

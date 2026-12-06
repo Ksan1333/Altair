@@ -6,6 +6,7 @@ mod approvals;
 mod artifacts;
 pub mod auth;
 pub(crate) mod chat;
+pub(crate) mod deneb;
 mod error;
 mod keys;
 mod ksanhub;
@@ -99,6 +100,8 @@ pub struct AppState {
     /// GitHub から取ったコミットの差分（worktree を消したあとの作業。コミットは変わらないので覚えておく）
     github_compares:
         std::sync::Mutex<std::collections::HashMap<String, Vec<crate::github::GhFile>>>,
+    /// Deneb（完全ローカルの会話）。最初に使うときに開く（server/deneb.rs）
+    pub(crate) deneb: std::sync::OnceLock<std::result::Result<deneb_host::AppHandle, String>>,
 }
 
 pub type Shared = Arc<AppState>;
@@ -141,6 +144,7 @@ impl AppState {
             quit_hook: RwLock::new(None),
             memory_tick_busy: AtomicBool::new(false),
             github_compares: std::sync::Mutex::default(),
+            deneb: std::sync::OnceLock::new(),
         })
     }
 
@@ -429,6 +433,20 @@ impl AppState {
             .map(std::path::Path::to_path_buf)
     }
 
+    /// Altair を閉じるとき：Deneb を開いていれば、Deneb が起こした Ollama を止める
+    pub fn deneb_shutdown(&self) {
+        if let Some(Ok(app)) = self.deneb.get() {
+            deneb_host::shutdown(app);
+        }
+    }
+
+    /// Deneb のデータをこのフォルダーに置く（確かめ用のサーバー。本物の Deneb のデータを開かない）。最初に使う前に呼ぶ
+    pub fn use_deneb_dir(&self, dir: PathBuf) {
+        let _ = self
+            .deneb
+            .set(deneb_host::open(None, Some(dir), env!("CARGO_PKG_VERSION")));
+    }
+
     pub fn home(&self) -> Option<PathBuf> {
         self.home.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -536,6 +554,16 @@ pub fn router(state: Shared) -> Router {
         .route("/api/approvals/{id}/seen", post(approvals::seen))
         .route("/api/live", get(live::stream))
         .route("/api/window", post(window::act))
+        .route(
+            "/api/deneb/invoke/{cmd}",
+            post(deneb::invoke).layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
+        .route("/api/deneb/events", get(deneb::events))
+        .route("/api/deneb/dialog", post(deneb::dialog))
+        .route(
+            "/api/deneb/drop",
+            post(deneb::drop_file).layer(axum::extract::DefaultBodyLimit::max(deneb::DROP_MAX)),
+        )
         .route("/api/keys", get(keys::list))
         .route("/api/keys/{name}", put(keys::put).delete(keys::remove))
         .route("/api/work-user/setup", post(keys::setup_work_user))
