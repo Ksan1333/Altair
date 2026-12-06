@@ -10,6 +10,7 @@ import { clock, greeting, statusLabel, yen } from "../lib/format";
 import { RUNNING, useLive, visibleApprovals, waitingCount, type Live } from "../lib/live";
 import { routeHash } from "../lib/route";
 import type { Spend } from "../lib/types";
+import { constellations, DONE_DAYS, hash01, orbitPeriod, orbitRadii, type DoneTask } from "../lib/sky";
 import { useData } from "../lib/useData";
 import { RecentNotices } from "./Notices";
 
@@ -148,15 +149,6 @@ function arc(cx: number, cy: number, r: number, from: number, to: number): strin
   return `M${x1.toFixed(1)} ${y1.toFixed(1)}A${r} ${r} 0 ${large} 1 ${x2.toFixed(1)} ${y2.toFixed(1)}`;
 }
 
-/** from → to を時間の進む向き（時計回り）に結ぶ弧。日をまたいでも正しく引く */
-function arcFrom(cx: number, cy: number, r: number, from: number, to: number): string {
-  const span = (to - from + 24) % 24;
-  const [x1, y1] = polar(cx, cy, r, from);
-  const [x2, y2] = polar(cx, cy, r, to);
-  const large = span > 12 ? 1 : 0;
-  return `M${x1.toFixed(1)} ${y1.toFixed(1)}A${r} ${r} 0 ${large} 1 ${x2.toFixed(1)} ${y2.toFixed(1)}`;
-}
-
 /** 背景の小さな星（意味を持たせない。毎回同じ場所） */
 function bgStars(n: number, cx: number, cy: number, r: number): [number, number][] {
   let s = 7;
@@ -173,8 +165,6 @@ function bgStars(n: number, cx: number, cy: number, r: number): [number, number]
 interface Star {
   key: string;
   hour: number;
-  /** 動いている作業の始まりの時刻（弧を引く。予約・期限には無い） */
-  from?: number;
   kind: "running" | "wait" | "queued" | "due";
   name: string;
   note: string;
@@ -290,7 +280,7 @@ function useWindowSize() {
   return s;
 }
 
-function SkyDial({ stars, now, size, vega, motion }: { stars: Star[]; now: number; size: number; vega: boolean; motion: boolean }) {
+function SkyDial({ stars, done, now, size, vega, motion }: { stars: Star[]; done: DoneTask[]; now: number; size: number; vega: boolean; motion: boolean }) {
   const c = size / 2;
   // いちばん外は背景の星図と同じ細い円と、ゆっくり回る目盛りの点。その内側に時刻の環
   const orbit = c - 3;
@@ -303,25 +293,23 @@ function SkyDial({ stars, now, size, vega, motion }: { stars: Star[]; now: numbe
   const every = vega ? 3 : 2;
   const numR = (ringOuter + ringInner) / 2;
   const busyR = ringInner + 7;
-  // 動いている作業はいまの針の上に、半径を変えて並べる。名前は 1 つにまとめる
+  // 動いている作業は、まん中の太陽のまわりの軌道を回る星にする（2026-12-06。時刻の弧はやめた）。名前は 1 つにまとめる
   const live = stars.filter((s) => s.kind === "running" || s.kind === "wait");
   const bg = bgStars(vega ? 40 : 70, c, c, disc);
   const mic = vega ? 36 : 48;
   const hand: [number, number][] = [];
   for (let r = mic; r < ringOuter; r += 6) hand.push(polar(c, c, r, h));
   const d: Dial = { c, disc, mic: mic + 8, hand, em: vega ? 13 : 14 };
-  const radii = [0.78, 0.68, 0.58, 0.5, 0.42];
-  let nowLabel = live.length === 1 ? cut(live[0].name, vega ? 7 : 10) : `動いている ${live.length} 件`;
-  let spot = live.length ? findSpot(d, h, nowLabel, "", 16, [], [0], radii) : null;
-  if (live.length && !spot) {
-    nowLabel = `${live.length} 件`;
-    spot = findSpot(d, h, nowLabel, "", 16, [], [0], radii);
-  }
-  const f0 = spot ? Math.hypot(spot.x - c, spot.y - c) / disc : 0.78;
-  const nowR = [f0, f0 - 0.14, f0 - 0.28].map((f) => disc * Math.max(f, 0.3));
-  const [lx, ly] = polar(c, c, nowR[0], h);
-  const nowLeft = spot ? spot.left : lx < c;
-  const placed = placeOthers(stars, h, d, vega, spot ? [spot.box] : []);
+  const shown = live.slice(0, 3);
+  const orbits = orbitRadii(shown.length, mic, disc);
+  const nowLabel = live.length === 1 ? cut(live[0].name, vega ? 8 : 12) : `動いている ${live.length} 件`;
+  const labelY = c + (orbits[orbits.length - 1] ?? mic) + 18;
+  const nowBox = labelBox(c, labelY, nowLabel, "", false, 0, d.em);
+  const nowTaken: Box[] = live.length ? [{ ...nowBox, x1: c - (nowBox.x2 - nowBox.x1) / 2, x2: c + (nowBox.x2 - nowBox.x1) / 2 }] : [];
+  // 終わった作業は、リポジトリごとの星座として円盤の外側に残す（2026-12-06）
+  const skies = constellations(done, c, disc, vega ? 3 : 4, vega ? 5 : 8);
+  const skyTaken: Box[] = skies.flatMap((k) => k.stars.map((s) => ({ x1: s.x - 5, y1: s.y - 5, x2: s.x + 5, y2: s.y + 5 })));
+  const placed = placeOthers(stars, h, d, vega, [...nowTaken, ...skyTaken]);
 
   return (
     <svg className="dial" width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`今日の空。いまは ${clock(now)}。動いている作業 ${live.length} 件、ほかの予定 ${placed.length} 件`}>
@@ -385,19 +373,44 @@ function SkyDial({ stars, now, size, vega, motion }: { stars: Star[]; now: numbe
           </>
         );
       })()}
-      {live.slice(0, 3).map((s, i) => {
-        const r = nowR[i];
-        const [x, y] = polar(c, c, r, h);
+      {/* 終わった作業の星座（リポジトリごと。終わった順に星座線で結ぶ） */}
+      {skies.map((k) => (
+        <g key={k.repo} className="dial-const">
+          {k.stars.length > 1 && <polyline points={k.stars.map((s) => `${s.x.toFixed(1)},${s.y.toFixed(1)}`).join(" ")} className="dial-const-line" fill="none" />}
+          {k.stars.map((s) => (
+            <a key={s.id} href={routeHash({ name: "work-detail", id: s.id })} aria-label={`${s.title}（${k.repo}・終わった作業）`}>
+              <title>{`${s.title}（${k.repo}）`}</title>
+              <circle cx={s.x} cy={s.y} r={6} className="dial-hit" />
+              <circle cx={s.x} cy={s.y} r={2.4} className="dial-const-star" />
+            </a>
+          ))}
+          <text x={k.label.x} y={k.label.y} className="dial-const-name" textAnchor="middle" dominantBaseline="central">
+            {cut(k.repo, vega ? 8 : 12)}
+          </text>
+        </g>
+      ))}
+      {/* 動いている作業：太陽のまわりの軌道を回る星（承認待ちは止まって差し色の輪） */}
+      {shown.map((s, i) => {
+        const r = orbits[i];
+        const start = hash01(s.key) * 360;
+        const spin = motion && s.kind !== "wait";
         return (
-          <a key={s.key} href={s.href} aria-label={`${s.name}（${s.note}）`}>
-            {s.from !== undefined && <path d={arcFrom(c, c, r, s.from, h)} className="dial-run" strokeWidth={vega ? 2 : 3} fill="none" />}
-            {s.kind === "wait" && <circle cx={x} cy={y} r={9} className="dial-wait" />}
-            <circle cx={x} cy={y} r={4.5} className="dial-star" />
-          </a>
+          <g key={s.key}>
+            <circle cx={c} cy={c} r={r} className="dial-track" />
+            <g style={{ transformOrigin: `${c}px ${c}px`, transform: `rotate(${start}deg)` }}>
+              <g className={spin ? "dial-spin" : undefined} style={{ transformOrigin: `${c}px ${c}px`, animationDuration: `${orbitPeriod(i)}s` }}>
+                <a href={s.href} aria-label={`${s.name}（${s.note}）`}>
+                  <title>{`${s.name}（${s.note}）`}</title>
+                  <circle cx={c} cy={c - r} r={9} className={s.kind === "wait" ? "dial-wait" : "dial-hit"} />
+                  <circle cx={c} cy={c - r} r={4.5} className="dial-star" />
+                </a>
+              </g>
+            </g>
+          </g>
         );
       })}
       {live.length > 0 && (
-        <text x={lx + (nowLeft ? -16 : 16)} y={ly} className="dial-label" textAnchor={nowLeft ? "end" : "start"} dominantBaseline="central">
+        <text x={c} y={labelY} className="dial-label" textAnchor="middle" dominantBaseline="central">
           {nowLabel}
         </text>
       )}
@@ -492,7 +505,6 @@ function SkyHome() {
       return {
       key: t.id,
       hour: running ? hourOf(now) : at ? hourOf(at) : -1,
-      from: running ? hourOf(t.startedMs ?? t.createdMs) : undefined,
       kind: waitIds.has(t.id) ? "wait" : t.status === "queued" ? "queued" : "running",
       name: t.title,
       note: waitIds.has(t.id) ? "承認待ち" : at ? `予約 ${clock(at)}` : statusLabel(t.status),
@@ -500,6 +512,10 @@ function SkyHome() {
       };
     }),
   ];
+  // 終わった作業（ここ 7 日。リポジトリごとの星座にする。2026-12-06）
+  const done: DoneTask[] = live.tasks
+    .filter((t) => t.assignee === "altair" && t.status === "done" && now - t.updatedMs < DONE_DAYS * 86_400_000)
+    .map((t) => ({ id: t.id, title: t.title, repo: t.repoName ?? "—", at: t.updatedMs }));
   const waiting = waitingCount(live);
   const win = useWindowSize();
   const size = live.vega ? 352 : dialSize(win.w, win.h);
@@ -520,7 +536,7 @@ function SkyHome() {
       <div className="sky-grid">
         <div className="sky-dial">
           <div className="dial-wrap" ref={dialRef} data-voice={voice.state} style={{ width: size, height: size }}>
-            <SkyDial stars={stars} now={now} size={size} vega={live.vega} motion={live.look.motion} />
+            <SkyDial stars={stars} done={done} now={now} size={size} vega={live.vega} motion={live.look.motion} />
             <WakeRipple />
             <TalkButton className="talk">
               <Sun />

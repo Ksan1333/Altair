@@ -1993,10 +1993,37 @@ code.select {
 .dial-star {
   fill: var(--disc-text);
 }
-.dial-run {
+/* 動いている作業の軌道と、回る星（2026-12-06。時刻の弧はやめた） */
+.dial-track {
+  fill: none;
   stroke: var(--disc-text);
-  stroke-opacity: 0.45;
-  stroke-linecap: round;
+  stroke-opacity: 0.22;
+  stroke-dasharray: 2 4;
+}
+.dial-hit {
+  fill: transparent;
+}
+.dial-spin {
+  animation: dial-turn linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dial-spin {
+    animation: none;
+  }
+}
+/* 終わった作業の星座（リポジトリごと） */
+.dial-const-line {
+  stroke: var(--disc-text);
+  stroke-opacity: 0.4;
+  stroke-width: 1;
+}
+.dial-const-star {
+  fill: var(--disc-text);
+  opacity: 0.85;
+}
+.dial-const-name {
+  fill: var(--disc-sub);
+  font-size: 13px;
 }
 .dial-wait {
   fill: none;
