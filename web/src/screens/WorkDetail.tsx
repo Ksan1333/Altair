@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { Menu, useMenu } from "../components/Menu";
+import { ModelPicker } from "../components/ModelPicker";
 import { MergeCard, PlanCard, QueuedCard, StuckCard } from "../components/PlanCard";
 import { Stage, StageNames } from "../components/Stage";
 import { TaskTalk } from "../components/TaskTalk";
@@ -10,6 +11,7 @@ import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
 import { clock, duration, isWaiting, percent, statusLabel, yen } from "../lib/format";
 import { RESUMABLE_WHY, RUNNING, STOPPABLE, useLive } from "../lib/live";
+import { MODEL_SWITCHABLE } from "../lib/models";
 import { routeHash } from "../lib/route";
 import type { ChangedFile, TaskDetail } from "../lib/types";
 import { useData } from "../lib/useData";
@@ -25,6 +27,20 @@ export function WorkDetail({ id, embedded = false }: { id: string; embedded?: bo
   const { menu, setMenu } = useMenu();
   const t = d.data;
   const homeName = live.look.home === "sky" ? "今日の空" : "ホーム";
+  // 作業の途中でモデルを替える（2026-12-06）。空は「自動」
+  const [switching, setSwitching] = useState(false);
+  const changeModel = async (model: string) => {
+    setSwitching(true);
+    try {
+      const r = await api<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}/model`, { method: "PUT", body: { model: model || null } });
+      toast({ text: `モデルを ${r.model} にしました` });
+      d.reload();
+    } catch (err) {
+      toast({ text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setSwitching(false);
+    }
+  };
 
   if (d.error && !t) {
     return (
@@ -174,7 +190,21 @@ export function WorkDetail({ id, embedded = false }: { id: string; embedded?: bo
                   </>
                 )}
                 <dt>モデル</dt>
-                <dd>{t.model || "—"}</dd>
+                <dd>
+                  {t.model || "—"}
+                  {t.assignee === "altair" && MODEL_SWITCHABLE.includes(t.status) && (
+                    <span className="model-switch">
+                      <ModelPicker
+                        label="モデルを替える"
+                        value={t.model}
+                        destination={t.repoDestination ?? "open"}
+                        disabled={switching}
+                        onChange={(m) => void changeModel(m)}
+                      />
+                      <span className="sub">途中で替えると、動いている返事を止めて新しいモデルで続けます。</span>
+                    </span>
+                  )}
+                </dd>
                 <dt>呼び出し</dt>
                 <dd>{t.usage.calls} 回</dd>
                 <dt>入力</dt>

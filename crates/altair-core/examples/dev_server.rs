@@ -159,6 +159,7 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
         for (id, ctx, tools) in [
             ("local/sample-coder:7b", 4096, Source::Provider),
             ("local/altair-sample-coder-7b:32k", 32_768, Source::Probe),
+            ("local/altair-sample-coder-14b:32k", 32_768, Source::Probe),
         ] {
             let m = ModelCaps {
                 tool_calling: Fact::known(true, tools, Some(now)),

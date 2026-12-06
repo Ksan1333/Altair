@@ -202,6 +202,9 @@ shots.push({ name: "vega-tech-flow", vega: true, size: PHONE, look: { home: "sky
 shots.push({ name: "pc-chat-image", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-image", end: true });
 shots.push({ name: "pc-chat-image-zoom", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-image", eval: "document.querySelector(\".msg-image\")?.click()", wait: 600 });
 shots.push({ name: "vega-chat-image", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/chat-image", end: true });
+// 作業の途中でモデルを替える選び口（2026-12-06）
+shots.push({ name: "pc-work-detail-model", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work-detail", eval: "document.querySelector(\".model-switch\")?.scrollIntoView({ block: \"center\" })", wait: 600 });
+shots.push({ name: "vega-work-detail-model", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work-detail", eval: "document.querySelector(\".model-switch\")?.scrollIntoView({ block: \"center\" })", wait: 600 });
 shots.push({ name: "pc-work-end", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work", end: true });
 shots.push({ name: "pc-chat-found", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-found", end: true });
 shots.push({ name: "vega-chat-found", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/chat-found", end: true });

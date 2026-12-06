@@ -1148,6 +1148,21 @@ a.sb-item:hover {
   min-width: 0;
   word-break: break-all;
 }
+/* 作業の途中でモデルを替える（2026-12-06） */
+.model-switch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+  word-break: normal;
+}
+/* 長いモデルの名前で枠を押し広げない（Vega の 390 幅） */
+select.model-select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
 .meter {
   margin-bottom: var(--space-4);
 }

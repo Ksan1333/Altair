@@ -20,6 +20,7 @@ pub use flow::{INTERPRET_HEAD, UPPER_MODEL, interpretation_of};
 pub mod assist;
 pub(crate) mod limits;
 mod merge;
+pub mod model;
 mod sched;
 pub mod shots;
 mod talk;
@@ -54,6 +55,8 @@ pub struct EditRequest {
     pub after: Option<String>,
     /// この作業を頼んだ会話（会話から頼んだとき。2026-12-04）
     pub conversation_id: Option<String>,
+    /// 持ち主が選んだモデル（準備したローカルのモデルだけ。None なら Altair が決める。2026-12-06）
+    pub model: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -252,7 +255,15 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
     let settings = app.settings();
     // 作業のモデルは持ち主が選ばず、Altair が決める（2026-12-04 持ち主の決定）。計画も実装もふだんのモデル
     // （送り先が外へ出さない設定ならローカルのモデル）で、上のモデルを使うのは、確認に落ちたあとの承認つきのやり直し（3+2。flow::retry）だけ
-    let (model, decision) = task_model(app, &repo, crate::ai::router::Kind::Task)?;
+    // ただし準備したローカルのモデル（0 円）は、持ち主が選べる（2026-12-06 持ち主の希望。model.rs）
+    let (model, decision) = match req.model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+        Some(m) => {
+            let m = model::check_owner_model(app, &repo, m)?;
+            let d = model::owner_decision(&m);
+            (m, d)
+        }
+        None => task_model(app, &repo, crate::ai::router::Kind::Task)?,
+    };
     if let Some(y) = req.limit_yen
         && !(1..=100_000).contains(&y)
     {
@@ -862,6 +873,11 @@ pub(crate) fn on_event(app: &Shared, task_id: &str, ev: &Event) {
             s.set_task_status(task_id, "approval", &["running"], None)
         }
         "permission.replied" => s.set_task_status(task_id, "running", &["approval"], None),
+        // モデルを替えるために止めたばかりなら、止めたことで出た出来事は見過ごす（model.rs）
+        "session.error" | "session.idle" if model::switching(task_id, crate::now_ms()) => {
+            tracing::info!("作業 {task_id} はモデルを替えるために止めたので、{} を見過ごします", ev.kind);
+            Ok(false)
+        }
         "session.error" => {
             // お金の上限で中継が断ったのなら、失敗ではなく止めて聞く
             let why = s

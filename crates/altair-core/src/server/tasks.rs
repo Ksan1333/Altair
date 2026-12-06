@@ -26,6 +26,7 @@ pub(super) fn view(st: &AppState, t: &Task) -> Value {
         .and_then(|id| st.store.repo(id).ok().flatten());
     let mut v = serde_json::to_value(t).unwrap_or(Value::Null);
     v["yen"] = json!((t.spent_usd * rate * 100.0).round() / 100.0);
+    v["repoDestination"] = json!(repo.as_ref().map(|r| r.destination.clone()));
     v["repoName"] = json!(repo.map(|r| r.name));
     // 止めて聞いているわけ（check・money・month・time）と、既定を入れた上限
     if t.status == "stuck" {
@@ -188,6 +189,8 @@ pub enum NewTask {
         start_at_ms: Option<i64>,
         /// この作業を頼んだ会話（会話から頼んだとき。2026-12-04）
         conversation_id: Option<String>,
+        /// 持ち主が選んだモデル（準備したローカルのモデルだけ。なければ Altair が決める。2026-12-06）
+        model: Option<String>,
     },
     /// 自分の TODO
     #[serde(rename = "todo", rename_all = "camelCase")]
@@ -222,6 +225,7 @@ pub async fn create(
             start,
             start_at_ms,
             conversation_id,
+            model,
         } => {
             tracing::info!("{} から編集を頼まれました", caller.name());
             let start = match (start.as_deref().unwrap_or("now"), start_at_ms) {
@@ -241,6 +245,7 @@ pub async fn create(
                     start,
                     after: None,
                     conversation_id,
+                    model,
                 },
             )
             .await
@@ -763,6 +768,26 @@ pub async fn say(
 }
 
 #[derive(Deserialize)]
+pub struct ModelBody {
+    /// 準備したローカルのモデル（`local/…`）。なし・空なら「自動」（Altair が決め直す）
+    model: Option<String>,
+}
+
+/// 作業のモデルを替える（2026-12-06）。動いている作業は止めてから、新しいモデルで続きを頼む
+pub async fn put_model(
+    caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+    Json(b): Json<ModelBody>,
+) -> ApiResult<Json<Value>> {
+    tracing::info!("{} が作業のモデルを替えます", caller.name());
+    let t = work::model::change(&st, &id, b.model.as_deref())
+        .await
+        .map_err(work_error)?;
+    Ok(Json(view(&st, &t)))
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SplitBody {
     repo_id: String,
@@ -792,11 +817,13 @@ pub struct BatchBody {
     /// 分ける前の頼み（作業の詳しい画面で見せる。なければ残さない）
     #[serde(default)]
     original: Option<String>,
-    /// 作業ごとの上限（なければ設定の既定）。モデルは受け取らない（Altair が決める。前の画面が送っても使わない）
+    /// 作業ごとの上限（なければ設定の既定）
     limit_yen: Option<i64>,
     limit_min: Option<i64>,
     /// この作業を頼んだ会話（会話から頼んだとき。2026-12-04）
     conversation_id: Option<String>,
+    /// 持ち主が選んだモデル（準備したローカルのモデルだけ。なければ Altair が決める。2026-12-06）
+    model: Option<String>,
 }
 
 /// 分けた作業を順に頼む
@@ -817,6 +844,7 @@ pub async fn batch(
         b.original.as_deref(),
         (b.limit_yen, b.limit_min),
         b.conversation_id.as_deref(),
+        b.model.as_deref(),
     )
     .await
     .map_err(work_error)?;

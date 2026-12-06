@@ -4,6 +4,7 @@ import { Modal } from "../components/Modal";
 import { Icon } from "../components/Icon";
 import { Menu, useMenu, type MenuItem } from "../components/Menu";
 import { Stage } from "../components/Stage";
+import { ModelPicker } from "../components/ModelPicker";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
 import { dayGroups } from "../lib/chat";
@@ -415,7 +416,8 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
     prefill = null;
     return g;
   });
-  // 作業のモデルは選べない（Altair が決める。2026-12-04 持ち主の決定）。
+  // 有料のモデルは選べない（Altair が決める。2026-12-04 持ち主の決定）。準備したローカルのモデル（0 円）は選べる（2026-12-06）
+  const [model, setModel] = useState("");
   // 1 つの作業の上限（2026-12-02）。空なら設定の既定
   const spend = useData<Spend>("/api/spend");
   const [limitYen, setLimitYen] = useState(() => (s.active ? s.limitYen : ""));
@@ -438,7 +440,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
     if (!repo || !parts) return;
     setBusy(true);
     try {
-      const r = await api<{ tasks: Task[] }>("/api/tasks/batch", { method: "POST", body: { repoId: repo.id, original: s.goal, parts: parts.map((p) => ({ title: p.title.trim(), goal: p.goal.trim() })), conversationId: s.conversationId || undefined, ...limitBody() } });
+      const r = await api<{ tasks: Task[] }>("/api/tasks/batch", { method: "POST", body: { repoId: repo.id, original: s.goal, parts: parts.map((p) => ({ title: p.title.trim(), goal: p.goal.trim() })), conversationId: s.conversationId || undefined, model: model || undefined, ...limitBody() } });
       toast({ text: `${r.tasks.length} 個の作業に分けて頼みました（上から順に進めます）` });
       live.reload();
       clearSplit();
@@ -469,7 +471,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
     }
     setBusy(true);
     try {
-      const t = await api<Task>("/api/tasks", { method: "POST", body: { kind: "edit", repoId: repo.id, title: titleText, goal: goal.trim(), conversationId: conversationId || undefined, ...limitBody(), start, startAtMs: start === "at" ? new Date(startAt).getTime() : undefined } });
+      const t = await api<Task>("/api/tasks", { method: "POST", body: { kind: "edit", repoId: repo.id, title: titleText, goal: goal.trim(), conversationId: conversationId || undefined, model: model || undefined, ...limitBody(), start, startAtMs: start === "at" ? new Date(startAt).getTime() : undefined } });
       toast({ text: t.status === "queued" ? `「${t.title}」を予約しました` : `「${t.title}」を頼みました${fallback}` });
       live.reload();
       onClose();
@@ -547,7 +549,12 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
                     </option>
                   ))}
                 </select>
-                {repo && repo.destination !== "open" && <span className="sub">このリポジトリは送り先が「{repo.destination === "local" ? "ローカルだけ" : "記録を残さない所だけ"}」なので、外部のモデルには頼めません（ローカルのモデルは M2 から）。</span>}
+                {repo && repo.destination !== "open" && <span className="sub">このリポジトリは送り先が「{repo.destination === "local" ? "ローカルだけ" : "記録を残さない所だけ"}」なので、外部のモデルには頼まず、この PC のモデルで作業します。</span>}
+              </label>
+              <label className="field">
+                <span>モデル</span>
+                <ModelPicker value={model} destination={repo?.destination ?? "open"} onChange={setModel} />
+                <span className="sub">ふだんは自動のままで構いません。この PC のモデル（設定の「モデル」で作業用に準備したもの）を選ぶと 0 円で作業します。大きいモデルほど賢く、遅くなります。作業の途中でも替えられます。</span>
               </label>
               <label className="field">
                 <span>作業の名前（空でよい）</span>

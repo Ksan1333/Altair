@@ -848,6 +848,7 @@ pub async fn accept(
             start: Start::Now,
             after: None,
             conversation_id: Some(conversation_id.to_string()),
+            model: None,
         },
     )
     .await

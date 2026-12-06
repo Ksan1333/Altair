@@ -32,6 +32,7 @@ fn req(repo: &Repo) -> EditRequest {
         start: Start::Now,
         after: None,
         conversation_id: None,
+        model: None,
     }
 }
 
@@ -1104,6 +1105,7 @@ async fn 分けた作業は_前の作業が終わってから始める() {
         Some("元の頼み"),
         (Some(500), Some(60)),
         None,
+        None,
     )
     .await
     .unwrap();
@@ -1148,7 +1150,7 @@ async fn 分けた作業は_前の作業が終わってから始める() {
     assert!(super::batch::ready(&st, &tasks[1].id));
     // 数が多すぎる・空は断る
     assert!(
-        start_batch(&st, &repo.id, &[], None, (None, None), None)
+        start_batch(&st, &repo.id, &[], None, (None, None), None, None)
             .await
             .is_err()
     );
@@ -1802,4 +1804,121 @@ fn いつものモデルが答えていれば失敗の文は変えない() {
     ];
     assert_eq!(fallback_note("deepseek/deepseek-flash", &calls), None);
     assert_eq!(fallback_note("deepseek/deepseek-flash", &[]), None);
+}
+
+/// 準備したローカルのモデル（道具を試して通った・窓 32k）と、窓の足りない元のモデルを入れる
+fn put_local_models(st: &Shared) {
+    use crate::ai::capability::{Fact, ModelCaps, Source};
+    for (id, ctx) in [
+        ("local/qwen3:8b", 4096),
+        ("local/altair-qwen3_8b:32k", 32_768),
+        ("local/altair-qwen3_14b:32k", 32_768),
+    ] {
+        let m = ModelCaps {
+            tool_calling: Fact::known(true, Source::Probe, Some(1)),
+            context_tokens: Fact::known(ctx, Source::Provider, Some(1)),
+            ..ModelCaps::new(id)
+        };
+        st.store.put_model_caps(&m, Source::Probe, 1).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn 持ち主は準備したローカルのモデルとレベルを選んで作業を頼め_有料と窓の足りないものは選べない() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    put_local_models(&st);
+    let later = |model: Option<&str>| EditRequest {
+        start: Start::At(crate::now_ms() + 3_600_000),
+        model: model.map(str::to_string),
+        ..req(&repo)
+    };
+    // 選ばなければ今までどおり Altair が決める（送り先が制限なしならふだんのモデル）
+    let t = start_edit(&st, later(None)).await.unwrap();
+    assert_eq!(t.model, crate::opencode::config::DEFAULT_MODEL);
+    // ローカルのモデルの大きさ（レベル）を選べる。選んだわけを残す
+    for m in ["local/altair-qwen3_8b:32k", "local/altair-qwen3_14b:32k"] {
+        let t = start_edit(&st, later(Some(m))).await.unwrap();
+        assert_eq!(t.model, m);
+        let ev = st.store.task_events(&t.id).unwrap();
+        let (_, _, b) = ev.iter().find(|(_, k, _)| k == "model.selected").unwrap();
+        assert!(b["why"].as_str().unwrap().contains("持ち主が選んだ"), "{b}");
+    }
+    // 有料のモデルは持ち主が選べない（Altair が決める）
+    let e = start_edit(&st, later(Some("deepseek/deepseek-flash")))
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("ローカルのモデル"), "{e}");
+    // 窓の足りないローカルのモデル（準備していない元のモデル）は選べない
+    let e = start_edit(&st, later(Some("local/qwen3:8b")))
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("窓の長さ"), "{e}");
+}
+
+#[tokio::test]
+async fn 作業の途中でモデルを替えられ_自動に戻せ_終わった作業は替えない() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    put_local_models(&st);
+    let t = start_edit(
+        &st,
+        EditRequest {
+            start: Start::At(crate::now_ms() + 3_600_000),
+            ..req(&repo)
+        },
+    )
+    .await
+    .unwrap();
+    // 有料のふだんのモデル → ローカルの小さいモデル → 大きいモデル（レベルを上げる）
+    for m in ["local/altair-qwen3_8b:32k", "local/altair-qwen3_14b:32k"] {
+        let got = model::change(&st, &t.id, Some(m)).await.unwrap();
+        assert_eq!(got.model, m);
+    }
+    let ev = st.store.task_events(&t.id).unwrap();
+    let switched: Vec<_> = ev
+        .iter()
+        .filter(|(_, k, b)| k == "model.selected" && b["switched"] == true)
+        .collect();
+    assert_eq!(switched.len(), 2);
+    assert_eq!(switched[1].2["from"], "local/altair-qwen3_8b:32k");
+    // 自動に戻すと Altair が決め直す
+    let got = model::change(&st, &t.id, None).await.unwrap();
+    assert_eq!(got.model, crate::opencode::config::DEFAULT_MODEL);
+    // 有料のモデルは名指しできない
+    assert!(
+        model::change(&st, &t.id, Some("deepseek/deepseek-pro"))
+            .await
+            .is_err()
+    );
+    // 終わった作業・確認の途中は替えない
+    for status in ["done", "checking"] {
+        st.store
+            .set_task_status(&t.id, status, &["queued", "done"], None)
+            .unwrap();
+        let e = model::change(&st, &t.id, Some("local/altair-qwen3_8b:32k"))
+            .await
+            .unwrap_err();
+        assert!(matches!(e, WorkError::Refused(_)), "{e}");
+    }
+}
+
+#[tokio::test]
+async fn 送り先がローカルだけの作業は自動に戻してもローカルのモデルのまま() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "local");
+    put_local_models(&st);
+    let t = start_edit(
+        &st,
+        EditRequest {
+            start: Start::At(crate::now_ms() + 3_600_000),
+            model: Some("local/altair-qwen3_14b:32k".into()),
+            ..req(&repo)
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(t.model, "local/altair-qwen3_14b:32k");
+    let got = model::change(&st, &t.id, None).await.unwrap();
+    assert!(got.model.starts_with("local/"), "{}", got.model);
 }

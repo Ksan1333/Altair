@@ -381,6 +381,7 @@ pub async fn run(
                     start: super::Start::Now,
                     after: None,
                     conversation_id: conversation_id.map(str::to_string),
+                    model: None,
                 };
                 match super::start_edit(app, req).await {
                     Ok(t) => {
