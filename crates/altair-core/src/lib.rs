@@ -58,6 +58,7 @@ pub mod tools;
 mod tools_tests;
 pub mod upload;
 pub mod voice;
+pub mod wallet;
 pub mod work;
 pub mod workuser;
 

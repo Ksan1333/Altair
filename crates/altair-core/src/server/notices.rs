@@ -29,7 +29,7 @@ pub async fn list(caller: Caller, State(st): State<Shared>) -> ApiResult<Json<Va
             let mut v = json!(n);
             // 問いにする知らせには、答えるまで選択肢を付ける（読んだだけでは消さない。T1）
             if notify::asks(&n.kind) && n.state != "answered" && now - n.at_ms < notify::ASK_FRESH_MS {
-                v["choices"] = json!(notify::CHOICES);
+                v["choices"] = json!(notify::choices_of(&n.kind));
             }
             v
         })
@@ -115,6 +115,10 @@ pub async fn answer(
             })
             .map_err(ApiError::internal)?;
             json!({ "snoozedUntil": until_ms })
+        }
+        notify::Answer::Wallet { approve } => {
+            let applied = crate::wallet::decide(&st, approve).map_err(ApiError::internal)?;
+            json!({ "walletPlanShare": applied })
         }
     }))
 }

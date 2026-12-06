@@ -15,6 +15,7 @@ mod tasks;
 mod tool_events;
 mod uploads;
 mod usage;
+mod wallet;
 
 pub use approvals::Approval;
 pub use artifacts::{Artifact, ArtifactVersion};
@@ -28,6 +29,7 @@ pub use subscriptions::Subscription;
 pub use tasks::{Chain, Task, TaskUsage};
 pub use tool_events::ToolEvent;
 pub use uploads::Upload;
+pub use wallet::WalletSample;
 pub use usage::{CallRow, ModelSpend, SpendRows, TaskBudget, TaskSpend, UsageRecord};
 
 #[cfg(test)]

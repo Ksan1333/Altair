@@ -2012,3 +2012,84 @@ fn claude_の料金はキャッシュの書き込みを入力の_1_25_倍で数�
     assert!((pricing::call_cost_usd(&h, &u(100_000), false) - 0.01).abs() < 1e-12);
     assert!((pricing::call_cost_usd(&h, &u(100_001), false) - 100_001.0 * 0.5 / 1e6).abs() < 1e-12);
 }
+
+#[tokio::test]
+async fn claude_の呼び出しは使い道を残し_財布の_1_回の上限で断る() {
+    let (url, _claude_seen) = fake_claude().await;
+    let st = AppState::new(
+        Store::open_in_memory().unwrap(),
+        Settings::default(),
+        None,
+        None,
+    );
+    let routes = vec![Route {
+        provider: ANTHROPIC.into(),
+        upstream: format!("{url}/v1"),
+        credential: "altair.anthropic".into(),
+    }];
+    let keys: KeySource =
+        Arc::new(|name: &str| (name == "altair.anthropic").then(|| UPSTREAM_KEY.to_string()));
+    let relay = start(st.clone(), RelayConfig { routes, keys })
+        .await
+        .unwrap();
+    let env = Env {
+        st,
+        relay,
+        seen: SeenLog::default(),
+        http: reqwest::Client::builder().no_proxy().build().unwrap(),
+    };
+    add_task(&env.st.store, "t1", "[作業の名前]", Some("ses_c"), None);
+    let send = || {
+        let body = json!({ "model": "claude-sonnet-5-5", "max_tokens": 1024,
+            "messages": [{ "role": "user", "content": "hello" }] });
+        env.http
+            .post(format!("{}/messages", env.relay.base_url(ANTHROPIC)))
+            .header("x-api-key", env.relay.token())
+            .header(SESSION_HEADER, "ses_c")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(serde_json::to_vec(&body).unwrap())
+            .send()
+    };
+    // 計画中でない作業の Claude は「格上げ」として数える。財布を始めた月も残る
+    let res = send().await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let _ = res.bytes().await;
+    let rows = env.wait_rows(1).await;
+    assert_eq!(
+        (rows[0].status.as_str(), rows[0].note.as_deref(), rows[0].task_id.as_deref()),
+        ("ok", Some("upgrade"), Some("t1"))
+    );
+    assert!(env.st.settings().claude_wallet.start_month.is_some());
+    // この作業の格上げで 350 円に達したら、次の Claude の頼みは断る（402。作業は止まって聞く）
+    let rate = env.st.settings().yen_per_usd;
+    env.st
+        .store
+        .record_usage(&crate::db::UsageRecord {
+            at_ms: crate::now_ms(),
+            provider: "anthropic".into(),
+            model: "claude-sonnet-5-5".into(),
+            task_id: Some("t1".into()),
+            usd: 350.0 / rate,
+            status: "ok",
+            note: Some("upgrade".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let res = send().await.unwrap();
+    assert_eq!(res.status(), StatusCode::PAYMENT_REQUIRED);
+    let body = json_of(res).await;
+    assert_eq!(body["error"]["type"], "altair_cap");
+    let rows = env.wait_rows(3).await;
+    assert_eq!(
+        (rows[2].status.as_str(), rows[2].note.as_deref()),
+        ("refused", Some("wallet_call"))
+    );
+    // 財布を止めると、Claude には頼まない
+    env.st
+        .update_settings(|s| s.claude_wallet.enabled = false)
+        .unwrap();
+    let res = send().await.unwrap();
+    assert_eq!(res.status(), StatusCode::PAYMENT_REQUIRED);
+    let rows = env.wait_rows(4).await;
+    assert_eq!(rows[3].note.as_deref(), Some("wallet_off"));
+}

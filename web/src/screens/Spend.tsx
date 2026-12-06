@@ -5,10 +5,10 @@ import { api } from "../lib/api";
 import { deepseekBand, percent, whenLabel, yen } from "../lib/format";
 import { useLive } from "../lib/live";
 import { routeHash } from "../lib/route";
-import type { Spend as SpendData } from "../lib/types";
+import type { ClaudeEffect, ClaudeWallet, Spend as SpendData } from "../lib/types";
 import { useData } from "../lib/useData";
 
-const PROVIDERS: Record<string, string> = { deepseek: "DeepSeek", moonshotai: "Kimi", local: "ローカル" };
+const PROVIDERS: Record<string, string> = { deepseek: "DeepSeek", moonshotai: "Kimi", anthropic: "Claude", local: "ローカル" };
 
 export function todayKey(now = Date.now()): string {
   return new Date(now + 9 * 3600_000).toISOString().slice(0, 10);
@@ -75,6 +75,8 @@ export function Spend() {
           {s.uncounted > 0 && `、数えられなかった ${s.uncounted} 回`}。
         </p>
       </section>
+
+      {s.claudeWallet && <WalletSection w={s.claudeWallet} effects={s.claudeEffects ?? []} />}
 
       <div className="two-col">
         <section className="section">
@@ -190,5 +192,70 @@ function AddSubscription({ onAdded, vega }: { onAdded: () => void; vega: boolean
       </button>
       {error && <p className="error">{error}</p>}
     </form>
+  );
+}
+
+const USE_LABEL = { plan: "計画", upgrade: "格上げ" } as const;
+const SIZE_LABEL = { small: "小さい作業（50 行未満）", large: "大きい作業", all: "全部" } as const;
+
+/** Claude 財布（T4）：残り・今月の使い道と配分・ペース・1 円あたりの効き目。お金は帳簿の上の数字だけ */
+export function WalletSection({ w, effects }: { w: ClaudeWallet; effects: ClaudeEffect[] }) {
+  const ratio = w.startYen > 0 ? Math.max(0, w.balanceYen) / w.startYen : 0;
+  const shown = effects.filter((e) => e.withN + e.withoutN > 0);
+  return (
+    <section className="section">
+      <h2>Claude 財布</h2>
+      {!w.enabled && <p className="sub">止めています。計画にも格上げにも Claude を使いません。</p>}
+      <p>
+        残りは <b>{yen(w.balanceYen)}</b> です（今月の始め {yen(w.startYen)}・使った {yen(w.spentYen)}）。
+      </p>
+      <div className="bar" role="img" aria-label={`残り ${percent(ratio)}`}>
+        <i style={{ width: `${Math.min(100, ratio * 100)}%` }} />
+      </div>
+      <p className="sub">
+        毎月 1 日に 1,000 円足し、余りは 3,000 円まで繰り越します（帳簿の上の数字です。クレジットは Anthropic のコンソールで買ってください）。
+      </p>
+      <table className="table">
+        <tbody>
+          <tr>
+            <td>計画（{w.planShare}%）</td>
+            <td className="num sub">配分 {yen(w.planBudgetYen)}</td>
+            <td className="num">{yen(w.planSpentYen)}</td>
+          </tr>
+          <tr>
+            <td>格上げ（{100 - w.planShare}%）</td>
+            <td className="num sub">配分 {yen(w.upgradeBudgetYen)}</td>
+            <td className="num">{yen(w.upgradeSpentYen)}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p className="sub">
+        使うペースは {w.pace.toFixed(1)} 倍です{w.pace > 1.2 ? "（1.2 倍を超えたので、計画には Claude を使いません）" : ""}。
+        {w.fixed ? `配分は最初の 3 か月は変えません（今は ${w.monthsUsed + 1} か月目）。` : "配分は、月が替わったときに前の月の効き目から案を作り、朝に聞きます。"}
+        {w.proposal && !w.proposal.decided && `今、計画の割合を ${w.proposal.planShare}% にする案を聞いています。`}
+      </p>
+      {shown.length > 0 && <p className="sub">通った率：計画は 1 回目の確認、格上げは格上げのあとの確認。</p>}
+      {shown.length > 0 && (
+        <table className="table" aria-label="1 円あたりの効き目">
+          <tbody>
+            {shown.map((e) => (
+              <tr key={`${e.use}-${e.size}`}>
+                <td>
+                  {USE_LABEL[e.use]}
+                  <div className="sub">{SIZE_LABEL[e.size]}</div>
+                </td>
+                <td className="num">
+                  Claude あり {e.withN} 件・{e.withRate != null ? percent(e.withRate) : "—"}
+                  <div className="sub">
+                    なし {e.withoutN} 件・{e.withoutRate != null ? percent(e.withoutRate) : "—"}
+                    {e.yenPerTask != null && `・1 件 ${yen(e.yenPerTask)}`}
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
   );
 }

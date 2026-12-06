@@ -235,6 +235,25 @@ pub fn money_why(app: &AppState, t: &Task, now_ms: i64) -> Option<Why> {
     (month >= f64::from(s.budget.monthly_yen)).then_some(Why::Month)
 }
 
+/// 格上げの先が Claude のとき、財布の残りとペースを添える（T4。承認がそのまま「Claude を使う前に聞く」になる）
+fn wallet_note(app: &AppState) -> String {
+    if super::flow::upper_model(app) != super::flow::CLAUDE_UPPER {
+        return String::new();
+    }
+    let Ok(st) = crate::wallet::status(app, crate::now_ms()) else {
+        return String::new();
+    };
+    let mut note = format!(
+        "。Claude 財布の残りは約 {:.0} 円（格上げの 1 回の上限は {:.0} 円）",
+        st.balance_yen,
+        crate::wallet::UPGRADE_CALL_YEN
+    );
+    if st.pace > crate::wallet::PACE_LIMIT {
+        note.push_str(&format!("。今月の使うペースが速めです（{:.1} 倍）", st.pace));
+    }
+    note
+}
+
 /// 止めて聞く（理由を記録に残す）。from の状態のときだけ変える。変えたら true
 pub fn to_stuck(app: &AppState, id: &str, why: Why, from: &[&str]) -> bool {
     let Ok(Some(t)) = app.store.task(id) else {
@@ -248,7 +267,15 @@ pub fn to_stuck(app: &AppState, id: &str, why: Why, from: &[&str]) -> bool {
             id,
             "stuck",
             from,
-            Some(&why.message(&t, y, m, &app.settings(), upgradable, super::flow::upper_model(app))),
+            Some(&format!(
+                "{}{}",
+                why.message(&t, y, m, &app.settings(), upgradable, super::flow::upper_model(app)),
+                if why == Why::Check && upgradable {
+                    wallet_note(app)
+                } else {
+                    String::new()
+                }
+            )),
         )
         .unwrap_or(false);
     if moved {

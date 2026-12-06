@@ -5,7 +5,7 @@
 pub const JST_MS: i64 = 9 * 3600 * 1000;
 /// 北京時間（UTC+8。DeepSeek の祝日の日付）
 pub const BEIJING_MS: i64 = 8 * 3600 * 1000;
-const DAY_MS: i64 = 24 * 3600 * 1000;
+pub const DAY_MS: i64 = 24 * 3600 * 1000;
 
 /// 1970-01-01 からの日数を年・月・日にする（Howard Hinnant の方法）
 pub fn civil_from_days(z: i64) -> (i64, u32, u32) {

@@ -570,6 +570,17 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
         112.0,
     )?;
     use_(now - 30 * min, None, "deepseek", "deepseek-flash", 2.0)?;
+    // Claude 財布（T4）：計画に 1 回（Sonnet 5.5）
+    s.record_usage(&UsageRecord {
+        at_ms: now - 40 * min,
+        provider: "anthropic".into(),
+        model: "claude-sonnet-5-5".into(),
+        task_id: Some(b.id.clone()),
+        usd: 34.0 / rate,
+        status: "ok",
+        note: Some("plan".into()),
+        ..Default::default()
+    })?;
     let day = 86_400_000;
     let start_of_month = {
         let (y, m) = altair_core::clock::month_jst(now);

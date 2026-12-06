@@ -32,6 +32,7 @@ pub const KINDS: &[(&str, &str)] = &[
     ("tidy", "片づけ忘れ"),
     ("due", "タスクの期限"),
     ("summary", "朝のまとめ"),
+    ("wallet", "Claude 財布の配分"),
     ("model", "モデルの切り替え"),
     ("reminder", "リマインダー"),
 ];
@@ -175,7 +176,16 @@ pub const CHOICES: [&str; 3] = ["今やる", "明日", "無視"];
 
 /// 問いにする種類か
 pub fn asks(kind: &str) -> bool {
-    matches!(kind, "release" | "tidy" | "due")
+    matches!(kind, "release" | "tidy" | "due" | "wallet")
+}
+
+/// 種類ごとの選択肢（Claude 財布の配分は「変える／今月はそのまま」。T4）
+pub fn choices_of(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "wallet" => &crate::wallet::CHOICES,
+        k if asks(k) => &CHOICES,
+        _ => &[],
+    }
 }
 
 /// 選択肢を出すのは、出してからこの長さまで（古い知らせは問いにしない）
@@ -206,12 +216,21 @@ pub enum Answer {
     Open { link: String },
     /// key の頭の知らせを until_ms まで出さない
     Snooze { key: String, until_ms: i64 },
+    /// Claude 財布の配分の案に答える（承認したら変える。T4）
+    Wallet { approve: bool },
 }
 
 /// 答えを決める（モデルは使わない）。明日＝あすの朝のまとめの時刻まで、無視＝30 日
 pub fn answer_effect(kind: &str, key: &str, title: &str, link: &str, choice: &str, now: i64, morning_hour: u8) -> Option<Answer> {
     if !asks(kind) {
         return None;
+    }
+    if kind == "wallet" {
+        return match choice {
+            "変える" => Some(Answer::Wallet { approve: true }),
+            "今月はそのまま" => Some(Answer::Wallet { approve: false }),
+            _ => None,
+        };
     }
     match choice {
         "今やる" => Some(match (kind, key.strip_prefix("release:")) {

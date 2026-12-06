@@ -176,6 +176,37 @@ export interface Spend {
   byModel: { provider: string; model: string; yen: number; calls: number; hitRate: number | null }[];
   byTask: { taskId: string; title: string; yen: number; calls: number }[];
   subscriptions: { id: number; name: string; monthlyYen: number; startedMs: number; endedMs: number | null }[];
+  claudeWallet?: ClaudeWallet;
+  claudeEffects?: ClaudeEffect[];
+}
+
+/** Claude 財布（T4。帳簿の上の数字だけ） */
+export interface ClaudeWallet {
+  enabled: boolean;
+  month: string;
+  startYen: number;
+  spentYen: number;
+  balanceYen: number;
+  pace: number;
+  planShare: number;
+  planSpentYen: number;
+  upgradeSpentYen: number;
+  planBudgetYen: number;
+  upgradeBudgetYen: number;
+  monthsUsed: number;
+  fixed: boolean;
+  proposal: { month: string; planShare: number; decided: boolean } | null;
+}
+
+export interface ClaudeEffect {
+  use: "plan" | "upgrade";
+  size: "small" | "large" | "all";
+  withN: number;
+  withoutN: number;
+  withRate: number | null;
+  withoutRate: number | null;
+  yenPerTask: number | null;
+  perYen: number | null;
 }
 
 export interface Device {

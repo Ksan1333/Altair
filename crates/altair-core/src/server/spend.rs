@@ -41,7 +41,12 @@ pub fn spend_report(st: &AppState, year: i64, month: u32) -> crate::Result<Value
     let api_yen = rows.usd * rate;
     let subs_yen: i64 = subs.iter().map(|x| x.monthly_yen).sum();
     let cap = f64::from(s.budget.monthly_yen);
+    // Claude 財布（T4）：今の残りと配分、この月の「1 円あたりの効き目」
+    let wallet = crate::wallet::status(st, crate::now_ms())?;
+    let effects = crate::wallet::effects(&st.store.wallet_samples(from, to)?, rate);
     Ok(json!({
+        "claudeWallet": wallet,
+        "claudeEffects": effects,
         "month": format!("{year:04}-{month:02}"),
         "yenPerUsd": rate,
         "budget": s.budget,

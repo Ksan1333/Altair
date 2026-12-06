@@ -123,6 +123,50 @@ pub struct FreeCloud {
     pub daily: BTreeMap<String, u32>,
 }
 
+/// Claude 財布（T4。2026-12-06）。帳簿の上の数字だけで、実際のクレジットは持ち主がコンソールで買う。
+/// 決まり（1 回の上限・ペース・最低残高・配分の変え方）は `wallet.rs` の定数
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ClaudeWallet {
+    /// 使うか（止めると、計画にも格上げにも Claude を使わない）
+    pub enabled: bool,
+    /// 月初に足す額（円）
+    pub monthly_yen: i64,
+    /// 財布の上限（円。繰り越しはここまで）
+    pub cap_yen: i64,
+    /// 財布を始めた月（「2026-12」。初めて使ったときに入る。繰り越しはこの月から数える）
+    pub start_month: Option<String>,
+    /// 計画に回す割合（%。残りは格上げ）
+    pub plan_share: u8,
+    /// 朝のまとめで聞いている配分の変更（承認したら plan_share に入る）
+    pub proposal: Option<WalletProposal>,
+}
+
+/// 配分の変更の案（前の月の効き目から、Rust の決まりで作る）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WalletProposal {
+    /// 案を作った月（「2026-12」。この月の決まりとして聞く）
+    pub month: String,
+    pub plan_share: u8,
+    /// 答えを出した（承認・そのまま）
+    #[serde(default)]
+    pub decided: bool,
+}
+
+impl Default for ClaudeWallet {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            monthly_yen: 1_000,
+            cap_yen: 3_000,
+            start_month: None,
+            plan_share: 70,
+            proposal: None,
+        }
+    }
+}
+
 impl Default for FreeCloud {
     fn default() -> Self {
         Self {
@@ -435,6 +479,8 @@ pub struct Settings {
     pub fallback: Fallback,
     /// 会話と付き物で先に試す無料枠のクラウド（T2。2026-12-06）
     pub free_cloud: FreeCloud,
+    /// Claude 財布（T4）
+    pub claude_wallet: ClaudeWallet,
     /// 「見てから」のリポジトリでも、変えたのがテストと文書だけなら、確認が通ったら聞かずに取り込むか（2026-12-01 から既定で取り込む）
     pub auto_merge_safe: bool,
     /// 同時に動かす作業の数（1〜4。仕様書 7 章。超えた分は順番待ちにし、空いたら始める）
@@ -466,6 +512,7 @@ impl Default for Settings {
             free_only: false,
             fallback: Fallback::default(),
             free_cloud: FreeCloud::default(),
+            claude_wallet: ClaudeWallet::default(),
             auto_merge_safe: !cfg!(test),
             max_running: 2,
             notify: Notify::default(),

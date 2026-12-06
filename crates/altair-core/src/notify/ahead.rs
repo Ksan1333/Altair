@@ -380,6 +380,23 @@ async fn morning(app: &Shared, now: i64) {
         w.morning_day = Some(today);
         w.releases.clone()
     };
+    // Claude 財布（T4）：月が替わったら、前の月の効き目から配分の案を作り、変えるかを聞く
+    if let Some(next) = crate::wallet::monthly(app, now) {
+        let cur = app.settings().claude_wallet.plan_share;
+        let month = crate::wallet::month_key(crate::clock::month_jst(now));
+        let n = Notice::new(
+            "wallet",
+            "Claude 財布の配分を変えますか",
+            format!(
+                "前の月の「1 円あたりの効き目」から、計画の割合を {cur}% → {next}%（格上げ {}% → {}%）にする案です。変えるのは承認したときだけです",
+                100 - u32::from(cur),
+                100 - u32::from(next)
+            ),
+            format!("wallet:{month}"),
+        )
+        .link("#/spend");
+        send(app, n, now).await;
+    }
     let m = gather(app, now, releases);
     let _ = app.store.summarize_night();
     let key = format!("morning:{}", crate::clock::ymd(now, JST_MS));

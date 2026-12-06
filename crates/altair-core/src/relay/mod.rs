@@ -469,6 +469,48 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
         record(&ctx.app, &rec);
         return refuse(StatusCode::PAYMENT_REQUIRED, "altair_stop", MSG_TRAINS);
     }
+    // Claude 財布（T4）：使い道（計画・格上げ・ほか）を決め、財布が空・1 回の上限に達していたら断る（帳簿の上の数字だけ）
+    let claude_use = if !anthropic {
+        None
+    } else {
+        let task_row = task
+            .as_ref()
+            .and_then(|t| ctx.app.store.task(&t.id).ok().flatten());
+        let use_ = match task_row.as_ref() {
+            Some(t) if t.status == "planning" => crate::wallet::PLAN,
+            Some(_) => crate::wallet::UPGRADE,
+            None => crate::wallet::OTHER,
+        };
+        crate::wallet::mark_started(&ctx.app, at_ms);
+        let gate = crate::wallet::status(&ctx.app, at_ms).map(|st| {
+            let spent = task_row.as_ref().map_or(Ok(0.0), |t| {
+                ctx.app
+                    .store
+                    .claude_usd(0, i64::MAX, Some(use_), Some(&t.id))
+                    .map(|usd| usd * settings.yen_per_usd)
+            });
+            spent.map(|y| crate::wallet::call_gate(&st, use_, y))
+        });
+        match gate {
+            Ok(Ok(Ok(()))) => Some(use_),
+            Ok(Ok(Err(reason))) => {
+                let mut rec = rec_for(&route.provider, &model);
+                rec.status = "refused";
+                rec.note = Some(reason.into());
+                record(&ctx.app, &rec);
+                tracing::info!("中継: Claude 財布の決まりで断りました（{reason}）");
+                return refuse(
+                    StatusCode::PAYMENT_REQUIRED,
+                    "altair_cap",
+                    crate::wallet::reason_text(reason),
+                );
+            }
+            Ok(Err(e)) | Err(e) => {
+                tracing::error!("中継: Claude 財布を読めません: {e}");
+                return refuse(StatusCode::PAYMENT_REQUIRED, "altair_stop", MSG_LEDGER);
+            }
+        }
+    };
     // 作業の出来事（G-7）：モデルが使えなかった・予備に切り替えた・能力で外した
     let task_event = |kind: &str, body: Value| {
         if let Some(t) = task.as_ref() {
@@ -690,6 +732,9 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
             .map(Bytes::from)
             .unwrap_or_else(|_| body.clone());
         let mut rec = rec_for(&cand.route.provider, &cand.model);
+        if let Some(u) = claude_use {
+            rec.note = Some(u.into());
+        }
         rec.peak = cand.route.provider == "deepseek"
             && pricing::is_deepseek_peak(at_ms, &settings.cn_holidays);
         let mut req = ctx

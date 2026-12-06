@@ -72,10 +72,23 @@ pub fn plan_model(app: &AppState, t: &Task) -> String {
         .as_deref()
         .and_then(|r| app.store.repo(r).ok().flatten())
         .is_some_and(|r| r.destination == "open");
-    if open && !t.model.starts_with("local/") && upper_model(app) == CLAUDE_UPPER {
-        CLAUDE_UPPER.to_string()
-    } else {
-        t.model.clone()
+    if !open || t.model.starts_with("local/") || upper_model(app) != CLAUDE_UPPER {
+        return t.model.clone();
+    }
+    // Claude 財布（T4）：残り・配分・ペースの決まりを満たすときだけ
+    let gate = crate::wallet::status(app, crate::now_ms())
+        .map_err(|_| "wallet_error")
+        .and_then(|st| crate::wallet::plan_gate(&st));
+    match gate {
+        Ok(()) => CLAUDE_UPPER.to_string(),
+        Err(reason) => {
+            let _ = app.store.add_task_event(
+                &t.id,
+                "plan.wallet",
+                &json!({ "reason": reason, "text": crate::wallet::reason_text(reason) }),
+            );
+            t.model.clone()
+        }
     }
 }
 
