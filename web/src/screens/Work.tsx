@@ -10,7 +10,7 @@ import { MultiRepoPicker, strictest } from "../components/MultiRepoPicker";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
 import { dayGroups } from "../lib/chat";
-import { duration, isWaiting, statusLabel, tokens, yen } from "../lib/format";
+import { duration, tokens, yen } from "../lib/format";
 import { RESUMABLE_WHY, RUNNING, STOPPABLE, useLive } from "../lib/live";
 import { go, routeHash } from "../lib/route";
 import { clearSplit, editParts, runSplit, shouldSplit, splitSnapshot, titleFromGoal, useSplit } from "../lib/split";
@@ -222,41 +222,6 @@ function MergeAll({ tasks }: { tasks: Task[] }) {
   );
 }
 
-/** 左の一覧（PC）の 1 行。どこを押しても開き、右クリック（Vega は長押し）でメニュー */
-function WorkSideList({ tasks, now, selected, grouped = false }: { tasks: Task[]; now: number; selected?: string; grouped?: boolean }) {
-  const live = useLive();
-  const toast = useToast();
-  const { menu, setMenu, bind } = useMenu();
-  if (tasks.length === 0) return null;
-  const groups = grouped ? dayGroups(tasks, now) : [{ label: "", items: tasks }];
-  return (
-    <>
-      {groups.map((g) => (
-        <Fragment key={g.label}>
-          {g.label && <h3 className="chat-group">{g.label}</h3>}
-          <ul>
-            {g.items.map((t) => (
-              <li key={t.id} {...bind(t.title, () => taskMenu(t, live.reload, toast))}>
-                <a href={routeHash({ name: "work-detail", id: t.id })} aria-current={t.id === selected ? "page" : undefined}>
-                  <span className="chat-title">
-                    <span className="strong">{t.title}</span>
-                  </span>
-                  <span className="sub">
-                    <span className={isWaiting(t.status) ? "wait" : t.status === "failed" ? "bad" : t.status === "done" ? "good" : ""}>{statusLabel(t.status)}</span>
-                    {t.repoName ? ` · ${t.repoName}` : ""}
-                    {t.chain ? ` · ${t.chain.seq}/${t.chain.total}` : ""}
-                  </span>
-                </a>
-              </li>
-            ))}
-          </ul>
-        </Fragment>
-      ))}
-      <Menu menu={menu} onClose={() => setMenu(null)} sheet={live.vega} />
-    </>
-  );
-}
-
 // PC でも窓が狭いときは、一覧と詳しい画面を分ける（2 列にすると段階の星座線が入らない）
 function useWideSplit() {
   const query = "(min-width: 1181px)";
@@ -382,14 +347,9 @@ export function Work({ id }: { id?: string }) {
       {header}
       {newWork}
       <div className="work-split">
-        <nav className="chat-list work-list" aria-label="作業の一覧">
-          <h3 className="chat-group">動いている作業</h3>
-          {active.length ? <WorkSideList tasks={active} now={now} selected={id} /> : <p className="sub">いま動いている作業はありません。</p>}
-          <h3 className="chat-group">終わった作業</h3>
-          {past.length ? <WorkSideList tasks={past} now={now} selected={id} grouped /> : <p className="sub">まだありません。</p>}
-        </nav>
+        {/* 作業の一覧は PC の左のナビ（会話とまとめた一覧）に出す（2026-12-06） */}
         <div className="work-main">
-          {id ? <WorkDetail key={id} id={id} embedded /> : <p className="sub work-empty">左の一覧から作業を選ぶと、ここに詳しい内容が出ます。</p>}
+          {id ? <WorkDetail key={id} id={id} embedded /> : <p className="sub work-empty">左のナビの一覧から作業を選ぶと、ここに詳しい内容が出ます。動いている作業は一覧のいちばん上です。</p>}
         </div>
       </div>
       {manage}

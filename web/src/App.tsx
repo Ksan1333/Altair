@@ -168,7 +168,7 @@ function Shell() {
     <div className="app pc">
       <Cosmos motion={live.look.motion} />
       <TitleBar icon={live.look.icon} screen={name} approvals={waiting} running={running} onOpenWork={() => go({ name: "approvals" })} />
-      <SideNav current={key} home={live.look.home} waiting={waiting} />
+      <SideNav current={key} home={live.look.home} waiting={waiting} route={route} />
       <main className="main">{screen}</main>
       <Caption openConversationId={route.name === "chat" ? (route.id ?? null) : null} />
       <Character />

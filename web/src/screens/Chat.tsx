@@ -11,6 +11,7 @@ import { Icon } from "../components/Icon";
 import { Menu, useMenu } from "../components/Menu";
 import { TalkButton, useVoiceStatus } from "../components/TalkButton";
 import { useToast } from "../components/Toast";
+import { conversationsChanged } from "../components/SideList";
 import { api } from "../lib/api";
 import { kindLabel, lastMark, segments, stripRuby, type Artifact } from "../lib/artifact";
 import { binaryKind, dayGroups, FILE_MAX, fileParts, FILES_MAX, IMAGE_MAX, imageParts, isTextFile, PDF_MAX, say, toBase64, splitSources, toMarkdown, type Attached, type ChatMessage, type Conversation, type SearchResult } from "../lib/chat";
@@ -45,7 +46,9 @@ function modelLabel(id: string | null): string {
 
 export function Chat({ id }: { id?: string }) {
   const live = useLive();
-  const list = useData<{ conversations: Conversation[] }>("/api/conversations", 15000);
+  const list0 = useData<{ conversations: Conversation[] }>("/api/conversations", 15000);
+  // 会話が変わったら、PC の左の一覧（SideList）にも読み直させる
+  const list = { ...list0, reload: () => (list0.reload(), conversationsChanged()) };
   const convs = list.data?.conversations ?? [];
   const { menu, setMenu, bind } = useMenu();
   const toast = useToast();
@@ -198,8 +201,7 @@ export function Chat({ id }: { id?: string }) {
 
   const current = convs.find((c) => c.id === id);
   return (
-    <div className={`page chat-page${live.vega ? "" : " chat-split"}${withPanel ? " with-artifact" : ""}`}>
-      {!live.vega && listView}
+    <div className={`page chat-page${withPanel ? " with-artifact" : ""}`}>
       <div className="chat-main">
         {live.vega && (
           <a className="back" href="#/chat">

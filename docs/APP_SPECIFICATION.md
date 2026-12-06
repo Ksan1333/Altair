@@ -933,6 +933,9 @@ M4 も区切りごとに commit・push する。
   - PC の窓と Vega の両方から押せる（`GET`・`POST /api/update`）。起動し直す 1 分ほどはつながらないので、画面は読み直し続け、戻ったら「起動し直しました（版）」と知らせる
   - 手で入れ替えるとき（Altair が起動しないときなど）は README の「手で入れ替える」
   - 確かめたこと：断る条件・台本の順（待つ → 入れる → 起動し直す。窓のないプロセスで使えない timeout を使わない）・clone とインストーラーの見つけ方をテストで。設定の欄は headless Edge で撮って見た。本物の clone での pull からビルド・入れ替え・起動し直しまでの通しは未確認（持ち主が初めて押すときに確かめる）
+- 2026-12-06：PC の左のナビで会話と作業を 1 つにまとめた（持ち主の希望。`web/src/components/SideList.tsx`）
+  - 上に道具（今日の空・承認・アプリ・支出・記憶）、まん中に「＋ 会話」「＋ 作業」・探す欄・会話と作業を混ぜた一覧、下に技術・お知らせ・設定。一覧はピン止めの会話と動いている作業が上、ほかは最後に動いた日で分けた新しい順（まとめた作業の中のリポジトリごとの作業は出さない）。右クリックのメニューは会話が開く・ピン止め・消す、作業は作業の画面と同じ
+  - 会話の画面と、広い窓の作業の画面の左にあった一覧はやめた（左のナビの一覧で選ぶ）。Vega は今までどおり下のタブと、会話・作業の画面の一覧
 - 2026-12-06：鍵の置き場の各鍵に、作る・入れ替えるサイトへのリンク（持ち主の希望。`keys.rs` の `KeySlot.url`）
   - DeepSeek `platform.deepseek.com/api_keys`・Kimi `platform.moonshot.ai/console/api-keys`・Claude `platform.claude.com/settings/keys`・Gemini `aistudio.google.com/apikey`・OpenRouter `openrouter.ai/settings/keys`・Groq `console.groq.com/keys`・Tavily `app.tavily.com/home`。鍵が入っていれば「サイトで入れ替える」、なければ「サイトで鍵を作る」と出す
   - PC の窓は新しい窓で開くリンク（`target="_blank"`）を窓の中で開かず、既定のブラウザーで開く（https で、cmd の特別な文字を含まないものだけ。`webview_data.rs` の `on_new_window`）
