@@ -1015,6 +1015,55 @@ pub(crate) fn handle_event(app: &Shared, ev: &Event) {
                     _ => Ok(()),
                 })
         }
+        // 聞き返し（question の道具。2026-12-06）：承認と同じ表に残し、作業を止めて聞く（work::question）
+        "question.asked" => {
+            let p = &ev.props;
+            let Some(request_id) = p["id"].as_str() else {
+                return;
+            };
+            let from = task
+                .as_deref()
+                .and_then(|t| app.store.task(t).ok().flatten())
+                .map(|t| t.status)
+                .unwrap_or_default();
+            let text = crate::work::question::question_text(&p["questions"]);
+            let body = json!({
+                "directory": ev.directory,
+                "questions": p["questions"],
+                "text": text,
+                "source": "tool",
+                "from": from,
+            });
+            app.store
+                .add_approval(
+                    task.as_deref(),
+                    session,
+                    request_id,
+                    crate::work::question::KIND,
+                    &body,
+                )
+                .and_then(|id| match (id, &task) {
+                    (Some(id), Some(t)) => {
+                        tracing::info!("エージェントが聞いています（作業 {t}）");
+                        app.store.add_task_event(
+                            t,
+                            "question.asked",
+                            &json!({ "approvalId": id, "question": text, "source": "tool" }),
+                        )
+                    }
+                    _ => Ok(()),
+                })
+        }
+        "question.replied" | "question.rejected" => {
+            let status = if ev.kind == "question.replied" {
+                "answered"
+            } else {
+                "rejected"
+            };
+            ev.props["requestID"].as_str().map_or(Ok(()), |r| {
+                app.store.approval_replied(r, status).map(|_| ())
+            })
+        }
         "permission.replied" => {
             let status = match ev.props["reply"].as_str() {
                 Some("once") => "once",

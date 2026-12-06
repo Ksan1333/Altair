@@ -542,6 +542,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/tasks/{id}/talk", get(tasks::talk))
         .route("/api/tasks/{id}/say", post(tasks::say))
         .route("/api/tasks/{id}/model", put(tasks::put_model))
+        .route("/api/tasks/{id}/answer", post(tasks::answer_question))
         .route("/api/memories", get(memories::list).post(memories::add))
         .route(
             "/api/memories/{id}",

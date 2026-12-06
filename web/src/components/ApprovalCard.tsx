@@ -5,6 +5,8 @@ import { api } from "../lib/api";
 import { ago, approvalDetail, approvalQuestion, clock } from "../lib/format";
 import { routeHash } from "../lib/route";
 import type { Approval } from "../lib/types";
+import { questionOptions } from "../lib/question";
+import { QuestionCard } from "./QuestionCard";
 import { useToast } from "./Toast";
 
 const REPORTED = new Set<number>();
@@ -41,6 +43,10 @@ export function ApprovalCard({
   }, [approval.id, approval.status, hidden]);
 
   if (hidden) return null;
+  // エージェントの聞き返しは、許す・断るではなく答えで返す（2026-12-06）
+  if (approval.kind === "question" && approval.taskId) {
+    return <QuestionCard taskId={approval.taskId} question={String(approval.body.text ?? "")} options={questionOptions(approval.body)} createdMs={approval.createdMs} taskTitle={taskTitle} onDone={onDone} openLink={openLink} />;
+  }
 
   const detail = approvalDetail(approval.body);
   const send = (reply: "once" | "always" | "reject", message?: string) => {

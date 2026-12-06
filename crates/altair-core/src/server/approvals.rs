@@ -71,6 +71,12 @@ pub async fn answer(
     if approval.status != "pending" {
         return Err(decided());
     }
+    // 聞き返しは許す・断るではなく、答えの文で答える（2026-12-06。POST /api/tasks/{id}/answer）
+    if approval.kind == crate::work::question::KIND {
+        return Err(ApiError::bad_request(
+            "これはエージェントからの質問です。答えの文で答えてください",
+        ));
+    }
     let Some(oc) = st.opencode() else {
         st.store.drop_approval(id)?;
         return Err(gone());

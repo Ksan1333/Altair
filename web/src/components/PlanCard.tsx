@@ -1,9 +1,12 @@
 // 計画の承認と「止めて聞く」（仕様書 7 章。M2-1）。どちらも承認待ちなので、承認のカードと同じ見た目で目立たせる。
 import { useState } from "react";
 import { api } from "../lib/api";
+import { useLive } from "../lib/live";
+import { questionFromResult, questionOptions } from "../lib/question";
 import type { TaskDetail, TaskEvent } from "../lib/types";
 import { CLAUDE_OK, MODELS } from "../screens/Work";
 import { Markdown } from "./Markdown";
+import { QuestionCard } from "./QuestionCard";
 import { useToast } from "./Toast";
 import { WorkShots } from "./WorkShots";
 
@@ -78,6 +81,7 @@ export function PlanCard({ task, onDone }: { task: TaskDetail; onDone: () => voi
 
 /** 止めて聞いている作業。わけ（確認に落ちた・お金・月・時間・承認が多すぎる）で選べることを変える */
 export function StuckCard({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
+  if (task.stuckWhy === "question") return <StuckQuestion task={task} onDone={onDone} />;
   if (task.stuckWhy === "conflict" || task.stuckWhy === "workflow" || task.stuckWhy === "push") return <MergeCard task={task} onDone={onDone} />;
   if (task.stuckWhy && task.stuckWhy !== "check") return <LimitCard task={task} onDone={onDone} />;
   return <CheckStuckCard task={task} onDone={onDone} />;
@@ -306,4 +310,17 @@ function CheckStuckCard({ task, onDone }: { task: TaskDetail; onDone: () => void
       </div>
     </section>
   );
+}
+
+/** エージェントの聞き返しで止まっている作業（2026-12-06）。待っている問いがあればその問いと選択肢を、
+ *  OpenCode が起動し直して問いが消えていれば作業の文から問いを出して答えられるようにする（答えは一言として続ける） */
+function StuckQuestion({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
+  const live = useLive();
+  const a = live.approvals.find((x) => x.taskId === task.id && x.kind === "question");
+  const done = () => {
+    live.reload();
+    onDone();
+  };
+  if (a) return <QuestionCard taskId={task.id} question={String(a.body.text ?? questionFromResult(task.result))} options={questionOptions(a.body)} createdMs={a.createdMs} onDone={done} openLink={false} />;
+  return <QuestionCard taskId={task.id} question={questionFromResult(task.result)} onDone={done} openLink={false} />;
 }

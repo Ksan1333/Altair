@@ -279,6 +279,10 @@ pub async fn say(app: &Shared, id: &str, text: &str) -> Result<Task, WorkError> 
         ));
     }
     let status = t.status.as_str();
+    // エージェントの問いを待っているなら、その答えにする（2026-12-06。question.rs）
+    if status == "stuck" && super::question::pending(app, id).is_some() {
+        return Box::pin(super::question::answer(app, id, text, "持ち主")).await;
+    }
     if status == "plan" {
         // 計画の承認待ち：直してもらう
         return super::flow::answer_plan(app, id, false, Some(text)).await;

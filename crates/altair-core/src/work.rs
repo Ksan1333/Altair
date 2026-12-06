@@ -21,6 +21,7 @@ pub mod assist;
 pub(crate) mod limits;
 mod merge;
 pub mod model;
+pub mod question;
 mod sched;
 pub mod shots;
 mod talk;
@@ -164,7 +165,9 @@ pub fn system_text(
          計画もその決まりに沿って書きます。AGENTS.md が指す文書（仕様書など）が worktree の中にあれば、それも読んでください。\n\
          - 道具（node・pnpm・git など）が見つからない、ネットにつながらない、権限がないなど、作業の場所がおかしくて進めないときは、\
          自分で直そうとしないでください（権限を変える・設定ファイルを作る・道具を入れる・別の場所を探す、をしない）。\
-         何が起きたかを短く書いて止まります。直すのは Altair と持ち主です。\n",
+         何が起きたかを短く書いて止まります。直すのは Altair と持ち主です。\n\
+         - 頼みの意味が分からない・どちらにも取れるなど、持ち主に決めてもらわないと進めないときは、推測で進めず question の道具で聞いてください\
+         （選択肢があれば添えます）。答えが返ってきたら続けます。\n",
         worktree.display()
     );
     // 原因の調べ方（2026-12-03 ユーザーの希望「ログ・DB・画面を見る道具」）
@@ -256,7 +259,12 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
     // 作業のモデルは持ち主が選ばず、Altair が決める（2026-12-04 持ち主の決定）。計画も実装もふだんのモデル
     // （送り先が外へ出さない設定ならローカルのモデル）で、上のモデルを使うのは、確認に落ちたあとの承認つきのやり直し（3+2。flow::retry）だけ
     // ただし準備したローカルのモデル（0 円）は、持ち主が選べる（2026-12-06 持ち主の希望。model.rs）
-    let (model, decision) = match req.model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+    let (model, decision) = match req
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+    {
         Some(m) => {
             let m = model::check_owner_model(app, &repo, m)?;
             let d = model::owner_decision(&m);
@@ -873,9 +881,14 @@ pub(crate) fn on_event(app: &Shared, task_id: &str, ev: &Event) {
             s.set_task_status(task_id, "approval", &["running"], None)
         }
         "permission.replied" => s.set_task_status(task_id, "running", &["approval"], None),
+        // エージェントが聞き返した（question の道具。2026-12-06）
+        "question.asked" => question::on_asked(app, task_id),
         // モデルを替えるために止めたばかりなら、止めたことで出た出来事は見過ごす（model.rs）
         "session.error" | "session.idle" if model::switching(task_id, crate::now_ms()) => {
-            tracing::info!("作業 {task_id} はモデルを替えるために止めたので、{} を見過ごします", ev.kind);
+            tracing::info!(
+                "作業 {task_id} はモデルを替えるために止めたので、{} を見過ごします",
+                ev.kind
+            );
             Ok(false)
         }
         "session.error" => {
@@ -950,16 +963,13 @@ fn on_idle(app: &Shared, task_id: &str) -> crate::Result<bool> {
                     ),
                     None => "モデルは何も変えずに終わりました（頼んだ場所がこのリポジトリにない・もうできている、など）。作業の詳しい画面でモデルの返事を見て、頼み直してください".to_string(),
                 };
-                let moved =
-                    s.set_task_status(task_id, "failed", &["running", "approval"], Some(&msg))?;
-                if moved {
-                    let _ = s.add_task_event(
-                        task_id,
-                        "failed",
-                        &serde_json::json!({ "message": msg, "unchanged": true }),
-                    );
-                }
-                return Ok(moved);
+                // 最後の発言が持ち主への質問なら、失敗にせず問いとして止めて聞く（2026-12-06。question.rs）
+                tokio::spawn(question::finish_unchanged(
+                    app.clone(),
+                    task_id.to_string(),
+                    msg,
+                ));
+                return Ok(true);
             }
             let has_check = t
                 .repo_id
@@ -1142,6 +1152,8 @@ pub async fn discard(app: &Shared, task_id: &str) -> Result<Task, WorkError> {
         _ => None,
     };
     talk::snapshot(app, &t).await;
+    // 聞き返しを待っていたら、OpenCode の問いを断る（2026-12-06）
+    question::reject_pending(app, &t).await;
     // 格上げを聞いていたなら、選ばれなかったことを残す（G-7）
     if limits::escalation_pending(&app.store.task_events(task_id).unwrap_or_default()) {
         crate::ai::events::record(

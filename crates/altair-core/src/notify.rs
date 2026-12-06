@@ -286,6 +286,18 @@ pub fn from_event(
             key,
         )
         .urgent(),
+        // エージェントの聞き返し（2026-12-06）。止めて聞く知らせはこちらで出し、stuck（わけ question）では出さない
+        "question.asked" => Notice::new(
+            "approval",
+            format!("質問：{title}"),
+            format!(
+                "エージェントが聞いています：{}",
+                body["question"].as_str().unwrap_or_default()
+            ),
+            key,
+        )
+        .urgent(),
+        "stuck" if body["why"] == "question" => return None,
         "stuck" => {
             let why = match body.get("why").and_then(Value::as_str).unwrap_or("") {
                 "check" => "確認のコマンドに続けて落ちました",

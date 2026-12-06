@@ -94,7 +94,16 @@ pub fn reason_text(reason: &str) -> String {
 pub fn text(kind: &str, body: &Value) -> Option<String> {
     let s = |k: &str| body[k].as_str().unwrap_or("").to_string();
     Some(match kind {
+        // 作業の途中で持ち主がモデルを替えた（2026-12-06）
+        SELECTED if body["switched"] == true => format!(
+            "モデルを {} から {} に替えました（{}）",
+            s("from"),
+            s("model"),
+            s("why")
+        ),
         SELECTED => format!("モデル {} で進めます（{}）", s("model"), s("why")),
+        // エージェントの聞き返しに答えた（2026-12-06）
+        "question.answered" => format!("質問に答えました：{}", s("text")),
         FALLBACK => format!(
             "いつものモデル（{}）が使えなかった（{}）ので、予備のモデル（{}）で答えました。{}",
             s("from"),

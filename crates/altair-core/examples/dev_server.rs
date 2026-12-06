@@ -341,6 +341,32 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
          result = 'GitHub Actions のワークフロー（.github/workflows/test.yml）が変わっているので push しません（共通ルール）。中身を見て決めてください' WHERE id = ?1",
         rusqlite::params![wf.id],
     )?;
+    // エージェントの聞き返しで止まっている作業（2026-12-06）
+    let qs = task("一覧に絞り込みを足す", &app, "stuck", 12, 300)?;
+    let q_body = json!({
+        "directory": "C:/sample/wt4",
+        "questions": [{ "question": "絞り込みはどの画面に足しますか", "header": "画面", "options": [{ "label": "作業の一覧", "description": "" }, { "label": "会話の一覧", "description": "" }] }],
+        "text": "絞り込みはどの画面に足しますか（作業の一覧・会話の一覧）",
+        "source": "tool",
+        "from": "running",
+    });
+    let q_id = s.add_approval(Some(&qs.id), None, "sample-question-1", "question", &q_body)?;
+    s.add_task_event(
+        &qs.id,
+        "question.asked",
+        &json!({ "approvalId": q_id, "question": q_body["text"], "source": "tool" }),
+    )?;
+    s.add_task_event(&qs.id, "stuck", &json!({ "why": "question" }))?;
+    s.conn().execute(
+        "UPDATE tasks SET worktree = 'C:/sample/wt4', result = ?2 WHERE id = ?1",
+        rusqlite::params![
+            qs.id,
+            format!(
+                "エージェントが聞いています：{}",
+                q_body["text"].as_str().unwrap_or_default()
+            )
+        ],
+    )?;
     // 知らせの履歴（M2-4）
     let min = 60_000;
     s.add_notice(

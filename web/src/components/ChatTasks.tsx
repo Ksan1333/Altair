@@ -28,7 +28,8 @@ export function ChatTasks({ tasks, onChanged }: { tasks: Task[]; onChanged: () =
 
 function ChatTask({ task, onChanged }: { task: Task; onChanged: () => void }) {
   const live = useLive();
-  const asks = live.approvals.filter((a) => a.taskId === task.id);
+  // 質問は「止めて聞いている」のカード（StuckCard）で答えるので、承認のカードには重ねない（2026-12-06）
+  const asks = live.approvals.filter((a) => a.taskId === task.id && a.kind !== "question");
   const withCard = WITH_CARD.has(task.status);
   const detail = useData<TaskDetail>(withCard ? `/api/tasks/${encodeURIComponent(task.id)}` : null, 0, "tasks");
   const d = detail.data;

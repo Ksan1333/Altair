@@ -88,7 +88,9 @@ export function visibleApprovals(l: Live): Approval[] {
 export const WAITING = ["plan", "stuck", "review"];
 
 export function waitingTasks(l: Live): Task[] {
-  return l.tasks.filter((t) => t.assignee === "altair" && WAITING.includes(t.status));
+  // エージェントの質問で止まっている作業は、質問のカード（承認と同じ一覧）で答えるので、作業の承認には重ねて出さない（2026-12-06）
+  const asked = new Set(l.approvals.filter((a) => a.kind === "question").map((a) => a.taskId));
+  return l.tasks.filter((t) => t.assignee === "altair" && WAITING.includes(t.status) && !(t.status === "stuck" && asked.has(t.id)));
 }
 
 /** 承認の画面に出る数（コマンドの許可と、答えを待っている作業） */

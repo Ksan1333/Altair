@@ -77,8 +77,13 @@ pub(crate) fn stop_if_too_many_approvals(app: &Shared, id: &str) {
             let Some(oc) = app.opencode() else {
                 return;
             };
-            for a in list.iter().filter(|a| a.task_id.as_deref() == Some(id.as_str())) {
-                let _ = oc.reply(a, crate::opencode::Reply::Once, None, "altair").await;
+            for a in list
+                .iter()
+                .filter(|a| a.task_id.as_deref() == Some(id.as_str()))
+            {
+                let _ = oc
+                    .reply(a, crate::opencode::Reply::Once, None, "altair")
+                    .await;
             }
         }
     });
@@ -358,6 +363,10 @@ pub async fn interrupt(app: &Shared, id: &str) -> Result<Task, WorkError> {
     if ACTIVE.contains(&t.status.as_str()) {
         abort(app, &t).await;
     }
+    // 聞き返しを待っていたら、OpenCode の問いを断ってから止める（問いを待ったままにしない）
+    if t.status == "stuck" {
+        super::question::reject_pending(app, &t).await;
+    }
     if app
         .store
         .set_task_status(
@@ -591,7 +600,9 @@ pub async fn tick(app: &Shared, now_ms: i64) -> bool {
         let (_, min_limit) = limits(app, t);
         let events = app.store.task_events(&t.id).unwrap_or_default();
         let started = run_started(&events, t.created_ms);
-        if now_ms - started >= min_limit * 60_000 {
+        // 聞き返しの答えを待っていた長さは数えない（2026-12-06）
+        let waited = super::question::waited_ms(&events, started, now_ms);
+        if now_ms - started - waited >= min_limit * 60_000 {
             // 先に状態を変えてから止める（変えられなかった＝ほかが先に動かしたなら止めない）
             if to_stuck(app, &t.id, Why::Time, TIMED) {
                 abort(app, t).await;

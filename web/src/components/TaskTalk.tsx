@@ -97,6 +97,7 @@ const DECIDED: Record<string, string> = {
   always: "今後も許します",
   rejected: "断りました",
   dropped: "答えられなくなりました",
+  answered: "答えました",
 };
 
 function Entry({
@@ -121,7 +122,13 @@ function Entry({
           <span className="msg-who">Altair</span>
           <span className="sub">{clock(e.at)}</span>
         </div>
-        {a.status === "pending" ? (
+        {a.kind === "question" ? (
+          // 質問は作業の画面の上のカードで答える（下の入力欄に書いても答えになる。2026-12-06）
+          <p className="msg-text">
+            質問：{String(a.body.text ?? "")}
+            <span className="sub">{a.status === "pending" ? "（上の「質問」のカードか、下の入力欄で答えてください）" : `（${DECIDED[a.status] ?? a.status}）`}</span>
+          </p>
+        ) : a.status === "pending" ? (
           <ApprovalCard approval={a} vega={vega} hidden={hidden} onHide={onHide} onDone={onDone} openLink={false} />
         ) : (
           <p className="msg-text sub">{DECIDED[a.status] ?? a.status}</p>

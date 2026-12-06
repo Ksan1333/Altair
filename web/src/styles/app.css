@@ -885,6 +885,14 @@ a.sb-item:hover {
 .approval-why {
   margin-bottom: var(--space-3);
 }
+/* エージェントの聞き返し（2026-12-06）。長い問いは改行を残す */
+.question-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.question-options {
+  margin-bottom: var(--space-2);
+}
 /* 危ないコマンドのとき、どういう処理か（2026-12-04。ふだんのコマンドは聞かずに許すので、聞くのはこれだけ） */
 .approval-danger {
   color: var(--bad);

@@ -768,6 +768,25 @@ pub async fn say(
 }
 
 #[derive(Deserialize)]
+pub struct AnswerBody {
+    text: String,
+}
+
+/// エージェントの聞き返しに答える（2026-12-06）。道具の問いは OpenCode に返し、文の問いは一言として続ける
+pub async fn answer_question(
+    caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+    Json(b): Json<AnswerBody>,
+) -> ApiResult<Json<Value>> {
+    tracing::info!("{} がエージェントの質問に答えました", caller.name());
+    let t = work::question::answer(&st, &id, &b.text, caller.name())
+        .await
+        .map_err(work_error)?;
+    Ok(Json(view(&st, &t)))
+}
+
+#[derive(Deserialize)]
 pub struct ModelBody {
     /// 準備したローカルのモデル（`local/…`）。なし・空なら「自動」（Altair が決め直す）
     model: Option<String>,

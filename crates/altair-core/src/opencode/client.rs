@@ -197,6 +197,35 @@ impl Client {
     }
 
     /// 止める
+    /// 聞き返し（question の道具）に答える。answers は問いごとに、選んだ文字の配列（2026-12-06）
+    pub async fn reply_question(
+        &self,
+        request_id: &str,
+        directory: &str,
+        answers: &Value,
+    ) -> ClientResult<()> {
+        self.call(
+            Method::POST,
+            &format!("/question/{request_id}/reply"),
+            &[("directory", directory)],
+            Some(json!({ "answers": answers })),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// 聞き返しを断る（作業を止めるとき）
+    pub async fn reject_question(&self, request_id: &str, directory: &str) -> ClientResult<()> {
+        self.call(
+            Method::POST,
+            &format!("/question/{request_id}/reject"),
+            &[("directory", directory)],
+            None,
+        )
+        .await
+        .map(|_| ())
+    }
+
     pub async fn abort(&self, session: &str, directory: &str) -> ClientResult<()> {
         self.call(
             Method::POST,

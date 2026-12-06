@@ -473,8 +473,8 @@ pub fn permission(webfetch: &str, isolated: bool) -> Value {
         // 子のエージェントは Altair の規則を引き継がないことがあるので、使わせない
         "task": "deny",
         "skill": "deny",
-        // 聞き返しの道具は Altair の画面にまだないので使わせない（計画で聞く）
-        "question": "deny",
+        // 聞き返しの道具（2026-12-06）。問いは Altair の画面・知らせ・会話に出し、持ち主が答えたら OpenCode に返す（work/question.rs）
+        "question": "allow",
         // 同じ呼び出しのくり返しは止めて聞く
         "doom_loop": "ask",
         "bash": bash,
@@ -501,7 +501,8 @@ pub fn plan_permission(webfetch: &str) -> Value {
         "websearch": "deny",
         "task": "deny",
         "skill": "deny",
-        "question": "deny",
+        // 計画のときも、分からないことは聞き返せる（2026-12-06）
+        "question": "allow",
         "doom_loop": "deny",
         "bash": bash,
     })

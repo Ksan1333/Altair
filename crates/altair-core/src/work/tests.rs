@@ -1824,7 +1824,8 @@ fn put_local_models(st: &Shared) {
 }
 
 #[tokio::test]
-async fn 持ち主は準備したローカルのモデルとレベルを選んで作業を頼め_有料と窓の足りないものは選べない() {
+async fn 持ち主は準備したローカルのモデルとレベルを選んで作業を頼め_有料と窓の足りないものは選べない()
+ {
     let dir = tempfile::tempdir().unwrap();
     let (st, repo) = app_with(dir.path(), "open");
     put_local_models(&st);
@@ -1921,4 +1922,148 @@ async fn 送り先がローカルだけの作業は自動に戻してもロー�
     assert_eq!(t.model, "local/altair-qwen3_14b:32k");
     let got = model::change(&st, &t.id, None).await.unwrap();
     assert!(got.model.starts_with("local/"), "{}", got.model);
+}
+
+fn running_task(st: &Shared, repo: &Repo) -> Task {
+    st.store
+        .insert_task(&Task {
+            title: "[題名]".into(),
+            assignee: "altair".into(),
+            status: "running".into(),
+            repo_id: Some(repo.id.clone()),
+            ..Default::default()
+        })
+        .unwrap()
+}
+
+#[tokio::test]
+async fn 道具の問いで止まり_答えを返すと元の状態に戻って続く() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    let t = running_task(&st, &repo);
+    let body = json!({ "directory": "/w", "questions": [{ "question": "どれ？", "options": [] }], "text": "どれ？", "source": "tool", "from": "running" });
+    let aid = st
+        .store
+        .add_approval(Some(&t.id), None, "que_1", question::KIND, &body)
+        .unwrap()
+        .unwrap();
+    st.store
+        .add_task_event(
+            &t.id,
+            "question.asked",
+            &json!({ "approvalId": aid, "source": "tool" }),
+        )
+        .unwrap();
+    assert!(question::on_asked(&st, &t.id).unwrap());
+    assert_eq!(st.store.task(&t.id).unwrap().unwrap().status, "stuck");
+    // OpenCode がなければ答えを返せず、問いは待っている形のまま（答え直せる）
+    let e = question::answer(&st, &t.id, "A にして", "この PC")
+        .await
+        .unwrap_err();
+    assert!(matches!(e, WorkError::Failed(_)), "{e}");
+    assert!(question::pending(&st, &t.id).is_some());
+    // OpenCode に返せたあと：実行中に戻り、答えを残す
+    let a = question::pending(&st, &t.id).unwrap();
+    st.store
+        .decide_approval(a.id, "answered", "この PC")
+        .unwrap();
+    let got = question::replied(&st, &t.id, &a, "A にして", "この PC").unwrap();
+    assert_eq!(got.status, "running");
+    let ev = st.store.task_events(&t.id).unwrap();
+    assert!(
+        ev.iter()
+            .any(|(_, k, b)| k == "question.answered" && b["text"] == "A にして")
+    );
+    // 計画中に聞かれたものは計画中に戻す
+    let t2 = running_task(&st, &repo);
+    st.store
+        .set_task_status(&t2.id, "stuck", &["running"], None)
+        .unwrap();
+    let a2 = crate::db::Approval {
+        body: json!({ "from": "planning" }),
+        ..a
+    };
+    assert_eq!(
+        question::replied(&st, &t2.id, &a2, "x", "x")
+            .unwrap()
+            .status,
+        "planning"
+    );
+    // 何も聞いていない作業には答えられない
+    assert!(question::answer(&st, &t2.id, "x", "x").await.is_err());
+}
+
+#[tokio::test]
+async fn 何も変えずに終わっても最後が質問なら失敗にせず問いにする() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    let t = running_task(&st, &repo);
+    question::settle_unchanged(
+        &st,
+        &t.id,
+        "調べました。\n\nREADME と docs のどちらに書きますか？",
+        "失敗の文",
+    );
+    let got = st.store.task(&t.id).unwrap().unwrap();
+    assert_eq!(got.status, "stuck", "{}", got.result);
+    assert!(got.result.contains("どちらに書きますか"));
+    let a = question::pending(&st, &t.id).unwrap();
+    assert_eq!(a.body["source"], "text");
+    let ev = st.store.task_events(&t.id).unwrap();
+    assert!(ev.iter().any(|(_, k, _)| k == "question.asked"));
+    // 答えで続けられない（worktree・セッションがない）なら、問いは待っている形に戻す
+    assert!(
+        question::answer(&st, &t.id, "README に", "この PC")
+            .await
+            .is_err()
+    );
+    assert!(question::pending(&st, &t.id).is_some());
+    // 質問でなければ今までどおり失敗
+    let t2 = running_task(&st, &repo);
+    question::settle_unchanged(&st, &t2.id, "直す場所はありませんでした。", "失敗の文");
+    let got = st.store.task(&t2.id).unwrap().unwrap();
+    assert_eq!(
+        (got.status.as_str(), got.result.as_str()),
+        ("failed", "失敗の文")
+    );
+}
+
+#[tokio::test]
+async fn 問いの答えを待つあいだは時間の上限を数えない() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    let t = running_task(&st, &repo);
+    let now = crate::now_ms();
+    let min = 60_000;
+    // 40 分前に始め、35 分前から 1 分前まで問いの答えを待っていた（動いていたのは 6 分）。上限は 30 分
+    for (at, kind, body) in [
+        (now - 40 * min, "started", json!({})),
+        (
+            now - 35 * min,
+            "question.asked",
+            json!({ "source": "tool" }),
+        ),
+        (now - min, "question.answered", json!({})),
+    ] {
+        st.store
+            .conn()
+            .execute(
+                "INSERT INTO task_events (task_id, at_ms, kind, body) VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![t.id, at, kind, body.to_string()],
+            )
+            .unwrap();
+    }
+    limits::tick(&st, now).await;
+    assert_eq!(st.store.task(&t.id).unwrap().unwrap().status, "running");
+    // 待っていなければ上限で止めて聞く
+    let t2 = running_task(&st, &repo);
+    st.store
+        .conn()
+        .execute(
+            "INSERT INTO task_events (task_id, at_ms, kind, body) VALUES (?1, ?2, 'started', '{}')",
+            rusqlite::params![t2.id, now - 40 * min],
+        )
+        .unwrap();
+    limits::tick(&st, now).await;
+    assert_eq!(st.store.task(&t2.id).unwrap().unwrap().status, "stuck");
 }

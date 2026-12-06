@@ -121,6 +121,18 @@ pub fn announcement(
         )),
         "merge.nothing" | "done" => Some(("作業が終わりました。".into(), None)),
         "failed" => Some(("作業が失敗しました。画面で見てください。".into(), None)),
+        // エージェントの聞き返し（2026-12-06）。答えは「はい・いいえ」でないことが多いので、読み上げて画面か会話で答えてもらう
+        "question.asked" => Some((
+            format!(
+                "エージェントから質問です。{}。画面か会話で答えてください。",
+                body["question"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim_end_matches(['。', '？', '?'])
+            ),
+            None,
+        )),
+        "stuck" if body["why"] == "question" => None,
         "stuck" => {
             let why = match body.get("why").and_then(Value::as_str).unwrap_or("") {
                 "check" => "確認のコマンドに続けて落ちました",

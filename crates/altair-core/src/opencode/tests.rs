@@ -267,3 +267,74 @@ async fn 動いていないときの答えは_もう答えられないとして�
         Err(ReplyError::Decided)
     );
 }
+
+#[test]
+fn 聞き返しの要求を問いとして記録し_作業を止めて聞く_答えが届いたら書く() {
+    let st = app();
+    add_task(&st.store, "t1", "[作業]", Some("ses_1"), None);
+    st.store
+        .set_task_status("t1", "running", &["todo", "running", "planning"], None)
+        .unwrap();
+    let asked = json!({
+        "id": "que_1", "sessionID": "ses_1",
+        "questions": [{ "question": "どの画面に足しますか", "header": "画面", "options": [{ "label": "設定", "description": "" }, { "label": "ホーム", "description": "" }] }],
+        "tool": { "messageID": "m", "callID": "c" },
+    });
+    handle_event(&st, &ev("question.asked", asked.clone()));
+    handle_event(&st, &ev("question.asked", asked));
+    let p = st.store.pending_approvals().unwrap();
+    assert_eq!(p.len(), 1, "同じ要求は 1 つだけ");
+    assert_eq!(p[0].kind, "question");
+    assert_eq!(p[0].body["text"], "どの画面に足しますか（設定・ホーム）");
+    assert_eq!(p[0].body["from"], "running");
+    assert_eq!(p[0].body["source"], "tool");
+    let t = st.store.task("t1").unwrap().unwrap();
+    assert_eq!(t.status, "stuck");
+    assert!(t.result.contains("どの画面に足しますか"), "{}", t.result);
+    let ev_kinds: Vec<String> = st
+        .store
+        .task_events("t1")
+        .unwrap()
+        .into_iter()
+        .map(|(_, k, _)| k)
+        .collect();
+    assert!(ev_kinds.contains(&"question.asked".to_string()));
+    assert_eq!(
+        crate::work::last_why(&st, "t1").as_deref(),
+        Some("question")
+    );
+    // 止めて聞いている知らせは question.asked で 1 回だけ（stuck では出さない）
+    let n = crate::notify::from_event(
+        1,
+        "t1",
+        "[作業]",
+        "",
+        "question.asked",
+        &json!({ "question": "どれ？" }),
+    )
+    .unwrap();
+    assert!(n.body.contains("どれ？"));
+    assert!(
+        crate::notify::from_event(
+            2,
+            "t1",
+            "[作業]",
+            "",
+            "stuck",
+            &json!({ "why": "question" })
+        )
+        .is_none()
+    );
+
+    handle_event(
+        &st,
+        &ev(
+            "question.replied",
+            json!({ "sessionID": "ses_1", "requestID": "que_1", "answers": [["設定"]] }),
+        ),
+    );
+    assert_eq!(
+        st.store.approval(p[0].id).unwrap().unwrap().status,
+        "answered"
+    );
+}
