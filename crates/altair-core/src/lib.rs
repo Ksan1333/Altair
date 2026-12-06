@@ -23,6 +23,7 @@ pub mod artifact;
 mod artifact_tests;
 pub mod chat;
 pub mod clock;
+pub mod codemap;
 pub mod credential;
 pub mod db;
 pub mod error;

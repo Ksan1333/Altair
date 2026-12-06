@@ -34,6 +34,8 @@ rfd = { version = "0.15", default-features = false, features = ["tokio"] }
 web-push-native = "0.5"
 nnnoiseless = { version = "0.5.2", default-features = false }
 pdf-extract = "0.12.1"
+# 作業に添えるリポジトリの地図（codemap）で、行の頭の宣言を拾う
+regex = "1"
 
 # API の鍵を読む（資格情報マネージャー。仕様書 11 章）。OpenCode とその子を Job でまとめて止める
 [target.'cfg(windows)'.dependencies]
@@ -43,5 +45,3 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globali
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
-# OpenCode がやり直す文の型（中継の断りの文が合わないことを確かめる）
-regex = "1"

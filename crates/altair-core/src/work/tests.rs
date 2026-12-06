@@ -423,8 +423,15 @@ fn systemにaltairの決まりとagents_mdを入れる() {
             && s.contains("push・tag・Release はしません")
             && s.contains("`npm run check`")
     );
-    assert!(s.ends_with("# [リポジトリの決まり]\n"));
+    assert!(s.contains("# このリポジトリの AGENTS.md\n\n# [リポジトリの決まり]\n"));
     assert!(!s.contains("# 持ち主の全プロジェクト共通のルール"));
+    // その場の状況（2026-12-07）：頭に今日の日付、AGENTS.md のあとにリポジトリの地図
+    assert!(s.contains("（日本時間）"));
+    let (rules, map) = (
+        s.find("# [リポジトリの決まり]").unwrap(),
+        s.find("# このリポジトリの地図").unwrap(),
+    );
+    assert!(rules < map && s.ends_with("- `AGENTS.md`: [リポジトリの決まり]\n\n"));
     // AGENTS.md を必ず読んで従うよう、頭で頼む（2026-12-01 ユーザーの希望）
     assert!(s.contains("必ず従ってください"));
     // AGENTS.md がなければ CLAUDE.md を使う（「@AGENTS.md」だけのものは使わない）
@@ -432,7 +439,10 @@ fn systemにaltairの決まりとagents_mdを入れる() {
     std::fs::write(other.path().join("CLAUDE.md"), "@AGENTS.md\n").unwrap();
     assert!(!system_text(&repo, other.path(), "b", None).contains("# このリポジトリの AGENTS.md"));
     std::fs::write(other.path().join("CLAUDE.md"), "# [CLAUDE の決まり]\n").unwrap();
-    assert!(system_text(&repo, other.path(), "b", None).ends_with("# [CLAUDE の決まり]\n"));
+    assert!(
+        system_text(&repo, other.path(), "b", None)
+            .contains("# このリポジトリの AGENTS.md\n\n# [CLAUDE の決まり]\n")
+    );
 
     // 共通ルールは、Altair の決まりのあと・リポジトリの AGENTS.md の前に入れ、push などは Altair がすると添える
     let s = system_text(

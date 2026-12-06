@@ -188,6 +188,12 @@ pub fn system_text(
          （選択肢があれば添えます）。答えが返ってきたら続けます。\n",
         worktree.display()
     );
+    // その場の状況（2026-12-07）：今日の日付。最近のコミット・ARCHITECTURE.md・地図は最後に付ける
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    s.push_str(&crate::codemap::today_line(now_ms));
     // 原因の調べ方（2026-12-03 ユーザーの希望「ログ・DB・画面を見る道具」）
     s.push_str(
         "- 原因の調べ方（不具合を直すとき）：いきなり直さず、①原因の候補を 2〜3 個挙げる ②それぞれをコード・テスト・記録で確かめる \
@@ -228,6 +234,8 @@ pub fn system_text(
         s.push_str("\n# このリポジトリの AGENTS.md\n\n");
         s.push_str(&cut_text(&text, AGENTS_MD_MAX));
     }
+    // 最近のコミット・ARCHITECTURE.md・リポジトリの地図（どれもなければ何も足さない）
+    s.push_str(&crate::codemap::context_text(worktree));
     s
 }
 
