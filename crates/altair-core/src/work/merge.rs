@@ -450,6 +450,12 @@ fn repo_of(app: &AppState, t: &Task) -> Option<Repo> {
 
 /// 確認が通った作業を取り込む（確認中から呼ぶ）。「見てから」なら承認待ちで止まる
 pub(crate) async fn start(app: &Shared, id: &str) {
+    // フォルダーの写しの作業は push しない。差分を見せて「反映する」を待つ（2026-12-06。folder.rs）
+    if let Ok(Some(t)) = app.store.task(id)
+        && super::folder::is_copy(app, t.repo_id.as_deref())
+    {
+        return super::folder::ready(app, id);
+    }
     if !app
         .store
         .set_task_status(id, "merging", &["checking"], None)
@@ -854,6 +860,15 @@ pub async fn approve(app: &Shared, id: &str) -> Result<Task, WorkError> {
         .task(id)
         .map_err(fail)?
         .ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
+    // フォルダーの写しの作業は、取り込みの代わりに元のフォルダーへ書き戻す（2026-12-06）
+    if super::folder::is_copy(app, t.repo_id.as_deref()) {
+        super::folder::reflect(app, id)?;
+        return app
+            .store
+            .task(id)
+            .map_err(fail)?
+            .ok_or_else(|| WorkError::NotFound("その作業はありません".into()));
+    }
     let why = super::limits::last_why(app, id);
     let retry_merge =
         t.status == "stuck" && matches!(why.as_deref(), Some("conflict" | "push" | "workflow"));

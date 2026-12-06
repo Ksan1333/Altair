@@ -28,6 +28,14 @@ pub(super) fn view(st: &AppState, t: &Task) -> Value {
     v["yen"] = json!((t.spent_usd * rate * 100.0).round() / 100.0);
     v["repoDestination"] = json!(repo.as_ref().map(|r| r.destination.clone()));
     v["repoName"] = json!(repo.map(|r| r.name));
+    // フォルダーを選んで頼んだ作業（仮の登録・写し・反映した記録。2026-12-06）
+    if let Some(tr) = t.repo_id.as_deref().and_then(|r| work::folder::temp(st, r)) {
+        v["folder"] = json!({
+            "kind": tr.kind,
+            "source": tr.source,
+            "record": work::folder::record(st, &t.id),
+        });
+    }
     // 止めて聞いているわけ（check・money・month・time）と、既定を入れた上限
     if t.status == "stuck" {
         v["stuckWhy"] = json!(work::last_why(st, &t.id).unwrap_or_else(|| "check".into()));
@@ -173,13 +181,30 @@ fn live_lines(t: &Task, count: impl FnOnce() -> Option<Value>) -> Option<Value> 
     v
 }
 
+/// 作業を頼む画面で選んだフォルダー（2026-12-06。work/folder.rs）
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderPick {
+    pub path: String,
+    /// open（制限なし）・local（ローカルだけ。既定）
+    #[serde(default)]
+    pub destination: String,
+    /// 大きいフォルダーでも写してよいと確かめた
+    #[serde(default)]
+    pub confirm_large: bool,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum NewTask {
     /// Altair に編集を頼む。モデルは受け取らない（Altair が決める。2026-12-04。前の画面が `model` を送っても使わない）
     #[serde(rename = "edit", rename_all = "camelCase")]
     Edit {
+        /// 登録したリポジトリ（folder を渡したときは空でよい）
+        #[serde(default)]
         repo_id: String,
+        /// リポジトリの代わりに選んだフォルダー（PC の窓だけ。2026-12-06）
+        folder: Option<FolderPick>,
         title: String,
         goal: String,
         limit_yen: Option<i64>,
@@ -218,6 +243,7 @@ pub async fn create(
     let task = match n {
         NewTask::Edit {
             repo_id,
+            folder,
             title,
             goal,
             limit_yen,
@@ -228,6 +254,32 @@ pub async fn create(
             model,
         } => {
             tracing::info!("{} から編集を頼まれました", caller.name());
+            // フォルダーを選んだときは、仮に登録する（git でなければ写しを作る）。PC の窓だけ
+            let repo_id = match folder {
+                Some(f) => {
+                    if !caller.is_owner() {
+                        return Err(ApiError::new(
+                            StatusCode::FORBIDDEN,
+                            "owner_only",
+                            "フォルダーを選んで頼めるのは PC の窓からだけです",
+                        ));
+                    }
+                    let st2 = st.clone();
+                    tokio::task::spawn_blocking(move || {
+                        work::folder::prepare(
+                            &st2,
+                            &work::folder::clean_path(&f.path),
+                            &f.destination,
+                            f.confirm_large,
+                        )
+                    })
+                    .await
+                    .map_err(|e| ApiError::internal(e.to_string()))?
+                    .map_err(work_error)?
+                    .id
+                }
+                None => repo_id,
+            };
             let start = match (start.as_deref().unwrap_or("now"), start_at_ms) {
                 ("now", _) => work::Start::Now,
                 ("offpeak", _) => work::Start::OffPeak,
@@ -790,6 +842,61 @@ pub async fn answer_question(
 pub struct ModelBody {
     /// 準備したローカルのモデル（`local/…`）。なし・空なら「自動」（Altair が決め直す）
     model: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct FolderPath {
+    path: String,
+}
+
+/// 選んだフォルダーを確かめる（選べるか・git か・大きさ。2026-12-06。PC の窓だけ）
+pub async fn folder_check(
+    _owner: super::auth::Owner,
+    State(st): State<Shared>,
+    Json(b): Json<FolderPath>,
+) -> ApiResult<Json<Value>> {
+    let st2 = st.clone();
+    let c = tokio::task::spawn_blocking(move || {
+        work::folder::check(&st2, &work::folder::clean_path(&b.path))
+    })
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?
+    .map_err(work_error)?;
+    Ok(Json(json!({
+        "folder": c,
+        "sizeText": work::folder::size_text(c.scan.bytes),
+        "maxFiles": crate::folder::MAX_FILES,
+    })))
+}
+
+/// 写しの作業の反映を、控えから元に戻す（PC の窓だけ）
+pub async fn folder_undo(
+    _owner: super::auth::Owner,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let n = work::folder::undo(&st, &id).map_err(work_error)?;
+    let t = st
+        .store
+        .task(&id)?
+        .ok_or_else(|| ApiError::not_found("その作業はありません"))?;
+    Ok(Json(json!({ "files": n, "task": view(&st, &t) })))
+}
+
+#[derive(Deserialize)]
+pub struct KeepBody {
+    keep: bool,
+}
+
+/// フォルダーの仮の登録を残すか消すか（PC の窓だけ）
+pub async fn folder_settle(
+    _owner: super::auth::Owner,
+    State(st): State<Shared>,
+    Path(repo_id): Path<String>,
+    Json(b): Json<KeepBody>,
+) -> ApiResult<Json<Value>> {
+    work::folder::settle(&st, &repo_id, b.keep).map_err(work_error)?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 /// 作業のモデルを替える（2026-12-06）。動いている作業は止めてから、新しいモデルで続きを頼む

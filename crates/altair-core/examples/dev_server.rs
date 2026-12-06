@@ -80,6 +80,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     state.set_keys(keys);
     if sample {
         state.set_tailscale_login(Some(SAMPLE_LOGIN.into()));
+        if let Some(r) = state
+            .store
+            .repos()?
+            .into_iter()
+            .find(|r| r.name.ends_with("（フォルダーの写し）"))
+        {
+            state.update_settings(|s| {
+                s.temp_repos.insert(
+                    r.id.clone(),
+                    altair_core::settings::TempRepo {
+                        kind: "copy".into(),
+                        source: r"D:\work\sample-site".into(),
+                        copy_dir: String::new(),
+                    },
+                );
+            })?;
+        }
         // 「Altair を最新にする」が押せる形を撮るため、架空のホームに Altair の clone の形だけ置く（git は動かさない）
         let clone = dir
             .join("home")
@@ -395,6 +412,13 @@ fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::
                 q_body["text"].as_str().unwrap_or_default()
             )
         ],
+    )?;
+    // フォルダーの写しで作業し、反映を待っている作業（2026-12-06。仮の登録は main で設定に書く）
+    let site = repo("sample-site（フォルダーの写し）")?;
+    let fr = task("見出しの色を直す", &site, "review", 7, 100)?;
+    s.conn().execute(
+        "UPDATE tasks SET worktree = 'C:/sample/wt5', result = '確認が通りました。差分を見て「反映する」を押すと、元のフォルダーに書き戻します（書き戻す前に元を控えに取ります）' WHERE id = ?1",
+        rusqlite::params![fr.id],
     )?;
     // 知らせの履歴（M2-4）
     let min = 60_000;

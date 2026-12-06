@@ -21,6 +21,8 @@ export interface Task {
   startedMs?: number;
   /** 止めて聞いているわけ（check・money・month・time） */
   stuckWhy?: string;
+  /** フォルダーを選んで頼んだ作業（2026-12-06）。kind は git（仮の登録）か copy（写し） */
+  folder?: { kind: "git" | "copy"; source: string; record: { modified: string[]; added: string[]; deleted: string[]; atMs: number; undoneMs: number | null } | null };
   /** 上のモデルでのやり直しを勧めていて、まだ答えていない（3+2。本体が決める） */
   upgradeOffered?: boolean;
   worktree: string | null;

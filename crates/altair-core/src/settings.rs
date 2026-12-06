@@ -331,6 +331,18 @@ impl Steps {
     }
 }
 
+/// フォルダーを選んで頼んだときの仮の登録（2026-12-06。work/folder.rs）
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TempRepo {
+    /// git（その場で仮に登録したリポジトリ）・copy（git でないフォルダーの写し）
+    pub kind: String,
+    /// 持ち主が選んだ元のフォルダー
+    pub source: String,
+    /// 写しの置き場（copy のとき。`<作業の場所>olders\<ID>`）
+    pub copy_dir: String,
+}
+
 /// 会話の道具（2026-12-04）。どの道具をモデルに渡さないかを決める。既定は全部使う
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -389,6 +401,8 @@ pub struct Settings {
     pub tools: Tools,
     /// 決まった段階で回す手順（2026-12-06）
     pub steps: Steps,
+    /// フォルダーを選んで頼んだときの仮の登録（リポジトリの ID → 中身。2026-12-06）
+    pub temp_repos: BTreeMap<String, TempRepo>,
 }
 
 impl Default for Settings {
@@ -413,6 +427,7 @@ impl Default for Settings {
             voice: Voice::default(),
             tools: Tools::default(),
             steps: Steps::default(),
+            temp_repos: BTreeMap::new(),
         }
     }
 }

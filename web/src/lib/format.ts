@@ -112,7 +112,7 @@ export function statusLabel(status: string): string {
 /** 作業の段階（計画・実行・確認・取り込み）のどこまで来たか。0〜3 が今の段階、4 は全部済み */
 export function stageOf(status: string, why?: string): number {
   // 上限で止めたものは実行の途中（確認に落ちたものだけが確認の段階）
-  if (status === "stuck" && (why === "conflict" || why === "workflow" || why === "push")) return 3;
+  if (status === "stuck" && (why === "conflict" || why === "workflow" || why === "push" || why === "folder_changed")) return 3;
   if (status === "stuck" && why && why !== "check") return 1;
   switch (status) {
     case "todo":

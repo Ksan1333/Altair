@@ -3804,6 +3804,15 @@ details.more li + li {
   color: var(--accent);
   font-weight: 700;
 }
+/* フォルダーを選ぶ（2026-12-06） */
+.folder-row {
+  display: flex;
+  gap: var(--space-2);
+}
+.folder-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
 /* 決まった手順の一覧（2026-12-06） */
 .steps-list {
   display: grid;

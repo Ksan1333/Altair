@@ -26,6 +26,7 @@ pub mod clock;
 pub mod credential;
 pub mod db;
 pub mod error;
+pub mod folder;
 pub mod git;
 pub mod github;
 pub mod home;

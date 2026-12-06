@@ -212,6 +212,11 @@ shots.push({ name: "vega-work-question", vega: true, size: PHONE, look: { home: 
 // 決まった手順（2026-12-06）
 shots.push({ name: "pc-settings-steps", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/settings/agent", eval: "document.getElementById('h-steps')?.scrollIntoView({ block: 'start' })", wait: 800 });
 shots.push({ name: "vega-settings-steps", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/settings/agent", eval: "document.getElementById('h-steps')?.scrollIntoView({ block: 'start' })", wait: 800 });
+// フォルダーを選ぶ（2026-12-06。PC の窓だけ）：新しい作業の欄と、写しの作業の反映
+const OPEN_NEW_FOLDER = "[...document.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith('新しい作業'))?.click(); setTimeout(() => [...document.querySelectorAll('input[name=target]')][1]?.click(), 400)";
+shots.push({ name: "pc-work-new-folder", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work", eval: OPEN_NEW_FOLDER, wait: 1200 });
+const OPEN_FOLDER_TASK = "[...document.querySelectorAll('button,a')].find((b) => b.textContent.includes('見出しの色を直す'))?.click()";
+shots.push({ name: "pc-work-folder-review", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work", eval: OPEN_FOLDER_TASK, wait: 1200 });
 // Release する（2026-12-06。PC の窓だけ）：設定のエージェントの終わりと、確かめの枠
 const OPEN_RELEASE = "document.getElementById('h-release')?.scrollIntoView({ block: 'start' }); setTimeout(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Release する')?.click(), 300)";
 shots.push({ name: "pc-settings-release", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/settings/agent", eval: "document.getElementById('h-release')?.scrollIntoView({ block: 'center' })", wait: 800 });

@@ -4,6 +4,7 @@ import { Modal } from "../components/Modal";
 import { Icon } from "../components/Icon";
 import { Menu, useMenu, type MenuItem } from "../components/Menu";
 import { Stage } from "../components/Stage";
+import { emptyFolder, FolderPicker, folderReady, type FolderChoice } from "../components/FolderPicker";
 import { ModelPicker } from "../components/ModelPicker";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
@@ -307,7 +308,7 @@ export function Work({ id }: { id?: string }) {
         <p className="sub">Altair に頼んだ作業です。動いているもの {active.length} 件。</p>
       </div>
       <div className="head-actions">
-        <MergeAll tasks={mine.filter((t) => t.status === "review")} />
+        <MergeAll tasks={mine.filter((t) => t.status === "review" && !t.folder)} />
         <button type="button" className="btn primary" onClick={() => setCreating(true)} title="新しい作業（Ctrl+N）">
           <Icon name="plus" />
           新しい作業
@@ -430,6 +431,10 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const repo = list.find((r) => r.id === repoId) ?? list[0];
+  // リポジトリの代わりにフォルダーを選ぶ（2026-12-06。PC の窓だけ）
+  const [target, setTarget] = useState<"repo" | "folder">("repo");
+  const [folder, setFolder] = useState<FolderChoice>(emptyFolder);
+  const byFolder = target === "folder" && !live.vega;
   // 大きな頼みを分けて順に進める（2026-12-03）。Altair が分けた案を見て、直してから頼む。
   // 分ける途中は lib/split で持つので、画面を移っても分けた結果は消えない（2026-12-03）
   const parts = s.parts;
@@ -454,14 +459,18 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!repo || s.splitting || !goal.trim()) return;
+    if ((!byFolder && !repo) || s.splitting || !goal.trim()) return;
+    if (byFolder && !folderReady(folder)) {
+      setError("フォルダーを確かめてから頼んでください");
+      return;
+    }
     setError("");
     // 作業の名前は空でよい。空なら頼むことの最初の行から付ける（2026-12-04 ユーザーの希望）
     const titleText = title.trim() || titleFromGoal(goal);
     // ボタンは「頼む」1 つ。今すぐ頼む長い頼みは、先に分けさせる（2026-12-03 ユーザーの希望。2026-12-04 から分けるのもふだんのモデル）。
     // 「分けずに依頼する」に印が付いていれば分けない。2 つ以上に分かれたら分け方を見せて確かめ、1 つならそのまま頼む
     let fallback = "";
-    if (start === "now" && !noSplit && shouldSplit(goal)) {
+    if (!byFolder && repo && start === "now" && !noSplit && shouldSplit(goal)) {
       await runSplit({ repoId: repo.id, goal: goal.trim(), title: titleText, limitYen, limitMin, conversationId });
       const r = splitSnapshot();
       if (!r.active) return; // 分けている間に閉じた
@@ -471,7 +480,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
     }
     setBusy(true);
     try {
-      const t = await api<Task>("/api/tasks", { method: "POST", body: { kind: "edit", repoId: repo.id, title: titleText, goal: goal.trim(), conversationId: conversationId || undefined, model: model || undefined, ...limitBody(), start, startAtMs: start === "at" ? new Date(startAt).getTime() : undefined } });
+      const t = await api<Task>("/api/tasks", { method: "POST", body: { kind: "edit", ...(byFolder ? { folder: { path: folder.path, destination: folder.destination, confirmLarge: folder.confirmLarge } } : { repoId: repo?.id }), title: titleText, goal: goal.trim(), conversationId: conversationId || undefined, model: model || undefined, ...limitBody(), start, startAtMs: start === "at" ? new Date(startAt).getTime() : undefined } });
       toast({ text: t.status === "queued" ? `「${t.title}」を予約しました` : `「${t.title}」を頼みました${fallback}` });
       live.reload();
       onClose();
@@ -523,7 +532,22 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
         </>
       ) : (
         <form className="form" onSubmit={submit} aria-label="新しい作業">
-          {repos.data && list.length === 0 ? (
+          {!live.vega && (
+            <fieldset className="field">
+              <legend>頼む先</legend>
+              <div className="radios">
+                <label className="radio">
+                  <input type="radio" name="target" checked={target === "repo"} onChange={() => setTarget("repo")} />
+                  登録したリポジトリ
+                </label>
+                <label className="radio">
+                  <input type="radio" name="target" checked={target === "folder"} onChange={() => setTarget("folder")} />
+                  フォルダーを選ぶ
+                </label>
+              </div>
+            </fieldset>
+          )}
+          {!byFolder && repos.data && list.length === 0 ? (
             <p className="sub">
               まだリポジトリを登録していません。
               {live.vega ? (
@@ -540,20 +564,24 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
             </p>
           ) : (
             <>
-              <label className="field">
-                <span>リポジトリ</span>
-                <select value={repo?.id ?? ""} onChange={(e) => setRepoId(e.target.value)}>
-                  {list.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.name}
-                    </option>
-                  ))}
-                </select>
-                {repo && repo.destination !== "open" && <span className="sub">このリポジトリは送り先が「{repo.destination === "local" ? "ローカルだけ" : "記録を残さない所だけ"}」なので、外部のモデルには頼まず、この PC のモデルで作業します。</span>}
-              </label>
+              {byFolder ? (
+                <FolderPicker value={folder} onChange={setFolder} />
+              ) : (
+                <label className="field">
+                  <span>リポジトリ</span>
+                  <select value={repo?.id ?? ""} onChange={(e) => setRepoId(e.target.value)}>
+                    {list.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                      </option>
+                    ))}
+                  </select>
+                  {repo && repo.destination !== "open" && <span className="sub">このリポジトリは送り先が「{repo.destination === "local" ? "ローカルだけ" : "記録を残さない所だけ"}」なので、外部のモデルには頼まず、この PC のモデルで作業します。</span>}
+                </label>
+              )}
               <label className="field">
                 <span>モデル</span>
-                <ModelPicker value={model} destination={repo?.destination ?? "open"} onChange={setModel} />
+                <ModelPicker value={model} destination={byFolder ? folder.destination : repo?.destination ?? "open"} onChange={setModel} />
                 <span className="sub">ふだんは自動のままで構いません。この PC のモデル（設定の「モデル」で作業用に準備したもの）を選ぶと 0 円で作業します。大きいモデルほど賢く、遅くなります。作業の途中でも替えられます。</span>
               </label>
               <label className="field">
@@ -612,7 +640,7 @@ function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => v
             </>
           )}
           <div className="form-actions">
-            <button type="submit" className="btn primary" disabled={busy || splitting || !repo || !goal.trim() || (start === "at" && !startAt)}>
+            <button type="submit" className="btn primary" disabled={busy || splitting || (byFolder ? !folderReady(folder) : !repo) || !goal.trim() || (start === "at" && !startAt)}>
               {splitting ? "分けるか見ています…" : busy ? "頼んでいます" : start === "now" ? "頼む" : "予約する"}
             </button>
             <button type="button" className="btn" onClick={onClose}>

@@ -82,7 +82,7 @@ export function PlanCard({ task, onDone }: { task: TaskDetail; onDone: () => voi
 /** 止めて聞いている作業。わけ（確認に落ちた・お金・月・時間・承認が多すぎる）で選べることを変える */
 export function StuckCard({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
   if (task.stuckWhy === "question") return <StuckQuestion task={task} onDone={onDone} />;
-  if (task.stuckWhy === "conflict" || task.stuckWhy === "workflow" || task.stuckWhy === "push") return <MergeCard task={task} onDone={onDone} />;
+  if (task.stuckWhy === "conflict" || task.stuckWhy === "workflow" || task.stuckWhy === "push" || task.stuckWhy === "folder_changed") return <MergeCard task={task} onDone={onDone} />;
   if (task.stuckWhy && task.stuckWhy !== "check") return <LimitCard task={task} onDone={onDone} />;
   return <CheckStuckCard task={task} onDone={onDone} />;
 }
@@ -103,15 +103,21 @@ export function MergeCard({ task, onDone, onFiles }: { task: TaskDetail; onDone:
   };
   const review = task.status === "review";
   const why = task.stuckWhy;
-  const tag = review ? "取り込みの承認待ち" : "止めて聞いています";
-  const q = review
-    ? "確認が通りました。取り込んで（push して）よいですか？"
-    : why === "conflict"
-      ? "最新に rebase すると衝突します"
-      : why === "workflow"
-        ? "GitHub Actions のワークフローが変わっています"
-        : "取り込めませんでした";
-  const go = review ? "取り込む" : why === "workflow" ? "ワークフローも含めて取り込む" : "もう一度取り込む";
+  // フォルダーの写しの作業は、push の代わりに元のフォルダーへ書き戻す（2026-12-06）
+  const copy = task.folder?.kind === "copy";
+  const tag = review ? (copy ? "反映を待っています" : "取り込みの承認待ち") : "止めて聞いています";
+  const q = copy
+    ? review
+      ? `確認が通りました。元のフォルダー（${task.folder?.source}）に書き戻してよいですか？書き戻す前に元を控えに取り、「元に戻す」で戻せます。`
+      : "写しを作ってから、元のフォルダーが変わっていました。書き戻していません"
+    : review
+      ? "確認が通りました。取り込んで（push して）よいですか？"
+      : why === "conflict"
+        ? "最新に rebase すると衝突します"
+        : why === "workflow"
+          ? "GitHub Actions のワークフローが変わっています"
+          : "取り込めませんでした";
+  const go = copy ? (review ? "反映する" : "それでも反映する（上書き）") : review ? "取り込む" : why === "workflow" ? "ワークフローも含めて取り込む" : "もう一度取り込む";
   return (
     <section className="approval" aria-label={tag}>
       <div className="approval-head">
@@ -121,7 +127,7 @@ export function MergeCard({ task, onDone, onFiles }: { task: TaskDetail; onDone:
       <WorkShots task={task} />
       <p className="sub approval-why">{review ? `${task.files?.length ? `${task.files.length} 個のファイルを変えています。` : ""}差分を見てから決めてください。` : task.result}</p>
       <div className="approval-actions">
-        <button type="button" className={why === "workflow" ? "btn danger" : "btn primary"} disabled={busy} onClick={() => post(`/api/tasks/${task.id}/merge`, review ? "取り込みます" : "もう一度取り込みます")}>
+        <button type="button" className={why === "workflow" || why === "folder_changed" ? "btn danger" : "btn primary"} disabled={busy} onClick={() => post(`/api/tasks/${task.id}/merge`, copy ? "元のフォルダーに反映しました" : review ? "取り込みます" : "もう一度取り込みます")}>
           {go}
         </button>
         {onFiles && (

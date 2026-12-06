@@ -383,6 +383,14 @@ impl AppState {
         *self.home.write().unwrap_or_else(|e| e.into_inner()) = dir;
     }
 
+    /// Altair のデータの場所（settings.json の置き場。試験では None のことがある）
+    pub fn data_dir(&self) -> Option<PathBuf> {
+        self.settings_path
+            .as_deref()
+            .and_then(|p| p.parent())
+            .map(std::path::Path::to_path_buf)
+    }
+
     pub fn home(&self) -> Option<PathBuf> {
         self.home.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -563,6 +571,9 @@ pub fn router(state: Shared) -> Router {
         .route("/api/tasks/{id}/say", post(tasks::say))
         .route("/api/tasks/{id}/model", put(tasks::put_model))
         .route("/api/tasks/{id}/answer", post(tasks::answer_question))
+        .route("/api/tasks/{id}/folder/undo", post(tasks::folder_undo))
+        .route("/api/folders/check", post(tasks::folder_check))
+        .route("/api/folders/{repo_id}", post(tasks::folder_settle))
         .route("/api/memories", get(memories::list).post(memories::add))
         .route(
             "/api/memories/{id}",

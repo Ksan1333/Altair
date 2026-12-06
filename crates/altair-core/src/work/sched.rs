@@ -100,7 +100,11 @@ async fn begin(app: &Shared, id: &str) -> bool {
     let Ok(Some(t)) = app.store.task(id) else {
         return false;
     };
-    let status = if super::needs_plan(app.settings().plan_first, &t.goal, &t.model) {
+    let temp = t
+        .repo_id
+        .as_deref()
+        .is_some_and(|r| super::folder::temp(app, r).is_some());
+    let status = if temp || super::needs_plan(app.settings().plan_first, &t.goal, &t.model) {
         "planning"
     } else {
         "running"

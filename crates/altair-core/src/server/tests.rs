@@ -1951,3 +1951,42 @@ async fn 決まった手順の一覧は_pcの窓からだけ変えられ_最初�
     assert_eq!(j["steps"]["list"][1]["enabled"], false);
     assert_eq!(st.settings().steps.repo_off["r1"], ["mine"]);
 }
+
+#[tokio::test]
+async fn フォルダーを選んで頼めるのはpcの窓からだけ() {
+    let st = state();
+    st.set_tailscale_login(Some(LOGIN.into()));
+    let token = auth::new_secret();
+    st.store
+        .add_device("[端末名]", &auth::hash_secret(&token))
+        .unwrap();
+    let device = format!("{TOKEN_COOKIE}={token}");
+    let (s, _, _) = send(
+        &st,
+        LOOPBACK,
+        json_req("POST", "/api/folders/check", &device).header(TS_LOGIN_HEADER, LOGIN),
+        Body::from(json!({ "path": r"D:\work\site" }).to_string()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _, _) = send(
+        &st,
+        LOOPBACK,
+        json_req("POST", "/api/tasks", &device).header(TS_LOGIN_HEADER, LOGIN),
+        Body::from(
+            json!({ "kind": "edit", "folder": { "path": r"D:\work\site" }, "title": "t", "goal": "g" })
+                .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    // PC の窓からでも、選べない場所は断る
+    let (s, _, j) = send(
+        &st,
+        LOOPBACK,
+        json_req("POST", "/api/folders/check", &owner_cookie()),
+        Body::from(json!({ "path": r"C:\Windows" }).to_string()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+}

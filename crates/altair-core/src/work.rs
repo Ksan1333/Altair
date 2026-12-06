@@ -21,6 +21,7 @@ pub mod assist;
 pub(crate) mod limits;
 mod merge;
 pub mod model;
+pub mod folder;
 pub mod question;
 pub mod steps;
 mod sched;
@@ -306,7 +307,9 @@ pub async fn start_edit(app: &Shared, req: EditRequest) -> Result<Task, WorkErro
             "OpenCode を使えません（Altair の起動を確かめてください）".into(),
         ));
     }
-    let status = match (at, needs_plan(settings.plan_first, goal, &model)) {
+    // フォルダーを選んで頼んだ（仮の登録の）ときは、設定で計画を省いていても計画の承認を必ず通す（2026-12-06）
+    let plan = needs_plan(settings.plan_first, goal, &model) || folder::temp(app, &repo.id).is_some();
+    let status = match (at, plan) {
         (Some(_), _) => "queued",
         // 計画を先に書かせる（設定の planFirst。既定は書かせる。短い頼みは省く）
         (None, true) => "planning",
