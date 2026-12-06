@@ -786,12 +786,12 @@ async fn ローカルのモデルで話しているときは画像を外のモ�
         )
         .unwrap();
     assert_eq!(
-        crate::ai::side_model(&st, &conv.id),
+        crate::ai::side_model(&st, &conv.id, false),
         "local/altair-qwen3_8b:32k"
     );
     let other = st.store.add_conversation("[題名]", "chat").unwrap();
     assert_eq!(
-        crate::ai::side_model(&st, &other.id),
+        crate::ai::side_model(&st, &other.id, false),
         crate::opencode::config::DEFAULT_MODEL
     );
 }

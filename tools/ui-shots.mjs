@@ -210,6 +210,9 @@ const OPEN_QUESTION = "[...document.querySelectorAll('button,a')].find((e) => e.
 shots.push({ name: "pc-work-question", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work", eval: OPEN_QUESTION, wait: 1500 });
 shots.push({ name: "vega-work-question", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work", eval: OPEN_QUESTION, wait: 1500 });
 // 決まった手順（2026-12-06）
+// 無料枠のクラウドのモデル（道具を試す・学習に使われる。T2）と、あいまいな頼みは先に聞く（T1）
+shots.push({ name: "pc-settings-models", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/settings/models", full: true });
+shots.push({ name: "pc-settings-ask-first", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/settings/agent", eval: "document.getElementById('h-ask-first')?.scrollIntoView({ block: 'start' })", wait: 800 });
 shots.push({ name: "pc-settings-steps", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/settings/agent", eval: "document.getElementById('h-steps')?.scrollIntoView({ block: 'start' })", wait: 800 });
 shots.push({ name: "vega-settings-steps", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/settings/agent", eval: "document.getElementById('h-steps')?.scrollIntoView({ block: 'start' })", wait: 800 });
 // フォルダーを選ぶ（2026-12-06。PC の窓だけ）：新しい作業の欄と、写しの作業の反映

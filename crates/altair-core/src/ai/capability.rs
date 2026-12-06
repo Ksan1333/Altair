@@ -159,6 +159,17 @@ pub struct ModelCaps {
     pub code: Fact<bool>,
     pub context_tokens: Fact<u32>,
     pub max_output_tokens: Fact<u32>,
+    /// 入力が提供元の学習に使われ得るか（T2。2026-12-06）。無料枠のクラウド（Gemini の無料枠・OpenRouter の `:free`・Groq）は
+    /// 使われるとして扱い、外へ出さない会話・個人の話には使わない（[`trains_rule`]）
+    #[serde(default)]
+    pub trains_on_input: bool,
+}
+
+/// 入力が学習に使われるとして扱うモデルか（名前で決める）。Gemini の無料枠は公式に「改善に使う」とあり、
+/// OpenRouter の `:free` は提供元しだい、Groq は確かめていないので、どれも安全側で「使われる」とする
+pub fn trains_rule(id: &str) -> bool {
+    let p = provider_of(id);
+    p == "gemini" || p == "groq" || id.ends_with(":free")
 }
 
 impl ModelCaps {
@@ -185,6 +196,7 @@ impl ModelCaps {
             code: Fact::unknown(),
             context_tokens: Fact::unknown(),
             max_output_tokens: Fact::unknown(),
+            trains_on_input: trains_rule(id),
         }
     }
 
@@ -213,6 +225,8 @@ impl ModelCaps {
             code: self.code.over(o.code.clone()),
             context_tokens: self.context_tokens.over(o.context_tokens.clone()),
             max_output_tokens: self.max_output_tokens.over(o.max_output_tokens.clone()),
+            // 学習に使われるかも安全側（どれかが使われると言えば使われる）
+            trains_on_input: self.trains_on_input || o.trains_on_input,
         }
     }
 
@@ -250,6 +264,8 @@ pub struct Needs {
     pub output_tokens: Option<u32>,
     /// 外に出せない（送り先「ローカルだけ」）
     pub local_only: bool,
+    /// 入力を学習に使うモデルには出せない（個人の話・外へ出さない会話。T2）
+    pub no_training: bool,
 }
 
 /// 判定に使う能力
@@ -262,6 +278,8 @@ pub enum Cap {
     Context,
     Output,
     LocalData,
+    /// 入力を学習に使わないこと
+    NoTraining,
 }
 
 /// 外したわけ
@@ -291,6 +309,7 @@ impl Reject {
             Cap::Context => "窓の長さ",
             Cap::Output => "書ける長さ",
             Cap::LocalData => "データを外に出さないこと",
+            Cap::NoTraining => "入力を学習に使わないこと",
         };
         format!("{name}が{how}")
     }
@@ -341,6 +360,9 @@ pub fn judge(m: &ModelCaps, n: &Needs) -> Vec<Reject> {
             DataPolicy::Unknown => out.push(Reject::Unknown(Cap::LocalData)),
         }
     }
+    if n.no_training && m.trains_on_input {
+        out.push(Reject::Lacks(Cap::NoTraining));
+    }
     out
 }
 
@@ -372,10 +394,19 @@ pub fn builtin() -> Vec<ModelCaps> {
         max_output_tokens: docs(1_048_576),
         ..ModelCaps::new("moonshotai/kimi-k3.1-pro")
     };
+    // 無料枠のクラウド（T2。会話・付き物の予備。窓の長さだけを入れる。道具は試すまで「分からない」＝道具は渡さない）。
+    // 窓は公式の文書の値（Gemini の Flash 系 1,048,576・gpt-oss-120b 131,072）。名前と枠は変わりやすいので、設定の freeCloud で直す
+    let free = |id: &str, ctx: u32| ModelCaps {
+        streaming: docs(true),
+        context_tokens: docs(ctx),
+        ..ModelCaps::new(id)
+    };
     vec![
         deepseek("deepseek/deepseek-flash", true),
         deepseek("deepseek/deepseek-v4-pro", false),
         kimi,
+        free("gemini/gemini-3.8-flash", 1_048_576),
+        free("groq/openai/gpt-oss-120b", 131_072),
     ]
 }
 

@@ -182,8 +182,23 @@ async fn read(r: reqwest::Response) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|e| format!("Ollama の応答を読めません（{e}）"))
 }
 
+/// 道具を試す頼み（足し算の道具を 1 回呼ばせる）
+pub(crate) fn probe_body(model: &str) -> Value {
+    json!({
+        "model": model,
+        "stream": false,
+        "max_tokens": 512,
+        "messages": [{ "role": "user", "content": "Call the add tool with a=2 and b=3. Do not answer in text." }],
+        "tools": [{ "type": "function", "function": {
+            "name": "add",
+            "description": "add two numbers",
+            "parameters": { "type": "object", "properties": { "a": { "type": "number" }, "b": { "type": "number" } }, "required": ["a", "b"] }
+        } }]
+    })
+}
+
 /// 試しの答えが、足し算の道具を a=2・b=3 で呼んだか
-fn called_add(v: &Value) -> bool {
+pub(crate) fn called_add(v: &Value) -> bool {
     v["choices"][0]["message"]["tool_calls"]
         .as_array()
         .is_some_and(|calls| {

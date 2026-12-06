@@ -423,7 +423,7 @@ async fn ローカルのモデルで話した会話の続きはモデルを選�
         "error"
     );
     // 付き物のモデルも選べない（空）ので、題名・記憶の候補は外へ頼まない
-    assert_eq!(crate::ai::side_model(&st, &conv.id), "");
+    assert_eq!(crate::ai::side_model(&st, &conv.id, false), "");
     crate::memory::tick(&st, crate::now_ms() + crate::memory::IDLE_MS + 1_000).await;
     assert!(f.lock().unwrap().is_empty(), "外のモデルに 1 回も送らない");
     let rows = st.store.routing_decisions(10).unwrap();

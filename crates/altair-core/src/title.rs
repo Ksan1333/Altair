@@ -80,7 +80,7 @@ pub async fn auto(app: &AppState, conversation_id: &str) -> Result<bool, String>
         return Err("モデルへの中継が動いていません".into());
     };
     // ローカルのモデルで話した会話は、題名もローカルのモデルで作る（外へ出さない）
-    let side = crate::ai::side_model(app, conversation_id);
+    let side = crate::ai::side_model(app, conversation_id, false);
     // 外へ出さない会話で使えるローカルのモデルがなければ、題名は付けない（外のモデルには送らない）
     let Some((provider, model)) = side.split_once('/') else {
         return Ok(false);

@@ -65,6 +65,16 @@ pub fn default_prices() -> BTreeMap<String, Price> {
     ])
 }
 
+/// 無料枠の鍵で使うクラウドのプロバイダー（T2。2026-12-06）。中継の `altair.gemini`・`altair.groq` は無料枠の鍵として扱い、
+/// 0 円で数える（請求を有効にした鍵を入れたときは、設定の料金表に値を書けばそちらが使われる）
+pub const FREE_TIER_PROVIDERS: [&str; 2] = ["gemini", "groq"];
+
+/// 料金表を見なくても 0 円と決まるモデル：ローカル・OpenRouter の `:free`・無料枠のプロバイダー
+pub fn free_by_rule(id: &str) -> bool {
+    let provider = id.split('/').next().unwrap_or_default();
+    provider == "local" || id.ends_with(":free") || FREE_TIER_PROVIDERS.contains(&provider)
+}
+
 /// 使う料金表：既定に、設定の上書き・足したものを重ねる
 pub fn price_table(overrides: &BTreeMap<String, Price>) -> BTreeMap<String, Price> {
     let mut t = default_prices();

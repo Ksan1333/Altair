@@ -593,7 +593,7 @@ pub async fn extract(app: &AppState, conversation_id: &str) -> Result<usize, Str
         }
     );
     // ローカルのモデルで話した会話は、記憶の候補もローカルのモデルで作る（外へ出さない）
-    let side = crate::ai::side_model(app, conversation_id);
+    let side = crate::ai::side_model(app, conversation_id, true);
     // 外へ出さない会話で使えるローカルのモデルがなければ、候補は作らない（外のモデルには送らない）
     let Some((provider, model)) = side.split_once('/') else {
         return Ok(0);

@@ -24,6 +24,22 @@ pub const KEY_SLOTS: &[KeySlot] = &[
         label: "Kimi（Moonshot）の API の鍵",
         hint: "DeepSeek で通らなかった作業に使う。platform.moonshot.ai で作る",
     },
+    // 無料枠のクラウド（T2。2026-12-06）。会話・題名など個人に関係しない頼みにだけ使う（入力が学習に使われ得るため）
+    KeySlot {
+        name: "gemini",
+        label: "Gemini（Google AI Studio）の API の鍵",
+        hint: "会話の無料枠に使う。aistudio.google.com で作る。無料枠の入力は Google の改善に使われ得るので、個人の話・外へ出さない会話には使わない",
+    },
+    KeySlot {
+        name: "openrouter",
+        label: "OpenRouter の API の鍵",
+        hint: "無料モデル（:free）を会話と予備に使う。openrouter.ai で作る。無料モデルは 1 日 50 回まで（クレジットを 10 ドル以上買うと 1,000 回）",
+    },
+    KeySlot {
+        name: "groq",
+        label: "Groq の API の鍵",
+        hint: "短い会話の予備に使う。console.groq.com で作る。無料枠は少ない（1 日 100 回ほど）",
+    },
     KeySlot {
         name: "tavily",
         label: "Web 検索（Tavily）の API の鍵",

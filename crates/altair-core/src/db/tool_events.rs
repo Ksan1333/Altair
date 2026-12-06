@@ -57,6 +57,15 @@ impl Store {
         Ok(())
     }
 
+    /// その会話で使った道具の名前（重なりなし）
+    pub fn tool_names_in(&self, conversation_id: &str) -> Result<Vec<String>> {
+        let c = self.conn();
+        let mut stmt =
+            c.prepare("SELECT DISTINCT name FROM tool_events WHERE conversation_id = ?1")?;
+        let rows = stmt.query_map(params![conversation_id], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     /// 新しい順に道具の使用を読む
     pub fn tool_events(&self, limit: i64) -> Result<Vec<ToolEvent>> {
         let c = self.conn();

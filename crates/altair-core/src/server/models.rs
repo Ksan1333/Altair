@@ -29,6 +29,9 @@ pub fn view(m: &ModelCaps) -> Value {
         "derived": derived,
         // ローカルの元のモデル（派生モデルを作れる）
         "preparable": m.location == Location::Local && !derived,
+        // 無料枠のクラウドのモデル（道具を試せる。T2）
+        "probable": m.location == Location::Cloud && crate::pricing::free_by_rule(&m.id),
+        "trainsOnInput": m.trains_on_input,
         "task": { "ok": task.is_empty(), "reasons": crate::ai::reasons(&task) },
         "localOnlyTask": { "ok": local_only.is_empty(), "reasons": crate::ai::reasons(&local_only) },
         "chat": { "ok": chat.is_empty(), "reasons": crate::ai::reasons(&chat) },
@@ -36,7 +39,14 @@ pub fn view(m: &ModelCaps) -> Value {
 }
 
 pub async fn list(_caller: Caller, State(st): State<Shared>) -> Json<Value> {
-    let table = crate::ai::models(&st);
+    let mut table = crate::ai::models(&st);
+    // 設定にある無料枠のクラウド・予備のモデルは、まだ記録がなくても出す（試せるように）
+    let s = st.settings();
+    for id in s.free_cloud.models.iter().chain(s.fallback.chain.iter()) {
+        if !id.starts_with("local/") && !table.contains_key(id) {
+            table.insert(id.clone(), ModelCaps::new(id));
+        }
+    }
     let models: Vec<Value> = table.values().map(view).collect();
     Json(json!({
         "models": models,
@@ -68,6 +78,23 @@ pub async fn refresh(_owner: Owner, State(st): State<Shared>) -> ApiResult<Json<
         .await
         .map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, "ollama", e))?;
     Ok(Json(json!({ "count": n })))
+}
+
+#[derive(Deserialize)]
+pub struct ProbeInput {
+    model: String,
+}
+
+/// 無料枠のクラウドのモデルの道具を試す（T2。PC の窓からだけ）
+pub async fn probe(
+    _owner: Owner,
+    State(st): State<Shared>,
+    Json(p): Json<ProbeInput>,
+) -> ApiResult<Json<Value>> {
+    let caps = crate::ai::probe_cloud(&st, p.model.trim())
+        .await
+        .map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, "probe", e))?;
+    Ok(Json(json!({ "model": view(&caps) })))
 }
 
 #[derive(Deserialize)]

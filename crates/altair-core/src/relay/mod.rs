@@ -74,6 +74,7 @@ const MSG_LEDGER: &str = "支出の記録が読めないので、呼び出しを
 /// ローカルの道に、この PC から出ないと確かめていないモデルが来たときの断り
 const MSG_NOT_LOCAL: &str = "このモデルはこの PC のモデルとして確かめていないので送りません。設定のモデルで読み直してください";
 /// 外へ出さない作業・会話を、外のモデルに送らないときの断り（数字と英語の語は入れない。OpenCode がやり直さないように）
+const MSG_TRAINS: &str = "この会話は個人の話を含むので、入力を学習に使う無料枠のモデルには送りません。ほかのモデルを選んでください";
 const MSG_LOCAL_ONLY: &str = "このリポジトリは外へ出さない設定なので、外のモデルには送りません。ローカルのモデルを使ってください";
 const MSG_NO_KEY: &str =
     "このプロバイダーの鍵が登録されていないので送れません。資格情報マネージャーに登録してください";
@@ -130,6 +131,17 @@ pub fn fallback_routes() -> Vec<Route> {
             provider: "local".into(),
             upstream: "http://127.0.0.1:11434/v1".into(),
             credential: String::new(),
+        },
+        // 無料枠のクラウド（T2。2026-12-06）。どちらも OpenAI 互換の窓口。入力が学習に使われるとして扱う（capability::trains_rule）
+        Route {
+            provider: "gemini".into(),
+            upstream: "https://generativelanguage.googleapis.com/v1beta/openai".into(),
+            credential: "altair.gemini".into(),
+        },
+        Route {
+            provider: "groq".into(),
+            upstream: "https://api.groq.com/openai/v1".into(),
+            credential: "altair.groq".into(),
         },
     ]
 }
@@ -395,10 +407,13 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
     // ローカルのモデルで話している・作業しているなら、外の予備のモデルへは切り替えない（2026-12-04 の見直し）
     let external_ok = external_ok && !local_primary;
     let prices = pricing::price_table(&settings.prices);
+    let primary_id_for_price = format!("{}/{model}", route.provider);
     let Some(price) = (if local_primary {
         Some(ZERO_PRICE)
     } else {
-        prices.get(&format!("{}/{model}", route.provider)).copied()
+        prices.get(&primary_id_for_price).copied().or_else(|| {
+            pricing::free_by_rule(&primary_id_for_price).then_some(ZERO_PRICE)
+        })
     }) else {
         let mut rec = rec_for(&route.provider, &model);
         rec.status = "unpriced";
@@ -406,6 +421,22 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
         return refuse(StatusCode::BAD_REQUEST, "altair_unpriced", MSG_UNPRICED);
     };
     let primary_id = format!("{}/{model}", route.provider);
+    // 個人の話の会話は、入力を学習に使うモデル（無料枠のクラウド）へ送らない（T2。ルーターと二重にする）
+    let personal = conversation
+        .as_deref()
+        .is_some_and(|c| crate::ai::personal_chat(&ctx.app, c));
+    let trains_of = |id: &str| {
+        table
+            .get(id)
+            .map_or_else(|| crate::ai::capability::trains_rule(id), |m| m.trains_on_input)
+    };
+    if personal && trains_of(&primary_id) {
+        let mut rec = rec_for(&route.provider, &model);
+        rec.status = "refused";
+        rec.note = Some("trains".into());
+        record(&ctx.app, &rec);
+        return refuse(StatusCode::PAYMENT_REQUIRED, "altair_stop", MSG_TRAINS);
+    }
     // 作業の出来事（G-7）：モデルが使えなかった・予備に切り替えた・能力で外した
     let task_event = |kind: &str, body: Value| {
         if let Some(t) = task.as_ref() {
@@ -421,7 +452,7 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
     let mut candidates: Vec<Candidate> = Vec::new();
     let mut first_fail: Option<Fail> = None;
     // 0 円のモデルは予算の上限に数えない（月・作業の上限で断らない）
-    let budget = if local_primary {
+    let budget = if local_primary || price == ZERO_PRICE {
         Ok(None)
     } else {
         over_budget(&ctx.app, &settings, task.as_ref(), at_ms)
@@ -482,6 +513,7 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
     if settings.fallback.enabled && settings.fallback.max_attempts > 0 {
         let max = usize::from(settings.fallback.max_attempts.min(5));
         let mut needs = needs_of(&json, body.len());
+        needs.no_training = personal;
         // 作業（OpenCode）のやりとりは長くなっていくので、この 1 回が小さくても、作業に要る道具と窓（32k）を求める
         if task.is_some() {
             // 予備（0 円モデル）には、作業が要る分だけを要求する。会話 1 往復の見積りで小さく見積って、
@@ -881,9 +913,12 @@ fn is_free_model(
     if provider == "local" || model.ends_with(":free") {
         return true;
     }
-    prices
-        .get(&format!("{provider}/{model}"))
-        .is_some_and(|p| p.hit == 0.0 && p.miss == 0.0 && p.output == 0.0 && p.cache_write == 0.0)
+    let id = format!("{provider}/{model}");
+    // 料金表に値があればそれに従う（無料枠のプロバイダーでも、請求を有効にした鍵の値を書いたら有料）。なければ無料枠の決まり
+    match prices.get(&id) {
+        Some(p) => p.hit == 0.0 && p.miss == 0.0 && p.output == 0.0 && p.cache_write == 0.0,
+        None => pricing::free_by_rule(&id),
+    }
 }
 
 /// 上限に達しているか。作業の上限（なければ設定の既定）と、月の上限（日本時間の月。API の分だけで、月額の契約は入れない）

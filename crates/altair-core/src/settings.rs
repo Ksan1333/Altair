@@ -110,6 +110,34 @@ pub struct Fallback {
     pub max_attempts: u8,
 }
 
+/// 無料枠のクラウド（T2）。会話（持ち主がモデルを選ばなかったもの）と付き物（題名・記憶の候補）は、ここを上から試し、
+/// 使えなければふだんのモデル（DeepSeek）→ ローカルのモデルの順。入力が学習に使われるので、個人の話・外へ出さない会話には使わない
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FreeCloud {
+    /// 使うか
+    pub enabled: bool,
+    /// 試す順（`プロバイダー/モデル`）
+    pub models: Vec<String>,
+    /// プロバイダーごとの 1 日の回数の上限（Altair が数えた分の 8 割を超えたら後ろへ回す）。書いていなければ数えない
+    pub daily: BTreeMap<String, u32>,
+}
+
+impl Default for FreeCloud {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            models: vec![
+                "gemini/gemini-3.8-flash".into(),
+                "openrouter/deepseek/deepseek-chat-v3.1:free".into(),
+                // Groq は 12-14 から 1 日 100 回と伝えられているので、短い会話の予備だけ（付き物には使わない）
+                "groq/openai/gpt-oss-120b".into(),
+            ],
+            daily: BTreeMap::from([("openrouter".into(), 50), ("groq".into(), 100)]),
+        }
+    }
+}
+
 impl Default for Fallback {
     fn default() -> Self {
         Self {
@@ -405,6 +433,8 @@ pub struct Settings {
     pub free_only: bool,
     /// いつものモデルが使えないときに、0 円のモデルへ切り替える（Issue #3）
     pub fallback: Fallback,
+    /// 会話と付き物で先に試す無料枠のクラウド（T2。2026-12-06）
+    pub free_cloud: FreeCloud,
     /// 「見てから」のリポジトリでも、変えたのがテストと文書だけなら、確認が通ったら聞かずに取り込むか（2026-12-01 から既定で取り込む）
     pub auto_merge_safe: bool,
     /// 同時に動かす作業の数（1〜4。仕様書 7 章。超えた分は順番待ちにし、空いたら始める）
@@ -435,6 +465,7 @@ impl Default for Settings {
             ask_first: true,
             free_only: false,
             fallback: Fallback::default(),
+            free_cloud: FreeCloud::default(),
             auto_merge_safe: !cfg!(test),
             max_running: 2,
             notify: Notify::default(),

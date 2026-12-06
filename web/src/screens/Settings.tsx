@@ -944,7 +944,24 @@ function ModelSettings() {
         </span>
         <span className="sub">{toolText(m.caps.toolCalling)}</span>
         <span className="sub">{m.task.ok ? "作業に使えます" : `作業には使いません（${m.task.reasons}）`}</span>
+        {m.trainsOnInput && <span className="sub">入力が学習に使われ得るので、個人の話・外へ出さない会話には使いません</span>}
       </span>
+      {!live.vega && m.probable && (
+        <span className="row-actions">
+          <button
+            type="button"
+            className="btn"
+            disabled={busy !== null}
+            onClick={() =>
+              void run(m.id, "/api/models/probe", { model: m.id }, (r: { model: ModelInfo }) =>
+                r.model.caps.toolCalling.value ? `${r.model.id} は道具を呼べました${r.model.task.ok ? "（作業の予備に使えます）" : ""}` : `${r.model.id} は道具を呼べませんでした（作業には使いません）`,
+              )
+            }
+          >
+            {busy === m.id ? "試しています" : "道具を試す"}
+          </button>
+        </span>
+      )}
       {!live.vega && m.preparable && (
         <span className="row-actions">
           <button

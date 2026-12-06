@@ -1365,7 +1365,7 @@ async fn 鍵は持ち主だけが入れて消せ_中身は返さない() {
         .iter()
         .map(|k| k["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["deepseek", "moonshot", "tavily", "work-user"]);
+    assert_eq!(names, ["deepseek", "moonshot", "gemini", "openrouter", "groq", "tavily", "work-user"]);
     assert!(
         j["keys"]
             .as_array()

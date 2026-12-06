@@ -300,6 +300,8 @@ pub fn specs(
     let settings = app.settings();
     let local_chat = crate::memory::local_only(app, conversation_id);
     let local_model = model.starts_with("local/");
+    // 入力を学習に使うモデルには、個人に触れる道具を渡さない（T2）
+    let trains = crate::ai::trains(app, model);
     let model_tools = crate::ai::judge_in(
         &crate::ai::models(app),
         model,
@@ -320,6 +322,7 @@ pub fn specs(
                 && !(local_model && d.no_local_model)
                 && !(local_chat && d.outbound && !local_model)
                 && !(d.needs_search_key && !search_key)
+                && !(trains && !crate::ai::OPEN_TOOLS.contains(&d.name))
         })
         .map(|d| d.spec)
         .filter(|s| !s.is_null())

@@ -1726,3 +1726,95 @@ async fn 見つからないリポジトリの印の頼みと計画の承認待�
     assert_eq!(s, StatusCode::PAYMENT_REQUIRED);
     assert!(e.seen().is_empty(), "外へは 1 回も送らない");
 }
+
+#[tokio::test]
+async fn 無料のクラウドが混雑したら無料の予備へ切り替え_個人の話の会話は学習に使うモデルへ送らない() {
+    let (url, seen) = fake_upstream().await;
+    let mut settings = Settings::default();
+    settings.fallback.chain = vec![
+        "openrouter/free-open:free".into(),
+        "local/altair-free:32k".into(),
+    ];
+    let st = AppState::new(Store::open_in_memory().unwrap(), settings, None, None);
+    register_local(&st, "local/altair-free:32k");
+    let caps = crate::ai::capability::ModelCaps {
+        tool_calling: crate::ai::capability::Fact::known(true, crate::ai::capability::Source::Probe, Some(1)),
+        context_tokens: crate::ai::capability::Fact::known(131_072, crate::ai::capability::Source::Provider, Some(1)),
+        ..crate::ai::capability::ModelCaps::new("openrouter/free-open:free")
+    };
+    st.store.put_model_caps(&caps, crate::ai::capability::Source::Probe, 1).unwrap();
+    let routes = vec![
+        Route { provider: "gemini".into(), upstream: url.clone(), credential: "altair.gemini".into() },
+        Route { provider: "openrouter".into(), upstream: format!("{url}/v1"), credential: "altair.openrouter".into() },
+        Route { provider: "local".into(), upstream: format!("{url}/v1"), credential: String::new() },
+    ];
+    let keys: KeySource = Arc::new(|name: &str| {
+        matches!(name, "altair.gemini" | "altair.openrouter").then(|| UPSTREAM_KEY.to_string())
+    });
+    let relay = start(st.clone(), RelayConfig { routes, keys }).await.unwrap();
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let send = |conv: String| {
+        let http = http.clone();
+        let url = format!("{}/chat/completions", relay.base_url("gemini"));
+        let token = relay.token().to_string();
+        async move {
+            http.post(url)
+                .bearer_auth(token)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(CONVERSATION_HEADER, conv)
+                .body(serde_json::to_vec(&json!({ "model": "gemini-3.8-flash", "messages": [{ "role": "user", "content": "busy" }] })).unwrap())
+                .send()
+                .await
+                .unwrap()
+        }
+    };
+    // 個人の話でない会話：Gemini（料金表になくても 0 円）→ 429 → OpenRouter の無料
+    let plain = st.store.add_conversation("[会話]", "pc").unwrap();
+    st.store.add_message(&plain.id, "user", "busy", None, None, "ok").unwrap();
+    let res = send(plain.id.clone()).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let models: Vec<String> = seen.lock().unwrap().iter().map(|s| s.body["model"].as_str().unwrap_or_default().to_string()).collect();
+    assert_eq!(models, ["gemini-3.8-flash", "free-open:free"]);
+    seen.lock().unwrap().clear();
+    // 個人の話の会話：Gemini には送らずに断る（境目）。名指しされなければルーターも選ばない
+    let personal = st.store.add_conversation("[会話]", "pc").unwrap();
+    st.store.add_message(&personal.id, "user", "明日の病院の予定を教えて", None, None, "ok").unwrap();
+    let res = send(personal.id.clone()).await;
+    assert_eq!(res.status(), StatusCode::PAYMENT_REQUIRED);
+    assert!(seen.lock().unwrap().is_empty(), "学習に使うモデルへは何も送らない");
+    assert!(crate::ai::personal_chat(&st, &personal.id));
+    assert!(!crate::ai::personal_chat(&st, &plain.id));
+}
+
+#[test]
+fn 無料枠の回数が8割を超えたプロバイダーを後ろへ回す() {
+    let daily = std::collections::BTreeMap::from([("openrouter".to_string(), 10), ("groq".to_string(), 100)]);
+    let row = |m: &str, s: &str| (m.to_string(), s.to_string(), None::<String>);
+    let mut today: Vec<_> = (0..8).map(|_| row("openrouter/x:free", "ok")).collect();
+    today.push(row("groq/y", "error"));
+    today.push(row("openrouter/x:free", "refused"));
+    let low = crate::ai::quota_low(&today, &daily);
+    assert!(low.contains("openrouter"));
+    assert!(!low.contains("groq"));
+}
+
+#[test]
+fn 無料枠のプロバイダーは0円_料金表に値を書けばそちら() {
+    let mut prices = std::collections::BTreeMap::new();
+    assert!(is_free_model("gemini", "gemini-3.8-flash", &prices));
+    assert!(is_free_model("groq", "openai/gpt-oss-120b", &prices));
+    assert!(!is_free_model("deepseek", "unknown", &prices));
+    prices.insert(
+        "gemini/gemini-3.8-flash".to_string(),
+        Price { hit: 0.01, miss: 0.1, output: 0.4, cache_write: 0.0, peak_multiplier: 1.0 },
+    );
+    assert!(!is_free_model("gemini", "gemini-3.8-flash", &prices));
+}
+
+#[test]
+fn openrouter_のモデル一覧から窓の長さを読む() {
+    let list = json!({ "data": [{ "id": "a/b:free", "context_length": 163840 }, { "id": "c", "context_length": null }] });
+    assert_eq!(crate::ai::context_of(&list, "a/b:free"), Some(163_840));
+    assert_eq!(crate::ai::context_of(&list, "c"), None);
+    assert_eq!(crate::ai::context_of(&list, "x"), None);
+}

@@ -44,6 +44,10 @@ pub struct World<'a> {
     pub health: &'a HashMap<String, Health>,
     /// ふだんのモデル（料金の基準。これより高いモデルは承認なしに使わない）
     pub default_model: &'a str,
+    /// 会話と付き物で先に試す無料枠のクラウド（T2。設定の freeCloud。使わないなら空）
+    pub free_cloud: &'a [String],
+    /// 今日の無料枠の回数が尽きそうなプロバイダー（後ろへ回す）
+    pub quota_low: &'a std::collections::HashSet<String>,
 }
 
 /// 頼み
@@ -53,6 +57,8 @@ pub struct Request<'a> {
     pub local_only: bool,
     /// 先に試してほしいモデル（会話でローカルのモデルを使っていたなら、そのモデルで題名を作る、など）
     pub preferred: Option<&'a str>,
+    /// 個人の話（入力を学習に使うモデルには送らない。T2）
+    pub no_training: bool,
 }
 
 /// 候補 1 つの判定
@@ -78,13 +84,17 @@ pub struct Decision {
 }
 
 /// 頼みに要るもの
-pub fn needs_of(kind: Kind, local_only: bool) -> Needs {
+pub fn needs_of(kind: Kind, local_only: bool, no_training: bool) -> Needs {
     match kind {
-        Kind::Task => capability::task_needs(local_only),
+        Kind::Task => Needs {
+            no_training,
+            ..capability::task_needs(local_only)
+        },
         // 分けるのは JSON で返させるが、形は Altair が読んで確かめるので、JSON の能力は求めない（分からないモデルも多い）
         Kind::Split | Kind::Chat | Kind::Side => Needs {
             context_tokens: Some(capability::OLLAMA_DEFAULT_CTX),
             local_only,
+            no_training,
             ..Needs::default()
         },
     }
@@ -113,6 +123,16 @@ fn order(req: &Request, world: &World) -> Vec<String> {
     if let Some(p) = req.preferred {
         out.push(p.to_string());
     }
+    // 会話と付き物は、無料枠のクラウドを先に試す（T2。Groq は 1 日の回数が少ないので短い会話だけ）
+    if !req.local_only && matches!(req.kind, Kind::Chat | Kind::Side) {
+        out.extend(
+            world
+                .free_cloud
+                .iter()
+                .filter(|m| req.kind == Kind::Chat || capability::provider_of(m) != "groq")
+                .cloned(),
+        );
+    }
     if !req.local_only {
         out.push(world.default_model.to_string());
     }
@@ -124,7 +144,7 @@ fn order(req: &Request, world: &World) -> Vec<String> {
 
 /// モデルを選ぶ
 pub fn decide(req: &Request, world: &World) -> Decision {
-    let needs = needs_of(req.kind, req.local_only);
+    let needs = needs_of(req.kind, req.local_only, req.no_training);
     let base_price = output_price(world.prices, world.default_model);
     let mut candidates: Vec<(Candidate, bool)> = Vec::new();
     for id in order(req, world) {
@@ -150,8 +170,10 @@ pub fn decide(req: &Request, world: &World) -> Decision {
             candidates.push(reject(format!("能力：{}", super::reasons(&rejected))));
             continue;
         }
-        // 3. 料金と予算（ローカルは 0 円）
-        if !local {
+        // 3. 料金と予算（ローカル・無料枠は 0 円）
+        // 料金表に値があればそちら（請求を有効にした鍵など）。なければ無料枠の決まり
+        let free_tier = !world.prices.contains_key(&id) && crate::pricing::free_by_rule(&id);
+        if !local && !free_tier {
             let Some(price) = output_price(world.prices, &id) else {
                 candidates.push(reject("料金が分からないので使いません".into()));
                 continue;
@@ -173,8 +195,12 @@ pub fn decide(req: &Request, world: &World) -> Decision {
                 continue;
             }
         }
-        // 4. 調子
-        match world.health.get(&id).unwrap_or(&Health::Ok) {
+        // 4. 調子（無料枠の回数が尽きそうなものは、待てば直る失敗と同じく後ろへ）
+        let low = world
+            .quota_low
+            .contains(capability::provider_of(&id))
+            .then(|| Health::Degraded("今日の無料枠の残りが少ない".into()));
+        match low.as_ref().unwrap_or(world.health.get(&id).unwrap_or(&Health::Ok)) {
             Health::Unavailable(r) => {
                 candidates.push(reject(format!("使えません（{r}）")));
             }
@@ -206,6 +232,7 @@ pub fn decide(req: &Request, world: &World) -> Decision {
     let why = match &chosen {
         Some(m) if Some(m.as_str()) == req.preferred => "会話で使っていたモデル".to_string(),
         Some(m) if m == world.default_model => "ふだんのモデル".to_string(),
+        Some(m) if world.free_cloud.contains(m) => "無料枠のクラウドのモデル".to_string(),
         Some(_) if req.local_only => "送り先が外へ出さない設定なので、ローカルのモデル".to_string(),
         Some(_) => {
             // ふだんのモデルを外したわけを書く
@@ -300,15 +327,75 @@ mod tests {
             month_left_yen: left,
             health,
             default_model: FLASH,
+            free_cloud: &[],
+            quota_low: &NO_LOW,
         }
     }
+
+    static NO_LOW: std::sync::LazyLock<std::collections::HashSet<String>> =
+        std::sync::LazyLock::new(Default::default);
 
     fn req(kind: Kind, local_only: bool) -> Request<'static> {
         Request {
             kind,
             local_only,
             preferred: None,
+            no_training: false,
         }
+    }
+
+    #[test]
+    fn 会話は無料のクラウドを先に試し_個人の話と外へ出さない会話では学習に使うものを外す() {
+        let table = registry(&[local("q:8b", 4096)], 1);
+        let prices = crate::pricing::default_prices();
+        let h = HashMap::new();
+        let free = vec![
+            "gemini/gemini-3.8-flash".to_string(),
+            "groq/openai/gpt-oss-120b".to_string(),
+        ];
+        let low = std::collections::HashSet::new();
+        let mk = |health: &HashMap<String, Health>, low: &std::collections::HashSet<String>, r: &Request| {
+            decide(
+                r,
+                &World {
+                    table: &table,
+                    prices: &prices,
+                    month_left_yen: Some(1000.0),
+                    health,
+                    default_model: FLASH,
+                    free_cloud: &free,
+                    quota_low: low,
+                },
+            )
+        };
+        // ふつうの会話：無料枠の Gemini（料金表になくても 0 円）
+        let d = mk(&h, &low, &req(Kind::Chat, false));
+        assert_eq!(d.chosen.as_deref(), Some("gemini/gemini-3.8-flash"));
+        assert_eq!(d.why, "無料枠のクラウドのモデル");
+        let order: Vec<&str> = d.candidates.iter().map(|c| c.model.as_str()).collect();
+        assert_eq!(order, ["gemini/gemini-3.8-flash", "groq/openai/gpt-oss-120b", FLASH, "local/q:8b"]);
+        // 付き物には Groq を使わない
+        let d = mk(&h, &low, &req(Kind::Side, false));
+        assert!(!d.candidates.iter().any(|c| c.model.starts_with("groq/")));
+        // 個人の話：学習に使うものを外して DeepSeek
+        let personal = Request { no_training: true, ..req(Kind::Chat, false) };
+        let d = mk(&h, &low, &personal);
+        assert_eq!(d.chosen.as_deref(), Some(FLASH));
+        assert!(d.candidates[0].why.contains("学習"), "{:?}", d.candidates[0]);
+        // 外へ出さない会話：無料のクラウドは候補にも入れない
+        let d = mk(&h, &low, &req(Kind::Chat, true));
+        assert!(d.candidates.iter().all(|c| c.model.starts_with("local/")));
+        // 混雑（429 が続いた）・今日の枠が少ない Gemini は後ろへ → 次の無料（Groq）
+        let mut busy = HashMap::new();
+        busy.insert("gemini/gemini-3.8-flash".to_string(), Health::Degraded("混雑".into()));
+        let d = mk(&busy, &low, &req(Kind::Chat, false));
+        assert_eq!(d.chosen.as_deref(), Some("groq/openai/gpt-oss-120b"));
+        let low2: std::collections::HashSet<String> = ["gemini".to_string(), "groq".to_string()].into();
+        let d = mk(&h, &low2, &req(Kind::Chat, false));
+        assert_eq!(d.chosen.as_deref(), Some(FLASH));
+        // 作業は今までどおり（無料のクラウドを候補に入れない）
+        let d = mk(&h, &low, &req(Kind::Task, false));
+        assert!(!d.candidates.iter().any(|c| c.model.starts_with("gemini/")));
     }
 
     #[test]
@@ -424,6 +511,7 @@ mod tests {
             kind: Kind::Side,
             local_only: false,
             preferred: Some("local/q:8b"),
+            no_training: false,
         };
         let d = decide(&r, &world(&table, &prices, Some(1000.0), &h));
         assert_eq!(d.chosen.as_deref(), Some("local/q:8b"));

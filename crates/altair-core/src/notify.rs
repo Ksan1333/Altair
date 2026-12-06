@@ -134,7 +134,7 @@ fn hour_jst(ms: i64) -> u8 {
 }
 
 /// 日本時間のその日の 0 時
-fn day_start_jst(ms: i64) -> i64 {
+pub(crate) fn day_start_jst(ms: i64) -> i64 {
     (ms + JST_MS).div_euclid(DAY_MS) * DAY_MS - JST_MS
 }
 

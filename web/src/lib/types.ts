@@ -133,6 +133,10 @@ export interface ModelInfo {
   };
   derived: boolean;
   preparable: boolean;
+  /** 無料枠のクラウドのモデル（道具を試せる。T2） */
+  probable?: boolean;
+  /** 入力が学習に使われ得る（T2） */
+  trainsOnInput?: boolean;
   task: { ok: boolean; reasons: string };
   localOnlyTask: { ok: boolean; reasons: string };
   chat: { ok: boolean; reasons: string };

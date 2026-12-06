@@ -884,7 +884,7 @@ pub(crate) fn task_model(
 ) -> Result<(String, crate::ai::router::Decision), WorkError> {
     // Model Router（段階 5）：送り先・能力・料金・今月の残り・調子で決める。高いモデルは候補に入れない
     let local_only = repo.destination != "open";
-    let d = crate::ai::route(app, kind, local_only, None);
+    let d = crate::ai::route(app, kind, local_only, None, false);
     let Some(model) = d.chosen.clone() else {
         let detail = d
             .candidates

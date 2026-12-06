@@ -52,6 +52,7 @@ pub fn route(
     kind: router::Kind,
     local_only: bool,
     preferred: Option<&str>,
+    no_training: bool,
 ) -> router::Decision {
     let now = crate::now_ms();
     let table = models(app);
@@ -74,11 +75,33 @@ pub fn route(
             .recent_calls(now - HEALTH_WINDOW_MS)
             .unwrap_or_default(),
     );
+    // 鍵を入れていない無料枠のクラウドは候補に入れない（毎回断られて遅くならないように）
+    let keys = app.keys();
+    let free_cloud: Vec<String> = if s.free_cloud.enabled {
+        s.free_cloud
+            .models
+            .iter()
+            .filter(|m| {
+                let p = capability::provider_of(m);
+                p == "local" || keys.has(&crate::keys::target(p))
+            })
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let quota_low = quota_low(
+        &app.store
+            .recent_calls(crate::notify::day_start_jst(now))
+            .unwrap_or_default(),
+        &s.free_cloud.daily,
+    );
     router::decide(
         &router::Request {
             kind,
             local_only,
             preferred,
+            no_training,
         },
         &router::World {
             table: &table,
@@ -86,8 +109,166 @@ pub fn route(
             month_left_yen,
             health: &health,
             default_model: crate::opencode::config::DEFAULT_MODEL,
+            free_cloud: &free_cloud,
+            quota_low: &quota_low,
         },
     )
+}
+
+/// 今日の無料枠の回数が尽きそうなプロバイダー（Altair が中継で数えた今日の回数が、設定の 1 日の上限の 8 割以上。失敗も数える）。
+/// 上流の残りの API は形が変わりやすいので見ない（T2）
+pub fn quota_low(
+    today: &[(String, String, Option<String>)],
+    daily: &std::collections::BTreeMap<String, u32>,
+) -> std::collections::HashSet<String> {
+    daily
+        .iter()
+        .filter(|(p, max)| {
+            let used = today
+                .iter()
+                .filter(|(m, status, _)| {
+                    capability::provider_of(m) == p.as_str() && status != "refused"
+                })
+                .count();
+            **max > 0 && used * 10 >= (**max as usize) * 8
+        })
+        .map(|(p, _)| p.clone())
+        .collect()
+}
+
+/// 入力を学習に使わない道具（T2）。学習に使うモデルには、これ以外（記憶・支出・作業・アプリなど個人に触れる道具）を渡さない
+pub const OPEN_TOOLS: [&str; 3] = [crate::search::TOOL, crate::tools::REMIND, crate::tools::ASK];
+
+/// 個人の話とみなす言葉（T2。モデルを使わず言葉で決める。足りない分は記憶・道具を渡さないことで守る）
+const PERSONAL_WORDS: [&str; 24] = [
+    "予定", "病院", "通院", "薬", "体調", "健康", "体重", "お金", "支出", "給料", "口座", "カード", "借金", "返済",
+    "住所", "電話番号", "パスワード", "家族", "妻", "夫", "子ども", "子供", "仕事の", "現場",
+];
+
+/// 個人の話の会話か（入力を学習に使うモデルへ送らない。T2）。外へ出さない会話、個人に触れる道具を使った会話、
+/// 持ち主のひとことに個人の話の言葉がある会話
+pub fn personal_chat(app: &AppState, conversation_id: &str) -> bool {
+    if crate::memory::local_only(app, conversation_id) {
+        return true;
+    }
+    if app
+        .store
+        .tool_names_in(conversation_id)
+        .unwrap_or_default()
+        .iter()
+        .any(|n| !OPEN_TOOLS.contains(&n.as_str()))
+    {
+        return true;
+    }
+    app.store
+        .messages(conversation_id)
+        .unwrap_or_default()
+        .iter()
+        .rev()
+        .filter(|m| m.role == "user")
+        .take(20)
+        .any(|m| personal_text(&m.text))
+}
+
+/// 個人の話の言葉があるか
+pub fn personal_text(text: &str) -> bool {
+    PERSONAL_WORDS.iter().any(|w| text.contains(w))
+}
+
+/// 入力を学習に使うモデルか（能力の表。表になければ名前で決める）
+pub fn trains(app: &AppState, model: &str) -> bool {
+    models(app)
+        .get(model)
+        .map_or_else(|| capability::trains_rule(model), |m| m.trains_on_input)
+}
+
+/// 無料枠のクラウドのモデル（OpenRouter の `:free`・Gemini・Groq）の道具を 1 回試し、能力の表に「試した」として残す（T2）。
+/// 通ったものだけが作業の予備に使われる（分からないものは使わない）。OpenRouter は公開のモデル一覧から窓の長さも読む。
+/// 試しの頼みは中継を通す（鍵を付け替え、記録に残す。中身は足し算だけで個人の話を含まない）
+pub async fn probe_cloud(app: &crate::server::Shared, id: &str) -> Result<ModelCaps, String> {
+    let now = crate::now_ms();
+    let Some((provider, model)) = id.split_once('/') else {
+        return Err("モデルの名前は「プロバイダー/モデル」の形で書いてください".into());
+    };
+    if provider == "local" || !crate::pricing::free_by_rule(id) {
+        return Err("試せるのは無料枠のクラウドのモデルだけです".into());
+    }
+    let link = app
+        .chat_link()
+        .ok_or("モデルへの中継が動いていません")?;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let r = client
+        .post(format!("{}/{provider}/chat/completions", link.base))
+        .bearer_auth(&link.token)
+        .json(&ollama::probe_body(model))
+        .send()
+        .await
+        .map_err(|e| format!("中継につながりません（{e}）"))?;
+    let status = r.status();
+    let v: serde_json::Value = r.json().await.unwrap_or_default();
+    if !status.is_success() {
+        let msg = v["error"]["message"].as_str().unwrap_or("理由は分かりません");
+        return Err(format!("試せませんでした（{}・{msg}）", status.as_u16()));
+    }
+    let ok = ollama::called_add(&v);
+    app.store
+        .put_model_caps(
+            &ModelCaps {
+                tool_calling: capability::Fact::known(ok, capability::Source::Probe, Some(now)),
+                streaming: capability::Fact::known(true, capability::Source::Probe, Some(now)),
+                ..ModelCaps::new(id)
+            },
+            capability::Source::Probe,
+            now,
+        )
+        .map_err(|e| e.to_string())?;
+    if provider == "openrouter"
+        && let Some(ctx) = openrouter_context(&client, model).await
+    {
+        let _ = app.store.put_model_caps(
+            &ModelCaps {
+                context_tokens: capability::Fact::known(ctx, capability::Source::Provider, Some(now)),
+                ..ModelCaps::new(id)
+            },
+            capability::Source::Provider,
+            now,
+        );
+    }
+    models(app)
+        .get(id)
+        .cloned()
+        .ok_or_else(|| "試したモデルが能力の表にありません".into())
+}
+
+/// OpenRouter の公開のモデル一覧から窓の長さを読む（鍵は要らない）
+async fn openrouter_context(client: &reqwest::Client, model: &str) -> Option<u32> {
+    let base = crate::relay::fallback_routes()
+        .into_iter()
+        .find(|r| r.provider == "openrouter")?
+        .upstream;
+    let v: serde_json::Value = client
+        .get(format!("{base}/models"))
+        .send()
+        .await
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    context_of(&v, model)
+}
+
+/// モデル一覧（`data[].id`・`context_length`）から窓の長さ
+pub fn context_of(list: &serde_json::Value, model: &str) -> Option<u32> {
+    list["data"]
+        .as_array()?
+        .iter()
+        .find(|m| m["id"].as_str() == Some(model))?["context_length"]
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
 }
 
 /// 判断を残す（分析のため。中身は持たない）
@@ -108,7 +289,8 @@ pub fn record(
 /// 会話の付き物（題名・記憶の候補）を作るモデル。会話でローカルのモデルを使ったなら、そのローカルのモデル
 /// （ローカルで話したことを、題名や記憶のために外のモデルへ送らない。2026-12-04 の確かめで、題名が DeepSeek に送られていた）。
 /// そうでなければふだんのモデル
-pub fn side_model(app: &AppState, conversation_id: &str) -> String {
+/// personal：個人の話（記憶の候補）なら、入力を学習に使うモデルを使わない（題名は会話が個人の話かで決める）
+pub fn side_model(app: &AppState, conversation_id: &str, personal: bool) -> String {
     let used_local = app
         .store
         .messages(conversation_id)
@@ -119,7 +301,14 @@ pub fn side_model(app: &AppState, conversation_id: &str) -> String {
         .find(|m| m.starts_with("local/"));
     // ローカルのモデルで話した会話・外へ出さない会話は、外のモデルを候補に入れない（Model Router。段階 5）
     let local_only = used_local.is_some() || crate::memory::local_only(app, conversation_id);
-    let d = route(app, router::Kind::Side, local_only, used_local.as_deref());
+    let no_training = personal || personal_chat(app, conversation_id);
+    let d = route(
+        app,
+        router::Kind::Side,
+        local_only,
+        used_local.as_deref(),
+        no_training,
+    );
     record(app, &d, None, Some(conversation_id));
     // 使えるモデルがなければ空（題名・記憶の候補は作らない。ルーターが外したモデルや、外のモデルへは戻さない）
     d.chosen.unwrap_or_default()
