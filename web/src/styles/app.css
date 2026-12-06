@@ -3804,6 +3804,15 @@ details.more li + li {
   color: var(--accent);
   font-weight: 700;
 }
+/* Release の確かめの枠の、CHANGELOG の [Unreleased]（2026-12-06） */
+.release-notes {
+  max-height: 320px;
+  overflow: auto;
+  margin: var(--space-2) 0 var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
 .update-tail pre {
   max-height: 240px;
   overflow: auto;

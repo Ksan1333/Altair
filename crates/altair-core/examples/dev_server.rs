@@ -92,6 +92,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             clone.join("src-tauri").join("tauri.conf.json"),
             r#"{"identifier": "com.ksan1333.altair"}"#,
         )?;
+        // 「Release する」の中身を撮るため、版と CHANGELOG の形だけ置く（2026-12-06。git も gh も動かさない）
+        std::fs::write(
+            clone.join("package.json"),
+            "{
+  \"name\": \"altair\",
+  \"version\": \"0.4.0\"
+}
+",
+        )?;
+        std::fs::write(
+            clone.join("CHANGELOG.md"),
+            "# Changelog
+
+## [Unreleased]
+
+### Added
+
+- 作業のモデルに、準備したローカルのモデルを選べるようにした。
+- エージェントの聞き返しを受けて、答えたら続けるようにした。
+
+### Fixed
+
+- 一覧の並びを直した。
+
+## [0.4.0] - 2026-12-02
+
+- 前の版
+",
+        )?;
         state.set_home(Some(dir.join("home")));
     }
     if let Some(dir) = &voice_dir {

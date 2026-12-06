@@ -10,6 +10,7 @@ import { useLive } from "../lib/live";
 import { routeHash, type SettingsSection } from "../lib/route";
 import type { Device, Fact, ModelInfo, Repo, TailscaleInfo } from "../lib/types";
 import { useData } from "../lib/useData";
+import { ReleaseSettings } from "./ReleaseSettings";
 import { UpdateSettings } from "./UpdateSettings";
 import { VoiceSettingsView } from "./VoiceSettings";
 
@@ -877,6 +878,8 @@ function AgentSettings() {
       <p className="sub">OpenCode には push・タグ・Release・Actions の操作をさせません。push は確認のコマンドが通ったあと Altair が行います（M2）。</p>
       </section>
       <UpdateSettings />
+      {/* Release は PC の窓だけ（2026-12-06） */}
+      {!live.vega && <ReleaseSettings />}
     </>
   );
 }

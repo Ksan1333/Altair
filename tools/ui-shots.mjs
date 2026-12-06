@@ -209,6 +209,10 @@ shots.push({ name: "vega-work-detail-model", vega: true, size: PHONE, look: { ho
 const OPEN_QUESTION = "[...document.querySelectorAll('button,a')].find((e) => e.textContent.trim().startsWith('一覧に絞り込みを足す'))?.click()";
 shots.push({ name: "pc-work-question", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work", eval: OPEN_QUESTION, wait: 1500 });
 shots.push({ name: "vega-work-question", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work", eval: OPEN_QUESTION, wait: 1500 });
+// Release する（2026-12-06。PC の窓だけ）：設定のエージェントの終わりと、確かめの枠
+const OPEN_RELEASE = "document.getElementById('h-release')?.scrollIntoView({ block: 'start' }); setTimeout(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Release する')?.click(), 300)";
+shots.push({ name: "pc-settings-release", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/settings/agent", eval: "document.getElementById('h-release')?.scrollIntoView({ block: 'center' })", wait: 800 });
+shots.push({ name: "pc-settings-release-confirm", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/settings/agent", eval: OPEN_RELEASE, wait: 1200 });
 shots.push({ name: "pc-work-end", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work", end: true });
 shots.push({ name: "pc-chat-found", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-found", end: true });
 shots.push({ name: "vega-chat-found", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/chat-found", end: true });

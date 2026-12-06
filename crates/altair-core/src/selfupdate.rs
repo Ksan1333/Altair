@@ -197,7 +197,7 @@ fn fail(app: &Shared, message: String, out: &str) {
 }
 
 /// cmd で 1 行を動かす（窓は出さない）。戻りは（通ったか、出力）
-async fn run(dir: &Path, line: &str) -> (bool, String) {
+pub(crate) async fn run(dir: &Path, line: &str) -> (bool, String) {
     let comspec = std::env::var("SystemRoot")
         .map(|r| format!(r"{r}\System32\cmd.exe"))
         .unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());

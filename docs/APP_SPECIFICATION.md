@@ -916,6 +916,12 @@ M4 も区切りごとに commit・push する。
   - PC の窓と Vega の両方から押せる（`GET`・`POST /api/update`）。起動し直す 1 分ほどはつながらないので、画面は読み直し続け、戻ったら「起動し直しました（版）」と知らせる
   - 手で入れ替えるとき（Altair が起動しないときなど）は README の「手で入れ替える」
   - 確かめたこと：断る条件・台本の順（待つ → 入れる → 起動し直す。窓のないプロセスで使えない timeout を使わない）・clone とインストーラーの見つけ方をテストで。設定の欄は headless Edge で撮って見た。本物の clone での pull からビルド・入れ替え・起動し直しまでの通しは未確認（持ち主が初めて押すときに確かめる）
+- 2026-12-06：Release する（設定の「エージェント」の「Altair を最新にする」の下。持ち主の希望。`release.rs`・`web/src/screens/ReleaseSettings.tsx`）
+  - PC の窓だけで押せる（`GET`・`POST /api/release` は持ち主だけ。Vega には欄を出さず、API も断る）。Altair が動かすエージェント（OpenCode）の `gh release`・`git tag` は今までどおり断る。GitHub Actions は使わず、全部この PC で行う
+  - 押すと、今の版（package.json）・次の版（既定はパッチ。マイナー・メジャーも選べる）・タグ（`v<版>`）・CHANGELOG の [Unreleased]（Release の本文になる）・インストーラー名（`Altair_<版>_x64-setup.exe`）を枠に出して確かめる。[Unreleased] が空なら押せない。確かめた版と、押したときの次の版が違えば断る（ほかで版を上げたなど）
+  - 確かめたら裏で順に行い、進み具合（clone・確かめる・版を上げる・作る・公開する）を画面に出す：① clone が main で、コミットしていない変更がなく、`git fetch` したリモートの main と同じで、タグがまだないか ② `npm run check` ③ 版を上げてコミット（package.json・package-lock.json・Cargo.toml の `[workspace.package]`・`cargo update --workspace --offline` で Cargo.lock・tauri.conf.json・CHANGELOG の [Unreleased] を `## [版] - 日付` に・Release ノート・仕様書の対象の版） ④ `npx --yes @tauri-apps/cli@2 build --bundles nsis` ⑤ `git tag`・`git push origin main`・`git push origin <タグ>`・`gh release create <タグ> <インストーラー> --title "Altair <版>" --notes-file <本文> --verify-tag`（本文は CHANGELOG の版の中身とインストーラーの SHA-256）。どこかで落ちたらそこで止め、理由と出力の終わりを出す（作れなかったときは、版を上げたコミットは手元に残り push しない）。終わったら Release のリンクを出す
+  - 最新にしている途中・Release の途中・clone の中から直接動かしている Altair のときは断る
+  - 確かめたこと：版の上げ方・CHANGELOG の書き換え・版を上げるファイル（依存の版は変えない）・コミットしていない変更で止まる・確認に落ちたら版を上げない・リモートと違えば止まる・通れば順に進む（コマンドを差し替えて。本物の git・gh は動かさない）・Vega から断ることをテストで。設定の欄と確かめの枠は headless Edge で撮って見た。本物の clone での通し（ビルド・push・Release）は未確認（持ち主が初めて押すときに確かめる）
 - 2026-12-04：新しい作業の欄で、作業の名前と作業の上限を空のまま頼めるようにした（7 章。ユーザーの希望）
   - 作業の名前は空でよい。空なら「頼むこと」の最初の行の頭（30 文字まで）から付ける（`web/src/lib/split.ts` の `titleFromGoal`）。作業の上限は前から空なら設定の既定
   - 長い頼みでも自動で分けたくないときのために、「分けずに依頼する」に印を付ける欄を「頼む」ボタンの上に置いた。印があると `shouldSplit` で分けず、1 つの作業として頼む

@@ -1852,3 +1852,49 @@ async fn モデルの表はvegaからも見られ_ollamaの読み直しと準備
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn releaseはpcの窓からだけで_vegaからは見ることも押すこともできない() {
+    let st = state();
+    st.set_tailscale_login(Some(LOGIN.into()));
+    let token = auth::new_secret();
+    st.store
+        .add_device("[端末名]", &auth::hash_secret(&token))
+        .unwrap();
+    let device = format!("{TOKEN_COOKIE}={token}");
+    for (method, body) in [
+        ("GET", String::new()),
+        (
+            "POST",
+            json!({ "bump": "patch", "version": "0.4.1" }).to_string(),
+        ),
+    ] {
+        let (s, _, _) = send(
+            &st,
+            LOOPBACK,
+            json_req(method, "/api/release", &device).header(TS_LOGIN_HEADER, LOGIN),
+            Body::from(body),
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{method}");
+    }
+    // PC の窓からは見られる（試験のホームには clone がないので、Release はできないと返す）
+    let (s, _, j) = send(
+        &st,
+        LOOPBACK,
+        json_req("GET", "/api/release?bump=minor", &owner_cookie()),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["available"], false);
+    // 上げ方が違えば断る
+    let (s, _, _) = send(
+        &st,
+        LOOPBACK,
+        json_req("GET", "/api/release?bump=huge", &owner_cookie()),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}

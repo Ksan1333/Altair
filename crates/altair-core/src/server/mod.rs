@@ -87,6 +87,8 @@ pub struct AppState {
     tool_confirms: std::sync::Mutex<std::collections::HashMap<String, oneshot::Sender<bool>>>,
     /// Altair を最新にする様子（selfupdate.rs）
     update: std::sync::Mutex<crate::selfupdate::Status>,
+    /// Altair を Release する様子（release.rs。2026-12-06）
+    release: std::sync::Mutex<crate::release::Status>,
     /// Altair を終える（窓の側が入れる。最新にしたあと起動し直すのに使う）
     quit_hook: RwLock<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// 記憶の候補作りを進めているか（1 つの Altair で 1 つだけ。試験ではそれぞれ別に持つ）
@@ -131,6 +133,7 @@ impl AppState {
             chat_stops: std::sync::Mutex::default(),
             tool_confirms: std::sync::Mutex::default(),
             update: std::sync::Mutex::default(),
+            release: std::sync::Mutex::default(),
             quit_hook: RwLock::new(None),
             memory_tick_busy: AtomicBool::new(false),
             github_compares: std::sync::Mutex::default(),
@@ -288,6 +291,17 @@ impl AppState {
 
     pub(crate) fn update_status_mut(&self, f: impl FnOnce(&mut crate::selfupdate::Status)) {
         f(&mut self.update.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+
+    pub(crate) fn release_status(&self) -> crate::release::Status {
+        self.release
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub(crate) fn release_status_mut(&self, f: impl FnOnce(&mut crate::release::Status)) {
+        f(&mut self.release.lock().unwrap_or_else(|e| e.into_inner()));
     }
 
     pub(crate) fn window_hook(&self) -> Option<WindowHook> {
@@ -521,6 +535,10 @@ pub fn router(state: Shared) -> Router {
         .route("/api/repos/{id}", put(repos::update).delete(repos::remove))
         .route("/api/ksanhub", get(ksanhub::list))
         .route("/api/update", get(update::status).post(update::start))
+        .route(
+            "/api/release",
+            get(update::release_preview).post(update::release_start),
+        )
         .route("/api/ksanhub/{id}/open", post(ksanhub::open))
         .route("/api/tasks", get(tasks::list).post(tasks::create))
         .route("/api/tasks/split", post(tasks::split))

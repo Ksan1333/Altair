@@ -42,6 +42,7 @@ pub mod pc_window;
 pub mod power;
 pub mod pricing;
 pub mod relay;
+pub mod release;
 pub mod repofs;
 pub mod search;
 #[cfg(test)]
