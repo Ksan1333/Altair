@@ -28,7 +28,7 @@ mod sched;
 pub mod shots;
 pub mod steps;
 mod talk;
-pub use claude::hand_to_claude;
+pub use claude::{Helper, hand_to, hand_to_claude};
 pub use flow::{Next, answer_plan, last_assistant_text, next_after_check, plan_request, retry};
 pub use limits::{
     ACTIVE, Why, interrupt, interrupt_orphans, last_why, limits, resume, run_started, spent_yen,

@@ -342,6 +342,12 @@ async fn opencodeを起こせなければ作業は失敗で残り_worktreeは作
         st.store.task_events(&t.id).unwrap().last().unwrap().1,
         "failed"
     );
+    // 止まった作業は Antigravity にも回せる（T6。記録だけ）
+    hand_to(&st, &t.id, "[端末名]", Helper::Agy).await.unwrap();
+    assert_eq!(
+        st.store.task_events(&t.id).unwrap().last().unwrap().1,
+        "agy.opened"
+    );
     // 止まった作業は Claude に回せる（試験では起動せず、記録だけ）。worktree がなければ・自分の TODO は断る（M4-3）
     hand_to_claude(&st, &t.id, "[端末名]").await.unwrap();
     let ev = st.store.task_events(&t.id).unwrap();
@@ -389,6 +395,12 @@ async fn 送り先がローカルだけのリポジトリの作業は_claude_に
     let e = hand_to_claude(&st, &t.id, "x").await.unwrap_err();
     assert!(
         matches!(&e, WorkError::Refused(m) if m.contains("ローカルだけ")),
+        "{e}"
+    );
+    // Antigravity にも回さない（T6）
+    let e = hand_to(&st, &t.id, "x", Helper::Agy).await.unwrap_err();
+    assert!(
+        matches!(&e, WorkError::Refused(m) if m.contains("ローカルだけ") && m.contains("Antigravity")),
         "{e}"
     );
 }

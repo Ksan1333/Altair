@@ -613,6 +613,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/tasks/{id}/merge", post(tasks::merge))
         .route("/api/tasks/{id}/start", post(tasks::start_now))
         .route("/api/tasks/{id}/claude", post(tasks::to_claude))
+        .route("/api/tasks/{id}/agy", post(tasks::to_agy))
         .route("/api/tasks/{id}/talk", get(tasks::talk))
         .route("/api/tasks/{id}/say", post(tasks::say))
         .route("/api/tasks/{id}/model", put(tasks::put_model))

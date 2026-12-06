@@ -796,6 +796,18 @@ pub async fn to_claude(
     Ok(Json(view(&st, &t)))
 }
 
+/// 止めた作業を Antigravity CLI に回す（T6）：その worktree で `agy` を新しいコンソールに開く。Vega から押しても PC に開く
+pub async fn to_agy(
+    caller: Caller,
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let t = work::hand_to(&st, &id, caller.name(), work::Helper::Agy)
+        .await
+        .map_err(work_error)?;
+    Ok(Json(view(&st, &t)))
+}
+
 /// 作業のやりとり（モデルの文・考えたこと・道具の使い方・持ち主の一言）。動いている作業は OpenCode から読み直す
 pub async fn talk(
     _caller: Caller,

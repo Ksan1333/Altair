@@ -59,20 +59,55 @@ pub fn session_name(title: &str) -> String {
 
 /// 起動するコマンド（新しいコンソールの窓。終わっても窓を残して、失敗の文を読めるように `cmd /k`）
 pub fn command(wt: &Wt, name: &str) -> Command {
+    base(
+        wt,
+        &[
+            "/k",
+            "claude",
+            "remote-control",
+            "--name",
+            name,
+            "--spawn",
+            "same-dir",
+        ],
+    )
+}
+
+/// 回す先
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Helper {
+    /// Claude Code の Remote Control（契約のログイン）
+    Claude,
+    /// Antigravity CLI（`agy`。個人は無料の週ごとの枠）。対話の画面を開くだけで、頼みは持ち主が打つ（T6。2026-12-07）
+    Agy,
+}
+
+impl Helper {
+    pub fn label(self) -> &'static str {
+        match self {
+            Helper::Claude => "Claude",
+            Helper::Agy => "Antigravity",
+        }
+    }
+    fn event(self) -> &'static str {
+        match self {
+            Helper::Claude => "claude.opened",
+            Helper::Agy => "agy.opened",
+        }
+    }
+}
+
+/// Antigravity CLI を作業の worktree で開くコマンド（環境変数と git の決まりは Claude と同じ）
+pub fn agy_command(wt: &Wt) -> Command {
+    base(wt, &["/k", "agy"])
+}
+
+fn base(wt: &Wt, args: &[&str]) -> Command {
     let comspec = std::env::var("SystemRoot")
         .map(|r| format!(r"{r}\System32\cmd.exe"))
         .unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
     let mut c = Command::new(comspec);
-    c.args([
-        "/k",
-        "claude",
-        "remote-control",
-        "--name",
-        name,
-        "--spawn",
-        "same-dir",
-    ])
-    .current_dir(&wt.dir);
+    c.args(args).current_dir(&wt.dir);
     for k in DROP_ENV {
         c.env_remove(k);
     }
@@ -103,15 +138,26 @@ pub fn command(wt: &Wt, name: &str) -> Command {
 
 /// Claude に回す。作業の記録に残し、作業を返す
 pub async fn hand_to_claude(app: &Shared, task_id: &str, by: &str) -> Result<Task, WorkError> {
+    hand_to(app, task_id, by, Helper::Claude).await
+}
+
+/// Claude か Antigravity に回す（決まりは同じ：動いていない作業だけ・ローカルだけのリポジトリは断る・worktree で開くだけ）
+pub async fn hand_to(
+    app: &Shared,
+    task_id: &str,
+    by: &str,
+    helper: Helper,
+) -> Result<Task, WorkError> {
+    let who = helper.label();
     let t = app
         .store
         .task(task_id)
         .map_err(fail)?
         .ok_or_else(|| WorkError::NotFound("その作業はありません".into()))?;
     if t.assignee != "altair" {
-        return Err(WorkError::Refused(
-            "Claude に回せるのは Altair の作業だけです".into(),
-        ));
+        return Err(WorkError::Refused(format!(
+            "{who} に回せるのは Altair の作業だけです"
+        )));
     }
     if !HANDABLE.contains(&t.status.as_str()) {
         let why = if LIVE_OR_PAUSED.contains(&t.status.as_str()) {
@@ -128,9 +174,9 @@ pub async fn hand_to_claude(app: &Shared, task_id: &str, by: &str) -> Result<Tas
         .ok_or_else(|| WorkError::Refused("リポジトリが見つかりません".into()))?;
     // 仕事の現場のコードは外部の AI に送らない（送り先「ローカルだけ」）
     if repo.destination == "local" {
-        return Err(WorkError::Refused(
-            "送り先が「ローカルだけ」のリポジトリなので、Claude には回せません".into(),
-        ));
+        return Err(WorkError::Refused(format!(
+            "送り先が「ローカルだけ」のリポジトリなので、{who} には回せません"
+        )));
     }
     let Some(dir) = t.worktree.clone().filter(|d| Path::new(d).is_dir()) else {
         return Err(WorkError::Refused(
@@ -140,15 +186,24 @@ pub async fn hand_to_claude(app: &Shared, task_id: &str, by: &str) -> Result<Tas
     let wt = worktree_of(app, &repo, Path::new(&dir)).map_err(WorkError::Failed)?;
     let name = session_name(&t.title);
     if !cfg!(test) {
-        command(&wt, &name).spawn().map_err(|e| {
-            WorkError::Failed(format!(
-                "claude を起動できません（Claude Code を入れて、ログインしてください）: {e}"
-            ))
+        let mut c = match helper {
+            Helper::Claude => command(&wt, &name),
+            Helper::Agy => agy_command(&wt),
+        };
+        c.spawn().map_err(|e| {
+            WorkError::Failed(match helper {
+                Helper::Claude => format!(
+                    "claude を起動できません（Claude Code を入れて、ログインしてください）: {e}"
+                ),
+                Helper::Agy => format!(
+                    "agy を起動できません（Antigravity CLI を入れて、ログインしてください）: {e}"
+                ),
+            })
         })?;
     }
-    tracing::info!("{by} が作業 {} を Claude に回しました", t.id);
+    tracing::info!("{by} が作業 {} を {who} に回しました", t.id);
     app.store
-        .add_task_event(task_id, "claude.opened", &json!({ "name": name, "by": by }))
+        .add_task_event(task_id, helper.event(), &json!({ "name": name, "by": by }))
         .map_err(fail)?;
     Ok(t)
 }
@@ -210,5 +265,25 @@ mod tests {
         );
         assert_eq!(get("GIT_CONFIG_KEY_0"), Some(Some("core.hooksPath".into())));
         assert_eq!(get("GIT_CONFIG_VALUE_2"), Some(Some("C:/work/wt".into())));
+    }
+
+    #[test]
+    fn antigravity_は_worktree_で_agy_を開き_別のモデルの鍵を渡さない() {
+        let wt = Wt {
+            dir: PathBuf::from(r"C:\work\wt"),
+            git_dir: PathBuf::from(r"C:\work\mirror\worktrees\wt"),
+        };
+        let c = agy_command(&wt);
+        let args: Vec<String> = c
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(args, ["/k", "agy"]);
+        assert_eq!(c.get_current_dir(), Some(Path::new(r"C:\work\wt")));
+        assert!(
+            c.get_envs()
+                .any(|(k, v)| k == "ANTHROPIC_API_KEY" && v.is_none())
+        );
+        assert!(c.get_envs().any(|(k, v)| k == "GIT_DIR" && v.is_some()));
     }
 }

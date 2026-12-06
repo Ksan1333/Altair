@@ -933,6 +933,9 @@ M4 も区切りごとに commit・push する。
   - PC の窓と Vega の両方から押せる（`GET`・`POST /api/update`）。起動し直す 1 分ほどはつながらないので、画面は読み直し続け、戻ったら「起動し直しました（版）」と知らせる
   - 手で入れ替えるとき（Altair が起動しないときなど）は README の「手で入れ替える」
   - 確かめたこと：断る条件・台本の順（待つ → 入れる → 起動し直す。窓のないプロセスで使えない timeout を使わない）・clone とインストーラーの見つけ方をテストで。設定の欄は headless Edge で撮って見た。本物の clone での pull からビルド・入れ替え・起動し直しまでの通しは未確認（持ち主が初めて押すときに確かめる）
+- 2026-12-07：止めた作業を Antigravity CLI に回す（T6。`work/claude.rs` の `Helper::Agy`。`POST /api/tasks/{id}/agy`）
+  - 「Claude に回す」と同じ決まり：回せるのは動いていない Altair の作業（stuck・interrupted・review・failed）で worktree があるものだけ、送り先が「ローカルだけ」のリポジトリは断る。worktree で `cmd /k agy` を新しいコンソールに開くだけで、頼みは持ち主が打つ。別のモデルの鍵の環境変数は渡さず、git は Altair が決めた場所とフックなし。記録は出来事 `agy.opened`
+  - 確かめたこと：起動のコマンドと断る決まりを試験した。本物の agy の起動は未確認（入っていなければ窓に「認識されていません」と出る）
 - 2026-12-06：会話の道具を増やした（T5。計画の文書「Altair 次の計画」。`crates/altair-core/src/pctools.rs`）
   - `pc_script`：モデルがその場で PowerShell 5.1 のスクリプトを書き、持ち主が画面で中身（確認のカードにコードとして出す）を見て「実行する」を押したときだけ、持ち主のユーザーで動かす。声では承認しない（声は「画面で確かめて」と言うだけ）。2 分で止め、出力は 8,000 文字まで。スクリプトは `<データ>scripts<ID>.ps1` に残す。確認の前に断るもの：git push・git tag・gh release・gh workflow・gh api、ドライブの初期化・起動の設定・復元ポイント・消去、資格情報（cmdkey など）・`.ssh`・鍵の置き場、-EncodedCommand・Base64・DownloadString・Invoke-Expression（iex）、実行の決まりの変更、メールの送信
   - `pc_apps`・`pc_app_open`：スタートメニュー（PC 全体とこのユーザー）のショートカットからアプリを探し、開くのは確認つき（explorer に渡すので cmd を通らない）。アンインストールと Altair 自身は除く。KsanHub のアプリは今までどおり `apps`・`app_open`

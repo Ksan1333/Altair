@@ -4,7 +4,7 @@ import { api } from "../lib/api";
 import { useLive } from "../lib/live";
 import { questionFromResult, questionOptions } from "../lib/question";
 import type { TaskDetail, TaskEvent } from "../lib/types";
-import { CLAUDE_OK, MODELS } from "../screens/Work";
+import { AGY_OK, CLAUDE_OK, MODELS } from "../screens/Work";
 import { Markdown } from "./Markdown";
 import { QuestionCard } from "./QuestionCard";
 import { useToast } from "./Toast";
@@ -232,6 +232,9 @@ function LimitCard({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
         <button type="button" className="btn" disabled={busy || !task.worktree} onClick={() => post(`/api/tasks/${task.id}/claude`, {}, CLAUDE_OK)}>
           Claude に回す
         </button>
+        <button type="button" className="btn" disabled={busy || !task.worktree} onClick={() => post(`/api/tasks/${task.id}/agy`, {}, AGY_OK)} title="作業の worktree で Antigravity CLI（agy）を新しい窓に開きます">
+          Antigravity に回す
+        </button>
         <button type="button" className="btn danger" disabled={busy || !task.worktree} onClick={() => post(`/api/tasks/${task.id}/discard`, undefined, "捨てました")}>
           やめる（捨てる）
         </button>
@@ -309,6 +312,9 @@ function CheckStuckCard({ task, onDone }: { task: TaskDetail; onDone: () => void
         )}
         <button type="button" className="btn" disabled={busy || !task.worktree} onClick={() => post(`/api/tasks/${task.id}/claude`, {}, CLAUDE_OK)}>
           Claude に回す
+        </button>
+        <button type="button" className="btn" disabled={busy || !task.worktree} onClick={() => post(`/api/tasks/${task.id}/agy`, {}, AGY_OK)} title="作業の worktree で Antigravity CLI（agy）を新しい窓に開きます">
+          Antigravity に回す
         </button>
         <button type="button" className="btn danger" disabled={busy || !task.worktree} onClick={() => post(`/api/tasks/${task.id}/discard`, undefined, "捨てました")}>
           やめる（捨てる）

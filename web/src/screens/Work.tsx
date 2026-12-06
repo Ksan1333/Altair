@@ -40,6 +40,7 @@ export const MODELS: { id: string; label: string }[] = [
 
 /** Claude に回したときの知らせ（AUTO-08） */
 export const CLAUDE_OK = "PC に Claude の Remote Control を開きました。続きは Claude のアプリで進めてください";
+export const AGY_OK = "PC に Antigravity CLI（agy）を作業の worktree で開きました。続きはその窓で頼んでください";
 
 export function taskMenu(t: Task, reload: () => void, toast: ReturnType<typeof useToast>): MenuItem[] {
   const live = STOPPABLE.includes(t.status);
@@ -65,6 +66,11 @@ export function taskMenu(t: Task, reload: () => void, toast: ReturnType<typeof u
       label: "Claude に回す",
       disabled: !t.worktree || !["stuck", "interrupted", "review", "failed"].includes(t.status),
       onSelect: () => void post(`/api/tasks/${t.id}/claude`, CLAUDE_OK),
+    },
+    {
+      label: "Antigravity に回す",
+      disabled: !t.worktree || !["stuck", "interrupted", "review", "failed"].includes(t.status),
+      onSelect: () => void post(`/api/tasks/${t.id}/agy`, AGY_OK),
     },
     { label: "捨てる（worktree も消す）", danger: true, disabled: !t.worktree || t.status === "merging" || t.status === "checking", onSelect: () => void post(`/api/tasks/${t.id}/discard`, "捨てました") },
   ];
