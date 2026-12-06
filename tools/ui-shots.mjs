@@ -253,6 +253,8 @@ shots.push({ name: "pc-narrow-home-sky", vega: false, size: NARROW, look: { home
 shots.push({ name: "pc-settings-models", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/models", wait: 1500 });
 shots.push({ name: "pc960-settings-models-light", vega: false, size: { w: 960, h: 800 }, look: { home: "simple", icon: "A", theme: "light" }, hash: "#/settings/models", wait: 1500 });
 shots.push({ name: "pc-settings-models-end", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/models", end: true });
+// 鍵の置き場（PC の窓だけ。ブラックホールを押して開く）。鍵ごとのサイトへのリンク（2026-12-06）
+shots.push({ name: "pc-settings-keys", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings", eval: "document.querySelector('.blackhole')?.click(); setTimeout(() => document.querySelector('.vault')?.scrollIntoView(), 1200)", wait: 2500 });
 shots.push({ name: "vega-settings-models", vega: true, size: PHONE, look: { home: "simple", icon: "C", theme: "light" }, hash: "#/settings/models", wait: 1500 });
 // 詳しい画面の「変えたファイル」タブ（2026-12-04：push 済みなら上に「GitHub で差分を見る」を出す）
 shots.push({ name: "pc-work-files", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work-detail", eval: "[...document.querySelectorAll('[role=tab]')].find((b) => b.textContent.includes('変えたファイル'))?.click()", wait: 1200 });

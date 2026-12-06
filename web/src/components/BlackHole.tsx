@@ -190,6 +190,7 @@ interface KeyInfo {
   name: string;
   label: string;
   hint: string;
+  url: string;
   set: boolean;
 }
 
@@ -272,7 +273,17 @@ function KeyVault({ owner, onSwallow }: { owner: boolean; onSwallow: (el: Elemen
                 <label htmlFor={`key-${k.name}`}>{k.label}</label>
                 <span className={k.set ? "vault-set" : "vault-unset"}>{k.set ? "入っています" : "まだ"}</span>
               </div>
-              <p className="vault-hint">{k.hint}</p>
+              <p className="vault-hint">
+                {k.hint}
+                {k.url && (
+                  <>
+                    {" "}
+                    <a href={k.url} target="_blank" rel="noreferrer">
+                      {k.set ? "サイトで入れ替える" : "サイトで鍵を作る"}
+                    </a>
+                  </>
+                )}
+              </p>
               <div className="vault-row">
                 <input id={`key-${k.name}`} name="value" type="password" autoComplete="off" spellCheck={false} placeholder={k.set ? "入れ直すときだけ貼る" : "ここに貼る"} />
                 <button type="submit">落とす</button>

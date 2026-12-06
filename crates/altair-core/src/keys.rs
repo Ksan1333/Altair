@@ -11,50 +11,58 @@ pub struct KeySlot {
     pub name: &'static str,
     pub label: &'static str,
     pub hint: &'static str,
+    /// 鍵を作る・入れ替えるページ（画面からそのまま開く。空ならなし）
+    pub url: &'static str,
 }
 
 pub const KEY_SLOTS: &[KeySlot] = &[
     KeySlot {
         name: "deepseek",
         label: "DeepSeek の API の鍵",
-        hint: "作業と会話のふだんのモデル。platform.deepseek.com の API keys で作る（sk- で始まる）",
+        hint: "作業と会話のふだんのモデル。API keys で作る（sk- で始まる）",
+        url: "https://platform.deepseek.com/api_keys",
     },
     KeySlot {
         name: "moonshot",
         label: "Kimi（Moonshot）の API の鍵",
-        hint: "DeepSeek で通らなかった作業に使う。platform.moonshot.ai で作る",
+        hint: "DeepSeek で通らなかった作業と画像に使う。中国本土向けの platform.kimi.com の鍵は通らない",
+        url: "https://platform.moonshot.ai/console/api-keys",
     },
-    // Claude（T3。2026-12-06）。計画と、詰まったときの格上げ（承認つき）に使う上のモデル
     KeySlot {
         name: "anthropic",
         label: "Claude（Anthropic）の API の鍵",
-        hint: "計画と、詰まったときの格上げ（承認つき）に Claude Sonnet 5.5 を使う。platform.claude.com の API keys で作り、クレジットを買っておく。Claude の契約（Pro・Max）のログインとは別",
+        hint: "計画と、詰まったときの格上げ（承認つき）に Claude Sonnet 5.5 を使う。API keys で作り、クレジットを買っておく。Claude の契約（Pro・Max）のログインとは別",
+        url: "https://platform.claude.com/settings/keys",
     },
-    // 無料枠のクラウド（T2。2026-12-06）。会話・題名など個人に関係しない頼みにだけ使う（入力が学習に使われ得るため）
     KeySlot {
         name: "gemini",
         label: "Gemini（Google AI Studio）の API の鍵",
-        hint: "会話の無料枠に使う。aistudio.google.com で作る。無料枠の入力は Google の改善に使われ得るので、個人の話・外へ出さない会話には使わない",
+        hint: "会話の無料枠に使う。無料枠の入力は Google の改善に使われ得るので、個人の話・外へ出さない会話には使わない",
+        url: "https://aistudio.google.com/apikey",
     },
     KeySlot {
         name: "openrouter",
         label: "OpenRouter の API の鍵",
-        hint: "無料モデル（:free）を会話と予備に使う。openrouter.ai で作る。無料モデルは 1 日 50 回まで（クレジットを 10 ドル以上買うと 1,000 回）",
+        hint: "無料モデル（:free）を会話と予備に使う。無料モデルは 1 日 50 回まで（クレジットを 10 ドル以上買うと 1,000 回）",
+        url: "https://openrouter.ai/settings/keys",
     },
     KeySlot {
         name: "groq",
         label: "Groq の API の鍵",
-        hint: "短い会話の予備に使う。console.groq.com で作る。無料枠は少ない（1 日 100 回ほど）",
+        hint: "短い会話の予備に使う。無料枠は少ない（1 日 100 回ほど）",
+        url: "https://console.groq.com/keys",
     },
     KeySlot {
         name: "tavily",
         label: "Web 検索（Tavily）の API の鍵",
-        hint: "会話で天気・ニュースなどを調べるのに使う。tavily.com で作る（tvly- で始まる。毎月 1,000 回まで無料）。外へ出るのは検索の言葉だけ",
+        hint: "会話で天気・ニュースなどを調べるのに使う（tvly- で始まる。毎月 1,000 回まで無料）。外へ出るのは検索の言葉だけ",
+        url: "https://app.tavily.com/home",
     },
     KeySlot {
         name: "work-user",
         label: "作業用ユーザーの合言葉",
         hint: "作業用の Windows ユーザー（altair-work）のパスワード。OpenCode をそのユーザーで起こすときに使う",
+        url: "",
     },
 ];
 

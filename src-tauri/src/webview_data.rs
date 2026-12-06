@@ -42,5 +42,15 @@ pub fn create_main(
         .additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required")
         .initialization_script(pc_window::owner_cookie_script(port, owner_key))
         .on_navigation(move |u| pc_window::allowed_navigation(u.scheme(), u.host_str(), u.port(), port))
+        // 新しい窓で開くリンク（鍵のサイト・アプリの URL など）は、窓の中では開かず、既定のブラウザーで開く（https だけ）
+        .on_new_window(|u, _| {
+            let url = u.to_string();
+            if altair_core::ksanhub::url_is_safe(&url)
+                && let Err(e) = altair_core::ksanhub::open_target(&altair_core::ksanhub::LaunchTarget::Url(url))
+            {
+                tracing::warn!("リンクを開けません: {e}");
+            }
+            tauri::webview::NewWindowResponse::Deny
+        })
         .build()
 }

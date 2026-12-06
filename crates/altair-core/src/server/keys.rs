@@ -13,7 +13,7 @@ pub async fn list(_owner: Owner, State(st): State<Shared>) -> ApiResult<Json<Val
     let store = st.keys();
     let keys: Vec<Value> = KEY_SLOTS
         .iter()
-        .map(|s| json!({ "name": s.name, "label": s.label, "hint": s.hint, "set": store.has(&target(s.name)) }))
+        .map(|s| json!({ "name": s.name, "label": s.label, "hint": s.hint, "url": s.url, "set": store.has(&target(s.name)) }))
         .collect();
     Ok(Json(json!({ "keys": keys })))
 }

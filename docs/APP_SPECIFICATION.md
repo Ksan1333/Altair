@@ -933,6 +933,10 @@ M4 も区切りごとに commit・push する。
   - PC の窓と Vega の両方から押せる（`GET`・`POST /api/update`）。起動し直す 1 分ほどはつながらないので、画面は読み直し続け、戻ったら「起動し直しました（版）」と知らせる
   - 手で入れ替えるとき（Altair が起動しないときなど）は README の「手で入れ替える」
   - 確かめたこと：断る条件・台本の順（待つ → 入れる → 起動し直す。窓のないプロセスで使えない timeout を使わない）・clone とインストーラーの見つけ方をテストで。設定の欄は headless Edge で撮って見た。本物の clone での pull からビルド・入れ替え・起動し直しまでの通しは未確認（持ち主が初めて押すときに確かめる）
+- 2026-12-06：鍵の置き場の各鍵に、作る・入れ替えるサイトへのリンク（持ち主の希望。`keys.rs` の `KeySlot.url`）
+  - DeepSeek `platform.deepseek.com/api_keys`・Kimi `platform.moonshot.ai/console/api-keys`・Claude `platform.claude.com/settings/keys`・Gemini `aistudio.google.com/apikey`・OpenRouter `openrouter.ai/settings/keys`・Groq `console.groq.com/keys`・Tavily `app.tavily.com/home`。鍵が入っていれば「サイトで入れ替える」、なければ「サイトで鍵を作る」と出す
+  - PC の窓は新しい窓で開くリンク（`target="_blank"`）を窓の中で開かず、既定のブラウザーで開く（https で、cmd の特別な文字を含まないものだけ。`webview_data.rs` の `on_new_window`）
+  - 確かめたこと：鍵の置き場を headless Edge で撮って見た。各サイトの URL が今も鍵のページに当たるかと、窓からブラウザーが開くかは未確認
 - 2026-12-06：Claude 財布（T4。計画の文書「Altair 次の計画」）
   - 決まりは 4 章の「Claude 財布」。判断は `wallet.rs` の Rust の決まりで行い、モデルには決めさせない
   - 確かめたこと：月をまたぐ繰り越し（年をまたぐ）・3,000 円の上限・使いすぎた月の負の扱い・ペース（月初の 1 日分の床、月の終わり）・300 円の最低残高・計画の配分の使い切り・財布を止めたとき・1 回の上限（計画 50 円・格上げ 350 円・作業に結びつかない頼みは上限なし・空なら断る）・効き目の計算（大きさで分ける・格上げは後の確認で比べる）・配分の案（最初の 3 か月・10 件・±20%・10〜90%）・承認したときだけ反映・帳簿から効き目の材料を読む・中継が使い道を残し上限で断る。日付は `clock::jst` で決めて渡した。支出の画面は headless Edge で PC と Vega（390・360）を撮って見た。月が替わった朝の知らせを本物の見張りで出すことと、本物の Claude での金額は未確認
