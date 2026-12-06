@@ -17,6 +17,7 @@ mod pairing;
 mod repos;
 pub(crate) mod spend;
 mod tasks;
+pub(crate) mod steps;
 pub(crate) mod tools;
 mod update;
 mod voice;
@@ -517,6 +518,7 @@ pub fn router(state: Shared) -> Router {
             "/api/conversations/{id}/confirm/{confirm}",
             post(chat::confirm),
         )
+        .route("/api/steps", get(steps::get).put(steps::put))
         .route("/api/tools", get(tools::list))
         .route("/api/tools/{name}", put(tools::put))
         .route("/api/artifacts/{id}", get(artifacts::detail))

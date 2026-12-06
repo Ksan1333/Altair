@@ -3804,6 +3804,57 @@ details.more li + li {
   color: var(--accent);
   font-weight: 700;
 }
+/* 決まった手順の一覧（2026-12-06） */
+.steps-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: var(--space-3) 0;
+  padding: 0;
+  list-style: none;
+}
+.steps-item {
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.steps-item.off .steps-fields,
+.steps-item.off .steps-name {
+  opacity: 0.6;
+}
+.steps-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.steps-on {
+  white-space: nowrap;
+}
+.steps-name {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.steps-move {
+  display: flex;
+  gap: var(--space-1);
+}
+.steps-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.steps-fields select,
+.steps-fields textarea {
+  width: 100%;
+  min-width: 0;
+}
+.steps-text {
+  grid-column: 1 / -1;
+}
+.steps-repos {
+  margin-top: var(--space-2);
+}
 /* Release の確かめの枠の、CHANGELOG の [Unreleased]（2026-12-06） */
 .release-notes {
   max-height: 320px;

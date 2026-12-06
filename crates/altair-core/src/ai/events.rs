@@ -104,6 +104,25 @@ pub fn text(kind: &str, body: &Value) -> Option<String> {
         SELECTED => format!("モデル {} で進めます（{}）", s("model"), s("why")),
         // エージェントの聞き返しに答えた（2026-12-06）
         "question.answered" => format!("質問に答えました：{}", s("text")),
+        // 決まった段階の手順（2026-12-06。work/steps.rs）
+        "step.done" if body["skipped"].as_bool() == Some(true) => {
+            format!("手順「{}」：{}", s("name"), s("note"))
+        }
+        "step.done" => {
+            let note = s("note");
+            let changed = if body["changed"].as_bool() == Some(true) {
+                "（直しました）"
+            } else {
+                ""
+            };
+            if note.is_empty() {
+                format!("手順「{}」が済みました{changed}", s("name"))
+            } else {
+                format!("手順「{}」が済みました{changed}：{note}", s("name"))
+            }
+        }
+        "step.failed" => format!("手順「{}」が通りませんでした：{}", s("name"), s("note")),
+        "steps.recheck" => "取り込みの前の手順で直したので、もう一度確認のコマンドを回します".to_string(),
         FALLBACK => format!(
             "いつものモデル（{}）が使えなかった（{}）ので、予備のモデル（{}）で答えました。{}",
             s("from"),

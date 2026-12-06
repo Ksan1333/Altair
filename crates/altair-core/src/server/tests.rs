@@ -1898,3 +1898,56 @@ async fn releaseはpcの窓からだけで_vegaからは見ることも押すこ
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn 決まった手順の一覧は_pcの窓からだけ変えられ_最初の手順は消せない() {
+    let st = state();
+    st.set_tailscale_login(Some(LOGIN.into()));
+    let token = auth::new_secret();
+    st.store
+        .add_device("[端末名]", &auth::hash_secret(&token))
+        .unwrap();
+    let device = format!("{TOKEN_COOKIE}={token}");
+    let (s, _, j) = send(
+        &st,
+        LOOPBACK,
+        json_req("GET", "/api/steps", &device).header(TS_LOGIN_HEADER, LOGIN),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["steps"]["list"].as_array().unwrap().len(), 4);
+    let body = json!({ "list": [
+        { "id": "mine", "name": "見直す", "stage": "end", "kind": "agent", "text": "見直して", "enabled": true },
+        { "id": "builtin-docs", "name": "文書", "stage": "end", "kind": "agent", "text": "文書を見て", "enabled": false }
+    ], "repoOff": { "r1": ["mine"] } })
+    .to_string();
+    let (s, _, _) = send(
+        &st,
+        LOOPBACK,
+        json_req("PUT", "/api/steps", &device).header(TS_LOGIN_HEADER, LOGIN),
+        Body::from(body.clone()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _, j) = send(
+        &st,
+        LOOPBACK,
+        json_req("PUT", "/api/steps", &owner_cookie()),
+        Body::from(body),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let ids: Vec<&str> = j["steps"]["list"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|x| x["id"].as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        ["mine", "builtin-docs", "builtin-rebase", "builtin-check", "builtin-rules"]
+    );
+    assert_eq!(j["steps"]["list"][1]["enabled"], false);
+    assert_eq!(st.settings().steps.repo_off["r1"], ["mine"]);
+}

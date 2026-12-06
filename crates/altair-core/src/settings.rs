@@ -272,6 +272,65 @@ impl Voice {
     }
 }
 
+/// 作業の決まった段階で回す、決まった手順の 1 つ（2026-12-06。work/steps.rs）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Step {
+    /// 変わらない名前（最初から入れてある手順は builtin- で始まる）
+    pub id: String,
+    pub name: String,
+    /// start（worktree を作った直後・計画の前）・after_impl（変更を終えた直後・確認のコマンドの前）・end（確認が通ったあと・取り込みの前）
+    pub stage: String,
+    /// altair（Altair が自分で回す。モデルは使わない）・agent（エージェントに文で頼み、終わるまで待つ）
+    pub kind: String,
+    /// altair のときの中身：rebase（既定のブランチの最新を取り込む）・check（確認のコマンド）
+    pub action: String,
+    /// agent のときに頼む文
+    pub text: String,
+    pub enabled: bool,
+}
+
+impl Default for Step {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            stage: "end".into(),
+            kind: "agent".into(),
+            action: String::new(),
+            text: String::new(),
+            enabled: true,
+        }
+    }
+}
+
+/// 決まった手順の一覧と、リポジトリごとに外す手順
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Steps {
+    /// 並び順に回す（段階ごとに、この順）
+    pub list: Vec<Step>,
+    /// リポジトリの ID → そのリポジトリでは回さない手順の id
+    pub repo_off: BTreeMap<String, Vec<String>>,
+}
+
+impl Default for Steps {
+    fn default() -> Self {
+        Self {
+            list: crate::work::steps::builtin(),
+            repo_off: BTreeMap::new(),
+        }
+    }
+}
+
+impl Steps {
+    /// 形の正しくない手順を捨て、最初から入れてある手順がなくなっていれば（外したのではなく消えていれば）足し直す
+    pub fn clamped(mut self) -> Self {
+        crate::work::steps::clamp(&mut self);
+        self
+    }
+}
+
 /// 会話の道具（2026-12-04）。どの道具をモデルに渡さないかを決める。既定は全部使う
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -328,6 +387,8 @@ pub struct Settings {
     pub notify: Notify,
     pub voice: Voice,
     pub tools: Tools,
+    /// 決まった段階で回す手順（2026-12-06）
+    pub steps: Steps,
 }
 
 impl Default for Settings {
@@ -351,6 +412,7 @@ impl Default for Settings {
             notify: Notify::default(),
             voice: Voice::default(),
             tools: Tools::default(),
+            steps: Steps::default(),
         }
     }
 }
@@ -365,6 +427,7 @@ impl Settings {
                 s.voice = s.voice.clamped();
                 s.fallback = s.fallback.clamped();
                 s.tools = s.tools.clamped();
+                s.steps = s.steps.clamped();
                 Ok(s)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),

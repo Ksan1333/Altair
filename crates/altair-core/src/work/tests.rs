@@ -624,10 +624,7 @@ async fn モデルが手を止めたら_計画中は計画を読み_実行中は
     on_event(&st, &planning.id, &ev("session.idle"));
     let running = mk("running");
     on_event(&st, &running.id, &ev("session.idle"));
-    assert_eq!(
-        st.store.task(&running.id).unwrap().unwrap().status,
-        "checking"
-    );
+    // 実装のあとの手順（steps.rs）が裏で確認のコマンドへ進める（2026-12-06）
     for _ in 0..50 {
         tokio::task::yield_now().await;
     }
@@ -643,8 +640,18 @@ async fn モデルが手を止めたら_計画中は計画を読み_実行中は
     let mut r = repo.clone();
     r.check_command = String::new();
     st.store.update_repo(&r).unwrap();
+    // 終わりの手順（エージェントに頼むもの）は外しておく（OpenCode がないので頼めない）
+    st.update_settings(|s| {
+        for x in s.steps.list.iter_mut().filter(|x| x.kind == "agent") {
+            x.enabled = false;
+        }
+    })
+    .unwrap();
     let t = mk("running");
     on_event(&st, &t.id, &ev("session.idle"));
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
     let got = st.store.task(&t.id).unwrap().unwrap();
     assert_eq!(got.status, "done");
     assert!(got.result.contains("確かめていません"));

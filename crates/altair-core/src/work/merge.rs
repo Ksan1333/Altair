@@ -893,3 +893,77 @@ pub async fn approve(app: &Shared, id: &str) -> Result<Task, WorkError> {
 #[cfg(test)]
 #[path = "merge_tests.rs"]
 mod tests;
+
+/// 決まった手順「既定のブランチの最新を取り込む」の結果（2026-12-06。steps.rs）
+#[derive(Debug, Clone, PartialEq)]
+pub enum Refreshed {
+    /// もう最新だった
+    UpToDate,
+    /// 最新に積み直した。新しい元のコミット
+    Moved(String),
+    /// origin がない（取り込みの元がない。止めずに先へ進む）
+    NoOrigin,
+    /// 衝突したので積み直しをやめた（取り込みの準備のときに、衝突の自動の直しで扱う）。衝突したファイル
+    Conflict(Vec<String>),
+}
+
+/// 既定のブランチの最新を取り込む（取り込みの準備と同じ fetch → rebase。直していない変更はよけてから戻す）
+pub fn refresh(wt: &git::Wt, default_branch: &str) -> Result<Refreshed, String> {
+    if !g(wt, &["remote"])?.lines().any(|l| l.trim() == "origin") {
+        return Ok(Refreshed::NoOrigin);
+    }
+    g(wt, &["fetch", "--quiet", "origin", default_branch])
+        .map_err(|e| format!("origin の最新を取れません: {e}"))?;
+    let target = g(wt, &["rev-parse", "--verify", "FETCH_HEAD^{commit}"])?
+        .trim()
+        .to_string();
+    let _ = g(
+        wt,
+        &["update-ref", &format!("refs/remotes/origin/{default_branch}"), &target],
+    );
+    let mb = g(wt, &["merge-base", "HEAD", &target])?.trim().to_string();
+    if mb == target {
+        return Ok(Refreshed::UpToDate);
+    }
+    match g(wt, &["-c", "core.editor=true", "rebase", "--autostash", &target]) {
+        Ok(_) => Ok(Refreshed::Moved(target)),
+        Err(e) => {
+            let files: Vec<String> = g(wt, &["diff", "--name-only", "--diff-filter=U"])
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_string)
+                .filter(|l| !l.is_empty())
+                .collect();
+            let _ = g(wt, &["rebase", "--abort"]);
+            if files.is_empty() {
+                Err(format!("最新に積み直せません: {e}"))
+            } else {
+                Ok(Refreshed::Conflict(files))
+            }
+        }
+    }
+}
+
+/// worktree の今の中身の印（HEAD・直していない変更・増えたファイル）。手順の前とあとで比べ、変えたかを見る
+pub fn snapshot(wt: &git::Wt) -> String {
+    use sha2::Digest;
+    let mut h = sha2::Sha256::new();
+    for args in [
+        &["rev-parse", "HEAD"][..],
+        &["diff", "HEAD"][..],
+        &["ls-files", "--others", "--exclude-standard"][..],
+    ] {
+        h.update(g(wt, args).unwrap_or_default().as_bytes());
+        h.update([0]);
+    }
+    // 増えたファイルは中身も見る（名前だけでは、手順が中身を直したのが分からない）
+    for f in g(wt, &["ls-files", "--others", "--exclude-standard"])
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.is_empty())
+    {
+        h.update(std::fs::read(wt.dir.join(f)).unwrap_or_default());
+        h.update([0]);
+    }
+    format!("{:x}", h.finalize())
+}

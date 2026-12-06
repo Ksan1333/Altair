@@ -22,6 +22,7 @@ pub(crate) mod limits;
 mod merge;
 pub mod model;
 pub mod question;
+pub mod steps;
 mod sched;
 pub mod shots;
 mod talk;
@@ -489,6 +490,16 @@ async fn prepare_and_prompt(
     app.store
         .set_task_work(&task.id, &dir, &branch, &base, None)
         .map_err(|e| e.to_string())?;
+    // 始めの決まった手順のうち Altair が回すもの（既定のブランチの最新を取り込む。2026-12-06。steps.rs）
+    let (app2, id2) = (app.clone(), task.id.clone());
+    let _ = tokio::task::spawn_blocking(move || steps::run_start_altair(&app2, &id2)).await;
+    let base = app
+        .store
+        .task(&task.id)
+        .ok()
+        .flatten()
+        .and_then(|t| t.base_commit)
+        .unwrap_or(base);
     // 動いている OpenCode が、起こしたあとで準備したローカルのモデルを知らなければ、ほかにセッションを持つ作業がないときだけ起こし直す
     // （設定は起こすときに渡すため。止めるのは、この作業の依存の取得を始める前。2026-12-04 の見直し）
     if model.0 == "local" && !oc.offers_local(model.1) {
@@ -578,8 +589,11 @@ async fn prepare_and_prompt(
             );
         }
     }
-    // 計画中なら、読むだけのエージェントに計画だけを書かせる
-    let (agent, text) = if task.status == "planning" {
+    // 計画中なら、読むだけのエージェントに計画だけを書かせる。
+    // 始めの決まった手順（エージェントに頼むもの）があれば先にそれを頼み、終わってから最初の頼みを送る（steps::advance）
+    let (agent, text) = if let Some(step) = steps::take_start_agent(app, &task.id) {
+        (AGENT, step)
+    } else if task.status == "planning" {
         (PLAN_AGENT, plan_request(&task.goal, &repo.check_command))
     } else {
         (AGENT, task.goal.clone())
@@ -934,6 +948,10 @@ fn on_idle(app: &Shared, task_id: &str) -> crate::Result<bool> {
     let Some(t) = s.task(task_id)? else {
         return Ok(false);
     };
+    // 決まった手順（エージェントに頼んだもの）の終わりなら、それを片づけて先へ進める（2026-12-06。steps.rs）
+    if steps::on_idle(app, &t) {
+        return Ok(true);
+    }
     match t.status.as_str() {
         "planning" => {
             tokio::spawn(flow::collect_plan(app.clone(), task_id.to_string()));
@@ -971,25 +989,14 @@ fn on_idle(app: &Shared, task_id: &str) -> crate::Result<bool> {
                 ));
                 return Ok(true);
             }
-            let has_check = t
-                .repo_id
-                .as_deref()
-                .and_then(|r| s.repo(r).ok().flatten())
-                .is_some_and(|r| !r.check_command.trim().is_empty());
-            if !has_check {
-                // 確認のコマンドがないリポジトリは、モデルが終わったら終わり（Altair は確かめていないと書く）
-                let done = s.set_task_status(task_id, "done", &["running", "approval"], Some("モデルが終わりました（確認のコマンドが登録されていないので、Altair は確かめていません）"))?;
-                if done {
-                    let _ =
-                        s.add_task_event(task_id, "done", &serde_json::json!({ "checked": false }));
-                }
-                return Ok(done);
-            }
-            let moved = s.set_task_status(task_id, "checking", &["running", "approval"], None)?;
-            if moved {
-                tokio::spawn(flow::check_and_next(app.clone(), task_id.to_string()));
-            }
-            Ok(moved)
+            // 実装のあとの手順（確認のコマンドを含む）→ 終わりの手順 → 取り込み（steps.rs）。
+            // 確認のコマンドがないリポジトリは、今までどおりモデルが終わったら終わり（Altair は確かめていないと書く）
+            tokio::spawn(steps::advance(
+                app.clone(),
+                task_id.to_string(),
+                steps::AFTER_IMPL.to_string(),
+            ));
+            Ok(true)
         }
         _ => Ok(false),
     }

@@ -349,7 +349,7 @@ pub fn handoff_text(goal: &str, progress: &str, check_tail: Option<&str>, next: 
 }
 
 /// 失敗にする（理由を記録に残す）
-fn failed(app: &AppState, id: &str, message: &str) {
+pub(super) fn failed(app: &AppState, id: &str, message: &str) {
     tracing::warn!("作業 {id} が失敗しました: {message}");
     let _ = app.store.set_task_status(id, "failed", &[], Some(message));
     let _ = app
@@ -603,8 +603,8 @@ pub(super) async fn check_and_next(app: Shared, id: String) {
                     return failed(&app, &id, &format!("画面を記録できません: {e}"));
                 }
             }
-            tracing::info!("作業 {id} の確認が通りました。取り込みます");
-            super::merge::start(&app, &id).await;
+            tracing::info!("作業 {id} の確認が通りました。終わりの手順に進みます");
+            Box::pin(super::steps::after_check(app.clone(), id.clone())).await;
         }
         Next::Stuck => {
             // 続けて上限まで落ちた：勝手にモデルを上げず、止めて聞く。
