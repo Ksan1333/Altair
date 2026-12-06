@@ -5,6 +5,7 @@
 
 - 既定のブランチは `main`。
 - 何を作るかは仕様書 `docs/APP_SPECIFICATION.md`（先頭に対象の版）に従う。元は Claude のドキュメント「Altair 設計書」だが、直すのはこのファイル。
+- 作りの地図は `ARCHITECTURE.md`（入口・データの流れ・意図・触ってはいけない所。手で直す）、ファイルと関数の索引は `docs/REPO_MAP.md`（AgentRules の `kit/repo-map.mjs` が作る。手で直さない）。どこを触るか迷ったら先にこの 2 つを見る。入口や流れを変えたら ARCHITECTURE.md も直す。
 - M0（下調べ）は 2026-11-30 に次へ進む条件を満たした（`docs/m0/results.md`）。M1・M2 は済み、M3（声）は作り終えて、本物の DeepSeek・マイク・スマホでの確かめが残っている（仕様書の 15 章の「M3 の進み具合」。測った結果は `docs/m3/results.md`）。M4（記憶・先回りの知らせ・Claude に回す）は 2026-12-02 に作り終えて、本物の DeepSeek での記憶の候補作り・本物の clone での知らせ・`claude` の起動の確かめと、2 週間使って直すこと（1.0 の条件）が残っている（15 章の「M4 の進み具合」）。OpenCode を起こすときは、M0 で分かった問題（Windows のシェル・`.git` のフック）を直した形で起こす（results.md の「M1 で直すこと」）。
 - PC の本体が Altair、スマホのブラウザーの画面が Vega。識別子は `com.ksan1333.altair`。
 - Deneb（完全ローカルの会話）は 2026-12-07 に Altair へ統合した：本体は `crates/deneb-core`、Tauri のコマンドの写しは `crates/deneb-host`、画面は `web/deneb`（`/deneb/`。PC の窓だけ）。Altair の機能と Deneb の機能は互いに干渉させない（Altair が Deneb のデータを読まない・その逆もしない）。Deneb のデータ（`.ksanhub/Deneb`・`iori.db`）はエージェントが開かない・読まない。試験と試し撮りでは本物の Deneb のデータを開かない（一時フォルダーか `use_deneb_dir`）。
