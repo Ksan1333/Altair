@@ -650,10 +650,13 @@ pub fn opencode_config(
             continue;
         }
         enabled.push(p.id.clone());
-        provider.insert(
-            p.id.clone(),
-            json!({ "options": { "baseURL": p.base_url, "apiKey": p.api_key }, "models": models }),
-        );
+        let mut entry =
+            json!({ "options": { "baseURL": p.base_url, "apiKey": p.api_key }, "models": models });
+        // Claude は Messages API（中継の /anthropic/messages）で話す。合言葉は x-api-key で届く
+        if p.id == crate::relay::ANTHROPIC {
+            entry["npm"] = json!("@ai-sdk/anthropic");
+        }
+        provider.insert(p.id.clone(), entry);
     }
     json!({
         "$schema": "https://opencode.ai/config.json",

@@ -22,6 +22,11 @@ pub struct Price {
     /// DeepSeek の混む時間帯の倍率（ほかは 1）
     #[serde(default = "one")]
     pub peak_multiplier: f64,
+    /// 入力（キャッシュを含む）がこのトークン数を超えた呼び出しは、全部の値に `long_multiplier` をかける（Claude Haiku 5.5 の 10 万。0 は境目なし）
+    #[serde(default)]
+    pub long_from: i64,
+    #[serde(default = "one")]
+    pub long_multiplier: f64,
 }
 
 fn one() -> f64 {
@@ -39,6 +44,8 @@ pub fn default_prices() -> BTreeMap<String, Price> {
                 output: 0.6,
                 cache_write: 0.0,
                 peak_multiplier: 2.0,
+                long_from: 0,
+                long_multiplier: 1.0,
             },
         ),
         (
@@ -49,6 +56,8 @@ pub fn default_prices() -> BTreeMap<String, Price> {
                 output: 1.98,
                 cache_write: 0.0,
                 peak_multiplier: 2.0,
+                long_from: 0,
+                long_multiplier: 1.0,
             },
         ),
         // Kimi は公式の表が読めなかったので、models.dev（OpenCode）と BenchLM の値。キャッシュの書き込みは 5 分の値
@@ -60,9 +69,82 @@ pub fn default_prices() -> BTreeMap<String, Price> {
                 output: 10.0,
                 cache_write: 2.0,
                 peak_multiplier: 1.0,
+                long_from: 0,
+                long_multiplier: 1.0,
             },
         ),
+        // Claude（T3。2026-12-06）。Anthropic の料金の表（Claude Code の claude-api の手引きの 2026-11-03 の写し）の値。
+        // hit はキャッシュの読み込み（Opus $0.20・Sonnet $0.10・Haiku $0.01）、cache_write は 5 分のキャッシュの書き込み（入力の 1.25 倍）。
+        // Haiku 5.5 は入力が 10 万トークンを超えると、入力 $0.50・出力 $2.50（5 倍）。キャッシュの値も同じ倍率と見ている（未確認）
+        ("anthropic/claude-opus-5-5".into(), claude(4.0, 20.0, 0.20, 0, 1.0)),
+        ("anthropic/claude-sonnet-5-5".into(), claude(2.0, 10.0, 0.10, 0, 1.0)),
+        (
+            "anthropic/claude-haiku-5-5".into(),
+            claude(0.10, 0.50, 0.01, 100_000, 5.0),
+        ),
     ])
+}
+
+/// Claude の料金：キャッシュの書き込み（5 分）は入力の 1.25 倍。読み込みはモデルで比が違う
+/// （Opus・Sonnet 5.5 は入力の 0.05 倍、Haiku 5.5 は 0.1 倍）ので値で渡す
+fn claude(input: f64, output: f64, read: f64, long_from: i64, long_multiplier: f64) -> Price {
+    Price {
+        hit: read,
+        miss: input,
+        output,
+        cache_write: input * 1.25,
+        peak_multiplier: 1.0,
+        long_from,
+        long_multiplier,
+    }
+}
+
+/// Claude（Messages API）の usage を分ける。`input_tokens` はキャッシュに当たらなかった分だけで、
+/// 書き込み（`cache_creation_input_tokens`）と読み込み（`cache_read_input_tokens`）は別に数えられる
+pub fn split_anthropic_usage(usage: &Value) -> Option<Usage> {
+    if !usage.is_object() {
+        return None;
+    }
+    let n = |k: &str| usage[k].as_i64().unwrap_or(0);
+    let miss = n("input_tokens");
+    let cache_write = n("cache_creation_input_tokens");
+    let hit = n("cache_read_input_tokens");
+    Some(Usage {
+        prompt: miss + cache_write + hit,
+        hit,
+        miss,
+        cache_write,
+        output: n("output_tokens"),
+        reasoning: 0,
+    })
+}
+
+/// Claude の流す答え（SSE）から使った量を集める。`message_start` に入力の数、`message_delta` に出力の数（それまでの合計）が来る。
+/// 後から来た値で上書きする（delta に入力の数が入る版もあるため）
+pub fn anthropic_usage_from_sse(buf: &[u8]) -> Option<Value> {
+    let text = String::from_utf8_lossy(buf);
+    let mut acc = serde_json::Map::new();
+    for line in text.lines() {
+        let Some(data) = line.strip_prefix("data:") else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_str::<Value>(data.trim()) else {
+            continue;
+        };
+        let u = match v["type"].as_str() {
+            Some("message_start") => &v["message"]["usage"],
+            Some("message_delta") => &v["usage"],
+            _ => continue,
+        };
+        if let Some(o) = u.as_object() {
+            for (k, val) in o {
+                if val.is_number() {
+                    acc.insert(k.clone(), val.clone());
+                }
+            }
+        }
+    }
+    (!acc.is_empty()).then_some(Value::Object(acc))
 }
 
 /// 無料枠の鍵で使うクラウドのプロバイダー（T2。2026-12-06）。中継の `altair.gemini`・`altair.groq` は無料枠の鍵として扱い、
@@ -117,7 +199,10 @@ pub struct Usage {
 
 /// 金額（ドル）。混む時間帯なら倍率をかける
 pub fn call_cost_usd(p: &Price, u: &Usage, peak: bool) -> f64 {
-    let mult = if peak { p.peak_multiplier } else { 1.0 };
+    let mut mult = if peak { p.peak_multiplier } else { 1.0 };
+    if p.long_from > 0 && u.prompt > p.long_from {
+        mult *= p.long_multiplier;
+    }
     (u.hit as f64 * p.hit
         + u.miss as f64 * p.miss
         + u.output as f64 * p.output
@@ -252,6 +337,8 @@ mod tests {
                     output: 0.8,
                     cache_write: 0.0,
                     peak_multiplier: 1.0,
+                    long_from: 0,
+                    long_multiplier: 1.0,
                 },
             ),
             (
@@ -262,6 +349,8 @@ mod tests {
                     output: 1.0,
                     cache_write: 0.0,
                     peak_multiplier: 1.0,
+                    long_from: 0,
+                    long_multiplier: 1.0,
                 },
             ),
         ]);

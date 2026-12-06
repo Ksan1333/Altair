@@ -98,11 +98,13 @@ fn check_message(
     yen_limit: i64,
     s: &crate::settings::Settings,
     upgradable: bool,
+    upper: &str,
 ) -> String {
-    use super::flow::{MAX_FIX_ATTEMPTS, MAX_UPPER_ATTEMPTS, UPPER_MODEL};
-    if t.model == UPPER_MODEL {
+    use super::flow::{MAX_FIX_ATTEMPTS, MAX_UPPER_ATTEMPTS};
+    if super::flow::is_upper(&t.model) {
         return format!(
-            "確認のコマンドが上のモデル（{UPPER_MODEL}）でも {MAX_UPPER_ATTEMPTS} 回落ちました。やめる（捨てる）か、同じモデルでもう一度やり直すかを選んでください"
+            "確認のコマンドが上のモデル（{}）でも {MAX_UPPER_ATTEMPTS} 回落ちました。やめる（捨てる）か、同じモデルでもう一度やり直すかを選んでください",
+            t.model
         );
     }
     // 送り先が外へ出さない設定（ローカルのモデルで作業している）なら、外の上のモデルは勧めない
@@ -112,7 +114,7 @@ fn check_message(
         );
     }
     let note = crate::pricing::price_table(&s.prices)
-        .get(UPPER_MODEL)
+        .get(upper)
         .copied()
         .map_or_else(String::new, |p| {
             format!(
@@ -123,7 +125,7 @@ fn check_message(
         });
     let left = (yen_limit as f64 - t.spent_usd * s.yen_per_usd).max(0.0);
     format!(
-        "確認のコマンドが {MAX_FIX_ATTEMPTS} 回続けて落ちました。上のモデル（{UPPER_MODEL}）で最大 {MAX_UPPER_ATTEMPTS} 回やり直すか、やめる（捨てる）かを選んでください{note}。残りの上限は約 {left:.0} 円です"
+        "確認のコマンドが {MAX_FIX_ATTEMPTS} 回続けて落ちました。上のモデル（{upper}）で最大 {MAX_UPPER_ATTEMPTS} 回やり直すか、やめる（捨てる）かを選んでください{note}。残りの上限は約 {left:.0} 円です"
     )
 }
 
@@ -149,9 +151,10 @@ impl Why {
         min_limit: i64,
         s: &crate::settings::Settings,
         upgradable: bool,
+        upper: &str,
     ) -> String {
         match self {
-            Why::Check => check_message(t, yen_limit, s, upgradable),
+            Why::Check => check_message(t, yen_limit, s, upgradable, upper),
             Why::Money => format!(
                 "1 つの作業の上限（{yen_limit} 円）に達したので止めました。上限を上げて続けるか、やめるかを選んでください"
             ),
@@ -245,7 +248,7 @@ pub fn to_stuck(app: &AppState, id: &str, why: Why, from: &[&str]) -> bool {
             id,
             "stuck",
             from,
-            Some(&why.message(&t, y, m, &app.settings(), upgradable)),
+            Some(&why.message(&t, y, m, &app.settings(), upgradable, super::flow::upper_model(app))),
         )
         .unwrap_or(false);
     if moved {
@@ -258,7 +261,7 @@ pub fn to_stuck(app: &AppState, id: &str, why: Why, from: &[&str]) -> bool {
         if why == Why::Check && upgradable && !env {
             let s = app.settings();
             let price = crate::pricing::price_table(&s.prices)
-                .get(super::flow::UPPER_MODEL)
+                .get(super::flow::upper_model(app))
                 .map_or_else(
                     || "料金表にありません".to_string(),
                     |p| {
@@ -273,7 +276,7 @@ pub fn to_stuck(app: &AppState, id: &str, why: Why, from: &[&str]) -> bool {
                 app,
                 id,
                 crate::ai::events::ESCALATION_REQUESTED,
-                json!({ "from": t.model, "to": super::flow::UPPER_MODEL, "price": price, "attempts": super::flow::MAX_UPPER_ATTEMPTS }),
+                json!({ "from": t.model, "to": super::flow::upper_model(app), "price": price, "attempts": super::flow::MAX_UPPER_ATTEMPTS }),
                 crate::now_ms(),
             );
         }
@@ -285,7 +288,7 @@ pub fn to_stuck(app: &AppState, id: &str, why: Why, from: &[&str]) -> bool {
 /// 確認に落ちたとき、上のモデルへの格上げを勧めてよいか：今が上のモデルでなく、送り先が「制限なし」のとき
 /// （外へ出さない設定のリポジトリは、外の上のモデルを使えない）
 pub fn upgradable(app: &AppState, t: &Task) -> bool {
-    t.model != super::flow::UPPER_MODEL
+    !super::flow::is_upper(&t.model)
         && t.repo_id
             .as_deref()
             .and_then(|r| app.store.repo(r).ok().flatten())

@@ -114,6 +114,7 @@
 | `local/qwen2.5-coder:7b` | ある（provider） | ない | 分からない | 32,768（モデル）・動かす長さは別 | 分からない | local | provider |
 | `local/qwen3:8b` | ある（provider） | ない | 分からない | 40,960（モデル） | 分からない | local | provider |
 | `local/qwen3.5:9b` | ある（provider） | ある（provider） | 分からない | 262,144（モデル） | 分からない | local | provider |
+| `anthropic/claude-opus-5-5`・`claude-sonnet-5-5`・`claude-haiku-5-5`（2026-12-06 の T3） | ある | ある | ある | 1M | 128K | external | docs（Claude Code の claude-api の手引きの 2026-11-03 の写し。自動の候補には入れない） |
 | `gemini/gemini-3.8-flash`（2026-12-06 の T2） | 分からない（「道具を試す」で試す） | 分からない | 分からない | 1,048,576 | 分からない | external・**学習に使われる** | 既定の表（公式の文書の窓の値。名前は持ち主の計画の文書から写したもので、Gemini API で確かめていない） |
 | `groq/openai/gpt-oss-120b`（同） | 分からない | 分からない | 分からない | 131,072 | 分からない | external・**学習に使われるとして扱う** | 既定の表（データの扱いは確かめていない） |
 | `openrouter/…:free`（同） | 「道具を試す」で試したものだけ | 分からない | 分からない | 試すとき OpenRouter の公開のモデル一覧から読む | 分からない | external・**学習に使われる** | 試し・提供元 |

@@ -401,8 +401,23 @@ pub fn builtin() -> Vec<ModelCaps> {
         context_tokens: docs(ctx),
         ..ModelCaps::new(id)
     };
+    // Claude（T3。Anthropic の文書：窓 100 万・出力 128K・道具・画像）。高いので自動の候補には入れない（ルーターの「上のモデル」は承認つき）
+    let claude = |id: &str| ModelCaps {
+        tool_calling: docs(true),
+        vision: docs(true),
+        structured_output: docs(true),
+        streaming: docs(true),
+        reasoning: docs(true),
+        code: docs(true),
+        context_tokens: docs(1_000_000),
+        max_output_tokens: docs(128_000),
+        ..ModelCaps::new(id)
+    };
     vec![
         deepseek("deepseek/deepseek-flash", true),
+        claude("anthropic/claude-opus-5-5"),
+        claude("anthropic/claude-sonnet-5-5"),
+        claude("anthropic/claude-haiku-5-5"),
         deepseek("deepseek/deepseek-v4-pro", false),
         kimi,
         free("gemini/gemini-3.8-flash", 1_048_576),

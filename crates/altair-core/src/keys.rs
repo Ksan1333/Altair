@@ -24,6 +24,12 @@ pub const KEY_SLOTS: &[KeySlot] = &[
         label: "Kimi（Moonshot）の API の鍵",
         hint: "DeepSeek で通らなかった作業に使う。platform.moonshot.ai で作る",
     },
+    // Claude（T3。2026-12-06）。計画と、詰まったときの格上げ（承認つき）に使う上のモデル
+    KeySlot {
+        name: "anthropic",
+        label: "Claude（Anthropic）の API の鍵",
+        hint: "計画と、詰まったときの格上げ（承認つき）に Claude Sonnet 5.5 を使う。platform.claude.com の API keys で作り、クレジットを買っておく。Claude の契約（Pro・Max）のログインとは別",
+    },
     // 無料枠のクラウド（T2。2026-12-06）。会話・題名など個人に関係しない頼みにだけ使う（入力が学習に使われ得るため）
     KeySlot {
         name: "gemini",
@@ -147,7 +153,8 @@ mod tests {
     fn 名前と覚えておく置き場() {
         assert_eq!(target("deepseek"), "altair.deepseek");
         assert!(slot("deepseek").is_some());
-        assert!(slot("anthropic").is_none());
+        assert!(slot("anthropic").is_some());
+        assert!(slot("openai").is_none());
         let s = MemoryStore::default();
         assert!(!s.has("altair.deepseek"));
         s.write("altair.deepseek", "sk-test-0000").unwrap();

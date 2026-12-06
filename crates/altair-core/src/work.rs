@@ -675,6 +675,19 @@ async fn prepare_and_prompt(
     } else {
         (AGENT, task.goal.clone())
     };
+    // 計画は上のモデル（Claude の鍵があれば Sonnet 5.5）で書かせる（T3）
+    let planned = (agent == PLAN_AGENT).then(|| flow::plan_model(app, task));
+    let model = match planned.as_deref().and_then(|m| m.split_once('/')) {
+        Some(pm) if planned.as_deref() != Some(task.model.as_str()) => {
+            let _ = app.store.add_task_event(
+                &task.id,
+                "plan.model",
+                &json!({ "model": planned, "from": task.model }),
+            );
+            pm
+        }
+        _ => model,
+    };
     client
         .prompt_async(&session, &dir, &text, agent, model, Some(&system))
         .await

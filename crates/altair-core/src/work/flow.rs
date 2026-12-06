@@ -43,8 +43,41 @@ pub fn interpretation_of(plan: &str) -> Option<String> {
     })
 }
 
-/// 設計と、詰まったときに使う上のモデル（2026-12-03 ユーザーの希望「設計だけ上のモデル・詰まったら格上げ」）
+/// 設計と、詰まったときに使う上のモデル（2026-12-03 ユーザーの希望「設計だけ上のモデル・詰まったら格上げ」）。
+/// Claude の鍵（`altair.anthropic`）がないときに使う DeepSeek の上のモデル
 pub const UPPER_MODEL: &str = "deepseek/deepseek-v4-pro";
+
+/// Claude の鍵があるときの上のモデル（T3。2026-12-06）。計画と、詰まったときの格上げ（承認つき）に使う
+pub const CLAUDE_UPPER: &str = "anthropic/claude-sonnet-5-5";
+
+/// 今使う上のモデル：Claude の鍵があれば Sonnet 5.5、なければ DeepSeek V4 Pro
+pub fn upper_model(app: &AppState) -> &'static str {
+    if app.keys().has(&crate::keys::target(crate::relay::ANTHROPIC)) {
+        CLAUDE_UPPER
+    } else {
+        UPPER_MODEL
+    }
+}
+
+/// 上のモデル（どちらか）か
+pub fn is_upper(model: &str) -> bool {
+    model == UPPER_MODEL || model == CLAUDE_UPPER
+}
+
+/// 計画を書かせるモデル（T3。おすすめ 1：計画は承認なしで Sonnet 5.5。T4 の財布の決まりの中で使う）。
+/// Claude の鍵があり、送り先が「制限なし」で、作業がローカルのモデルでないときだけ上のモデルにする。ほかは作業のモデルのまま
+pub fn plan_model(app: &AppState, t: &Task) -> String {
+    let open = t
+        .repo_id
+        .as_deref()
+        .and_then(|r| app.store.repo(r).ok().flatten())
+        .is_some_and(|r| r.destination == "open");
+    if open && !t.model.starts_with("local/") && upper_model(app) == CLAUDE_UPPER {
+        CLAUDE_UPPER.to_string()
+    } else {
+        t.model.clone()
+    }
+}
 
 /// 計画を頼む文
 /// 頼みがあいまいなとき、計画の前に 1 問だけ聞かせる文（T1。question の道具はタスク 7 のもの）
@@ -240,8 +273,21 @@ pub(super) async fn prompt(
     else {
         return Err("この作業には worktree とセッションがありません".into());
     };
-    let (provider, model_id) = task
-        .model
+    // 計画は上のモデル（Claude の鍵があれば Sonnet 5.5）で書かせる（T3）
+    let model = if agent == crate::opencode::PLAN_AGENT {
+        let m = plan_model(app, task);
+        if m != task.model {
+            let _ = app.store.add_task_event(
+                &task.id,
+                "plan.model",
+                &json!({ "model": m, "from": task.model }),
+            );
+        }
+        m
+    } else {
+        task.model.clone()
+    };
+    let (provider, model_id) = model
         .split_once('/')
         .ok_or("モデルの形が正しくありません")?;
     let oc = app.opencode().ok_or("OpenCode を使えません")?;
@@ -583,7 +629,7 @@ pub(super) async fn check_and_next(app: Shared, id: String) {
         }
     }
     let passed = out.passed && shot.passed();
-    let (next, fails) = next_after_check(passed, t.check_fails, t.model == UPPER_MODEL);
+    let (next, fails) = next_after_check(passed, t.check_fails, is_upper(&t.model));
     let _ = app.store.set_check_fails(&id, fails);
     // 画面を撮る道具そのものが動かないときは、モデルに直させずに止めて聞く（道具・ネット・権限）
     if out.passed && shot.error.is_some() && shot.issues.is_empty() {
@@ -763,7 +809,7 @@ pub async fn retry(app: &Shared, id: &str, model: Option<&str>) -> Result<Task, 
     // やり直せるのは、同じモデルか、Altair が勧めた上のモデル（3+2）だけ。ほかのモデルは選べない（2026-12-04）
     let events = app.store.task_events(id).unwrap_or_default();
     if wanted != t.model
-        && !(wanted == UPPER_MODEL
+        && !(wanted == upper_model(app)
             && super::limits::upgradable(app, &t)
             && super::limits::escalation_pending(&events))
     {
@@ -783,7 +829,7 @@ pub async fn retry(app: &Shared, id: &str, model: Option<&str>) -> Result<Task, 
     }
     // 格上げを聞いていたなら、その答えを残す（G-7）
     if super::limits::escalation_pending(&app.store.task_events(id).unwrap_or_default()) {
-        let (kind, body) = if model == UPPER_MODEL {
+        let (kind, body) = if is_upper(&model) {
             (
                 crate::ai::events::ESCALATION_APPROVED,
                 json!({ "from": t.model, "to": model }),

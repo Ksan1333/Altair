@@ -115,8 +115,20 @@ pub fn default_routes() -> Vec<Route> {
             upstream: "https://api.moonshot.ai/v1".into(),
             credential: "altair.moonshot".into(),
         },
+        // Claude（T3）。Messages API（`/messages`）をそのまま通す。OpenCode は @ai-sdk/anthropic で話す
+        Route {
+            provider: ANTHROPIC.into(),
+            upstream: "https://api.anthropic.com/v1".into(),
+            credential: "altair.anthropic".into(),
+        },
     ]
 }
+
+/// Claude のプロバイダーの名前（この道だけ OpenAI 互換ではなく Messages API の形で話す）
+pub const ANTHROPIC: &str = "anthropic";
+
+/// Claude の Messages API に付ける版（`anthropic-version`）
+const ANTHROPIC_VERSION: &str = "2023-06-01";
 
 /// 0 円のモデルの道（Issue #3）。OpenCode のプロバイダーには見せず、中継だけが使う。
 /// OpenRouter の無料モデルは鍵（`altair.openrouter`）が要る。ローカルの llama.cpp は鍵を付けない
@@ -271,7 +283,14 @@ async fn token_guard(State(ctx): State<Arc<Ctx>>, req: Request, next: Next) -> R
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .map(str::trim);
+        .map(str::trim)
+        // Claude の道（@ai-sdk/anthropic）は合言葉を x-api-key で送る
+        .or_else(|| {
+            req.headers()
+                .get("x-api-key")
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+        });
     if !given.is_some_and(|t| ct_eq(t, &ctx.token)) {
         tracing::warn!("中継: 合言葉のない頼みを断りました");
         return refuse(StatusCode::UNAUTHORIZED, "altair_token", MSG_TOKEN);
@@ -290,7 +309,12 @@ async fn handle(
         return refuse(StatusCode::NOT_FOUND, "altair_path", MSG_PATH);
     };
     match (method, rest.as_str()) {
-        (Method::POST, "chat/completions") => chat(&ctx, &route, &headers, body).await,
+        (Method::POST, "chat/completions") if route.provider != ANTHROPIC => {
+            chat(&ctx, &route, &headers, body).await
+        }
+        (Method::POST, "messages") if route.provider == ANTHROPIC => {
+            chat(&ctx, &route, &headers, body).await
+        }
         (Method::GET, "models") => models(&ctx, &route).await,
         _ => refuse(StatusCode::NOT_FOUND, "altair_path", MSG_PATH),
     }
@@ -361,6 +385,14 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
         repo_header.as_deref(),
     );
     let local_route;
+    let anthropic = route.provider == ANTHROPIC;
+    if anthropic && !external_ok {
+        let mut rec = rec_for(&route.provider, &model);
+        rec.status = "refused";
+        rec.note = Some("local_only".into());
+        record(&ctx.app, &rec);
+        return refuse(StatusCode::PAYMENT_REQUIRED, "altair_stop", MSG_LOCAL_ONLY);
+    }
     let (route, model) = if !external_ok && route.provider != "local" {
         let local_model = task
             .as_ref()
@@ -510,7 +542,8 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
             return refuse(StatusCode::PAYMENT_REQUIRED, "altair_stop", MSG_LEDGER);
         }
     }
-    if settings.fallback.enabled && settings.fallback.max_attempts > 0 {
+    // Claude の道は Messages API の形なので、OpenAI 互換の 0 円のモデルへは切り替えない
+    if !anthropic && settings.fallback.enabled && settings.fallback.max_attempts > 0 {
         let max = usize::from(settings.fallback.max_attempts.min(5));
         let mut needs = needs_of(&json, body.len());
         needs.no_training = personal;
@@ -613,7 +646,14 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
 
     // 流す答えの最後に、使った量を入れてもらう（OpenCode 1.19.6 は自分で付けるので、ふつうは本文を変えない）
     let stream = json["stream"].as_bool() == Some(true);
-    if stream && json["stream_options"]["include_usage"].as_bool() != Some(true) {
+    if anthropic {
+        // Sonnet 5.5・Haiku 5.5 は既定でない temperature などを 400 で断る（Opus 5.5 は受けない）。OpenCode が付けても外す
+        if let Some(o) = json.as_object_mut() {
+            for k in ["temperature", "top_p", "top_k"] {
+                o.remove(k);
+            }
+        }
+    } else if stream && json["stream_options"]["include_usage"].as_bool() != Some(true) {
         if !json["stream_options"].is_object() {
             json["stream_options"] = json!({});
         }
@@ -655,14 +695,18 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
         let mut req = ctx
             .client
             .post(format!(
-                "{}/chat/completions",
-                cand.route.upstream.trim_end_matches('/')
+                "{}/{}",
+                cand.route.upstream.trim_end_matches('/'),
+                if anthropic { "messages" } else { "chat/completions" }
             ))
             .header(header::CONTENT_TYPE, "application/json")
             .header(header::ACCEPT, accept.clone())
             .body(body);
         if !cand.key.is_empty() {
-            req = req.bearer_auth(&cand.key);
+            req = req.pipe_auth(&cand.route, &cand.key);
+        }
+        if anthropic && let Some(beta) = headers.get("anthropic-beta") {
+            req = req.header("anthropic-beta", beta.clone());
         }
         if let Some(ua) = headers.get(header::USER_AGENT) {
             req = req.header(header::USER_AGENT, ua.clone());
@@ -765,6 +809,8 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
         }
         let tap = Tap {
             inner: resp.bytes_stream().boxed(),
+            anthropic,
+            head: Vec::new(),
             buf: Vec::new(),
             stream,
             overflow: false,
@@ -786,6 +832,8 @@ const ZERO_PRICE: Price = Price {
     output: 0.0,
     cache_write: 0.0,
     peak_multiplier: 1.0,
+    long_from: 0,
+    long_multiplier: 1.0,
 };
 
 /// この頼みに要るもの：道具（tools があれば）と窓の長さ（本文の長さからの見積り＋書く長さ）。
@@ -954,7 +1002,7 @@ async fn models(ctx: &Ctx, route: &Route) -> Response {
     match ctx
         .client
         .get(format!("{}/models", route.upstream.trim_end_matches('/')))
-        .bearer_auth(key)
+        .pipe_auth(route, &key)
         .send()
         .await
     {
@@ -967,6 +1015,22 @@ async fn models(ctx: &Ctx, route: &Route) -> Response {
         Err(e) => {
             tracing::warn!("中継: {} につながりません: {e}", route.provider);
             refuse(StatusCode::BAD_GATEWAY, "altair_network", MSG_NETWORK)
+        }
+    }
+}
+
+/// 上流の鍵の付け方。Claude は x-api-key と版のヘッダー、ほかは Bearer
+trait PipeAuth {
+    fn pipe_auth(self, route: &Route, key: &str) -> Self;
+}
+
+impl PipeAuth for reqwest::RequestBuilder {
+    fn pipe_auth(self, route: &Route, key: &str) -> Self {
+        if route.provider == ANTHROPIC {
+            self.header("x-api-key", key)
+                .header("anthropic-version", ANTHROPIC_VERSION)
+        } else {
+            self.bearer_auth(key)
         }
     }
 }
@@ -1046,6 +1110,10 @@ pub fn classify_upstream_error(status: u16, body: &[u8]) -> Option<&'static str>
         401 => return Some("auth"),
         402 => return Some("balance"),
         _ => {}
+    }
+    // Claude はクレジットが尽きると 400 で「credit balance is too low」と返す
+    if status == 400 && message.contains("credit balance") {
+        return Some("balance");
     }
     const MONEY: [&str; 6] = [
         "quota",
@@ -1137,6 +1205,9 @@ impl Drop for Call {
 /// 上流の答えをそのまま流しながら、使った量を読むために後ろを残す
 struct Tap {
     inner: BoxStream<'static, reqwest::Result<Bytes>>,
+    /// Claude の答え（使った入力の数は最初の message_start に来るので、頭も残す）
+    anthropic: bool,
+    head: Vec<u8>,
     buf: Vec<u8>,
     stream: bool,
     overflow: bool,
@@ -1145,6 +1216,10 @@ struct Tap {
 
 impl Tap {
     fn keep(&mut self, chunk: &[u8]) {
+        if self.stream && self.anthropic && self.head.len() < SSE_TAIL {
+            let room = SSE_TAIL - self.head.len();
+            self.head.extend_from_slice(&chunk[..chunk.len().min(room)]);
+        }
         if self.stream {
             self.buf.extend_from_slice(chunk);
             if self.buf.len() > 2 * SSE_TAIL {
@@ -1163,7 +1238,12 @@ impl Tap {
 
     fn finish(&mut self, aborted: bool) {
         let Some(call) = self.call.take() else { return };
-        let usage = if self.stream {
+        let usage = if self.stream && self.anthropic {
+            let mut all = self.head.clone();
+            all.push(b'\n');
+            all.extend_from_slice(&self.buf);
+            pricing::anthropic_usage_from_sse(&all)
+        } else if self.stream {
             last_usage_from_sse(&self.buf)
         } else if self.overflow {
             None
@@ -1172,7 +1252,12 @@ impl Tap {
                 .ok()
                 .and_then(|v| v.get("usage").filter(|u| u.is_object()).cloned())
         };
-        call.finish(usage.as_ref().and_then(pricing::split_usage), aborted);
+        let split = if self.anthropic {
+            pricing::split_anthropic_usage
+        } else {
+            pricing::split_usage
+        };
+        call.finish(usage.as_ref().and_then(split), aborted);
     }
 }
 

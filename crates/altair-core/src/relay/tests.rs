@@ -666,6 +666,8 @@ async fn 料金表にないモデルと読めない本文は_上流に送らず�
                 output: 0.2,
                 cache_write: 0.0,
                 peak_multiplier: 1.0,
+                long_from: 0,
+                long_multiplier: 1.0,
             },
         );
     })
@@ -1440,6 +1442,8 @@ fn ゼロ円と分かるモデルだけをフォールバックに使う() {
             output: 0.0,
             cache_write: 0.0,
             peak_multiplier: 1.0,
+            long_from: 0,
+            long_multiplier: 1.0,
         },
     );
     prices.insert(
@@ -1450,6 +1454,8 @@ fn ゼロ円と分かるモデルだけをフォールバックに使う() {
             output: 1.0,
             cache_write: 0.0,
             peak_multiplier: 1.0,
+            long_from: 0,
+            long_multiplier: 1.0,
         },
     );
     assert!(is_free_model("openrouter", "free-zero", &prices));
@@ -1806,7 +1812,7 @@ fn 無料枠のプロバイダーは0円_料金表に値を書けばそちら() 
     assert!(!is_free_model("deepseek", "unknown", &prices));
     prices.insert(
         "gemini/gemini-3.8-flash".to_string(),
-        Price { hit: 0.01, miss: 0.1, output: 0.4, cache_write: 0.0, peak_multiplier: 1.0 },
+        Price { hit: 0.01, miss: 0.1, output: 0.4, cache_write: 0.0, peak_multiplier: 1.0, long_from: 0, long_multiplier: 1.0 },
     );
     assert!(!is_free_model("gemini", "gemini-3.8-flash", &prices));
 }
@@ -1817,4 +1823,192 @@ fn openrouter_のモデル一覧から窓の長さを読む() {
     assert_eq!(crate::ai::context_of(&list, "a/b:free"), Some(163_840));
     assert_eq!(crate::ai::context_of(&list, "c"), None);
     assert_eq!(crate::ai::context_of(&list, "x"), None);
+}
+
+/// 偽の Claude（Messages API の形をまねた架空のもの）が受けた頼み：道・x-api-key・版・本文
+type ClaudeSeen = Arc<Mutex<Vec<(String, String, String, Value)>>>;
+
+/// 偽の Claude。最後の発言が "nocredit" ならクレジット切れの 400、ほかは使った量つきで答える（流すときは長い本文をはさむ）
+async fn fake_claude() -> (String, ClaudeSeen) {
+    async fn h(
+        UpState(seen): UpState<ClaudeSeen>,
+        uri: Uri,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Response {
+        let req: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        seen.lock().unwrap().push((
+            uri.path().to_string(),
+            header_text(&headers, "x-api-key").unwrap_or_default(),
+            header_text(&headers, "anthropic-version").unwrap_or_default(),
+            req.clone(),
+        ));
+        let last = req["messages"]
+            .as_array()
+            .and_then(|m| m.last())
+            .and_then(|m| m["content"].as_str())
+            .unwrap_or_default()
+            .to_string();
+        if last == "nocredit" {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "type": "error", "error": { "type": "invalid_request_error", "message": "Your credit balance is too low to access the Anthropic API (fake)" } })),
+            )
+                .into_response();
+        }
+        let big = last == "big";
+        let input = if big { 120_000 } else { 50 };
+        if req["stream"].as_bool() != Some(true) {
+            return Json(json!({
+                "type": "message", "role": "assistant",
+                "content": [{ "type": "text", "text": "ok" }],
+                "usage": { "input_tokens": input, "cache_creation_input_tokens": 2000, "cache_read_input_tokens": 8000, "output_tokens": 300 }
+            }))
+            .into_response();
+        }
+        let mut s = format!(
+            "event: message_start\ndata: {}\n\n",
+            json!({ "type": "message_start", "message": { "usage": { "input_tokens": input, "cache_creation_input_tokens": 2000, "cache_read_input_tokens": 8000, "output_tokens": 1 } } })
+        );
+        // 頭の message_start が、後ろだけを残す入れ物（64KB の 2 倍）から押し出されるくらい長く流す
+        let chunk = "x".repeat(1000);
+        for _ in 0..200 {
+            s.push_str(&format!(
+                "event: content_block_delta\ndata: {}\n\n",
+                json!({ "type": "content_block_delta", "delta": { "type": "text_delta", "text": chunk } })
+            ));
+        }
+        s.push_str(&format!(
+            "event: message_delta\ndata: {}\n\nevent: message_stop\ndata: {{\"type\":\"message_stop\"}}\n\n",
+            json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 300 } })
+        ));
+        ([(header::CONTENT_TYPE, "text/event-stream")], s).into_response()
+    }
+    let seen = ClaudeSeen::default();
+    let app = Router::new().fallback(h).with_state(seen.clone());
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (url, seen)
+}
+
+#[tokio::test]
+async fn claude_の道は_messages_をそのまま通し_キャッシュの書き込みまで数える() {
+    let (url, claude_seen) = fake_claude().await;
+    let (deepseek_url, _) = fake_upstream().await;
+    let st = AppState::new(
+        Store::open_in_memory().unwrap(),
+        Settings::default(),
+        None,
+        None,
+    );
+    let routes = vec![
+        Route {
+            provider: "deepseek".into(),
+            upstream: deepseek_url,
+            credential: "altair.deepseek".into(),
+        },
+        Route {
+            provider: ANTHROPIC.into(),
+            upstream: format!("{url}/v1"),
+            credential: "altair.anthropic".into(),
+        },
+    ];
+    let keys: KeySource = Arc::new(|name: &str| {
+        matches!(name, "altair.deepseek" | "altair.anthropic").then(|| UPSTREAM_KEY.to_string())
+    });
+    let relay = start(st.clone(), RelayConfig { routes, keys })
+        .await
+        .unwrap();
+    let env = Env {
+        st,
+        relay,
+        seen: SeenLog::default(),
+        http: reqwest::Client::builder().no_proxy().build().unwrap(),
+    };
+    // @ai-sdk/anthropic と同じく、合言葉を x-api-key で送る
+    let send = |model: &str, content: &str, stream: bool| {
+        let body = json!({ "model": model, "max_tokens": 1024, "temperature": 0.5, "stream": stream,
+            "messages": [{ "role": "user", "content": content }] });
+        env.http
+            .post(format!("{}/messages", env.relay.base_url(ANTHROPIC)))
+            .header("x-api-key", env.relay.token())
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(serde_json::to_vec(&body).unwrap())
+            .send()
+    };
+    // 流す答え（Sonnet 5.5）：頭の message_start の入力と、終わりの message_delta の出力を合わせて数える
+    let res = send("claude-sonnet-5-5", "hello", true).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let text = res.text().await.unwrap();
+    assert!(text.contains("message_stop"));
+    let rows = env.wait_rows(1).await;
+    let r = &rows[0];
+    assert_eq!(
+        (r.provider.as_str(), r.model.as_str(), r.status.as_str()),
+        ("anthropic", "claude-sonnet-5-5", "ok")
+    );
+    assert_eq!((r.miss, r.cache_write, r.hit, r.output), (50, 2000, 8000, 300));
+    // Sonnet 5.5：入力 $2・書き込み $2.50・読み込み $0.10・出力 $10（100 万トークンあたり）
+    let want = (50.0 * 2.0 + 2000.0 * 2.5 + 8000.0 * 0.1 + 300.0 * 10.0) / 1e6;
+    assert!((r.usd - want).abs() < 1e-12, "{} != {want}", r.usd);
+    // 上流には本物の鍵を x-api-key で、版を付けて送る。temperature は外す（Sonnet 5.5 は断る）
+    let seen = claude_seen.lock().unwrap().clone();
+    assert_eq!(seen[0].0, "/v1/messages");
+    assert_eq!(seen[0].1, UPSTREAM_KEY);
+    assert_eq!(seen[0].2, ANTHROPIC_VERSION);
+    assert!(seen[0].3.get("temperature").is_none());
+    assert!(!seen[0].3.to_string().contains(env.relay.token()));
+    // Haiku 5.5 は入力が 10 万トークンを超えると 5 倍
+    let res = send("claude-haiku-5-5", "big", false).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let _ = res.bytes().await;
+    let rows = env.wait_rows(2).await;
+    let p = pricing::default_prices()["anthropic/claude-haiku-5-5"];
+    let small = (120_000.0 * p.miss + 2000.0 * p.cache_write + 8000.0 * p.hit + 300.0 * p.output) / 1e6;
+    assert!((rows[1].usd - small * 5.0).abs() < 1e-12, "{}", rows[1].usd);
+    // クレジット切れは「残高切れ」として 402 で止める（OpenCode にやり直させない）
+    let res = send("claude-sonnet-5-5", "nocredit", false).await.unwrap();
+    assert_eq!(res.status(), StatusCode::PAYMENT_REQUIRED);
+    let rows = env.wait_rows(3).await;
+    assert_eq!(rows[2].note.as_deref(), Some("balance"));
+    // OpenAI 互換の道（chat/completions）では Claude を受けない
+    let res = env
+        .http
+        .post(format!("{}/chat/completions", env.relay.base_url(ANTHROPIC)))
+        .bearer_auth(env.relay.token())
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    // 合言葉のない頼みは x-api-key の道でも断る
+    let res = env
+        .http
+        .post(format!("{}/messages", env.relay.base_url(ANTHROPIC)))
+        .header("x-api-key", "wrong")
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[test]
+fn claude_の料金はキャッシュの書き込みを入力の_1_25_倍で数える() {
+    let t = pricing::default_prices();
+    let s = t["anthropic/claude-sonnet-5-5"];
+    assert_eq!((s.miss, s.output, s.cache_write, s.hit), (2.0, 10.0, 2.5, 0.10));
+    let o = t["anthropic/claude-opus-5-5"];
+    assert_eq!((o.miss, o.output, o.cache_write), (4.0, 20.0, 5.0));
+    assert!((o.hit - 0.2).abs() < 1e-12);
+    let h = t["anthropic/claude-haiku-5-5"];
+    assert_eq!((h.miss, h.output, h.long_from, h.long_multiplier), (0.10, 0.50, 100_000, 5.0));
+    assert!((h.cache_write - 0.125).abs() < 1e-12 && (h.hit - 0.01).abs() < 1e-12);
+    // 10 万ちょうどは安いほう、超えたら 5 倍
+    let u = |prompt: i64| Usage { prompt, miss: prompt, output: 0, ..Default::default() };
+    assert!((pricing::call_cost_usd(&h, &u(100_000), false) - 0.01).abs() < 1e-12);
+    assert!((pricing::call_cost_usd(&h, &u(100_001), false) - 100_001.0 * 0.5 / 1e6).abs() < 1e-12);
 }

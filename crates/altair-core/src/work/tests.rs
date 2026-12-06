@@ -2175,3 +2175,46 @@ async fn 複数のリポジトリの計画を承認すると_順に結んだ作�
     assert!(batch::ready(&st, &kids[1].id));
     assert_eq!(multi::view(&st, &parent.id).unwrap()["state"], "running");
 }
+
+#[test]
+fn 計画は_claude_の鍵があれば_sonnet_で書き_実行は作業のモデルのまま() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, repo) = app_with(dir.path(), "open");
+    let task = |model: &str, repo_id: &str| Task {
+        model: model.into(),
+        repo_id: Some(repo_id.into()),
+        ..Default::default()
+    };
+    let flash = task("deepseek/deepseek-flash", &repo.id);
+    // 鍵がなければ、計画も作業のモデルのまま。格上げの先は DeepSeek V4 Pro
+    assert_eq!(super::flow::plan_model(&st, &flash), "deepseek/deepseek-flash");
+    assert_eq!(super::flow::upper_model(&st), super::UPPER_MODEL);
+    st.keys()
+        .write(&crate::keys::target("anthropic"), "fake-anthropic-key")
+        .unwrap();
+    // 鍵があれば計画は Sonnet 5.5、格上げの先も Sonnet 5.5（格上げは今どおり承認つき）
+    assert_eq!(super::flow::plan_model(&st, &flash), super::flow::CLAUDE_UPPER);
+    assert_eq!(super::flow::upper_model(&st), super::flow::CLAUDE_UPPER);
+    assert!(super::flow::is_upper(super::flow::CLAUDE_UPPER) && super::flow::is_upper(super::UPPER_MODEL));
+    // ローカルのモデルの作業と、外へ出さないリポジトリは Claude に送らない
+    assert_eq!(
+        super::flow::plan_model(&st, &task("local/altair-qwen3_8b:32k", &repo.id)),
+        "local/altair-qwen3_8b:32k"
+    );
+    let closed = st
+        .store
+        .add_repo(&Repo {
+            destination: "local".into(),
+            ..sample_repo(&dir.path().join("other").to_string_lossy())
+        })
+        .unwrap();
+    assert_eq!(
+        super::flow::plan_model(&st, &task("deepseek/deepseek-flash", &closed.id)),
+        "deepseek/deepseek-flash"
+    );
+    // Claude は料金表と能力の表にあり、作業のモデルとして選べる
+    assert_eq!(
+        check_model(&st, &repo, super::flow::CLAUDE_UPPER).unwrap(),
+        super::flow::CLAUDE_UPPER
+    );
+}
