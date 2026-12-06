@@ -157,9 +157,7 @@ async fn 断ったら実行しない() {
 async fn 使った道具を記録する() {
     let (st, id) = env();
     let (tx, _rx) = mpsc::channel(8);
-    let out = tools::run(&st, TASKS, "{}", false, &id, &tx)
-        .await
-        .unwrap();
+    let out = tools::run(&st, TASKS, "{}", false, &id, &tx).await.unwrap();
     assert!(out.contains("\"tasks\""), "{out}");
     let events = st.store.tool_events(10).unwrap();
     assert_eq!(events.len(), 1);

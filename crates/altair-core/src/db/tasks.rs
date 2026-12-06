@@ -343,10 +343,7 @@ mod tests {
             })
             .unwrap();
         s.conn()
-            .execute(
-                "UPDATE tasks SET created_ms = 1 WHERE id = ?1",
-                [&older.id],
-            )
+            .execute("UPDATE tasks SET created_ms = 1 WHERE id = ?1", [&older.id])
             .unwrap();
         let newer = s
             .insert_task(&Task {
@@ -358,10 +355,7 @@ mod tests {
             })
             .unwrap();
         s.conn()
-            .execute(
-                "UPDATE tasks SET created_ms = 2 WHERE id = ?1",
-                [&newer.id],
-            )
+            .execute("UPDATE tasks SET created_ms = 2 WHERE id = ?1", [&newer.id])
             .unwrap();
         s.insert_task(&Task {
             title: "[会話なし]".into(),

@@ -358,11 +358,7 @@ pub fn find(app: &AppState, query: &str, kind: Option<&str>, limit: i64) -> Vec<
     let mut out: Vec<Memory> = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     if let Some(q) = fts_query(query) {
-        for m in app
-            .store
-            .search_memories(&q, limit * 2)
-            .unwrap_or_default()
-        {
+        for m in app.store.search_memories(&q, limit * 2).unwrap_or_default() {
             take(&mut out, &mut seen, m, kind, limit);
         }
     }
@@ -379,11 +375,7 @@ pub fn find(app: &AppState, query: &str, kind: Option<&str>, limit: i64) -> Vec<
     if out.is_empty() {
         let q = query.trim();
         if !q.is_empty() {
-            for m in app
-                .store
-                .find_memories_like(q, limit)
-                .unwrap_or_default()
-            {
+            for m in app.store.find_memories_like(q, limit).unwrap_or_default() {
                 take(&mut out, &mut seen, m, kind, limit);
             }
         }
@@ -410,10 +402,7 @@ fn take(
 pub fn tool_run(app: &AppState, arguments: &str) -> (String, Vec<Memory>) {
     let v: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
     let query = v["query"].as_str().unwrap_or_default().trim();
-    let kind = v["kind"]
-        .as_str()
-        .map(str::trim)
-        .filter(|k| !k.is_empty());
+    let kind = v["kind"].as_str().map(str::trim).filter(|k| !k.is_empty());
     if query.is_empty() {
         return (
             json!({ "error": "探す言葉を入れてください" }).to_string(),

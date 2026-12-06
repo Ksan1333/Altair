@@ -271,9 +271,8 @@ mod tests {
             app("mediashelf", "MediaShelf", "velopack"),
             app("hikari", "ひかり", "web"),
         ];
-        let ids = |q: &str| -> Vec<String> {
-            match_apps(&apps, q).into_iter().map(|a| a.id).collect()
-        };
+        let ids =
+            |q: &str| -> Vec<String> { match_apps(&apps, q).into_iter().map(|a| a.id).collect() };
         assert_eq!(ids("instavault"), vec!["instavault"]);
         assert_eq!(ids("ヒカリ"), vec!["hikari"]);
         assert_eq!(ids("ＩＮＳＴＡＶＡＵＬＴ"), vec!["instavault"]);
@@ -314,10 +313,7 @@ mod tests {
             Resolution::Ambiguous(c) => assert_eq!(c.len(), 2),
             other => panic!("{other:?}"),
         }
-        assert_eq!(
-            resolve(home.path(), &vars, "vim"),
-            Resolution::NotFound
-        );
+        assert_eq!(resolve(home.path(), &vars, "vim"), Resolution::NotFound);
         // パスらしい入力は名前として扱わない
         assert_eq!(
             resolve(home.path(), &vars, "C:/tmp/a.exe"),

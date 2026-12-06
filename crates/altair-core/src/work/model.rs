@@ -139,7 +139,10 @@ pub async fn change(app: &Shared, id: &str, model: Option<&str>) -> Result<Task,
         json!({ "model": new_model, "from": t.model, "why": why, "switched": true }),
         crate::now_ms(),
     );
-    tracing::info!("作業 {id} のモデルを {} から {new_model} に替えました", t.model);
+    tracing::info!(
+        "作業 {id} のモデルを {} から {new_model} に替えました",
+        t.model
+    );
     if live {
         let t = app.store.task(id).map_err(fail)?.unwrap_or(t);
         resume_with_new_model(app, &t).await?;

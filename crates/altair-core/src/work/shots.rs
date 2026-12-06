@@ -260,11 +260,7 @@ async fn run_inner(app: &AppState, task: &Task, dir: &Path) -> Run {
     };
     let out = out_dir(dir, oc.uses_work_user(), &crate::new_id());
     if let Err(e) = std::fs::create_dir_all(&out) {
-        return Run::failed(
-            format!("画面の置き場所を作れません: {e}"),
-            String::new(),
-            0,
-        );
+        return Run::failed(format!("画面の置き場所を作れません: {e}"), String::new(), 0);
     }
     let shots_arg = sh(&out.to_string_lossy().replace('\\', "/"));
     // Altair 自身の道具は、先に見本のサーバー（dev_server）を作る。ほかのリポジトリの道具は、その道具に任せる
@@ -311,12 +307,7 @@ fn out_dir(dir: &Path, work_user: bool, id: &str) -> std::path::PathBuf {
     }
 }
 
-fn read_report(
-    out: &Path,
-    keys: &[String],
-    tail: String,
-    secs: u64,
-) -> Run {
+fn read_report(out: &Path, keys: &[String], tail: String, secs: u64) -> Run {
     let text = match std::fs::read_to_string(out.join("report.json")) {
         Ok(t) => t,
         Err(e) => return Run::failed(format!("report.json を読めません: {e}"), tail, secs),
@@ -328,7 +319,7 @@ fn read_report(
                 format!("report.json の形が正しくありません: {e}"),
                 tail,
                 secs,
-            )
+            );
         }
     };
     let issues = issues_from_report(&report);
@@ -337,11 +328,7 @@ fn read_report(
         .map(|o| o.keys().cloned().collect())
         .unwrap_or_default();
     if names.is_empty() {
-        return Run::failed(
-            "画面が 1 つも撮れませんでした".into(),
-            tail,
-            secs,
-        );
+        return Run::failed("画面が 1 つも撮れませんでした".into(), tail, secs);
     }
     let screens = if keys.is_empty() {
         names
@@ -373,11 +360,7 @@ fn read_report(
         let png = match std::fs::read(out.join(format!("{name}.png"))) {
             Ok(p) => p,
             Err(e) => {
-                return Run::failed(
-                    format!("{name}.png を読めません: {e}"),
-                    tail.clone(),
-                    secs,
-                )
+                return Run::failed(format!("{name}.png を読めません: {e}"), tail.clone(), secs);
             }
         };
         let r = &report[&name];

@@ -299,8 +299,10 @@ async fn flow(app: &Shared, home: &Path, clone: &Path, exe: &Path, force: bool, 
         set(app, |s| {
             s.dirty = false;
             s.stashed = true;
-            s.message =
-                with_stash_note("変更を git stash によけて、最新のコミットを取っています", true);
+            s.message = with_stash_note(
+                "変更を git stash によけて、最新のコミットを取っています",
+                true,
+            );
         });
         if let Err(e) = save_stash_note(home, &stash_note()) {
             tracing::warn!("git stash の知らせを残せません: {e}");

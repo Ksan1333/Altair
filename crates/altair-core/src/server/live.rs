@@ -40,10 +40,14 @@ pub async fn stream(_caller: Caller, State(st): State<Shared>) -> Response {
             let mut idle = idle;
             loop {
                 tokio::time::sleep(STEP).await;
-                let next = st.store.live_versions().ok().and_then(|(tasks, approvals)| {
-                    changed_frame(tasks, approvals, last_tasks, last_approvals)
-                        .map(|frame| (frame, tasks, approvals))
-                });
+                let next = st
+                    .store
+                    .live_versions()
+                    .ok()
+                    .and_then(|(tasks, approvals)| {
+                        changed_frame(tasks, approvals, last_tasks, last_approvals)
+                            .map(|frame| (frame, tasks, approvals))
+                    });
                 if let Some((frame, tasks, approvals)) = next {
                     return Some((
                         Ok::<_, Infallible>(Bytes::from(frame)),

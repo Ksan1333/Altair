@@ -392,7 +392,8 @@ async fn execute(
             };
             let vars = env_vars();
             let Some(target) = crate::ksanhub::launch_target(&home, &vars, id) else {
-                return json!({ "error": "そのアプリは見つからないか、入っていません" }).to_string();
+                return json!({ "error": "そのアプリは見つからないか、入っていません" })
+                    .to_string();
             };
             match crate::ksanhub::open_target(&target) {
                 Ok(()) => json!({ "opened": id }).to_string(),
@@ -418,18 +419,14 @@ async fn execute(
             });
             json!({ "scheduled": true, "minutes": minutes }).to_string()
         }
-        _ => match crate::work::assist::run(
-            app,
-            name,
-            arguments,
-            local_chat,
-            Some(conversation_id),
-        )
-        .await
-        {
-            Some(r) => r,
-            None => json!({ "error": "その道具はありません" }).to_string(),
-        },
+        _ => {
+            match crate::work::assist::run(app, name, arguments, local_chat, Some(conversation_id))
+                .await
+            {
+                Some(r) => r,
+                None => json!({ "error": "その道具はありません" }).to_string(),
+            }
+        }
     }
 }
 

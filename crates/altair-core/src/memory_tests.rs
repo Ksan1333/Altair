@@ -324,7 +324,9 @@ async fn 送り先がローカルだけのリポジトリの会話では_記憶�
     .unwrap();
     assert!(!system_of(&f.lock().unwrap()[0]).contains("返事は短めがいい"));
     assert!(
-        !tool_names(&f.lock().unwrap()[0]).iter().any(|n| n == crate::memory::TOOL),
+        !tool_names(&f.lock().unwrap()[0])
+            .iter()
+            .any(|n| n == crate::memory::TOOL),
         "外へ出さない会話では、外のモデルに記憶を探させない"
     );
     crate::memory::tick(&st, crate::now_ms() + crate::memory::IDLE_MS + 1_000).await;
@@ -445,7 +447,9 @@ async fn ローカルのモデルには道具が分かったときだけ記憶�
         .unwrap();
     // 道具を呼べると分かるまでは渡さない
     let (tx, _rx) = mpsc::channel(64);
-    chat::reply(&st, &conv.id, Some("local/x"), tx).await.unwrap();
+    chat::reply(&st, &conv.id, Some("local/x"), tx)
+        .await
+        .unwrap();
     assert!(
         !tool_names(&f.lock().unwrap()[0])
             .iter()
@@ -454,7 +458,9 @@ async fn ローカルのモデルには道具が分かったときだけ記憶�
     );
     local_with_tools(&st);
     let (tx, _rx) = mpsc::channel(64);
-    chat::reply(&st, &conv.id, Some("local/x"), tx).await.unwrap();
+    chat::reply(&st, &conv.id, Some("local/x"), tx)
+        .await
+        .unwrap();
     assert!(
         tool_names(&f.lock().unwrap()[1])
             .iter()
@@ -487,7 +493,9 @@ async fn 外へ出さない会話でもローカルのモデルには記憶を�
         .add_message(&conv.id, "user", "この現場のコードの話", None, None, "ok")
         .unwrap();
     let (tx, _rx) = mpsc::channel(64);
-    chat::reply(&st, &conv.id, Some("local/x"), tx).await.unwrap();
+    chat::reply(&st, &conv.id, Some("local/x"), tx)
+        .await
+        .unwrap();
     let names = tool_names(&f.lock().unwrap()[0]);
     assert!(names.iter().any(|n| n == crate::memory::TOOL), "{names:?}");
     assert!(!names.iter().any(|n| n == crate::search::TOOL), "{names:?}");
@@ -546,18 +554,14 @@ fn 記憶の道具は言葉で探し_種類を絞り_秘密を返さない() {
     assert_eq!(found.len(), 10);
     assert!(said.contains("\"date\"") && said.contains("\"kind\""));
     assert!(!found.iter().any(|m| m.text.contains("パスワード")));
-    let (_, decisions) =
-        crate::memory::tool_run(&st, r#"{"query":"紅茶","kind":"decision"}"#);
+    let (_, decisions) = crate::memory::tool_run(&st, r#"{"query":"紅茶","kind":"decision"}"#);
     assert_eq!(decisions.len(), 1);
     assert!(decisions.iter().all(|m| m.kind == "decision"));
     let (err, none) = crate::memory::tool_run(&st, r#"{"query":"  "}"#);
     assert!(err.contains("error") && none.is_empty());
 }
 
-async fn recalling(
-    State(f): State<F>,
-    axum::Json(body): axum::Json<Value>,
-) -> impl IntoResponse {
+async fn recalling(State(f): State<F>, axum::Json(body): axum::Json<Value>) -> impl IntoResponse {
     let has_tool_result = body["messages"]
         .as_array()
         .unwrap()
@@ -605,7 +609,14 @@ async fn モデルが道具で探した記憶も使った記憶として残す()
         .unwrap();
     let conv = st.store.add_conversation("試し", "pc").unwrap();
     st.store
-        .add_message(&conv.id, "user", "前に話した飲み物を教えて", None, None, "ok")
+        .add_message(
+            &conv.id,
+            "user",
+            "前に話した飲み物を教えて",
+            None,
+            None,
+            "ok",
+        )
         .unwrap();
     let (tx, _rx) = mpsc::channel(64);
     chat::reply(

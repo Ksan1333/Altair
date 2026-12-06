@@ -495,9 +495,14 @@ async fn reply_full(
                             "検索の回数の上限です。ここまでの結果で答えてください"
                         };
                         let elapsed = (crate::now_ms() - tool_started).max(0);
-                        let _ = app
-                            .store
-                            .record_tool_event(conversation_id, &c.name, tool_started, elapsed, 0, false);
+                        let _ = app.store.record_tool_event(
+                            conversation_id,
+                            &c.name,
+                            tool_started,
+                            elapsed,
+                            0,
+                            false,
+                        );
                         messages.push(json!({ "role": "tool", "tool_call_id": c.id, "content": json!({ "error": why }).to_string() }));
                         continue;
                     }
@@ -539,16 +544,11 @@ async fn reply_full(
                     }
                     result
                 }
-                (name, _) => crate::tools::run(
-                    app,
-                    name,
-                    &c.arguments,
-                    local_chat,
-                    conversation_id,
-                    &tx,
-                )
-                .await
-                .unwrap_or_else(|| json!({ "error": "その道具はありません" }).to_string()),
+                (name, _) => {
+                    crate::tools::run(app, name, &c.arguments, local_chat, conversation_id, &tx)
+                        .await
+                        .unwrap_or_else(|| json!({ "error": "その道具はありません" }).to_string())
+                }
             };
             // Web 検索と記憶探しはここで記録する（ほかの道具は tools::run が記録する）
             if c.name == crate::search::TOOL || c.name == crate::memory::TOOL {

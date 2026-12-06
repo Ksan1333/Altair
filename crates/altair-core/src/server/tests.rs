@@ -58,13 +58,7 @@ async fn send_raw(
         .insert(ConnectInfo(SocketAddr::from((from, 50000))));
     let res = router(st.clone()).oneshot(r).await.unwrap();
     let (status, headers) = (res.status(), res.headers().clone());
-    let bytes = res
-        .into_body()
-        .collect()
-        .await
-        .unwrap()
-        .to_bytes()
-        .to_vec();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes().to_vec();
     (status, headers, bytes)
 }
 
@@ -1470,10 +1464,7 @@ async fn 取り込み前の画面は一覧に出て画像を返し_ほかの作�
     let other = make(&st, "別の作業").await;
     let png = vec![0x89, b'P', b'N', b'G', 1, 2, 3];
     st.store
-        .replace_task_shots(
-            &id,
-            &[("pc-work", "work-detail", "pc", png.as_slice())],
-        )
+        .replace_task_shots(&id, &[("pc-work", "work-detail", "pc", png.as_slice())])
         .unwrap();
 
     let (s, _, j) = send(

@@ -59,7 +59,10 @@ impl Cause {
 
     /// 反応として正しかったもの（正常）。集計の「いちばん多い原因」から外す
     pub fn is_normal(self) -> bool {
-        matches!(self, Cause::WakeMatched | Cause::AnswerYes | Cause::AnswerNo)
+        matches!(
+            self,
+            Cause::WakeMatched | Cause::AnswerYes | Cause::AnswerNo
+        )
     }
 }
 
@@ -104,7 +107,8 @@ pub fn parse(line: &str, slow_ms: i64) -> Option<Cause> {
         return Some(cause);
     }
     // 2026-12-05 より前の記録
-    if line.contains("呼びかけに近い言葉を聞きましたが、認めませんでした") {
+    if line.contains("呼びかけに近い言葉を聞きましたが、認めませんでした")
+    {
         return Some(Cause::WakeNearMiss);
     }
     if line.contains("途中の声を割り込みにしませんでした") {
@@ -185,12 +189,7 @@ pub fn markdown(s: &Summary) -> String {
         .max_by_key(|(_, n)| **n);
     match top {
         Some((cause, n)) => {
-            let _ = writeln!(
-                out,
-                "- いちばん多い原因: {}（{} 件）",
-                cause.label(),
-                n
-            );
+            let _ = writeln!(out, "- いちばん多い原因: {}（{} 件）", cause.label(), n);
         }
         None => {
             let _ = writeln!(out, "- 反応しなかった記録はありません");

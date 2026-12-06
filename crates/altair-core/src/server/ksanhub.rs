@@ -33,7 +33,8 @@ pub async fn open(
     let Some(home) = st.home() else {
         return Err(ApiError::not_found("ホームのフォルダーが分かりません"));
     };
-    let Some(target) = crate::ksanhub::launch_target(&home, &crate::ksanhub::env_vars(), &id) else {
+    let Some(target) = crate::ksanhub::launch_target(&home, &crate::ksanhub::env_vars(), &id)
+    else {
         return Err(ApiError::not_found(
             "そのアプリは見つからないか、入っていません",
         ));

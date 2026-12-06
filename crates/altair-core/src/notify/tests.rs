@@ -214,13 +214,24 @@ async fn 知らせを出したら元の会話にも残す() {
     // 起動前からある記録は知らせない（基準を作る）
     scan(&st, at(12)).await;
     st.store
-        .add_task_event(&t.id, "merged", &serde_json::json!({ "commit": "abcdef0123" }))
+        .add_task_event(
+            &t.id,
+            "merged",
+            &serde_json::json!({ "commit": "abcdef0123" }),
+        )
         .unwrap();
     scan(&st, at(12)).await;
     let got = st.store.messages(&conv.id).unwrap();
     assert_eq!(got.len(), 1, "{got:?}");
-    assert_eq!((got[0].role.as_str(), got[0].status.as_str()), ("assistant", "notice"));
-    assert!(got[0].text.starts_with("終わりました：[題名]："), "{}", got[0].text);
+    assert_eq!(
+        (got[0].role.as_str(), got[0].status.as_str()),
+        ("assistant", "notice")
+    );
+    assert!(
+        got[0].text.starts_with("終わりました：[題名]："),
+        "{}",
+        got[0].text
+    );
     // 同じ記録で二度は残さない
     scan(&st, at(12)).await;
     assert_eq!(st.store.messages(&conv.id).unwrap().len(), 1);

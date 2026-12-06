@@ -555,12 +555,8 @@ fn wake_loop(app: AppHandle, st: Shared, pc: Arc<PcVoice>, run: Arc<AtomicBool>)
                                 let wav =
                                     audio::wav_pcm16(&audio::to_i16(&speech), audio::STT_RATE);
                                 let t = std::time::Instant::now();
-                                let got = s
-                                    .voice()
-                                    .engines
-                                    .transcribe_scored(wav, v.gpu)
-                                    .await
-                                    .ok();
+                                let got =
+                                    s.voice().engines.transcribe_scored(wav, v.gpu).await.ok();
                                 let stt_ms = t.elapsed().as_millis() as i64;
                                 let text = got.as_ref().map(|(t, _, _)| t.clone());
                                 if let Some(txt) = &text {
@@ -815,15 +811,7 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
         Some(r) if v.wake_word => r,
         _ if barge && v.barge_in => {
             if !altair_core::voice::wake::barge_ok(&text, &st.voice().said(), logprob) {
-                wake_log(
-                    "wake",
-                    "割り込み却下",
-                    &text,
-                    logprob,
-                    dist,
-                    stt_ms,
-                    barge,
-                );
+                wake_log("wake", "割り込み却下", &text, logprob, dist, stt_ms, barge);
                 tracing::info!(
                     "声: 途中の声を割り込みにしませんでした（{} 文字・確からしさ {:?}）",
                     text.chars().count(),
@@ -837,15 +825,7 @@ async fn check_wake(app: AppHandle, st: Shared, pc: Arc<PcVoice>, speech: Vec<f3
             if v.wake_word
                 && let Some(head) = altair_core::voice::wake::near_wake(&text)
             {
-                wake_log(
-                    "wake",
-                    "近いが不一致",
-                    &head,
-                    logprob,
-                    dist,
-                    stt_ms,
-                    barge,
-                );
+                wake_log("wake", "近いが不一致", &head, logprob, dist, stt_ms, barge);
                 tracing::info!(
                     "声: 呼びかけに近い言葉を聞きましたが、認めませんでした（頭：{head}・確からしさ {logprob:?}）"
                 );

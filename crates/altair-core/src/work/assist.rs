@@ -257,13 +257,7 @@ pub(super) fn say_target(
         _ => {
             let names = live
                 .iter()
-                .map(|t| {
-                    format!(
-                        "「{}」（{}）",
-                        t.title,
-                        &t.id[..8.min(t.id.len())]
-                    )
-                })
+                .map(|t| format!("「{}」（{}）", t.title, &t.id[..8.min(t.id.len())]))
                 .collect::<Vec<_>>()
                 .join("、");
             Err(format!(
