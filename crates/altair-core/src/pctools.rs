@@ -35,6 +35,11 @@ pub const SCRIPT_OUT_MAX: usize = 8_000;
 pub const SCRIPT_MAX: usize = 20_000;
 /// 予定の鍵の名前
 pub const CALENDAR_KEY: &str = "calendar-ics";
+/// Kurashi（持ち主の食事と運動の記録の Web アプリ）に体重を書く（2026-12-07）
+pub const KURASHI_WEIGHT: &str = "kurashi_weight";
+/// Kurashi の URL と合言葉の鍵（資格情報マネージャー）
+pub const KURASHI_URL_KEY: &str = "kurashi-url";
+pub const KURASHI_TOKEN_KEY: &str = "kurashi-token";
 
 pub fn specs() -> Vec<(&'static str, &'static str, bool, Value)> {
     // (名前, 設定の 1 行, 確認が要るか, 仕様)
@@ -127,6 +132,19 @@ pub fn specs() -> Vec<(&'static str, &'static str, bool, Value)> {
             } }),
         ),
         (
+            KURASHI_WEIGHT,
+            "Kurashi に体重を記録する（確認つき。URL と合言葉を鍵に入れる）",
+            true,
+            json!({ "type": "function", "function": {
+                "name": KURASHI_WEIGHT,
+                "description": "持ち主の Kurashi（食事と運動の記録の Web アプリ）に、その日の体重を記録する。ほかの記録（習慣・食事・メモ）は変えない。持ち主に確かめてから書く。",
+                "parameters": { "type": "object", "properties": {
+                    "weight": { "type": "number", "description": "体重（kg。20〜300。0.1 kg まで）" },
+                    "date": { "type": "string", "description": "日付 YYYY-MM-DD（日本時間。省くと今日。7 日前まで）" }
+                }, "required": ["weight"] }
+            } }),
+        ),
+        (
             CALENDAR,
             "Google カレンダーの予定を読む（iCal の URL を鍵に入れる）",
             false,
@@ -153,6 +171,10 @@ pub fn confirm_summary(name: &str, v: &Value) -> Option<String> {
             "アプリを開く：{}",
             v["name"].as_str().unwrap_or_default().trim()
         )),
+        KURASHI_WEIGHT => Some(match kurashi_input(v, crate::now_ms()) {
+            Ok((date, w)) => format!("Kurashi に体重を記録する：{date} に {w:.1} kg"),
+            Err(e) => format!("Kurashi に体重を記録する（{e}）"),
+        }),
         _ => None,
     }
 }
@@ -690,6 +712,96 @@ async fn calendar(app: &Shared, v: &Value) -> Value {
     json!({ "days": days, "events": events, "note": "繰り返しの予定は最初の回だけが出ることがあります" })
 }
 
+/// Kurashi の道具の入力を確かめる：(日付, 体重)。日付は日本時間の今日から 7 日前まで（先の日は断る）
+pub fn kurashi_input(v: &Value, now_ms: i64) -> Result<(String, f64), String> {
+    let w = v["weight"].as_f64().ok_or("体重がありません")?;
+    if !(20.0..=300.0).contains(&w) {
+        return Err("体重は 20〜300 kg で入れてください".into());
+    }
+    let w = (w * 10.0).round() / 10.0;
+    let today = crate::clock::ymd(now_ms, crate::clock::JST_MS);
+    let date = match v["date"].as_str().map(str::trim).filter(|d| !d.is_empty()) {
+        None => today.clone(),
+        Some(d) => d.to_string(),
+    };
+    let ok_form = date.len() == 10
+        && date.chars().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() });
+    if !ok_form {
+        return Err("日付は YYYY-MM-DD で入れてください".into());
+    }
+    let week_ago = crate::clock::ymd(now_ms - 7 * crate::clock::DAY_MS, crate::clock::JST_MS);
+    if date > today {
+        return Err("先の日には記録できません".into());
+    }
+    if date < week_ago {
+        return Err("記録できるのは 7 日前までです".into());
+    }
+    Ok((date, w))
+}
+
+/// Kurashi のその日の記録に体重だけを入れる（ほかの項目は今のまま。Kurashi の PUT /api/days はその日をまるごと置き換えるので、知っている項目をそろえて返す）
+pub fn kurashi_day(existing: Option<&Value>, weight: f64) -> Value {
+    let e = existing.cloned().unwrap_or_else(|| json!({}));
+    let get = |k: &str, d: Value| e.get(k).filter(|x| !x.is_null()).cloned().unwrap_or(d);
+    json!({
+        "checks": get("checks", json!({})),
+        "weight": weight,
+        "todos": get("todos", json!([])),
+        "memo": get("memo", json!("")),
+        "meals": get("meals", json!({})),
+        "review": e.get("review").cloned().unwrap_or(Value::Null),
+        "nums": get("nums", json!({})),
+        "cheat": e.get("cheat").cloned().unwrap_or(Value::Null),
+        "photos": get("photos", json!({})),
+        "ex": get("ex", json!([])),
+    })
+}
+
+/// Kurashi に体重を書く。URL と合言葉は鍵の置き場から読み、モデルには渡さない
+async fn kurashi_weight(app: &Shared, v: &Value) -> Value {
+    let (date, w) = match kurashi_input(v, crate::now_ms()) {
+        Ok(x) => x,
+        Err(e) => return json!({ "error": e }),
+    };
+    let keys = app.keys();
+    let (Some(base), Some(token)) = (
+        keys.read(&crate::keys::target(KURASHI_URL_KEY)),
+        keys.read(&crate::keys::target(KURASHI_TOKEN_KEY)),
+    ) else {
+        return json!({ "error": "Kurashi の URL と合言葉が入っていません（設定の鍵の置き場に入れる）" });
+    };
+    let base = base.trim().trim_end_matches('/').to_string();
+    if !base.starts_with("https://") {
+        return json!({ "error": "Kurashi の URL は https で始まるものだけ使えます" });
+    }
+    let client = match reqwest::Client::builder().timeout(Duration::from_secs(30)).build() {
+        Ok(c) => c,
+        Err(e) => return json!({ "error": e.to_string() }),
+    };
+    let auth = format!("Bearer {}", token.trim());
+    // その日の今の記録を読む（Kurashi には 1 日だけを読む口がないので、全体を読んでその日だけ使う）
+    let state: Value = match client.get(format!("{base}/api/state")).header("authorization", &auth).send().await {
+        Ok(r) if r.status().as_u16() == 401 => return json!({ "error": "Kurashi の合言葉が違います（鍵の置き場で入れ直す）" }),
+        Ok(r) if r.status().is_success() => r.json().await.unwrap_or(Value::Null),
+        Ok(r) => return json!({ "error": format!("Kurashi の記録を読めません（{}）", r.status()) }),
+        Err(_) => return json!({ "error": "Kurashi につながりません" }),
+    };
+    let existing = state["days"].get(&date);
+    let before = existing.and_then(|d| d["weight"].as_f64());
+    let day = kurashi_day(existing, w);
+    match client
+        .put(format!("{base}/api/days/{date}"))
+        .header("authorization", &auth)
+        .json(&day)
+        .send()
+        .await
+    {
+        Ok(r) if r.status().is_success() => json!({ "ok": true, "date": date, "weight": w, "before": before }),
+        Ok(r) => json!({ "error": format!("Kurashi に書けません（{}）", r.status()) }),
+        Err(_) => json!({ "error": "Kurashi につながりません" }),
+    }
+}
+
 /// 道具を動かす（確認は呼ぶ側で済ませる）。知らない名前なら None
 pub async fn run(app: &Shared, name: &str, v: &Value) -> Option<Value> {
     Some(match name {
@@ -752,8 +864,49 @@ pub async fn run(app: &Shared, name: &str, v: &Value) -> Option<Value> {
         GITHUB => github(app, v).await,
         WEATHER => weather(app, v).await,
         CALENDAR => calendar(app, v).await,
+        KURASHI_WEIGHT => kurashi_weight(app, v).await,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod kurashi_tests {
+    use super::*;
+
+    // 2026-12-07 12:00 JST
+    const NOW: i64 = 1_796_612_400_000;
+
+    #[test]
+    fn 体重と日付を確かめる() {
+        let today = crate::clock::ymd(NOW, crate::clock::JST_MS);
+        assert_eq!(kurashi_input(&json!({ "weight": 84 }), NOW).unwrap(), (today.clone(), 84.0));
+        assert_eq!(kurashi_input(&json!({ "weight": 84.26 }), NOW).unwrap().1, 84.3);
+        assert!(kurashi_input(&json!({ "weight": 5 }), NOW).is_err());
+        assert!(kurashi_input(&json!({}), NOW).is_err());
+        assert!(kurashi_input(&json!({ "weight": 84, "date": "2026/12/07" }), NOW).is_err());
+        let tomorrow = crate::clock::ymd(NOW + crate::clock::DAY_MS, crate::clock::JST_MS);
+        assert!(kurashi_input(&json!({ "weight": 84, "date": tomorrow }), NOW).is_err());
+        let old = crate::clock::ymd(NOW - 8 * crate::clock::DAY_MS, crate::clock::JST_MS);
+        assert!(kurashi_input(&json!({ "weight": 84, "date": old }), NOW).is_err());
+        let yday = crate::clock::ymd(NOW - crate::clock::DAY_MS, crate::clock::JST_MS);
+        assert_eq!(kurashi_input(&json!({ "weight": 84, "date": yday.clone() }), NOW).unwrap().0, yday);
+    }
+
+    #[test]
+    fn 体重だけを変えてほかの記録は残す() {
+        let old = json!({ "checks": { "walk": true }, "weight": 85.0, "memo": "[メモ]", "nums": { "steps": 8000 }, "cheat": true, "ex": [{ "id": "a", "name": "[種目]" }] });
+        let d = kurashi_day(Some(&old), 84.0);
+        assert_eq!(d["weight"], json!(84.0));
+        assert_eq!(d["checks"], json!({ "walk": true }));
+        assert_eq!(d["memo"], json!("[メモ]"));
+        assert_eq!(d["nums"]["steps"], json!(8000));
+        assert_eq!(d["cheat"], json!(true));
+        assert_eq!(d["ex"][0]["name"], json!("[種目]"));
+        let fresh = kurashi_day(None, 84.0);
+        assert_eq!(fresh["todos"], json!([]));
+        assert_eq!(fresh["review"], Value::Null);
+        assert_eq!(fresh["meals"], json!({}));
+    }
 }
 
 #[cfg(test)]

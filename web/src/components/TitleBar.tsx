@@ -1,8 +1,9 @@
 // PC の窓のいちばん上の帯（Windows のタイトルバーの代わり。Kiln・MediaShelf と同じ考え）。
-// 左にアイコンと「Altair › 今の画面」、真ん中に承認待ちと動いている作業の数、右に最小化・最大化・閉じる。
+// 左にアイコンと名前・戻る／進む（サイドバーの開け閉めはサイドバーの左上）（2026-12-07 に Claude の Windows 版の形にした）、真ん中に承認待ちと動いている作業の数、右に最小化・最大化・閉じる。
 // 空いている所をつかむと窓を動かせ、ダブルクリックで最大化・元に戻す（どれも内蔵サーバーの /api/window から窓の側へ）。
 import { useEffect, useState, type MouseEvent } from "react";
 import { api } from "../lib/api";
+import { Icon } from "./Icon";
 import type { AppIcon } from "../lib/api";
 
 type WindowAction = "state" | "minimize" | "toggle-maximize" | "close" | "drag";
@@ -18,13 +19,11 @@ async function windowAction(action: WindowAction): Promise<boolean | null> {
 
 export function TitleBar({
   icon,
-  screen,
   approvals,
   running,
   onOpenWork,
 }: {
   icon: AppIcon;
-  screen: string;
   approvals: number;
   running: number;
   onOpenWork: () => void;
@@ -53,10 +52,14 @@ export function TitleBar({
       <div className="tb-brand">
         <img className="tb-logo" src={`/icons/altair-${icon.toLowerCase()}.svg`} width={16} height={16} alt="" />
         <span className="tb-name">Altair</span>
-        <span className="tb-sep" aria-hidden="true">
-          ›
+        <span className="tb-tools">
+          <button type="button" className="tb-tool" onClick={() => history.back()} aria-label="戻る" title="戻る（Alt+←）">
+            <Icon name="back" size={14} />
+          </button>
+          <button type="button" className="tb-tool" onClick={() => history.forward()} aria-label="進む" title="進む（Alt+→）">
+            <Icon name="forward" size={14} />
+          </button>
         </span>
-        <span className="tb-screen">{screen}</span>
       </div>
 
       <div className="tb-middle" role="status" aria-label="動いているもの">

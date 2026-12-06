@@ -3,7 +3,8 @@ import { AppLogo } from "./components/AppLogo";
 import { OllamaSetup } from "./components/OllamaSetup";
 import { Icon } from "./components/Icon";
 import { UiProvider, useUi } from "./components/Modal";
-import { NavRail, type ScreenId } from "./components/NavRail";
+import type { ScreenId } from "./components/NavRail";
+import { SideNav, useCollapsed } from "./components/SideNav";
 import { Sidebar, type SidebarHandle } from "./components/Sidebar";
 import { SidebarResizer, useSidebarWidth } from "./components/SidebarResizer";
 import { StatusBar } from "./components/StatusBar";
@@ -75,6 +76,8 @@ function Shell({ status, reloadStatus }: { status: AppStatus; reloadStatus: () =
   const [engine, setEngine] = useState<EngineInfo | null>(null);
   const [engineError, setEngineError] = useState<string | null>(null);
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
+  // 2026-12-07：左は Altair と同じ形のサイドバー（画面の行と会話の一覧を 1 列に。閉じると 56px）
+  const [collapsed, setCollapsed] = useCollapsed();
   const [engineStarting, setEngineStarting] = useState(false);
   const [startResult, setStartResult] = useState<EngineStartResult | null>(null);
   // 自動起動を一度でも試したか。試す前に繋がらないのは「未起動」で、エラーとしては出さない
@@ -289,19 +292,31 @@ function Shell({ status, reloadStatus }: { status: AppStatus; reloadStatus: () =
   const engineIdle = !engine && !startTried && settings.engineKind === "ollama" && settings.engineAutostart;
 
   return (
-    <div className="app" style={sidebarWidth === null ? undefined : ({ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties)}>
-      <NavRail screen={screen} onScreen={setScreen} />
-      <Sidebar
-        ref={sidebar}
-        hidden={!chat}
-        selectedId={selectedId}
-        onSelect={selectConversation}
+    <div className={`app${collapsed ? " side-collapsed" : ""}`} style={sidebarWidth === null ? undefined : ({ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties)}>
+      <SideNav
+        screen={screen}
+        onScreen={setScreen}
         onNew={newConversation}
-        onJump={openHit}
-        onChanged={touchConversation}
-      />
-      <SidebarResizer width={sidebarWidth} hidden={!chat} onChange={setSidebarWidth} />
-      <main className={chat ? "main with-sidebar" : "main"}>
+        onSearch={() => {
+          setCollapsed(false);
+          requestAnimationFrame(() => sidebar.current?.focusSearch());
+        }}
+        collapsed={collapsed}
+        setCollapsed={setCollapsed}
+      >
+        <Sidebar
+          ref={sidebar}
+          hidden={false}
+          embedded
+          selectedId={chat ? selectedId : null}
+          onSelect={selectConversation}
+          onNew={newConversation}
+          onJump={openHit}
+          onChanged={touchConversation}
+        />
+      </SideNav>
+      <SidebarResizer width={sidebarWidth} hidden={collapsed} onChange={setSidebarWidth} />
+      <main className="main with-sidebar">
         {engineStarting ? (
           <div className="banner" role="status">
             <Icon name="info" />

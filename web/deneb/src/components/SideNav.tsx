@@ -1,0 +1,97 @@
+// Deneb の左のサイドバー（2026-12-07。Altair のサイドバーと同じ形：ユーザーの希望「デネブのサイドバーも Altair と同じようにして」）。
+// 上から、サイドバーを閉じる・探す、「＋ 新しい会話」、画面の行（チャット・比較・メモリ・モデル・プリセット・ベンチ）、会話の一覧、
+// いちばん下に「Altair に戻る」と「設定」。閉じると幅 56px のアイコンの列になる（一覧は隠す）。
+import { useEffect, useState, type ReactNode } from "react";
+import { Icon, type IconName } from "./Icon";
+import type { ScreenId } from "./NavRail";
+
+const KEY = "deneb.side.collapsed";
+
+interface Item {
+  id: ScreenId;
+  label: string;
+  icon: IconName;
+  title: string;
+}
+
+const MAIN: Item[] = [
+  { id: "chat", label: "チャット", icon: "chat", title: "チャット" },
+  { id: "compare", label: "比較", icon: "compare", title: "比較：同じ入力を 2 つのモデルへ送って並べる" },
+  { id: "memory", label: "メモリ", icon: "memory", title: "メモリ：AI が覚えていること" },
+  { id: "models", label: "モデル", icon: "models", title: "モデル：導入済みの一覧と取得" },
+  { id: "presets", label: "プリセット", icon: "presets", title: "プリセット：システムプロンプトと生成の設定" },
+  { id: "bench", label: "ベンチ", icon: "bench", title: "ベンチマーク：問題セットで点数と速さを比べる" },
+];
+
+export function useCollapsed(): [boolean, (v: boolean) => void] {
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem(KEY) === "1");
+  useEffect(() => {
+    localStorage.setItem(KEY, collapsed ? "1" : "0");
+  }, [collapsed]);
+  return [collapsed, setCollapsed];
+}
+
+export function SideNav({
+  screen,
+  onScreen,
+  onNew,
+  onSearch,
+  collapsed,
+  setCollapsed,
+  children,
+}: {
+  screen: ScreenId;
+  onScreen: (s: ScreenId) => void;
+  onNew: () => void;
+  onSearch: () => void;
+  collapsed: boolean;
+  setCollapsed: (v: boolean) => void;
+  children: ReactNode;
+}) {
+  const row = (it: Item) => (
+    <button key={it.id} type="button" className={`ds-item${screen === it.id ? " on" : ""}`} aria-current={screen === it.id ? "page" : undefined} title={it.title} onClick={() => onScreen(it.id)}>
+      <Icon name={it.icon} />
+      <span className="ds-label">{it.label}</span>
+    </button>
+  );
+  return (
+    <nav className={`dside${collapsed ? " collapsed" : ""}`} aria-label="画面と会話">
+      <div className="ds-head">
+        <button type="button" className="ds-icon" onClick={() => setCollapsed(!collapsed)} aria-label={collapsed ? "サイドバーを開く" : "サイドバーを閉じる"} title={collapsed ? "サイドバーを開く" : "サイドバーを閉じる"}>
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+            <path d="M3 4h14v12H3zM8 4v12" />
+          </svg>
+        </button>
+        {!collapsed && (
+          <button
+            type="button"
+            className="ds-icon"
+            onClick={onSearch}
+            aria-label="会話を検索（Ctrl+K）"
+            title="会話を検索（Ctrl+K）"
+          >
+            <Icon name="search" />
+          </button>
+        )}
+      </div>
+      <button type="button" className="ds-act" onClick={onNew} title="新しい会話（Ctrl+N）">
+        <span className="ds-plus" aria-hidden="true">
+          <Icon name="add" />
+        </span>
+        <span className="ds-label">新しい会話</span>
+      </button>
+      <div className="ds-list">{MAIN.map(row)}</div>
+      {collapsed ? <div className="ds-fill" /> : <div className="ds-convs">{children}</div>}
+      <div className="ds-foot">
+        <button type="button" className="ds-item" title="Altair に戻る" onClick={() => window.location.assign("/")}>
+          <img src="/icons/altair-b.svg" width={16} height={16} alt="" className="ds-altair" />
+          <span className="ds-label">Altair に戻る</span>
+        </button>
+        <button type="button" className={`ds-item${screen === "settings" ? " on" : ""}`} aria-current={screen === "settings" ? "page" : undefined} title="設定" onClick={() => onScreen("settings")}>
+          <Icon name="settings" />
+          <span className="ds-label">設定</span>
+        </button>
+      </div>
+    </nav>
+  );
+}

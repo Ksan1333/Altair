@@ -240,6 +240,10 @@ shots.push({ name: "pc-settings-agent-end", vega: false, size: PC, look: { home:
 shots.push({ name: "vega-settings-agent-end", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/settings/agent", end: true });
 // 設定の画面のブラックホールを押して、向こうの宇宙を開いたところ（明るい表示でも暗い宇宙）
 shots.push({ name: "pc-settings-look-light", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/settings/look" });
+// サイドバーを閉じた形（56px のアイコンの列）・持ち主のメニュー（2026-12-07。Claude の Windows 版の形）
+shots.push({ name: "pc-side-collapsed", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", eval: "document.querySelector('.side-head .side-icon')?.click()", wait: 500 });
+shots.push({ name: "pc-side-owner-menu", vega: false, size: PC, look: { home: "simple", icon: "A", theme: "light" }, hash: "#/", eval: "document.querySelector('.side-owner')?.click()", wait: 500 });
+shots.push({ name: "pc-deneb-collapsed", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "deneb/", eval: "document.querySelector('.ds-head .ds-icon')?.click()", wait: 800 });
 // サイドバーのいちばん下のブラックホールから Deneb（2026-12-07 に統合）へ。Deneb の画面は /deneb/（データは dev_server のフォルダーの中）
 shots.push({ name: "pc-deneb-enter", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", eval: "document.querySelector('.nav-deneb .blackhole')?.click()", wait: 450 });
 for (const [screen, label] of [["chat", "チャット"], ["compare", "比較"], ["memory", "メモリ"], ["models", "モデル"], ["presets", "プリセット"], ["bench", "ベンチ"], ["settings", "設定"]]) {

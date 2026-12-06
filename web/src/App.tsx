@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Cosmos, useAmbience } from "./components/Cosmos";
-import { BottomTabs, SideNav } from "./components/Nav";
+import { BottomTabs, SideNav, useSideCollapsed } from "./components/Nav";
 import { StatusBar } from "./components/StatusBar";
 import { Caption } from "./components/Caption";
 import { Character } from "./components/Character";
@@ -104,6 +104,7 @@ function Shell() {
   const waiting = waitingCount(live);
   const running = live.tasks.filter((t) => t.assignee === "altair" && RUNNING.includes(t.status)).length;
   const key = navKey(route, live.vega);
+  const [sideCollapsed, setSideCollapsed] = useSideCollapsed();
 
   useEffect(() => {
     document.title = live.vega ? `${name} - Vega` : `${name} - Altair`;
@@ -165,10 +166,10 @@ function Shell() {
     );
   }
   return (
-    <div className="app pc">
+    <div className={`app pc${sideCollapsed ? " side-collapsed" : ""}`}>
       <Cosmos motion={live.look.motion} />
-      <TitleBar icon={live.look.icon} screen={name} approvals={waiting} running={running} onOpenWork={() => go({ name: "approvals" })} />
-      <SideNav current={key} home={live.look.home} waiting={waiting} route={route} />
+      <TitleBar icon={live.look.icon} approvals={waiting} running={running} onOpenWork={() => go({ name: "approvals" })} />
+      <SideNav current={key} home={live.look.home} waiting={waiting} route={route} collapsed={sideCollapsed} setCollapsed={setSideCollapsed} />
       <main className="main">{screen}</main>
       <Caption openConversationId={route.name === "chat" ? (route.id ?? null) : null} />
       <Character />

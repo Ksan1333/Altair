@@ -1376,6 +1376,8 @@ async fn 鍵は持ち主だけが入れて消せ_中身は返さない() {
             "groq",
             "tavily",
             "calendar-ics",
+            "kurashi-url",
+            "kurashi-token",
             "work-user"
         ]
     );

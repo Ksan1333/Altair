@@ -5,6 +5,13 @@ body {
   margin: 0;
 }
 
+/* スクロールバー（2026-12-07 ユーザーの希望「全ての画面でスクロールバーを直してほしい」）：Windows の太い灰色の代わりに、
+   細く、文字の色を 22% にした線で描く（Deneb と同じ値）。WebView2（Chromium）は scrollbar-color で描く */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text) 22%, transparent) transparent;
+}
+
 body {
   background: var(--bg);
   color: var(--text);

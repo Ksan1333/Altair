@@ -3160,3 +3160,151 @@ summary.step-head {
   gap: 8px;
   padding: 0 12px 10px;
 }
+
+/* ---------- 左のサイドバー（2026-12-07。Altair のサイドバーと同じ形） ---------- */
+/* 画面の行と会話の一覧を 1 列にまとめる。閉じると 56px のアイコンの列 */
+.app > .dside {
+  grid-area: 1 / 1;
+}
+.dside {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: var(--sidebar-width, 272px);
+  max-width: calc(100vw - 420px);
+  min-width: 0;
+  padding: 4px 8px 8px;
+  overflow: hidden;
+  background: var(--frame);
+  border-right: 1px solid var(--line);
+}
+.dside.collapsed {
+  width: 56px;
+  align-items: center;
+  padding-left: 4px;
+  padding-right: 4px;
+}
+.ds-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 36px;
+  width: 100%;
+}
+.ds-icon {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--sub);
+  background: transparent;
+  border: 0;
+  border-radius: var(--r);
+  cursor: pointer;
+}
+.ds-icon:hover {
+  color: var(--text);
+  background: var(--tint);
+}
+.ds-act,
+.ds-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  font: inherit;
+  color: var(--text);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r);
+  cursor: pointer;
+}
+.ds-act {
+  height: 36px;
+  margin-bottom: 4px;
+}
+.ds-act:hover,
+.ds-item:hover {
+  background: var(--tint);
+}
+.ds-item.on {
+  background: var(--surface);
+  font-weight: 600;
+}
+.ds-item.on::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.ds-plus {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--on-accent);
+  background: var(--accent);
+  font-size: 12px;
+}
+.ds-altair {
+  border-radius: 4px;
+}
+.ds-list,
+.ds-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+}
+.ds-foot {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.ds-convs {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-top: 8px;
+}
+.ds-fill {
+  flex: 1;
+}
+.dside.collapsed .ds-label {
+  display: none;
+}
+.dside.collapsed .ds-act,
+.dside.collapsed .ds-item {
+  justify-content: center;
+  width: 40px;
+  padding: 0;
+}
+.dside.collapsed .ds-item.on::before {
+  display: none;
+}
+.dside.collapsed .ds-list,
+.dside.collapsed .ds-foot {
+  align-items: center;
+}
+/* サイドバーの中の会話の一覧：枠と余白はサイドバーが持つ */
+.sidebar.embedded {
+  flex: 1;
+  width: auto;
+  max-width: none;
+  min-height: 0;
+  padding: 0;
+  border-right: 0;
+  background: transparent;
+}

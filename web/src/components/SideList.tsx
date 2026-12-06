@@ -1,9 +1,9 @@
-// PC の左のナビの中の、会話と作業を 1 つにまとめた一覧（2026-12-06 ユーザーの希望「会話と作業を一つにまとめ、サイドバーに今までのツール群と会話一覧を載せたい」）。
-// 会話も作業も、最後に動いた日の新しい順に混ぜて並べる。ピン止めした会話と、動いている作業はいちばん上。
-// 作業には段階（実行中・承認待ちなど）を文字で添える（色だけで分けない）。右クリックのメニューは会話が「開く・ピン止め・消す」、作業は作業の画面と同じもの。
-import { Fragment, useEffect, useState } from "react";
+// PC の左のサイドバーの中の、会話と作業を 1 つにまとめた一覧（2026-12-06 ユーザーの希望「会話と作業を一つにまとめ、サイドバーに今までのツール群と会話一覧を載せたい」）。
+// 2026-12-07 から Claude の Windows 版の形：題名を 1 行ずつ、見出しは「ピン止め」「動いている作業」「最近」。作業は右に短い段階の字（色だけで分けない）。
+// 乗せたとき・選んだときだけ右に … のボタン（右クリックと同じメニュー。会話は「開く・ピン止め・消す」、作業は作業の画面と同じもの）。
+import { useEffect, useState } from "react";
 import { api } from "../lib/api";
-import { dayGroups, type Conversation, type SearchResult } from "../lib/chat";
+import type { Conversation, SearchResult } from "../lib/chat";
 import { isWaiting, statusLabel } from "../lib/format";
 import { RUNNING, useLive } from "../lib/live";
 import { go, type Route } from "../lib/route";
@@ -12,7 +12,7 @@ import { useData } from "../lib/useData";
 import { Icon } from "./Icon";
 import { Menu, useMenu } from "./Menu";
 import { useToast } from "./Toast";
-import { requestNewWork, taskMenu } from "../screens/Work";
+import { taskMenu } from "../screens/Work";
 
 /** 会話の一覧が変わったとき（送った・ピン止め・消した）に投げる知らせ。左の一覧が読み直す */
 export const CONVERSATIONS_CHANGED = "altair:conversations";
@@ -38,7 +38,15 @@ function selectedOf(route: Route): { kind: "chat" | "work"; id: string } | null 
   return null;
 }
 
-export function SideList({ route }: { route: Route }) {
+/** 一覧に出す短い段階（長い名前は乗せたときの説明に出す） */
+function shortStatus(t: Task): { text: string; tone: string } | null {
+  if (isWaiting(t.status)) return { text: "待ち", tone: "wait" };
+  if (t.status === "failed") return { text: "失敗", tone: "bad" };
+  if (RUNNING.includes(t.status)) return { text: "実行中", tone: "good" };
+  return null;
+}
+
+export function SideList({ route, searching, onSearch, onSearchEnd }: { route: Route; searching: boolean; onSearch: () => void; onSearchEnd: () => void }) {
   const live = useLive();
   const toast = useToast();
   const list = useData<{ conversations: Conversation[] }>("/api/conversations", 15000);
@@ -51,6 +59,21 @@ export function SideList({ route }: { route: Route }) {
     window.addEventListener(CONVERSATIONS_CHANGED, reload);
     return () => window.removeEventListener(CONVERSATIONS_CHANGED, reload);
   }, [reload]);
+  // Ctrl+K で探す
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        onSearch();
+      }
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, [onSearch]);
+  const endSearch = () => {
+    setQuery("");
+    onSearchEnd();
+  };
 
   const sel = selectedOf(route);
   const pin = (c: Conversation, pinned: boolean) =>
@@ -78,37 +101,49 @@ export function SideList({ route }: { route: Route }) {
             { label: "消す", danger: true, onSelect: () => void remove(e.conv) },
           ]
         : taskMenu(e.task, live.reload, toast);
-    const status = e.kind === "work" ? e.task.status : null;
+    const st = e.kind === "work" ? shortStatus(e.task) : null;
+    const long = e.kind === "work" ? statusLabel(e.task.status) : e.pinned ? "ピン止めした会話" : "会話";
     return (
-      <li key={`${e.kind}:${e.id}`}>
-        <a href={href} className="side-row" aria-current={current ? "page" : undefined} {...bind(e.title, menuItems)}>
-          <Icon name={e.kind === "chat" ? (e.pinned ? "pin" : "chat") : "work"} size={14} label={e.kind === "chat" ? (e.pinned ? "ピン止めした会話" : "会話") : "作業"} />
+      <li key={`${e.kind}:${e.id}`} className="side-item">
+        <a href={href} className="side-row" aria-current={current ? "page" : undefined} title={`${e.title}（${long}）`} {...bind(e.title, menuItems)}>
           <span className="side-title">{e.title}</span>
-          {status && <span className={`side-status ${isWaiting(status) ? "wait" : status === "failed" ? "bad" : RUNNING.includes(status) ? "good" : "sub"}`}>{statusLabel(status)}</span>}
+          {st && (
+            <span className={`side-status ${st.tone}`} aria-label={long}>
+              {st.text}
+            </span>
+          )}
         </a>
+        <button
+          type="button"
+          className="side-more"
+          aria-label={`「${e.title}」の操作`}
+          title="操作"
+          onClick={(ev) => {
+            const r = ev.currentTarget.getBoundingClientRect();
+            setMenu({ x: r.right, y: r.bottom, title: e.title, items: menuItems() });
+          }}
+        >
+          <Icon name="more" size={14} />
+        </button>
       </li>
     );
   };
 
   const { top, rest } = mergeEntries(list.data?.conversations ?? [], live.tasks);
+  const pinned = top.filter((e) => e.kind === "chat");
+  const running = top.filter((e) => e.kind === "work");
   const ql = q.toLowerCase();
   const foundWorks = q ? live.tasks.filter((t) => t.assignee === "altair" && t.title.toLowerCase().includes(ql)) : [];
 
   return (
     <div className="side-list" aria-label="会話と作業">
-      <div className="side-new">
-        <button type="button" className="btn" onClick={() => go({ name: "chat" })} title="新しい会話">
-          <Icon name="plus" /> 会話
-        </button>
-        <button type="button" className="btn" onClick={() => requestNewWork()} title="新しい作業（Ctrl+N）">
-          <Icon name="plus" /> 作業
-        </button>
-      </div>
-      <input type="search" className="chat-search" aria-label="会話と作業を探す" placeholder="会話と作業を探す" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setQuery("")} />
+      {searching && (
+        <input type="search" className="chat-search side-search" autoFocus aria-label="会話と作業を探す" placeholder="会話と作業を探す（Esc で閉じる）" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Escape" && endSearch()} onBlur={() => !query && onSearchEnd()} />
+      )}
       <div className="side-scroll">
         {q ? (
           <>
-            <h3 className="chat-group">「{q}」を探した結果</h3>
+            <h3 className="side-group">「{q}」を探した結果</h3>
             <ul>
               {(found.data?.results ?? []).map((r) => row({ kind: "chat", id: r.conversation.id, title: r.conversation.title, updatedMs: r.conversation.updatedMs, pinned: r.conversation.pinnedMs != null, conv: r.conversation }))}
               {foundWorks.map((t) => row({ kind: "work", id: t.id, title: t.title, updatedMs: t.updatedMs, task: t }))}
@@ -118,18 +153,24 @@ export function SideList({ route }: { route: Route }) {
         ) : (
           <>
             {top.length === 0 && rest.length === 0 && <p className="sub">まだ会話も作業もありません。</p>}
-            {top.length > 0 && (
+            {pinned.length > 0 && (
               <>
-                <h3 className="chat-group">ピン止め・動いている作業</h3>
-                <ul>{top.map(row)}</ul>
+                <h3 className="side-group">ピン止め</h3>
+                <ul>{pinned.map(row)}</ul>
               </>
             )}
-            {dayGroups(rest).map((g) => (
-              <Fragment key={g.label}>
-                <h3 className="chat-group">{g.label}</h3>
-                <ul>{g.items.map(row)}</ul>
-              </Fragment>
-            ))}
+            {running.length > 0 && (
+              <>
+                <h3 className="side-group">動いている作業</h3>
+                <ul>{running.map(row)}</ul>
+              </>
+            )}
+            {rest.length > 0 && (
+              <>
+                <h3 className="side-group">最近</h3>
+                <ul>{rest.map(row)}</ul>
+              </>
+            )}
           </>
         )}
       </div>

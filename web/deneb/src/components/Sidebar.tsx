@@ -21,6 +21,8 @@ export interface SidebarHandle {
 
 interface Props {
   hidden: boolean;
+  /** Altair と同じ形のサイドバーの中に入れる（見出しと「新しい会話」はサイドバーの上にあるので出さない。2026-12-07） */
+  embedded?: boolean;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   onNew: () => void;
@@ -29,7 +31,7 @@ interface Props {
   onChanged: (id: string) => void;
 }
 
-export const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar({ hidden, selectedId, onSelect, onNew, onJump, onChanged }, ref) {
+export const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar({ hidden, embedded, selectedId, onSelect, onNew, onJump, onChanged }, ref) {
   const { confirm, prompt, toast } = useUi();
   const [view, setView] = useState<View>("active");
   const [tag, setTag] = useState<string | null>(null);
@@ -225,8 +227,8 @@ export const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar({ hidde
   }
 
   return (
-    <aside className="sidebar" hidden={hidden} aria-label="会話">
-      <div className="side-head">
+    <aside className={embedded ? "sidebar embedded" : "sidebar"} hidden={hidden} aria-label="会話">
+      <div className="side-head" hidden={embedded}>
         <h2 className="side-title">会話</h2>
         <button type="button" className="btn small" onClick={onNew} title="新しい会話（Ctrl+N）">
           <Icon name="add" />
