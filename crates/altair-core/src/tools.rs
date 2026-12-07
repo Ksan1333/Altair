@@ -367,14 +367,55 @@ fn remind_spec() -> Value {
     } })
 }
 
-/// いまの会話に渡す仕様。外へ出さない会話・ローカルのモデル・能力・設定の「使わない」で絞る
+/// いまの会話に渡す仕様。外へ出さない会話・ローカルのモデル・能力・設定の「使わない」で絞り、
+/// `kits` があれば基本とそのキットの道具だけにして、ほかのキットを足す `use_kit` を添える（toolkit.rs。2026-12-07）
 pub fn specs(
     app: &Shared,
     conversation_id: &str,
     research: bool,
     model: &str,
     search_key: bool,
+    kits: Option<&[&str]>,
 ) -> Vec<Value> {
+    let all = allowed(app, conversation_id, research, model, search_key);
+    let Some(kits) = kits else {
+        return all.into_iter().map(|(_, s)| s).collect();
+    };
+    let keep = |n: &str| {
+        let k = crate::toolkit::kit_of(n);
+        k == crate::toolkit::CORE || kits.contains(&k)
+    };
+    let mut missing: Vec<&str> = Vec::new();
+    for (n, _) in &all {
+        let k = crate::toolkit::kit_of(n);
+        if !keep(n) && !missing.contains(&k) {
+            missing.push(k);
+        }
+    }
+    let mut out: Vec<Value> = all.into_iter().filter(|(n, _)| keep(n)).map(|(_, s)| s).collect();
+    if !missing.is_empty() && !out.is_empty() {
+        out.push(crate::toolkit::use_kit_spec(&missing));
+    }
+    out
+}
+
+/// 1 つのキットの道具だけの仕様（use_kit で足すとき）
+pub fn kit_specs(app: &Shared, conversation_id: &str, model: &str, search_key: bool, kit: &str) -> Vec<Value> {
+    allowed(app, conversation_id, false, model, search_key)
+        .into_iter()
+        .filter(|(n, _)| crate::toolkit::kit_of(n) == kit)
+        .map(|(_, s)| s)
+        .collect()
+}
+
+/// 決まりで使ってよい道具（名前, 仕様）
+fn allowed(
+    app: &Shared,
+    conversation_id: &str,
+    research: bool,
+    model: &str,
+    search_key: bool,
+) -> Vec<(&'static str, Value)> {
     let settings = app.settings();
     let local_chat = crate::memory::local_only(app, conversation_id);
     let local_model = model.starts_with("local/");
@@ -402,8 +443,8 @@ pub fn specs(
                 && !(d.needs_search_key && !search_key)
                 && !(trains && !crate::ai::OPEN_TOOLS.contains(&d.name))
         })
-        .map(|d| d.spec)
-        .filter(|s| !s.is_null())
+        .filter(|d| !d.spec.is_null())
+        .map(|d| (d.name, d.spec))
         .collect()
 }
 

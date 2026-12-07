@@ -183,7 +183,8 @@ async fn 鍵がなければ道具を見せず_検索もしない() {
         .map(|t| t["function"]["name"].as_str().unwrap())
         .collect();
     assert!(!names.contains(&"web_search"), "{names:?}");
-    assert!(names.contains(&"work_list"), "{names:?}");
+    // 天気の話では作業のキットは渡さず、use_kit で足せるようにする（toolkit.rs）
+    assert!(names.contains(&"use_kit"), "{names:?}");
 }
 
 #[test]

@@ -55,6 +55,7 @@ pub mod selfupdate;
 pub mod server;
 pub mod settings;
 pub mod title;
+pub mod toolkit;
 pub mod tools;
 #[cfg(test)]
 mod tools_tests;

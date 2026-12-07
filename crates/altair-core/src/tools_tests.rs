@@ -19,10 +19,27 @@ fn env() -> (Shared, String) {
 }
 
 fn names(st: &Shared, id: &str, research: bool, model: &str, key: bool) -> Vec<String> {
-    tools::specs(st, id, research, model, key)
+    tools::specs(st, id, research, model, key, None)
         .iter()
         .filter_map(|s| s["function"]["name"].as_str().map(str::to_string))
         .collect()
+}
+
+#[test]
+fn キットを決めると基本とそのキットだけを渡し_ほかは_use_kit_で足せる() {
+    let (st, id) = env();
+    let got: Vec<String> = tools::specs(&st, &id, false, "deepseek/deepseek-flash", true, Some(&["kurashi"]))
+        .iter()
+        .filter_map(|s| s["function"]["name"].as_str().map(str::to_string))
+        .collect();
+    assert!(got.iter().any(|n| n == "kurashi_update"), "{got:?}");
+    assert!(got.iter().any(|n| n == "memory_add"), "{got:?}");
+    assert!(!got.iter().any(|n| n == "pc_script" || n == "basho_add"), "{got:?}");
+    assert_eq!(got.last().map(String::as_str), Some(crate::toolkit::USE_KIT));
+    let all = names(&st, &id, false, "deepseek/deepseek-flash", true);
+    assert!(all.len() > got.len());
+    let basho = tools::kit_specs(&st, &id, "deepseek/deepseek-flash", true, "basho");
+    assert!(basho.iter().all(|s| s["function"]["name"].as_str().unwrap().starts_with("basho_")) && !basho.is_empty());
 }
 
 #[test]

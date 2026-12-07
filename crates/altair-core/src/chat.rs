@@ -385,7 +385,25 @@ async fn reply_full(
             "リサーチは外の Web 検索を使うので、この PC のモデルの会話・外へ出さない会話ではできません",
         );
     }
-    let tools = crate::tools::specs(app, conversation_id, research, &model, search_key.is_some());
+    // 直近の持ち主の言葉から、渡す道具のキットを決める（基本は渡す。外れたら use_kit で足せる。2026-12-07）
+    let hint: String = history
+        .iter()
+        .rev()
+        .filter(|m| m.role == "user")
+        .take(4)
+        .map(|m| m.text.as_str())
+        .collect::<Vec<_>>()
+        .join("
+");
+    let kits = crate::toolkit::guess(&hint);
+    let mut tools = crate::tools::specs(
+        app,
+        conversation_id,
+        research,
+        &model,
+        search_key.is_some(),
+        (!research).then_some(kits.as_slice()),
+    );
     let mut searches = 0usize;
     let started = crate::now_ms();
     let client = reqwest::Client::builder()
@@ -490,6 +508,21 @@ async fn reply_full(
         messages.push(asked);
         for c in list.iter() {
             let tool_started = crate::now_ms();
+            // キットを足す：次の回から、そのキットの道具も渡す
+            if c.name == crate::toolkit::USE_KIT {
+                let kit = serde_json::from_str::<Value>(&c.arguments).ok().and_then(|v| v["kit"].as_str().map(str::to_string)).unwrap_or_default();
+                let more = crate::tools::kit_specs(app, conversation_id, &model, search_key.is_some(), &kit);
+                let added = more.len();
+                for s in more {
+                    if !tools.contains(&s) {
+                        tools.push(s);
+                    }
+                }
+                tracing::info!("会話: 道具のキット {kit} を足しました（{added} 個）");
+                let out = if added > 0 { json!({ "ok": true, "kit": kit, "note": "このキットの道具を使えるようにしました。続けて使ってください" }) } else { json!({ "error": "そのキットの道具はこの会話では使えません" }) };
+                messages.push(json!({ "role": "tool", "tool_call_id": c.id, "content": out.to_string() }));
+                continue;
+            }
             let result = match (c.name.as_str(), crate::search::query_of(&c.arguments)) {
                 (crate::search::TOOL, Some(q)) => {
                     let _ = tx.send(Event::Searching(q.clone())).await;
