@@ -588,11 +588,11 @@ PC の窓だけにあるもの：ペアリングの番号、`tailscale serve` �
 
 | 案 | 形 |
 | --- | --- |
-| B（既定） | 黒い角丸の地に白い A（Altair）と V（Vega）。点の色は Altair が `#46D3EA`、Vega が `#A894FF` |
+| B（既定） | Altair は KsanHub の「生活」の色（深い緑 `#0F6E56`）の角丸の地に、白い線の A と黄色 `#FAC775` の点（2026-12-07 に自作アプリのアイコンの統一に合わせて変えた。前は黒い地に水色の点）。Vega は黒い地に白い V と `#A894FF` の点のまま |
 | A | 天の川をはさんだ二つ星。Altair が金、Vega が青 |
 | C | 明るい地に朱の星と星座の線 |
 
-- 差し色は選んだアイコンの星の色にする（PC は Altair の星、Vega は Vega の星。値は design-system.md）。
+- 差し色は選んだアイコンの星の色にする（PC は Altair の星、Vega は Vega の星。値は design-system.md）。B だけは例外で、アイコンの点を黄色にした 2026-12-07 からも、窓の差し色は水色（`#46D3EA`）のまま（黄色にすると A の金とほとんど同じになるため）。
 - 変わるもの：窓とタスクバーのボタン（起動中）のアイコン、トレイのアイコン、Windows の通知のアイコン（通知の `appLogoOverride` で出す）、Vega の画面の中のアイコン。
 - 変わらないもの：スタートメニュー・デスクトップのショートカットと、タスクバーのピン留め。exe に入っている B のまま（M1 では変えない）。
 - Vega のホーム画面のアイコン：manifest のアイコンを案ごとに別の URL にする。Chrome はアイコンの URL が変わると、アプリの更新として扱い、確かめてから入れ替える（[manifest の更新](https://web.dev/articles/manifest-updates)、[Chrome の更新の扱い](https://developer.chrome.com/blog/improvements-to-web-app-updates)）。すぐ変えたいときは、ホーム画面から消して足し直す。Galaxy の Chrome でいつ入れ替わるかは未確認。

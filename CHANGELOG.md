@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- アプリのアイコン（既定の B）を、KsanHub の自作アプリのアイコンの統一に合わせて「生活」の見た目に描き直した（2026-12-07）。深い緑 `#0F6E56` の角丸の地に、白い線の A と黄色 `#FAC775` の点。窓・タスクバー・トレイ・exe（`src-tauri/icons`）も作り直した。窓の差し色は今までの水色のまま。A・C のアイコンは変えていない。
+
 ### Removed
 
 - スマホの画面（Vega）をやめた（2026-12-07。スマホから使わないため）。ペアリングと端末の鍵・`tailscale serve` の設定と Tailscale のログインの確かめ・Web Push（VAPID・`web-push-native`）・manifest と service worker・Vega のアイコン・下のタブと「その他」の画面・設定の「端末と Vega」を外した。内蔵サーバーは PC の窓の持ち主の鍵だけを受け、`tailscale serve` を通った要求は断る。DB の端末と通知の宛先の表はそのまま残す（読み書きしない）。
