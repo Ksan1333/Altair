@@ -2,12 +2,13 @@
  * Altair・Vega の色と形の決まり（CSS 変数）。値は design-system.md と同じ。
  * 画面ではこの変数だけを使い、色コードを直接書かない。web/src に写して使う。
  *
- * <html> に 5 つの属性を付けて切り替える：
+ * <html> に 6 つの属性を付けて切り替える：
  *   data-style   = "sky"（早見盤・既定） | "simple"（シンプル）
  *   data-theme   = "dark" | "light"（設定が「Windows／端末に合わせる」なら prefers-color-scheme から決める）
  *   data-surface = "altair"（PC の窓） | "vega"（スマホ）
  *   data-icon    = "B"（既定） | "A" | "C"
  *   data-palette = "sky"（今の夜空・昼の空。既定） | "chart"（昼の星図） | "blueprint"（青焼きの星図）
+ *   data-accent  = "auto"（色とアイコンで決まる。既定） | "cyan" | "white" | "gold" | "ice"（主なボタンの色。どの色でも選べる）
  */
 
 :root {
@@ -167,9 +168,20 @@
 [data-icon="A"] { --star-altair-on-dark: #F0B65A; --star-altair-on-light: #9A5B0C; --star-vega-on-dark: #8DB8FF; --star-vega-on-light: #2B5CB0; }
 [data-icon="C"] { --star-altair-on-dark: #F07A5A; --star-altair-on-light: #B23E22; --star-vega-on-dark: #F07A5A; --star-vega-on-light: #B23E22; }
 
+/* ---------- 主なボタンの色（2026-12-07 ユーザーの希望「どのテーマでも選べるように」） ----------
+   1 つの色に、暗い地用（--acc-d）・明るい地用（--acc-l）・青焼きの地用（--acc-b）の 3 つを持つ。
+   auto は 3 つを空にして、今まで通り（アイコンの星の色・青焼きは黄色）に戻す。
+   どれも、その地と面の上で文字にしても 4.5:1 以上（design-system.md「主なボタンの色」） */
+:root { --accent-on-blue: #FAC775; }
+[data-accent="auto"] { --acc-d: initial; --acc-l: initial; --acc-b: initial; }
+[data-accent="cyan"] { --acc-d: #46D3EA; --acc-l: #0A7287; --acc-b: #7FE3F2; }
+[data-accent="white"] { --acc-d: #E9EDF5; --acc-l: #141B2D; --acc-b: #F4F8FD; }
+[data-accent="gold"] { --acc-d: #E6CF9A; --acc-l: #7A5C14; --acc-b: #EBD39E; }
+[data-accent="ice"] { --acc-d: #8FB8E8; --acc-l: #2B5CB0; --acc-b: #CFE3FA; }
+
 [data-theme="dark"] {
-  --accent: var(--accent-on-dark);
-  --accent-inverse: var(--accent-on-light); /* 短い知らせ（地が逆の明るさ）の「元に戻す」 */
+  --accent: var(--acc-d, var(--accent-on-dark));
+  --accent-inverse: var(--acc-l, var(--accent-on-light)); /* 短い知らせ（地が逆の明るさ）の「元に戻す」 */
   --star-altair: var(--star-altair-on-dark);
   --star-vega: var(--star-vega-on-dark);
   /* 背景の宇宙の雲（design-system.md「背景の宇宙」。補助の文字がこの上でも 4.5:1 を保つ明るさまで） */
@@ -178,8 +190,8 @@
   color-scheme: dark;
 }
 [data-theme="light"] {
-  --accent: var(--accent-on-light);
-  --accent-inverse: var(--accent-on-dark);
+  --accent: var(--acc-l, var(--accent-on-light));
+  --accent-inverse: var(--acc-d, var(--accent-on-dark));
   --star-altair: var(--star-altair-on-light);
   --star-vega: var(--star-vega-on-light);
   --cosmos-base: #E3EEF9;
@@ -199,7 +211,7 @@
   color-scheme: light;
 }
 /* 早見盤の円盤の上（いつも暗い）で使う差し色 */
-[data-style="sky"] { --accent-disc: var(--accent-on-dark); }
+[data-style="sky"] { --accent-disc: var(--acc-d, var(--accent-on-dark)); }
 
 /* ---------- 色の組（2026-12-07 ユーザーの希望「今のと②③を切り替えられるように」） ----------
    data-palette = "sky"（今の夜空・昼の空。上の値のまま） | "chart"（② 昼の星図） | "blueprint"（③ 青焼きの星図）。
@@ -232,7 +244,7 @@
   --dial-line: #848EA2;
   --dial-zenith: #FFFFFF;
   --dial-horizon: #FFFFFF;
-  --accent-disc: var(--accent-on-light);
+  --accent-disc: var(--acc-l, var(--accent-on-light));
   /* 昼の空のための文字の面は、地と同じ色にして見えなくする */
   --sky-panel: #F5F7FB;
 }
@@ -264,10 +276,10 @@
   --dial-line: #8FB0DA;
   --dial-zenith: #183E72;
   --dial-horizon: #183E72;
-  --accent: #FAC775;
-  --accent-disc: #FAC775;
+  --accent: var(--acc-b, var(--accent-on-blue));
+  --accent-disc: var(--acc-b, var(--accent-on-blue));
   --accent-inverse: #1D4A86;
-  --star-altair: #FAC775;
+  --star-altair: var(--acc-b, var(--accent-on-blue));
   /* 方眼の線（地に 7% の白） */
   --grid-line: rgba(244, 248, 253, 0.07);
 }

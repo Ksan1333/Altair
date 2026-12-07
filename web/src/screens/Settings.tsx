@@ -3,8 +3,9 @@
 // 知らせは別の画面（#/notices。PC はサイドバーの左上のベルから）。
 import { useEffect, useRef, useState, type ComponentType, type FormEvent } from "react";
 import { KeysSettings } from "../components/BlackHole";
+import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toast";
-import { api, type AppIcon, type HomeLook, type Look, type ThemeSetting } from "../lib/api";
+import { api, type AccentSetting, type AppIcon, type HomeLook, type Look, type ThemeSetting } from "../lib/api";
 import { useLive } from "../lib/live";
 import { routeHash, type SettingsSection } from "../lib/route";
 import type { Fact, ModelInfo, Repo } from "../lib/types";
@@ -193,6 +194,14 @@ function LookSettings() {
     { v: "chart", label: "昼の星図", note: "白に近い地に紺の文字。背景の宇宙は出さない" },
     { v: "blueprint", label: "青焼きの星図", note: "青焼きの地に白い線と方眼。差し色は自作アプリ共通の黄色" },
   ];
+  // 主なボタンの色（2026-12-07 ユーザーの希望「どのテーマでも選べるように」。見本はデザインの比べ方と同じ形）
+  const accents: { v: AccentSetting; label: string; note: string }[] = [
+    { v: "auto", label: "色に合わせる", note: "夜空と昼はアイコンの星の色、青焼きは黄色" },
+    { v: "cyan", label: "水色", note: "今までの夜空の色" },
+    { v: "white", label: "星明かり", note: "文字と同じ色。暗い地では白、明るい地では紺で静か" },
+    { v: "gold", label: "星図の金", note: "紺の地に金の、昔の星図の配色" },
+    { v: "ice", label: "氷の青", note: "水色より落ち着いた青" },
+  ];
   return (
     <>
       <section className="section" aria-labelledby="h-home">
@@ -244,6 +253,47 @@ function LookSettings() {
                 {t.label}
                 {t.note && <span className="sub">　{t.note}</span>}
               </span>
+            </label>
+          ))}
+        </div>
+      </section>
+      <section className="section" aria-labelledby="h-accent">
+        <h3 id="h-accent">主なボタンの色</h3>
+        <p className="sub">どの色でも選べます。見本は今の色の地で描いています。承認待ち・今の段階・フォーカスの輪も同じ色になります。</p>
+        <div className="choices accent-choices" role="radiogroup" aria-labelledby="h-accent">
+          {accents.map((a) => (
+            <label key={a.v} className={`choice col accent-sample${look.accent === a.v ? " on" : ""}`} data-accent={a.v}>
+              <span className="choice-top">
+                <input type="radio" name="accent" checked={look.accent === a.v} onChange={() => save({ ...look, accent: a.v })} />
+                <span className="strong">
+                  {a.label}
+                  {a.v === "auto" && <span className="sub"> 既定</span>}
+                </span>
+              </span>
+              <span className="accent-preview" aria-hidden="true">
+                <span className="accent-row">
+                  <span className="btn">
+                    <Icon name="mic" size={14} />
+                    話しかける
+                  </span>
+                  <span className="btn primary">
+                    <Icon name="plus" size={14} />
+                    新しい会話
+                  </span>
+                </span>
+                <span className="accent-card">
+                  <span className="accent-card-head">
+                    承認待ち
+                    <span className="accent-sun" />
+                  </span>
+                  <span>コマンドを実行してよいですか？</span>
+                  <span className="accent-row">
+                    <span className="btn primary">1 回だけ許す</span>
+                    <span className="btn">断る</span>
+                  </span>
+                </span>
+              </span>
+              <span className="sub">{a.note}</span>
             </label>
           ))}
         </div>

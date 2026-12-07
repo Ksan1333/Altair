@@ -4,14 +4,16 @@
 //   data-surface = "altair"（2026-12-07 に Vega をやめたので、いつも PC の窓）
 //   data-icon    = "B" | "A" | "C"
 //   data-palette = "sky"（今の夜空・昼の空） | "chart"（昼の星図。明るい） | "blueprint"（青焼きの星図。暗い）
+//   data-accent  = "auto" | "cyan" | "white" | "gold" | "ice"（主なボタンの色。どの色でも選べる）
 // 正は設定。次に開いたときに最初から同じ見た目で出せるよう、localStorage にも写す。
-import type { AppIcon, HomeLook, Look, ThemeSetting } from "./api";
+import type { AccentSetting, AppIcon, HomeLook, Look, ThemeSetting } from "./api";
 
-export const DEFAULT_LOOK: Look = { home: "sky", icon: "B", theme: "dark", motion: true, sound: true, volume: 80 };
+export const DEFAULT_LOOK: Look = { home: "sky", icon: "B", theme: "dark", accent: "auto", motion: true, sound: true, volume: 80 };
 const KEY = "altair.look";
 const HOMES: HomeLook[] = ["sky", "simple"];
 const ICONS: AppIcon[] = ["B", "A", "C"];
 const THEMES: ThemeSetting[] = ["system", "dark", "light", "chart", "blueprint"];
+export const ACCENTS: AccentSetting[] = ["auto", "cyan", "white", "gold", "ice"];
 
 /** 写しが壊れていても、知らない値は既定に戻して読む */
 export function parseLook(raw: unknown): Look {
@@ -20,6 +22,7 @@ export function parseLook(raw: unknown): Look {
     home: HOMES.includes(v.home as HomeLook) ? (v.home as HomeLook) : DEFAULT_LOOK.home,
     icon: ICONS.includes(v.icon as AppIcon) ? (v.icon as AppIcon) : DEFAULT_LOOK.icon,
     theme: THEMES.includes(v.theme as ThemeSetting) ? (v.theme as ThemeSetting) : DEFAULT_LOOK.theme,
+    accent: ACCENTS.includes(v.accent as AccentSetting) ? (v.accent as AccentSetting) : DEFAULT_LOOK.accent,
     motion: typeof v.motion === "boolean" ? v.motion : DEFAULT_LOOK.motion,
     sound: typeof v.sound === "boolean" ? v.sound : DEFAULT_LOOK.sound,
     volume: typeof v.volume === "number" && Number.isFinite(v.volume) ? Math.round(Math.min(100, Math.max(0, v.volume))) : DEFAULT_LOOK.volume,
@@ -45,6 +48,7 @@ export function lookAttributes(look: Look, systemDark: boolean): Record<string, 
     "data-surface": "altair",
     "data-icon": look.icon,
     "data-palette": resolvePalette(look.theme),
+    "data-accent": look.accent,
   };
 }
 

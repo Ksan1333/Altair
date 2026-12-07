@@ -6,10 +6,14 @@ export type AppIcon = "B" | "A" | "C";
 /** 明るさと色の組。chart（昼の星図）と blueprint（青焼きの星図）は 2026-12-07 に足した */
 export type ThemeSetting = "system" | "dark" | "light" | "chart" | "blueprint";
 
+/** 主なボタンの色。auto は「色」とアイコンで決まる（2026-12-07 に足した） */
+export type AccentSetting = "auto" | "cyan" | "white" | "gold" | "ice";
+
 export interface Look {
   home: HomeLook;
   icon: AppIcon;
   theme: ThemeSetting;
+  accent: AccentSetting;
   /** 背景の宇宙をゆっくり動かすか */
   motion: boolean;
   /** PC の窓が見えている間、宇宙の BGM を小さく流すか（Vega では流さない） */

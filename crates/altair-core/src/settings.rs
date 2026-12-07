@@ -51,6 +51,19 @@ impl Theme {
     }
 }
 
+/// 主なボタンの色（差し色）。Auto は今まで通り「色」とアイコンで決まる（夜空・昼はアイコンの星の色、青焼きは黄色）。
+/// ほかはどの「色」でも同じ色の仲間を使う（2026-12-07 ユーザーの希望）。値は tokens.css の data-accent
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Accent {
+    #[default]
+    Auto,
+    Cyan,
+    White,
+    Gold,
+    Ice,
+}
+
 /// 見た目の設定。PC と Vega で 1 つ（どちらで変えても両方に効く）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -58,6 +71,8 @@ pub struct Look {
     pub home: HomeLook,
     pub icon: AppIcon,
     pub theme: Theme,
+    /// 主なボタンの色（2026-12-07 に足した。前の設定には無いので Auto で読む）
+    pub accent: Accent,
     /// 背景の宇宙（ざらつき・星のまたたき・星図の線）をゆっくり動かすか。止めても 1 枚の絵は残る
     pub motion: bool,
     /// PC の窓が見えている間、宇宙の BGM を小さく流すか（Vega では流さない）
@@ -72,6 +87,7 @@ impl Default for Look {
             home: HomeLook::default(),
             icon: AppIcon::default(),
             theme: Theme::Dark,
+            accent: Accent::Auto,
             motion: true,
             sound: true,
             volume: 80,
@@ -639,6 +655,9 @@ mod tests {
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(json["look"]["home"], "simple");
         assert_eq!(json["look"]["icon"], "C");
+        assert_eq!(json["look"]["accent"], "auto");
+        let gold: Look = serde_json::from_str(r#"{"theme":"blueprint","accent":"gold"}"#).unwrap();
+        assert_eq!((gold.theme, gold.accent), (Theme::Blueprint, Accent::Gold));
 
         std::fs::write(&path, r#"{"look":{"theme":"light"}}"#).unwrap();
         let old = Settings::load(&path).unwrap();

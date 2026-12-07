@@ -5,7 +5,9 @@ describe("見た目", () => {
   it("知らない値は既定に戻して読む", () => {
     expect(parseLook(null)).toEqual(DEFAULT_LOOK);
     expect(parseLook({ home: "simple", icon: "Z", theme: "dark" })).toEqual({ ...DEFAULT_LOOK, home: "simple", theme: "dark" });
-    expect(DEFAULT_LOOK).toEqual({ home: "sky", icon: "B", theme: "dark", motion: true, sound: true, volume: 80 });
+    expect(DEFAULT_LOOK).toEqual({ home: "sky", icon: "B", theme: "dark", accent: "auto", motion: true, sound: true, volume: 80 });
+    expect(parseLook({ accent: "gold" }).accent).toBe("gold");
+    expect(parseLook({ accent: "pink" }).accent).toBe("auto");
     expect(parseLook({ motion: false, sound: "yes", volume: 250 })).toMatchObject({ motion: false, sound: true, volume: 100 });
   });
 
@@ -23,16 +25,18 @@ describe("見た目", () => {
     expect(resolvePalette("blueprint")).toBe("blueprint");
     expect(resolvePalette("system")).toBe("sky");
     expect(parseLook({ theme: "blueprint" }).theme).toBe("blueprint");
-    expect(lookAttributes({ ...DEFAULT_LOOK, theme: "blueprint" }, false)).toMatchObject({ "data-theme": "dark", "data-palette": "blueprint" });
+    expect(lookAttributes({ ...DEFAULT_LOOK, theme: "blueprint" }, false)).toMatchObject({ "data-theme": "dark", "data-palette": "blueprint", "data-accent": "auto" });
+    expect(lookAttributes({ ...DEFAULT_LOOK, theme: "chart", accent: "gold" }, true)).toMatchObject({ "data-theme": "light", "data-accent": "gold" });
   });
 
-  it("tokens.css の 5 つの属性にする", () => {
+  it("tokens.css の 6 つの属性にする", () => {
     expect(lookAttributes({ ...DEFAULT_LOOK, home: "simple", icon: "C", theme: "system" }, false)).toEqual({
       "data-style": "simple",
       "data-theme": "light",
       "data-surface": "altair",
       "data-icon": "C",
       "data-palette": "sky",
+      "data-accent": "auto",
     });
   });
 });

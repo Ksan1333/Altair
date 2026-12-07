@@ -180,6 +180,12 @@ for (const theme of ["chart", "blueprint"]) {
     shots.push({ name: `pc-${theme}-${s}`, vega: false, size: PC, look: { home: "sky", icon: "B", theme }, hash, wait: 1200, eval: eval_ });
   }
 }
+// 主なボタンの色（2026-12-07）：設定の見本と、夜空・青焼きのホームを金で
+for (const theme of ["dark", "light", "chart", "blueprint"]) {
+  shots.push({ name: `pc-accent-look-${theme}`, vega: false, size: PC, look: { home: "sky", icon: "B", theme, accent: "gold" }, hash: "#/settings/look", eval: "document.getElementById('h-accent')?.scrollIntoView({ block: 'start' })", wait: 800 });
+}
+shots.push({ name: "pc-accent-home-gold", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark", accent: "gold" }, hash: "#/", wait: 1200 });
+shots.push({ name: "pc-accent-home-blueprint-white", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "blueprint", accent: "white" }, hash: "#/", wait: 1200 });
 // サイドバーを閉じた形（56px のアイコンの列）・持ち主のメニュー（2026-12-07。Claude の Windows 版の形）
 shots.push({ name: "pc-side-collapsed", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", eval: "document.querySelector('.side-head .side-icon')?.click()", wait: 500 });
 // サイドバーの上のお知らせのベル（読んでいないものがあれば点）と、下の Deneb の行・設定の歯車（2026-12-07）

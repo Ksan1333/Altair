@@ -4064,3 +4064,60 @@ details.more li + li {
 .tool-folder .rows {
   margin-left: var(--space-5);
 }
+
+/* ---------- 設定の「主なボタンの色」の見本（2026-12-07）。見本ごとに data-accent を付け、差し色をその場で決め直す ---------- */
+[data-theme="dark"] .accent-sample {
+  --accent: var(--acc-d, var(--accent-on-dark));
+}
+[data-theme="light"] .accent-sample {
+  --accent: var(--acc-l, var(--accent-on-light));
+}
+[data-palette="blueprint"] .accent-sample {
+  --accent: var(--acc-b, var(--accent-on-blue));
+}
+.accent-choices {
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+}
+.accent-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-surface);
+  background: var(--bg);
+  pointer-events: none;
+  min-width: 0;
+  align-self: stretch;
+}
+.accent-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.accent-preview .btn {
+  padding: 0 var(--space-3);
+}
+.accent-sun {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.accent-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+  font-size: var(--text-caption);
+}
+.accent-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--accent);
+  font-weight: 700;
+}
