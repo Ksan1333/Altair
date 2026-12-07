@@ -10,6 +10,7 @@ export type IconName =
   | "tasks"
   | "spend"
   | "memory"
+  | "kurashi"
   | "settings"
   | "more"
   | "plus"
@@ -37,6 +38,8 @@ const PATHS: Record<IconName, string> = {
   tasks: "M3.5 6l1.5 1.5L7.5 5M3.5 12l1.5 1.5l2.5-2.5M10 6.5h6.5M10 12.5h6.5",
   spend: "M10 2.5a7.5 7.5 0 1 0 0 15a7.5 7.5 0 1 0 0-15M6.8 5.8L10 10l3.2-4.2M10 10v4.5M7 10h6M7 12.3h6",
   memory: "M5 3.5h9.5v13H5a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 5 3.5M7 7h5M7 10h5",
+  // Kurashi（食事・運動の記録）：器とスプーン
+  kurashi: "M3.5 10h11a5.5 5.5 0 0 1-11 0M9 10V8M16.5 4.5v11",
   settings:
     "M10 7a3 3 0 1 0 0 6a3 3 0 1 0 0-6M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4",
   more: "M5 10h.01M10 10h.01M15 10h.01",

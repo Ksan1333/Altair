@@ -3835,3 +3835,33 @@ details.more li + li {
   line-height: 1;
   text-align: center;
 }
+
+/* ---------- Kurashi（2026-12-07 に統合。前の Kurashi の画面を iframe で開く） ---------- */
+.kurashi-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  height: calc(100vh - 32px - 28px);
+  padding: var(--space-4);
+  min-height: 0;
+}
+.kurashi-import {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+}
+.kurashi-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+}

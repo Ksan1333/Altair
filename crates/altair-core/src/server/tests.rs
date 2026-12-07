@@ -1763,3 +1763,47 @@ async fn deneb_のページと落としたファイルの名前() {
     assert_eq!(std::fs::read_to_string(&p).unwrap(), "hello");
     let _ = std::fs::remove_dir_all(p.parent().unwrap());
 }
+
+#[tokio::test]
+async fn kurashi_は持ち主だけが開け_記録と写真をこのpcに書く() {
+    let dir = tempfile::tempdir().unwrap();
+    let st = AppState::new(Store::open_in_memory().unwrap(), Settings::default(), Some(dir.path().join("settings.json")), Some(OWNER.into()));
+    // 鍵のない要求は画面も記録も断る
+    let (s, _, _) = send(&st, LOOPBACK, get("/kurashi/"), Body::empty()).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    // 画面は inline のスクリプトを許す CSP と、同じ場所の iframe だけを許すヘッダーで返す
+    let (s, h, page) = send_raw(&st, LOOPBACK, get("/kurashi/").header(header::COOKIE, owner_cookie()), Body::empty()).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(h["x-frame-options"], "SAMEORIGIN");
+    assert!(h[header::CONTENT_SECURITY_POLICY].to_str().unwrap().contains("'unsafe-inline'"));
+    let page = String::from_utf8(page).unwrap();
+    assert!(page.contains("/api/kurashi/") && !page.contains("fonts.googleapis"));
+    let put = |uri: &str| {
+        Request::builder()
+            .method("PUT")
+            .uri(uri)
+            .header(header::COOKIE, owner_cookie())
+            .header(CSRF_HEADER, "1")
+            .header(header::CONTENT_TYPE, "application/json")
+    };
+    let (s, _, _) = send(&st, LOOPBACK, put("/api/kurashi/days/2026-12-07"), Body::from(r#"{"weight":84.5,"meals":{"lunch":"定食"},"checks":{"lunch":true}}"#)).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, _) = send(&st, LOOPBACK, put("/api/kurashi/days/2026-12-07"), Body::from(r#"{"weight":"重い"}"#)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // 写真（JPEG の頭だけ確かめる）
+    use base64::Engine as _;
+    let mut jpg = vec![0xff, 0xd8];
+    jpg.extend(std::iter::repeat_n(0u8, 200));
+    let body = json!({ "data": base64::engine::general_purpose::STANDARD.encode(&jpg) }).to_string();
+    let (s, _, j) = send(&st, LOOPBACK, put("/api/kurashi/photo/2026-12-07/lunch"), Body::from(body)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(j["key"].as_str().unwrap().starts_with("photos/2026-12-07/lunch-"));
+    let (_, _, j) = send(&st, LOOPBACK, get("/api/kurashi/state").header(header::COOKIE, owner_cookie()), Body::empty()).await;
+    assert_eq!(j["days"]["2026-12-07"]["weight"], 84.5);
+    assert_eq!(j["days"]["2026-12-07"]["meals"]["lunch"], "定食");
+    assert!(j["days"]["2026-12-07"]["photos"]["lunch"].is_string());
+    let (s, _, got) = send_raw(&st, LOOPBACK, get("/api/kurashi/photo/2026-12-07/lunch").header(header::COOKIE, owner_cookie()), Body::empty()).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(got, jpg);
+    assert!(dir.path().join("kurashi").join("data.json").exists());
+}

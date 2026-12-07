@@ -39,6 +39,7 @@ export function SideNav({ current, home, waiting, route, collapsed, setCollapsed
     { key: "apps", label: "アプリ", icon: "apps", route: { name: "apps" } },
     { key: "spend", label: "支出", icon: "spend", route: { name: "spend" } },
     { key: "memory", label: "記憶", icon: "memory", route: { name: "memory" } },
+    { key: "kurashi", label: "Kurashi", icon: "kurashi", route: { name: "kurashi" } },
   ];
   const [searching, setSearching] = useState(false);
   // 読んでいないお知らせの数（お知らせの画面を開くと既読になるので、画面が変わるたびに読み直す）

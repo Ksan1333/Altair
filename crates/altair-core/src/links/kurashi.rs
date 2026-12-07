@@ -1,11 +1,8 @@
-//! Kurashi（持ち主の食事と運動の記録の Web アプリ。AWS）を読む・書く。
-//! 口は Kurashi の `GET /api/state`（全部の記録と設定）と `PUT /api/days/{日付}`（その日をまるごと置き換える）。
-//! URL と合言葉は、体重の道具（`pctools::kurashi_weight`）と同じ鍵を使う。
+//! Kurashi（持ち主の食事と運動の記録）を読む・書く。
+//! 2026-12-07 に AWS の Web アプリから Altair に統合したので、記録は Altair のデータの `kurashi\data.json`（`crate::kurashi`）。
 
-use crate::pctools::{KURASHI_TOKEN_KEY, KURASHI_URL_KEY};
 use crate::server::Shared;
 use serde_json::{Map, Value, json};
-use std::time::Duration;
 
 pub const READ: &str = "kurashi_read";
 pub const UPDATE: &str = "kurashi_update";
@@ -131,44 +128,13 @@ pub async fn run(app: &Shared, name: &str, v: &Value) -> Option<Value> {
     })
 }
 
-struct Conn {
-    client: reqwest::Client,
-    base: String,
-    auth: String,
+fn local(app: &Shared) -> Result<std::path::PathBuf, Value> {
+    app.data_dir().map(|d| crate::kurashi::dir(&d)).ok_or_else(|| json!({ "error": "Altair のデータの場所が分かりません" }))
 }
 
-fn connect(app: &Shared) -> Result<Conn, Value> {
-    let keys = app.keys();
-    let (Some(base), Some(token)) = (
-        keys.read(&crate::keys::target(KURASHI_URL_KEY)),
-        keys.read(&crate::keys::target(KURASHI_TOKEN_KEY)),
-    ) else {
-        return Err(json!({ "error": "Kurashi の URL と合言葉が入っていません（設定の鍵の置き場に入れる）" }));
-    };
-    let base = base.trim().trim_end_matches('/').to_string();
-    if !base.starts_with("https://") {
-        return Err(json!({ "error": "Kurashi の URL は https で始まるものだけ使えます" }));
-    }
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| json!({ "error": e.to_string() }))?;
-    Ok(Conn { client, base, auth: format!("Bearer {}", token.trim()) })
-}
-
-async fn state(c: &Conn) -> Result<Value, Value> {
-    match c.client.get(format!("{}/api/state", c.base)).header("authorization", &c.auth).send().await {
-        Ok(r) if r.status().as_u16() == 401 => Err(json!({ "error": "Kurashi の合言葉が違います（鍵の置き場で入れ直す）" })),
-        Ok(r) if r.status().is_success() => Ok(r.json().await.unwrap_or(Value::Null)),
-        Ok(r) => Err(json!({ "error": format!("Kurashi の記録を読めません（{}）", r.status()) })),
-        Err(_) => Err(json!({ "error": "Kurashi につながりません" })),
-    }
-}
-
-/// 知らせ用：Kurashi の今の記録（URL と合言葉がなければ・読めなければ None）
+/// 知らせ用：Kurashi の今の記録
 pub async fn fetch_state(app: &Shared) -> Option<Value> {
-    let c = connect(app).ok()?;
-    state(&c).await.ok()
+    local(app).ok().map(|d| crate::kurashi::load(&d))
 }
 
 async fn read(app: &Shared, v: &Value) -> Value {
@@ -176,12 +142,8 @@ async fn read(app: &Shared, v: &Value) -> Value {
         Ok(x) => x,
         Err(e) => return json!({ "error": e }),
     };
-    let c = match connect(app) {
-        Ok(c) => c,
-        Err(e) => return e,
-    };
-    match state(&c).await {
-        Ok(s) => summarize(&s, &from, &to),
+    match local(app) {
+        Ok(d) => summarize(&crate::kurashi::load(&d), &from, &to),
         Err(e) => e,
     }
 }
@@ -272,30 +234,18 @@ async fn update(app: &Shared, v: &Value) -> Value {
         Ok(d) => d,
         Err(e) => return json!({ "error": e }),
     };
-    let c = match connect(app) {
-        Ok(c) => c,
+    let dir = match local(app) {
+        Ok(d) => d,
         Err(e) => return e,
     };
-    let s = match state(&c).await {
-        Ok(s) => s,
-        Err(e) => return e,
-    };
+    let s = crate::kurashi::load(&dir);
     let day = match merge_day(s["days"].get(&date), v, crate::now_ms()) {
         Ok(d) => d,
         Err(e) => return json!({ "error": e }),
     };
-    match c
-        .client
-        .put(format!("{}/api/days/{date}", c.base))
-        .header("authorization", &c.auth)
-        .json(&day)
-        .send()
-        .await
-    {
-        Ok(r) if r.status().is_success() => json!({ "ok": true, "date": date, "wrote": describe(v) }),
-        Ok(r) if r.status().as_u16() == 400 => json!({ "error": "Kurashi が記録の形を断りました（長すぎる・数が多すぎるなど）" }),
-        Ok(r) => json!({ "error": format!("Kurashi に書けません（{}）", r.status()) }),
-        Err(_) => json!({ "error": "Kurashi につながりません" }),
+    match crate::kurashi::put_day(&dir, &date, &day, crate::now_ms()) {
+        Ok(()) => json!({ "ok": true, "date": date, "wrote": describe(v) }),
+        Err(e) => json!({ "error": format!("Kurashi に書けません（{e}）") }),
     }
 }
 

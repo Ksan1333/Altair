@@ -31,7 +31,7 @@ pub fn reviewinsight_notice(count_today: Option<i64>, now: i64, from: u8) -> Opt
             "ReviewInsight を開いて入れるか、会話で「今日の実績を〇時間入れて」と頼めます",
             format!("reviewinsight:{}", crate::clock::ymd(now, JST_MS)),
         )
-        .link("#/notices"),
+        .link("#/kurashi"),
     )
 }
 
@@ -95,7 +95,23 @@ pub fn basho_notices(trips: &[Value], now: i64, from: u8) -> Vec<Notice> {
         .collect()
 }
 
-/// 見張りから 1 時間に 1 回呼ぶ（daily::tick の続き）。夜の静かな時間は呼ばれない
+/// Kurashi のリマインドを、時刻を過ぎてからこの長さのうちは出す（見張りは 30 秒ごと。スリープなどで飛んだ分も少し拾う）
+const KURASHI_LOOKBACK_MS: i64 = 15 * 60_000;
+/// Basho を最後に読んだ日（YYYY-MM-DD）
+static BASHO_READ: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// 今日はじめてなら true（日付を覚える）
+fn first_today(last: &std::sync::Mutex<String>, now: i64) -> bool {
+    let today = crate::clock::ymd(now, JST_MS);
+    let mut l = last.lock().unwrap_or_else(|e| e.into_inner());
+    if *l == today {
+        return false;
+    }
+    *l = today;
+    true
+}
+
+/// 見張り（30 秒ごと）から呼ぶ（daily::tick の続き）。夜の静かな時間は呼ばれない
 pub async fn tick(app: &Shared, now: i64) {
     let s = app.settings().notify;
     if is_night(hour_jst(now), s.night_from, s.night_to) {
@@ -112,17 +128,25 @@ pub async fn tick(app: &Shared, now: i64) {
             super::daily::send_calling(app, n, now, "今日の ReviewInsight の実績がまだです。ReviewInsight を開きますか？".into(), Some(ask)).await;
         }
     }
-    // Kurashi と Basho はネットにつなぐので、知らせる時刻になってからだけ読む
+    // Kurashi は Altair の中（2026-12-07 に統合）。Kurashi の設定のリマインド（体重・習慣・振り返り・チートデイ・週まとめ）と、夜のまとめ
     if !muted("kurashi")
-        && hour_jst(now) >= s.evening_hour
         && let Some(state) = crate::links::kurashi::fetch_state(app).await
-        && let Some(n) = kurashi_notice(&state, now, s.evening_hour)
     {
-        let speech = format!("Kurashi の今日の記録で、{}。", n.body.split('。').next().unwrap_or_default());
-        super::daily::send_calling(app, n, now, speech, None).await;
+        let st = state["settings"].clone();
+        for r in crate::kurashi::remind::due(&st, &state["days"], now - KURASHI_LOOKBACK_MS, now) {
+            let speech = format!("{}。", r.title);
+            let n = Notice::new("kurashi", r.title, r.body, format!("kurashi-r:{}", r.tag)).link("#/kurashi");
+            super::daily::send_calling(app, n, now, speech, None).await;
+        }
+        if let Some(n) = kurashi_notice(&state, now, s.evening_hour) {
+            let speech = format!("Kurashi の今日の記録で、{}。", n.body.split('。').next().unwrap_or_default());
+            super::daily::send_calling(app, n, now, speech, None).await;
+        }
     }
+    // Basho は AWS にあるので、昼の時刻を過ぎてから 1 日 1 回だけ読む
     if !muted("basho")
         && hour_jst(now) >= s.noon_hour
+        && first_today(&BASHO_READ, now)
         && let Some(trips) = crate::links::basho::trip_list(app).await
     {
         for n in basho_notices(&trips, now, s.noon_hour) {

@@ -34,6 +34,7 @@ pub mod home;
 pub mod keys;
 pub mod links;
 pub mod ksanhub;
+pub mod kurashi;
 pub mod log;
 pub mod look;
 pub mod memory;

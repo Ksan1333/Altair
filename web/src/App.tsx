@@ -15,6 +15,7 @@ import { Approvals as ApprovalsScreen } from "./screens/Approvals";
 import { Chat } from "./screens/Chat";
 import { Home } from "./screens/Home";
 import { MemoryScreen } from "./screens/Memory";
+import { KurashiScreen } from "./screens/Kurashi";
 import { NoticesScreen } from "./screens/Notices";
 import { TechScreen } from "./screens/Tech";
 import { Settings } from "./screens/Settings";
@@ -82,6 +83,7 @@ const SCREEN_NAMES: Record<Route["name"], string> = {
   apps: "アプリ",
   spend: "支出",
   memory: "記憶",
+  kurashi: "Kurashi",
   notices: "お知らせ",
   tech: "技術",
   settings: "設定",
@@ -143,6 +145,8 @@ function Shell() {
         return <Chat id={route.id} />;
       case "memory":
         return <MemoryScreen />;
+      case "kurashi":
+        return <KurashiScreen />;
     }
   })();
 

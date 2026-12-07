@@ -4,6 +4,13 @@
 
 ### Added
 
+- Kurashi（食事・運動の習慣の記録。AWS の Web アプリ）を Altair に統合した（2026-12-07）。左の「Kurashi」で前と同じ画面を開く（内蔵サーバーの `/kurashi/` を iframe で開く。API は `/api/kurashi/…`、PC の窓の持ち主だけ）。
+  - 記録・設定・ガイド・相談・週まとめは Altair のデータの `kurashidata.json`、食事の写真は `kurashiphotos` に置く（`crates/altair-core/src/kurashi`）。
+  - AI レビュー（写真つき）・週まとめ・相談（ガイドの書き換えつき）は Altair の中継で Claude（`claude-haiku-5-5`）に頼む。鍵は Altair の鍵の置き場の Claude、額は Claude の財布に数える。
+  - リマインド（体重・習慣の目安時刻・振り返り・チートデイの前夜・日曜の週まとめ）は、スマホの Web Push の代わりに Altair のお知らせと声で出す（`kurashi/remind.rs`）。
+  - 「AWS の Kurashi から写す」で、鍵の置き場の Kurashi の URL と合言葉を使って AWS の記録と写真を一度だけ写す。AWS の部品は Kurashi のリポジトリの `scripts/teardown-aws.sh` で持ち主が消す。
+  - 会話の道具（kurashi_read・kurashi_update・体重）と夜の声かけも、AWS ではなく手元の記録を読み書きする。
+
 - 自作アプリの声かけを足した（2026-12-07。`notify/apps.rs`）。どれも 1 日 1 回で、PC にいれば声でも呼びかけ、お知らせの設定で種類ごとに止められる。
   - ReviewInsight：平日の 18 時から、今日の実績が 1 件もなければ知らせる（PC 版の DB を読み取り専用で見る）。「はい」で ReviewInsight を開く。
   - Kurashi：夜の日課の時刻（既定 21 時）から、今日の体重とまだの習慣（数値の習慣は除く）を知らせる。
@@ -11,6 +18,7 @@
 
 ### Fixed
 
+- Basho の明日の旅行の声かけが、昼の時刻を過ぎると 30 秒ごとに AWS の Basho を読んでいた。1 日 1 回にした（2026-12-07）。
 - Kurashi に食事を書いても、その食事のチェック（習慣の朝食・昼食・夕食）が付かなかった（2026-12-07）。`kurashi_update` で朝食・昼食・夕食の文を書くと、同じキーのチェックも付ける（「なし」「抜き」などと undone に入れた食事は付けない。間食は習慣がないので付けない）。
 
 ## [0.6.0] - 2026-12-07

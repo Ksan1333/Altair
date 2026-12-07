@@ -9,6 +9,7 @@ export type Route =
   | { name: "spend" }
   | { name: "apps" }
   | { name: "memory" }
+  | { name: "kurashi" }
   | { name: "settings"; section?: SettingsSection }
   | { name: "notices" }
   | { name: "tech" }
@@ -18,7 +19,7 @@ export type SettingsSection = "look" | "voice" | "agent" | "models" | "tools" | 
 const SECTIONS: SettingsSection[] = ["look", "voice", "agent", "models", "tools", "keys", "tech", "repos"];
 
 /** ナビの項目（どれを選んだ形にするか） */
-export type NavKey = "home" | "chat" | "work" | "apps" | "spend" | "memory" | "tech" | "notices" | "settings";
+export type NavKey = "home" | "chat" | "work" | "apps" | "spend" | "memory" | "kurashi" | "tech" | "notices" | "settings";
 
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
@@ -28,6 +29,7 @@ export function parseRoute(hash: string): Route {
     case "spend":
     case "apps":
     case "memory":
+    case "kurashi":
     case "notices":
     case "tech":
     case "approvals":
