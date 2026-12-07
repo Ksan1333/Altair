@@ -77,6 +77,18 @@ pub const KEY_SLOTS: &[KeySlot] = &[
         url: "",
     },
     KeySlot {
+        name: "basho-url",
+        label: "Basho の API の URL",
+        hint: "会話で旅行の予定を読み書きするのに使う。Basho を配置したときに出た API の URL（https://…amazonaws.com など）を貼る。そのあと Basho の設定の「端末を足す」でコードを出し、会話で「Basho に登録して、コードは …」と頼む",
+        url: "",
+    },
+    KeySlot {
+        name: "basho-device",
+        label: "Basho の端末の合言葉",
+        hint: "会話で Basho に登録すると自動で入る（手で入れなくてよい）。Basho の旅行を読み書きできるので、鍵と同じに扱う",
+        url: "",
+    },
+    KeySlot {
         name: "work-user",
         label: "作業用ユーザーの合言葉",
         hint: "作業用の Windows ユーザー（altair-work）のパスワード。OpenCode をそのユーザーで起こすときに使う",

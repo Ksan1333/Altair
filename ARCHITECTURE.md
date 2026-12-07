@@ -20,7 +20,7 @@
 | OpenCode の起こし方・権限 | `crates/altair-core/src/opencode/`（`config.rs` が規則、`env.rs` が環境変数、`check.rs` が確認のコマンド） |
 | モデルへの中継・お金 | `crates/altair-core/src/relay/mod.rs`（鍵を付けて送り、数えて止める）、`pricing.rs`、`wallet.rs` |
 | どのモデルを使うか | `crates/altair-core/src/ai/router.rs`（決定論で選ぶ）と `ai/capability.rs`（能力の表） |
-| 文字の会話と道具 | `chat.rs`（中継に直接頼む）→ `tools.rs`（道具の一覧と確認）→ `pctools.rs`・`work/assist.rs` など |
+| 文字の会話と道具 | `chat.rs`（中継に直接頼む）→ `tools.rs`（道具の一覧と確認）→ `pctools.rs`・`links/`（ほかのアプリ：Kurashi・ReviewInsight・Basho・MediaShelf・InstaVault・Kiln）・`work/assist.rs` など |
 | 声 | `crates/altair-core/src/voice/`（`flow.rs` が流れ）、録音と再生は `src-tauri/src/voice.rs` |
 | 記憶 | `memory.rs`（候補作り・FTS で探す）、表は `db/memories.rs` |
 | 先回りの知らせ | `notify.rs`（決める）・`notify/ahead.rs`（見張り）・`notify/daily.rs`（昼・夜・バックアップの声かけ） |

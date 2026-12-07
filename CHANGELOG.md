@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- 会話から持ち主のほかのアプリとやりとりする道具を足した（2026-12-07。`links/`）。どれも書く・動かすときは確認を出す。
+  - Kurashi：kurashi_read（期間の体重・習慣・食事・運動・メモ・TODO を読む）と kurashi_update（その日の記録に渡した項目だけを足す）。
+  - ReviewInsight：reviewinsight_read（期間の作業時間・指摘の数と最近の記録・プロジェクトの一覧）と reviewinsight_add_work（実績を 1 件足す。PC 版を閉じているときだけ。開いたまま書くとアプリの保存で消えるため）。
+  - Basho：basho_pair（Basho で出したコードで Altair をオーナーの端末として登録し、合言葉を資格情報マネージャーの altair.basho-device に置く）・basho_read（旅行の一覧と、日ごとの予定・行きたい所・訪ねた所・旅メモ・支出の合計）・basho_add（予定・行きたい所・旅メモを足す）。鍵の置き場に「Basho の API の URL」を足した。
+  - MediaShelf：mediashelf_status（毎夜の取り込みを今日したか・待っているダウンロード・まだ確かめていない新着の候補）。夜の日課の声かけは、今日もう取り込んでいれば出さない。
+  - InstaVault：instavault_sync（`--auto-sync` で起こして新着を保存する）。
+  - Kiln：kiln_fire（プロンプトを焼成の予約に足す。モデル・大きさなどは最後に焼いた画像の条件を使う）。バックアップは今ある app_status・app_backup で見て取る。
+
 ## [0.5.0] - 2026-12-07
 
 ### Added

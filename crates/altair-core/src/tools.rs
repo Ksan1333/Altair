@@ -167,7 +167,8 @@ pub fn catalog() -> Vec<ToolDef> {
         },
     ];
     // PC・ファイル・GitHub・天気・予定の道具（T5）。どれも個人に触れ、結果がモデルに渡るので「外へ出る」
-    for (name, summary, confirm, spec) in crate::pctools::specs() {
+    // PC・ファイル・GitHub・天気・予定の道具（T5）と、ほかのアプリとやりとりする道具（links。2026-12-07）
+    for (name, summary, confirm, spec) in crate::pctools::specs().into_iter().chain(crate::links::specs()) {
         out.push(ToolDef {
             name,
             summary,
@@ -476,6 +477,7 @@ fn confirm_summary(name: &str, arguments: &str) -> String {
         APP_OPEN => format!("アプリを開く：{}", v["id"].as_str().unwrap_or_default()),
         APP_BACKUP => format!("KsanHub でバックアップを取る：{}", v["id"].as_str().unwrap_or_default()),
         _ => crate::pctools::confirm_summary(name, &v)
+            .or_else(|| crate::links::confirm_summary(name, &v))
             .unwrap_or_else(|| format!("{name} を実行します")),
     }
 }
@@ -612,6 +614,12 @@ async fn execute(
                 crate::notify::send(&app2, n, crate::now_ms()).await;
             });
             json!({ "scheduled": true, "minutes": minutes }).to_string()
+        }
+        _ if crate::links::specs().iter().any(|(n, ..)| *n == name) => {
+            crate::links::run(app, name, &v)
+                .await
+                .unwrap_or(Value::Null)
+                .to_string()
         }
         _ if crate::pctools::specs().iter().any(|(n, ..)| *n == name) => {
             crate::pctools::run(app, name, &v)

@@ -1041,6 +1041,8 @@ async fn 鍵は持ち主だけが入れて消せ_中身は返さない() {
             "calendar-ics",
             "kurashi-url",
             "kurashi-token",
+            "basho-url",
+            "basho-device",
             "work-user"
         ]
     );

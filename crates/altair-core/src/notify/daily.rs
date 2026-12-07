@@ -172,6 +172,12 @@ pub async fn tick(app: &Shared, now: i64, waiting: usize) {
     if !muted("routine")
         && let Some(n) = routine_notice(now, s.evening_hour, s.night_from, s.night_to)
         && has_mediashelf(&home)
+        // 今日もう取り込んでいれば聞かない（MediaShelf の collect.db を読み取り専用で見る）
+        && crate::links::pcapps::mediashelf(
+            &crate::home::ksan_home(&home).join("MediaShelf").join("collect.db"),
+            now,
+        )["doneToday"]
+            != serde_json::Value::Bool(true)
     {
         send(app, n, now).await;
     }

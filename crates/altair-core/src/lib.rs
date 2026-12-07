@@ -32,6 +32,7 @@ pub mod git;
 pub mod github;
 pub mod home;
 pub mod keys;
+pub mod links;
 pub mod ksanhub;
 pub mod log;
 pub mod look;
