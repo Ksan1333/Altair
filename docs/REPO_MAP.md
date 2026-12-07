@@ -5,7 +5,7 @@
 
 ## .claude/skills/build-ui
 
-- `SKILL.md`: 画面を作る・直す（Altair・Vega）
+- `SKILL.md`: 画面を作る・直す（Altair）
 
 ## (直下)
 
@@ -39,7 +39,7 @@
 - `github.rs`: GhRepo, valid_full_name, parse_list, GhFile, Compare, valid_sha, full_name_from_remote, compare_page, parse_compare, compare, clone_dest, gh, list, clone, origin
 - `home.rs`: ksan_home, data_dir, work_root, common_rules
 - `keys.rs`: KeySlot, slot, target, validate, KeyStore, read, write, delete, has, CredentialStore, MemoryStore, SharedKeys, default_store
-- `ksanhub.rs`: RawApp, RawCatalog, CatalogApp, catalog_path, expand, LaunchTarget, launch_target, url_is_safe, env_vars, open_target, list, vars, cmd_
+- `ksanhub.rs`: RawApp, RawCatalog, CatalogApp, catalog_path, status, hub_exe, expand, LaunchTarget, launch_target, url_is_safe, env_vars, open_target, list, vars, cmd_
 - `lib.rs`: now_ms, new_id
 - `log.rs`: is_word_byte, is_uuid, is_git_sha, looks_secret, redact, RedactWriter, write, flush, Redacting, Writer, make_writer, prune, init
 - `look.rs`: caption_colors, token
@@ -54,9 +54,8 @@
 - `search.rs`: Hit, Found, tool_spec, query_of, search, parse, tool_result, tool_result_numbered, sources_footer, sources_footer_with
 - `selfupdate.rs`: Status, busy, clone_dir, is_altair_clone, refuse_reason, newest_installer, helper_script, tail, stash_command_line, stash_note, with_stash_note, stash_note_path, save_stash_note, load_stash_note, clear_stash_note, set, fail, run, head, start, flow, altair_, stash_
 - `settings.rs`: HomeLook, AppIcon, Theme, Look, default, clamped, Budget, Fallback, FreeCloud, ClaudeWallet, WalletProposal, Notify, Snooze, Voice, Step, Steps, TempRepo, Tools, Settings, load, save
-- `tailscale.rs`: cli, TsStatus, parse_status, ServeState, parse_serve, serve_command, run, status, serve_status, serve_on, refresh_login, watch_login
 - `title.rs`: prompt_for, clean, auto, spawn
-- `tools.rs`: ToolDef, catalog, ask_spec, parse_ask, ask, memory_add_spec, tasks_spec, spend_spec, apps_spec, app_open_spec, remind_spec, specs, run, confirm, confirm_summary, execute, env_vars
+- `tools.rs`: ToolDef, catalog, ask_spec, parse_ask, ask, memory_add_spec, tasks_spec, spend_spec, apps_spec, app_status_spec, app_backup_spec, app_open_spec, remind_spec, specs, run, confirm, confirm_summary, execute, env_vars
 - `upload.rs`: Kind, sniff, pdf_text, clean_name, marker, parts, plain
 - `wallet.rs`: month_key, next_month, months_from, ledger, pace, Status, start_of, status, mark_started, plan_gate, call_cap, call_gate, reason_text, Effect, rate_of, effects, propose, monthly, decide
 - `work.rs`: EditRequest, Extra, WorkError, slug, short_id, external_provider, cut_text, worktree_of, git_dir_of, checked_source, source_repo, system_text, read_common_rules, start_edit, start_edit_with, paths_in, wrong_repo, vague_goal, plan_needed, needs_plan, launch, prepare_and_prompt, prepare_env, env_failed …ほか 15
@@ -77,7 +76,7 @@
 ## crates/altair-core/src/notify
 
 - `ahead.rs`: CloneState, times, inspect, days_ago, release_notice, tidy_notice, open_todo, due_notices, Morning, line, speech, gather, tick, scan_clones, morning, speak_morning, git, repo, todo
-- `push.rs`: b64, vapid, public_key, check_keys, payload, build, to_all
+- `daily.rs`: noon_notice, routine_notice, backup_notice, backup_state_path, last_backup_ms, iso_ms, has_mediashelf, tick, jst, task
 
 ## crates/altair-core/src/opencode
 
@@ -95,7 +94,7 @@
 
 ## crates/altair-core/src/server
 
-`api.rs` `approvals.rs` `artifacts.rs` `auth.rs` `chat.rs` `deneb.rs` `error.rs` `keys.rs` `ksanhub.rs` `live.rs` `memories.rs` `mod.rs` `models.rs` `notices.rs` `pairing.rs` `repos.rs` `spend.rs` `steps.rs` `tasks.rs` `tools.rs` `update.rs` `voice.rs` `web.rs` `window.rs`
+`api.rs` `approvals.rs` `artifacts.rs` `auth.rs` `chat.rs` `deneb.rs` `error.rs` `keys.rs` `ksanhub.rs` `live.rs` `memories.rs` `mod.rs` `models.rs` `notices.rs` `repos.rs` `spend.rs` `steps.rs` `tasks.rs` `tools.rs` `update.rs` `voice.rs` `web.rs` `window.rs`
 
 ## crates/altair-core/src/voice
 
@@ -147,7 +146,7 @@
 
 ## crates/deneb-host/src/app
 
-`dispatch.rs`
+- `dispatch.rs`: arg, ok, bytes, invoke
 
 ## docs
 
@@ -260,19 +259,15 @@
 
 ## web/deneb/src/components
 
-`AgentSteps.tsx` `AppLogo.tsx` `Attachments.tsx` `Icon.tsx` `Markdown.tsx` `MarkdownView.tsx` `Menu.tsx` `MessageView.tsx` `Modal.tsx` `ModelSpec.tsx` `NavRail.tsx` `OllamaSetup.tsx` `Page.tsx` `SideNav.tsx` `Sidebar.tsx` `SidebarResizer.tsx` `StarMap.tsx` `StatusBar.tsx` `TitleBar.tsx`
+`AgentSteps.tsx` `AppLogo.tsx` `Attachments.tsx` `Icon.tsx` `Markdown.tsx` `MarkdownView.tsx` `Menu.tsx` `MessageView.tsx` `Modal.tsx` `ModelSpec.tsx` `NavRail.tsx` `OllamaSetup.tsx` `Page.tsx` `SideNav.tsx` `Sidebar.tsx` `SidebarResizer.tsx` `StatusBar.tsx` `TitleBar.tsx`
 
 ## web/deneb/src/lib
 
-`agent.ts` `api.ts` `attach.ts` `dateGroups.ts` `look.ts` `memory.ts` `modelSpec.ts` `pdf.ts` `starmap.ts` `text.ts`
+`agent.ts` `api.ts` `attach.ts` `dateGroups.ts` `look.ts` `memory.ts` `modelSpec.ts` `pdf.ts` `text.ts`
 
 ## web/deneb/src/screens
 
 `BenchScreen.tsx` `ChatScreen.tsx` `CompareScreen.tsx` `MemoryScreen.tsx` `ModelsScreen.tsx` `PresetsScreen.tsx` `SettingsScreen.tsx`
-
-## web/public
-
-- `sw.js`
 
 ## web/src
 
@@ -298,9 +293,10 @@
 - `Modal.tsx`: Modal
 - `ModelPicker.tsx`: ModelPicker
 - `MultiRepoPicker.tsx`: strictest, MultiRepoPicker
-- `Nav.tsx`: homeItem, useSideCollapsed, SideNav, BottomTabs
+- `Nav.tsx`: homeItem, useSideCollapsed, SideNav
 - `PlanCard.tsx`: message, PlanCard, StuckCard, MergeCard, QueuedCard, LimitCard, CheckStuckCard, StuckQuestion
 - `QuestionCard.tsx`: QuestionCard
+- `ScrollGrip.tsx`: ScrollGrip
 - `SideList.tsx`: CONVERSATIONS_CHANGED, conversationsChanged, mergeEntries, selectedOf, shortStatus, SideList
 - `Stage.tsx`: Stage, StageNames
 - `StatusBar.tsx`: StatusBar
@@ -319,9 +315,10 @@
 - `chat.ts`: Conversation, ChatMessage, ChatEvent, parseSse, say, dayGroups, Attached, IMAGE_MAX, PDF_MAX, binaryKind, toBase64, imageParts, FILES_MAX, FILE_MAX, isTextFile, FilePart, fileParts, ExportMessage, toMarkdown, SearchResult, SOURCES_HEAD, splitSources
 - `cosmos.ts`: Star, Floater, Needle, Streak, seeded, makeStars, makeFloaters, makeNeedles, makeStreaks, valueNoise, needleAngle, twinkle, sparkle, floaterAt, chartGeometry, moonGeometry, CRATERS, CHART_PERIOD_S, cloudDensity, SkyCenter, daySkyGeometry, dayChartGeometry, hexRgb, readColors …ほか 4
 - `format.ts`: yen, percent, clock, ago, duration, greeting, jst, deepseekPeak, deepseekBand, whenLabel, statusLabel, stageOf, isWaiting, approvalQuestion, approvalDetail, tokens
+- `grip.ts`: GRIP_MIN, gripGeometry
 - `live.tsx`: Live, useLive, LiveProvider, visibleApprovals, WAITING, waitingTasks, waitingCount, RUNNING, STOPPABLE, RESUMABLE_WHY
 - `liveFrame.ts`: LiveFrame, parseLiveFrame
-- `look.ts`: Surface, DEFAULT_LOOK, parseLook, resolveTheme, surfaceFromCookie, lookAttributes, systemDark, savedLook, applyLook, watchSystemTheme
+- `look.ts`: DEFAULT_LOOK, parseLook, resolveTheme, lookAttributes, systemDark, savedLook, applyLook, watchSystemTheme
 - `markdown.ts`: Block, Inline, parseBlocks, parseInline, dedent
 - `models.ts`: MODEL_SWITCHABLE, ModelChoice, localTaskChoices
 - `mouth.ts`: Raster, MouthSpec, MouthFrame, MOUTHS, mouthLine, mouthFrame, mouthFrames, pickMouth
@@ -330,30 +327,29 @@
 - `shots.ts`: ShotGroup, groupShots
 - `siren.ts`: D_AEOLIAN, midiToHz, diatonicShift, Vowel, VOWELS, Phrase, PHRASES, SONG, BEAT_S, CANON_DELAY, songBeats, Voice, Siren
 - `sky.ts`: hash01, orbitRadii, orbitPeriod, DoneTask, ConstellationStar, Constellation, constellations, DONE_DAYS
-- `split.ts`: SplitPart, SplitSnapshot, SplitInput, set, subscribe, useSplit, splitSnapshot, SPLIT_MIN_CHARS, shouldSplit, TITLE_MAX_CHARS, titleFromGoal, runSplit, editParts, clearSplit
+- `split.ts`: SplitPart, SPLIT_MIN_CHARS, shouldSplit, TITLE_MAX_CHARS, titleFromGoal
 - `types.ts`: Task, TalkEntry, TaskEvent, ChangedFile, TaskShotInfo, TaskDetail, Fact, ModelInfo, Approval, AgentStatus, Spend, ClaudeWallet, ClaudeEffect, Device, TailscaleInfo, Repo
 - `useData.ts`: Data, useData
 - `voice.ts`: VoiceSettings, VoiceProposal, VoiceTiming, VoiceStatus, VoiceState, VoiceSnapshot, seconds, creditOf, set, subscribe, useVoice, voiceSnapshot, pcListen, focusConversation, stopSpeaking, warmVoice, saveVoiceSettings, previewVoice, playPreview, answerProposal, STATE_LABEL
+- `workDraft.ts`: WorkDraft, WORK_DRAFT, setWorkDraft, takeWorkDraft
 
 ## web/src/screens
 
 - `Approvals.tsx`: WaitingTask, Approvals
 - `Apps.tsx`: note, Apps
-- `Chat.tsx`: localLabel, modelLabel, Chat, Thread, FoundImages, MessageBody, TextBody, MemoryLine, ProposalCard
+- `Chat.tsx`: localLabel, modelLabel, Chat, useWide, Thread, FoundImages, MessageBody, TextBody, MemoryLine, ProposalCard
 - `Home.tsx`: summary, Home, Approvals, HeadActions, SimpleHome, VoiceLine, hourOf, polar, arc, bgStars, cut, labelBox, fits, findSpot, placeOthers, dialSize, useWindowSize, SkyDial, Sun, useSkyCenter, WakeRipple, SkyHome
 - `Memory.tsx`: MemoryKind, Memory, KIND_LABEL, memoryNote, MemoryScreen
-- `More.tsx`: More
-- `Notices.tsx`: NoticeItem, NotifySettings, message, RecentNotices, useMuteKind, useAnswerNotice, NoticeRows, keyBytes, PushSetting, NoticesScreen, NoticeSettings
-- `Pair.tsx`: Pair
+- `Notices.tsx`: NoticeItem, NotifySettings, message, RecentNotices, useMuteKind, useAnswerNotice, NoticeRows, NoticesScreen, NoticeSettings
 - `ReleaseSettings.tsx`: RELEASE_STEPS, ReleaseSettings
-- `Settings.tsx`: Settings, LookSettings, DeviceSettings, PairingCode, TailscaleBox, RepoManager, EditRepo, AddRepo, AgentSettings, toolText, ModelSettings, ToolsSettings, ToolConfigForm
+- `Settings.tsx`: Settings, RepoSettings, TechSettings, LookSettings, RepoManager, EditRepo, AddRepo, AgentSettings, toolText, ModelSettings, ToolsSettings, ToolConfigForm
 - `Spend.tsx`: todayKey, SpendSummary, Spend, AddSubscription, WalletSection
 - `StepsSettings.tsx`: Step, Steps, AskFirstSetting, STAGES, moveStep, toggleRepoOff, StepsSettings
 - `Tech.tsx`: Arch, TechScreen
 - `UpdateSettings.tsx`: UpdateSettings
 - `VoiceSettings.tsx`: VoiceSettingsView
-- `Work.tsx`: requestNewWork, MODELS, CLAUDE_OK, AGY_OK, taskMenu, WorkRows, LinesCell, scaleText, MergeAll, useWideSplit, Work, NewWork
+- `Work.tsx`: requestNewWork, MODELS, CLAUDE_OK, AGY_OK, taskMenu, WorkRows, LinesCell, MergeAll, Work
 - `WorkDetail.tsx`: WorkDetail, stageTimes, Request, Meter, Files, FileRow, parseDiff, Diff
 
-テストのファイル 48 個は省いた。
-大きさの上限（24000 バイト）のため、115 ファイルは名前を省いた。
+テストのファイル 49 個は省いた。
+大きさの上限（24000 バイト）のため、111 ファイルは名前を省いた。

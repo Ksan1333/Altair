@@ -1,6 +1,9 @@
 //! 内蔵サーバーのテスト（誰からの要求を受けるか・ヘッダー・画面の道・本物のソケット）
 
-use super::auth::{self, CSRF_HEADER, OWNER_COOKIE, TOKEN_COOKIE, TS_LOGIN_HEADER};
+/// 2026-12-07 にやめた端末（Vega）の鍵の Cookie。今は持ち主でない要求として断られることを確かめるのに使う
+const TOKEN_COOKIE: &str = "altair_token";
+
+use super::auth::{self, CSRF_HEADER, OWNER_COOKIE, TS_LOGIN_HEADER};
 use super::*;
 use crate::settings::{AppIcon, HomeLook, Look, Theme};
 use axum::body::Body;
@@ -139,85 +142,6 @@ async fn 窓の鍵を持って来たら持ち主() {
 }
 
 #[tokio::test]
-async fn tailscale_serve_を通った要求は_窓の鍵を持っていても持ち主にしない() {
-    let st = state();
-    st.set_tailscale_login(Some(LOGIN.into()));
-    let b = get("/api/me")
-        .header(header::COOKIE, owner_cookie())
-        .header(TS_LOGIN_HEADER, LOGIN);
-    let (s, _, _) = send(&st, LOOPBACK, b, Body::empty()).await;
-    assert_eq!(s, StatusCode::UNAUTHORIZED);
-}
-
-#[tokio::test]
-async fn tailscale_のログインが自分でなければ断る() {
-    let st = state();
-    // 自分のログインがまだ分からないうちは、Serve からの要求をすべて断る
-    let (s, _, _) = send(
-        &st,
-        LOOPBACK,
-        get("/api/ping").header(TS_LOGIN_HEADER, LOGIN),
-        Body::empty(),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-
-    st.set_tailscale_login(Some(LOGIN.into()));
-    let (s, _, _) = send(
-        &st,
-        LOOPBACK,
-        get("/api/ping").header(TS_LOGIN_HEADER, "other@example.com"),
-        Body::empty(),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    // 大文字と小文字の違いは同じとみなす
-    let (s, _, _) = send(
-        &st,
-        LOOPBACK,
-        get("/api/ping").header(TS_LOGIN_HEADER, "Someone@Example.com"),
-        Body::empty(),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-}
-
-#[tokio::test]
-async fn ペアリングした端末の鍵で使え_解除したらすぐ使えない() {
-    let st = state();
-    st.set_tailscale_login(Some(LOGIN.into()));
-    let token = auth::new_secret();
-    let id = st
-        .store
-        .add_device("[端末名]", &auth::hash_secret(&token))
-        .unwrap();
-
-    let by_cookie = get("/api/me")
-        .header(header::COOKIE, format!("{TOKEN_COOKIE}={token}"))
-        .header(TS_LOGIN_HEADER, LOGIN);
-    let (s, _, j) = send(&st, LOOPBACK, by_cookie, Body::empty()).await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(
-        (j["owner"].clone(), j["deviceName"].clone()),
-        (json!(false), json!("[端末名]"))
-    );
-    assert!(st.store.devices().unwrap()[0].last_used_ms.is_some());
-
-    let by_bearer = get("/api/me")
-        .header(header::AUTHORIZATION, format!("Bearer {token}"))
-        .header(TS_LOGIN_HEADER, LOGIN);
-    let (s, _, _) = send(&st, LOOPBACK, by_bearer, Body::empty()).await;
-    assert_eq!(s, StatusCode::OK);
-
-    st.store.remove_device(id).unwrap();
-    let again = get("/api/me")
-        .header(header::COOKIE, format!("{TOKEN_COOKIE}={token}"))
-        .header(TS_LOGIN_HEADER, LOGIN);
-    let (s, _, _) = send(&st, LOOPBACK, again, Body::empty()).await;
-    assert_eq!(s, StatusCode::UNAUTHORIZED);
-}
-
-#[tokio::test]
 async fn 状態を変える呼び出しは_x_altair_のヘッダーが要る() {
     let st = state();
     let look = json!({ "home": "simple", "icon": "C", "theme": "dark" }).to_string();
@@ -295,7 +219,6 @@ async fn モデルの設定でゼロ円だけの切り替えを保存する() {
         Some(path.clone()),
         Some(OWNER.into()),
     );
-    st.set_tailscale_login(Some(LOGIN.into()));
     let token = auth::new_secret();
     st.store
         .add_device("[端末名]", &auth::hash_secret(&token))
@@ -678,9 +601,8 @@ fn json_req(method: &str, uri: &str, cookie: &str) -> axum::http::request::Build
 }
 
 #[tokio::test]
-async fn リポジトリの登録はpcの窓からだけで_vegaからは見るだけ() {
+async fn リポジトリの登録はpcの窓からだけ() {
     let st = state();
-    st.set_tailscale_login(Some(LOGIN.into()));
     let dir = tempfile::tempdir().unwrap();
     let repo = crate::git::tests::sample_repo(dir.path());
     let token = auth::new_secret();
@@ -743,8 +665,7 @@ async fn リポジトリの登録はpcの窓からだけで_vegaからは見る�
         &st,
         LOOPBACK,
         get("/api/repos")
-            .header(header::COOKIE, &device)
-            .header(TS_LOGIN_HEADER, LOGIN),
+            .header(header::COOKIE, owner_cookie()),
         Body::empty(),
     )
     .await;
@@ -970,7 +891,6 @@ async fn 自分のtodoは足して変えて消せ_作業はローカルだけの
 #[tokio::test]
 async fn 窓の操作はpcの窓からだけ_窓の側に渡す() {
     let st = state();
-    st.set_tailscale_login(Some(LOGIN.into()));
     let body = || Body::from(json!({ "action": "toggle-maximize" }).to_string());
     let (s, _, _) = send(
         &st,
@@ -1011,15 +931,14 @@ async fn 窓の操作はpcの窓からだけ_窓の側に渡す() {
 }
 
 #[tokio::test]
-async fn 会話はvegaからも使え_始まりと終わりを流して記録する() {
+async fn 会話は始まりと終わりを流して記録する() {
     let st = state();
-    st.set_tailscale_login(Some(LOGIN.into()));
     let token = auth::new_secret();
     st.store
         .add_device("[端末名]", &auth::hash_secret(&token))
         .unwrap();
     let vega = |m: &str, uri: &str| {
-        json_req(m, uri, &format!("{TOKEN_COOKIE}={token}")).header(TS_LOGIN_HEADER, LOGIN)
+        json_req(m, uri, &owner_cookie())
     };
     // 中継のない状態で話す（返事は理由つきの失敗になる）。流れは start → done の順
     let mut r = vega("POST", "/api/chat")
@@ -1050,7 +969,7 @@ async fn 会話はvegaからも使え_始まりと終わりを流して記録す
         ["start", "done"]
     );
     assert_eq!(events[0]["conversation"]["title"], "はじめまして");
-    assert_eq!(events[0]["conversation"]["origin"], "vega");
+    assert_eq!(events[0]["conversation"]["origin"], "pc");
     assert_eq!(events[1]["message"]["status"], "error");
     let id = events[0]["conversation"]["id"]
         .as_str()
@@ -1096,262 +1015,6 @@ async fn 会話はvegaからも使え_始まりと終わりを流して記録す
     assert!(st.store.conversations(10).unwrap().is_empty());
 }
 
-#[tokio::test]
-async fn manifestのアイコンは今の案のurlになる() {
-    let st = state();
-    st.set_tailscale_login(Some(LOGIN.into()));
-    let req = || get("/manifest.webmanifest").header(TS_LOGIN_HEADER, LOGIN);
-    let (s, h, j) = send(&st, LOOPBACK, req(), Body::empty()).await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(
-        h.get(header::CONTENT_TYPE).unwrap(),
-        "application/manifest+json"
-    );
-    assert_eq!(
-        (j["display"].clone(), j["start_url"].clone()),
-        (json!("standalone"), json!("/"))
-    );
-    assert_eq!(j["icons"][0]["src"], "/icons/vega-b-192.png");
-    st.update_settings(|s| s.look.icon = AppIcon::C).unwrap();
-    let (_, _, j) = send(&st, LOOPBACK, req(), Body::empty()).await;
-    let srcs: Vec<_> = j["icons"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|i| i["src"].as_str().unwrap().to_string())
-        .collect();
-    assert_eq!(srcs, ["/icons/vega-c-192.png", "/icons/vega-c-512.png"]);
-}
-
-/// Vega（tailscale serve を通った要求）からペアリングする
-fn pair_req(code: &str, name: &str) -> (axum::http::request::Builder, Body) {
-    let b = Request::builder()
-        .method("POST")
-        .uri("/api/pair")
-        .header(CSRF_HEADER, "1")
-        .header(TS_LOGIN_HEADER, LOGIN)
-        .header(header::CONTENT_TYPE, "application/json");
-    (
-        b,
-        Body::from(json!({ "code": code, "name": name }).to_string()),
-    )
-}
-
-async fn new_code(st: &Shared) -> String {
-    let (s, _, j) = send(
-        st,
-        LOOPBACK,
-        json_req("POST", "/api/pairing", &owner_cookie()),
-        Body::empty(),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    j["code"].as_str().unwrap().to_string()
-}
-
-fn wrong(code: &str) -> String {
-    format!("{:06}", (code.parse::<u32>().unwrap() + 1) % 1_000_000)
-}
-
-#[tokio::test]
-async fn ペアリングは6桁の番号で1回きり_鍵はhttponlyのcookieで渡しハッシュだけを持つ() {
-    let st = state();
-    st.set_tailscale_login(Some(LOGIN.into()));
-    // 番号を出せるのは PC の窓だけ
-    let (s, _, _) = send(
-        &st,
-        LOOPBACK,
-        Request::builder()
-            .method("POST")
-            .uri("/api/pairing")
-            .header(CSRF_HEADER, "1"),
-        Body::empty(),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    let code = new_code(&st).await;
-    assert_eq!(code.len(), 6);
-
-    let (b, body) = pair_req(&wrong(&code), "[端末名]");
-    let (s, _, j) = send(&st, LOOPBACK, b, body).await;
-    assert_eq!(s, StatusCode::BAD_REQUEST);
-    assert!(
-        j["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("あと 4 回"),
-        "{j}"
-    );
-
-    // tailscale serve を通っていない要求ではペアリングしない
-    let no_ts = Request::builder()
-        .method("POST")
-        .uri("/api/pair")
-        .header(CSRF_HEADER, "1")
-        .header(header::CONTENT_TYPE, "application/json");
-    let (s, _, _) = send(
-        &st,
-        LOOPBACK,
-        no_ts,
-        Body::from(json!({ "code": code, "name": "x" }).to_string()),
-    )
-    .await;
-    assert_eq!(s, StatusCode::BAD_REQUEST);
-
-    let (b, body) = pair_req(&code, " [端末名] ");
-    let (s, h, j) = send(&st, LOOPBACK, b, body).await;
-    assert_eq!(
-        (s, j["name"].clone()),
-        (StatusCode::CREATED, json!("[端末名]"))
-    );
-    let cookie = h
-        .get(header::SET_COOKIE)
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .to_string();
-    for part in ["HttpOnly", "Secure", "SameSite=Strict", "Path=/"] {
-        assert!(cookie.contains(part), "{cookie}");
-    }
-    let token = cookie
-        .split(';')
-        .next()
-        .unwrap()
-        .strip_prefix(&format!("{TOKEN_COOKIE}="))
-        .unwrap()
-        .to_string();
-    assert_eq!(token.len(), 43);
-    // DB には鍵そのものを書かない
-    let stored: String = st
-        .store
-        .conn()
-        .query_row("SELECT token_hash FROM devices", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(stored, auth::hash_secret(&token));
-
-    let me = get("/api/me")
-        .header(header::COOKIE, format!("{TOKEN_COOKIE}={token}"))
-        .header(TS_LOGIN_HEADER, LOGIN);
-    let (s, _, j) = send(&st, LOOPBACK, me, Body::empty()).await;
-    assert_eq!(
-        (s, j["deviceName"].clone()),
-        (StatusCode::OK, json!("[端末名]"))
-    );
-
-    // 1 回きり
-    let (b, body) = pair_req(&code, "[端末名 2]");
-    assert_eq!(
-        send(&st, LOOPBACK, b, body).await.0,
-        StatusCode::BAD_REQUEST
-    );
-    assert_eq!(st.store.devices().unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn 番号を5回間違えるか期限が切れたら使えない() {
-    let st = state();
-    st.set_tailscale_login(Some(LOGIN.into()));
-    let code = new_code(&st).await;
-    for _ in 0..5 {
-        let (b, body) = pair_req(&wrong(&code), "x");
-        assert_eq!(
-            send(&st, LOOPBACK, b, body).await.0,
-            StatusCode::BAD_REQUEST
-        );
-    }
-    let (b, body) = pair_req(&code, "x");
-    let (s, _, j) = send(&st, LOOPBACK, b, body).await;
-    assert_eq!(s, StatusCode::BAD_REQUEST);
-    assert!(
-        j["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("番号がありません"),
-        "{j}"
-    );
-
-    *st.pairing.lock().unwrap() = Some(pairing::PairCode::expired("123456"));
-    let (b, body) = pair_req("123456", "x");
-    let (_, _, j) = send(&st, LOOPBACK, b, body).await;
-    assert!(
-        j["error"]["message"].as_str().unwrap().contains("期限"),
-        "{j}"
-    );
-    assert!(st.store.devices().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn 端末の解除はpcの窓かその端末自身だけ() {
-    let st = state();
-    st.set_tailscale_login(Some(LOGIN.into()));
-    let (ta, tb) = (auth::new_secret(), auth::new_secret());
-    let a = st
-        .store
-        .add_device("[端末A]", &auth::hash_secret(&ta))
-        .unwrap();
-    let b = st
-        .store
-        .add_device("[端末B]", &auth::hash_secret(&tb))
-        .unwrap();
-    let as_a = |m: &str, uri: &str| {
-        json_req(m, uri, &format!("{TOKEN_COOKIE}={ta}")).header(TS_LOGIN_HEADER, LOGIN)
-    };
-
-    let (_, _, j) = send(&st, LOOPBACK, as_a("GET", "/api/devices"), Body::empty()).await;
-    let current: Vec<_> = j["devices"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|d| (d["name"].clone(), d["current"].clone()))
-        .collect();
-    assert_eq!(
-        current,
-        vec![
-            (json!("[端末A]"), json!(true)),
-            (json!("[端末B]"), json!(false))
-        ]
-    );
-    assert_eq!(
-        send(
-            &st,
-            LOOPBACK,
-            as_a("DELETE", &format!("/api/devices/{b}")),
-            Body::empty()
-        )
-        .await
-        .0,
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        send(
-            &st,
-            LOOPBACK,
-            as_a("DELETE", &format!("/api/devices/{a}")),
-            Body::empty()
-        )
-        .await
-        .0,
-        StatusCode::NO_CONTENT
-    );
-    assert_eq!(
-        send(&st, LOOPBACK, as_a("GET", "/api/devices"), Body::empty())
-            .await
-            .0,
-        StatusCode::UNAUTHORIZED,
-        "解除はすぐ効く"
-    );
-    assert_eq!(
-        send(
-            &st,
-            LOOPBACK,
-            json_req("DELETE", &format!("/api/devices/{b}"), &owner_cookie()),
-            Body::empty()
-        )
-        .await
-        .0,
-        StatusCode::NO_CONTENT
-    );
-}
 
 #[tokio::test]
 async fn 鍵は持ち主だけが入れて消せ_中身は返さない() {
@@ -1424,7 +1087,6 @@ async fn 鍵は持ち主だけが入れて消せ_中身は返さない() {
     );
 
     // スマホ（ペアリングした端末）からは入れられない
-    st.set_tailscale_login(Some(LOGIN.into()));
     let token = auth::new_secret();
     st.store
         .add_device("[端末名]", &auth::hash_secret(&token))
@@ -1596,15 +1258,14 @@ async fn 覚えてと忘れては_モデルに頼まずにその場で覚えて�
 }
 
 #[tokio::test]
-async fn 記憶はvegaからも見て探して直して消せ_鍵らしいものは断る() {
+async fn 記憶は見て探して直して消せ_鍵らしいものは断る() {
     let st = state();
-    st.set_tailscale_login(Some(LOGIN.into()));
     let token = auth::new_secret();
     st.store
         .add_device("[端末名]", &auth::hash_secret(&token))
         .unwrap();
     let vega = |m: &str, uri: &str| {
-        json_req(m, uri, &format!("{TOKEN_COOKIE}={token}")).header(TS_LOGIN_HEADER, LOGIN)
+        json_req(m, uri, &owner_cookie())
     };
     let (s, _, j) = send(
         &st,
@@ -1811,9 +1472,8 @@ async fn ksanhub_の_open_は_catalog_の値だけで開き_危ないものは�
 }
 
 #[tokio::test]
-async fn モデルの表はvegaからも見られ_ollamaの読み直しと準備はpcの窓からだけ() {
+async fn モデルの表を見られ_ollamaの読み直しと準備はpcの窓からだけ() {
     let st = state();
-    st.set_tailscale_login(Some(LOGIN.into()));
     let token = auth::new_secret();
     st.store
         .add_device("[端末名]", &auth::hash_secret(&token))
@@ -1823,7 +1483,7 @@ async fn モデルの表はvegaからも見られ_ollamaの読み直しと準備
     let (s, _, j) = send(
         &st,
         LOOPBACK,
-        json_req("GET", "/api/models", &device).header(TS_LOGIN_HEADER, LOGIN),
+        json_req("GET", "/api/models", &owner_cookie()),
         Body::empty(),
     )
     .await;
@@ -1866,7 +1526,6 @@ async fn モデルの表はvegaからも見られ_ollamaの読み直しと準備
 #[tokio::test]
 async fn releaseはpcの窓からだけで_vegaからは見ることも押すこともできない() {
     let st = state();
-    st.set_tailscale_login(Some(LOGIN.into()));
     let token = auth::new_secret();
     st.store
         .add_device("[端末名]", &auth::hash_secret(&token))
@@ -1912,7 +1571,6 @@ async fn releaseはpcの窓からだけで_vegaからは見ることも押すこ
 #[tokio::test]
 async fn 決まった手順の一覧は_pcの窓からだけ変えられ_最初の手順は消せない() {
     let st = state();
-    st.set_tailscale_login(Some(LOGIN.into()));
     let token = auth::new_secret();
     st.store
         .add_device("[端末名]", &auth::hash_secret(&token))
@@ -1921,7 +1579,7 @@ async fn 決まった手順の一覧は_pcの窓からだけ変えられ_最初�
     let (s, _, j) = send(
         &st,
         LOOPBACK,
-        json_req("GET", "/api/steps", &device).header(TS_LOGIN_HEADER, LOGIN),
+        json_req("GET", "/api/steps", &owner_cookie()),
         Body::empty(),
     )
     .await;
@@ -1971,7 +1629,6 @@ async fn 決まった手順の一覧は_pcの窓からだけ変えられ_最初�
 #[tokio::test]
 async fn フォルダーを選んで頼めるのはpcの窓からだけ() {
     let st = state();
-    st.set_tailscale_login(Some(LOGIN.into()));
     let token = auth::new_secret();
     st.store
         .add_device("[端末名]", &auth::hash_secret(&token))
@@ -2013,7 +1670,6 @@ async fn deneb_はpcの窓からだけ_命令の答えを1行ずつ流す() {
     // 試験では本物の Deneb のデータに触れない（一時フォルダーに作る）
     let dir = tempfile::tempdir().unwrap();
     st.use_deneb_dir(dir.path().join("deneb"));
-    st.set_tailscale_login(Some(LOGIN.into()));
     let args = || Body::from(json!({ "model": "qwen3:8b" }).to_string());
     let (s, h, bytes) = send_raw(
         &st,

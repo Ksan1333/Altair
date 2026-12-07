@@ -31,7 +31,6 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 deneb-host = { path = "../deneb-host" }
 rfd = { version = "0.15", default-features = false, features = ["tokio"] }
 # Vega への Web Push（RFC 8291 の暗号化・RFC 8292 の VAPID。M2-4）
-web-push-native = "0.5"
 nnnoiseless = { version = "0.5.2", default-features = false }
 pdf-extract = "0.12.1"
 # 作業に添えるリポジトリの地図（codemap）で、行の頭の宣言を拾う

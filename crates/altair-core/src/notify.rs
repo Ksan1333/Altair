@@ -8,7 +8,6 @@
 
 pub mod ahead;
 pub mod daily;
-pub mod push;
 
 use crate::db::Task;
 use crate::server::{AppState, Shared};
@@ -18,8 +17,6 @@ use std::sync::{Arc, Mutex};
 const HOUR_MS: i64 = 3_600_000;
 const DAY_MS: i64 = 24 * HOUR_MS;
 const JST_MS: i64 = 9 * HOUR_MS;
-/// PC を操作中とみなす長さ
-const PC_ACTIVE_MS: u64 = 2 * 60 * 1000;
 /// 残高を見る間隔
 const BALANCE_EVERY_MS: i64 = HOUR_MS;
 
@@ -346,11 +343,6 @@ pub async fn deliver(app: &Shared, n: &Notice) {
         && !n.no_toast
     {
         f(n);
-    }
-    // PC を操作中なら Vega には送らない（PC の通知がないとき＝窓なしの起動では送る）
-    let pc_active = toast.is_some() && crate::power::idle_ms().is_some_and(|ms| ms < PC_ACTIVE_MS);
-    if !pc_active {
-        push::to_all(app, n).await;
     }
 }
 

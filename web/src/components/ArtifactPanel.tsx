@@ -40,7 +40,7 @@ export function ArtifactDraft({ title, lines, closed, edit }: { title: string; l
   );
 }
 
-export function ArtifactPanel({ artifact, version, onVersion, onClose, vega }: { artifact: Artifact; version: number; onVersion: (v: number) => void; onClose: () => void; vega: boolean }) {
+export function ArtifactPanel({ artifact, version, onVersion, onClose }: { artifact: Artifact; version: number; onVersion: (v: number) => void; onClose: () => void }) {
   const toast = useToast();
   const [tab, setTab] = useState<"view" | "code">("view");
   const [code, setCode] = useState<string | null>(null);
@@ -90,7 +90,7 @@ export function ArtifactPanel({ artifact, version, onVersion, onClose, vega }: {
       .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }));
 
   return (
-    <section className={`artifact-panel${vega ? " sheet" : ""}`} aria-label={`アーティファクト「${artifact.title}」`}>
+    <section className={`artifact-panel${""}`} aria-label={`アーティファクト「${artifact.title}」`}>
       <header className="artifact-head">
         <button type="button" className="btn icon" onClick={onClose} aria-label="閉じる" title="閉じる（Esc）">
           <Icon name="back" />

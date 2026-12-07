@@ -1,14 +1,13 @@
 // 設定：見た目・声・端末と Vega・リポジトリ・エージェントを 1 ページに並べ、上の項目の名前で飛ぶ
 // （2026-12-02 ユーザーの希望「設定が見にくい。1 ページにまとめるとか」）。項目ごとに枠で囲む（同じ日「どの設定か分かりにくい」）。
-// 知らせは別の画面（#/notices。PC はサイドバーの左上のベルから）。Vega では声の項目を出さない（Vega の押して話すはやめた）。ペアリングの番号・tailscale serve・リポジトリの登録は PC の窓だけ。
+// 知らせは別の画面（#/notices。PC はサイドバーの左上のベルから）。
 import { useEffect, useRef, useState, type ComponentType, type FormEvent } from "react";
 import { KeysSettings } from "../components/BlackHole";
 import { useToast } from "../components/Toast";
 import { api, type AppIcon, type HomeLook, type Look, type ThemeSetting } from "../lib/api";
-import { ago } from "../lib/format";
 import { useLive } from "../lib/live";
 import { routeHash, type SettingsSection } from "../lib/route";
-import type { Device, Fact, ModelInfo, Repo, TailscaleInfo } from "../lib/types";
+import type { Fact, ModelInfo, Repo } from "../lib/types";
 import { useData } from "../lib/useData";
 import { ReleaseSettings } from "./ReleaseSettings";
 import { AskFirstSetting, StepsSettings } from "./StepsSettings";
@@ -18,7 +17,6 @@ import { VoiceSettingsView } from "./VoiceSettings";
 const SECTIONS: { key: SettingsSection; label: string }[] = [
   { key: "look", label: "見た目" },
   { key: "voice", label: "声" },
-  { key: "devices", label: "端末と Vega" },
   { key: "repos", label: "リポジトリ" },
   { key: "agent", label: "エージェント" },
   { key: "models", label: "モデル" },
@@ -30,7 +28,6 @@ const SECTIONS: { key: SettingsSection; label: string }[] = [
 const BODIES: Record<SettingsSection, ComponentType> = {
   look: LookSettings,
   voice: VoiceSettingsView,
-  devices: DeviceSettings,
   agent: AgentSettings,
   models: ModelSettings,
   tools: ToolsSettings,
@@ -43,9 +40,7 @@ const BODIES: Record<SettingsSection, ComponentType> = {
 const anchor = (s: SettingsSection) => `set-${s}`;
 
 export function Settings({ section }: { section?: SettingsSection }) {
-  const live = useLive();
-  // 鍵の置き場は PC の窓だけ（鍵を入れられるのは持ち主の窓から）
-  const sections = live.vega ? SECTIONS.filter((s) => s.key !== "voice" && s.key !== "keys" && s.key !== "repos") : SECTIONS;
+  const sections = SECTIONS;
   const [current, setCurrent] = useState<SettingsSection>(section ?? "look");
   const jump = (s: SettingsSection) => document.getElementById(anchor(s))?.scrollIntoView({ block: "start", behavior: "smooth" });
 
@@ -85,7 +80,7 @@ export function Settings({ section }: { section?: SettingsSection }) {
       if (el) io.observe(el);
     }
     return () => io.disconnect();
-  }, [live.vega]);
+  }, []);
 
   return (
     <div className="page settings-page">
@@ -191,7 +186,7 @@ function LookSettings() {
     { v: "C", label: "C　星図", note: "明るい地に朱の星と星座の線" },
   ];
   const themes: { v: ThemeSetting; label: string }[] = [
-    { v: "system", label: `${live.vega ? "端末" : "Windows"}に合わせる（今は${dark ? "暗い" : "明るい"}）` },
+    { v: "system", label: `${"Windows"}に合わせる（今は${dark ? "暗い" : "明るい"}）` },
     { v: "dark", label: "暗い" },
     { v: "light", label: "明るい" },
   ];
@@ -230,13 +225,11 @@ function LookSettings() {
               </span>
               <span className="icon-pair" aria-hidden="true">
                 <img src={`/icons/altair-${i.v.toLowerCase()}.svg`} width={48} height={48} alt="" />
-                <img src={`/icons/vega-${i.v.toLowerCase()}-192.png`} width={48} height={48} alt="" />
               </span>
               <span className="sub">{i.note}</span>
             </label>
           ))}
         </div>
-        <p className="sub">Vega のホーム画面のアイコンは、Chrome が確かめてから入れ替えます（すぐ変えたいときは、ホーム画面から消して足し直します）。</p>
       </section>
       <section className="section" aria-labelledby="h-theme">
         <h3 id="h-theme">明るさ</h3>
@@ -256,7 +249,7 @@ function LookSettings() {
           背景の宇宙をゆっくり動かす
         </label>
         <p className="sub">星のまたたきと星図の線です。切っても止まった絵は残ります。Windows・端末で「アニメーションを減らす」にしているときは動きません。</p>
-        {!live.vega && (
+        {(
           <>
             <label className="radio">
               <input type="checkbox" checked={look.sound} onChange={(e) => save({ ...look, sound: e.target.checked })} />
@@ -283,172 +276,6 @@ function LookSettings() {
   );
 }
 
-// ---------- 端末と Vega ----------
-
-function DeviceSettings() {
-  const live = useLive();
-  const toast = useToast();
-  const devices = useData<{ devices: Device[] }>("/api/devices", 10000);
-  const [confirm, setConfirm] = useState<number | null>(null);
-  const list = devices.data?.devices ?? [];
-
-  const remove = (d: Device) =>
-    api(`/api/devices/${d.id}`, { method: "DELETE" })
-      .then(() => {
-        toast({ text: `「${d.name}」を解除しました` });
-        if (d.current) location.reload();
-      })
-      .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
-      .finally(() => {
-        setConfirm(null);
-        devices.reload();
-      });
-
-  return (
-    <>
-      {!live.vega && <PairingCode onPaired={devices.reload} />}
-      {!live.vega && <TailscaleBox />}
-      <section className="section">
-        <h3>つないでいる端末</h3>
-        {list.length === 0 ? (
-          <p className="sub">まだありません。</p>
-        ) : (
-          <ul className="rows">
-            {list.map((d) => (
-              <li key={d.id} className="device">
-                <span className="row-main">
-                  <span className="strong">
-                    {d.name}
-                    {d.current && <span className="sub">（この端末）</span>}
-                  </span>
-                  <span className="sub">{d.lastUsedMs ? `${ago(d.lastUsedMs)}に使いました` : "まだ使っていません"}</span>
-                </span>
-                {(!live.vega || d.current) &&
-                  (confirm === d.id ? (
-                    <span className="row-actions">
-                      <button type="button" className="btn danger" onClick={() => void remove(d)}>
-                        解除する
-                      </button>
-                      <button type="button" className="btn" onClick={() => setConfirm(null)}>
-                        やめる
-                      </button>
-                    </span>
-                  ) : (
-                    <button type="button" className="btn" onClick={() => setConfirm(d.id)}>
-                      解除
-                    </button>
-                  ))}
-              </li>
-            ))}
-          </ul>
-        )}
-        <p className="sub">解除すると、その端末からはすぐ使えなくなります。もう一度使うときはペアリングし直します。</p>
-      </section>
-    </>
-  );
-}
-
-function PairingCode({ onPaired }: { onPaired: () => void }) {
-  const toast = useToast();
-  const [code, setCode] = useState<{ code: string; expiresMs: number } | null>(null);
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    if (!code) return;
-    const id = window.setInterval(() => {
-      setNow(Date.now());
-      onPaired();
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [code, onPaired]);
-  const left = code ? Math.max(0, Math.round((code.expiresMs - now) / 1000)) : 0;
-  const start = () =>
-    api<{ code: string; expiresMs: number }>("/api/pairing", { method: "POST" })
-      .then((c) => {
-        setCode(c);
-        setNow(Date.now());
-      })
-      .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }));
-  const cancel = () => {
-    setCode(null);
-    void api("/api/pairing", { method: "DELETE" }).catch(() => {});
-  };
-  return (
-    <section className="section">
-      <h3>スマホとつなぐ（ペアリング）</h3>
-      <p className="sub">スマホの Chrome で Vega を開き、ここに出る 6 桁の番号を入れます。番号は 5 分・1 回だけ使えます。</p>
-      {code && left > 0 ? (
-        <div className="pair-code">
-          <span className="code" aria-label={`番号 ${code.code.split("").join(" ")}`}>
-            {code.code.slice(0, 3)} {code.code.slice(3)}
-          </span>
-          <span className="sub">
-            あと {Math.floor(left / 60)} 分 {left % 60} 秒
-          </span>
-          <button type="button" className="btn" onClick={cancel}>
-            取り消す
-          </button>
-        </div>
-      ) : (
-        <button type="button" className="btn primary" onClick={() => void start()}>
-          番号を出す
-        </button>
-      )}
-    </section>
-  );
-}
-
-function TailscaleBox() {
-  const toast = useToast();
-  const ts = useData<TailscaleInfo>("/api/tailscale");
-  const [busy, setBusy] = useState(false);
-  const t = ts.data;
-  const serve = () => {
-    setBusy(true);
-    api("/api/tailscale/serve", { method: "POST" })
-      .then(() => toast({ text: "8443 を Altair に向けました" }))
-      .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
-      .finally(() => {
-        setBusy(false);
-        ts.reload();
-      });
-  };
-  return (
-    <section className="section">
-      <h3>Vega の入り口（Tailscale）</h3>
-      {!t ? (
-        <p className="sub">{ts.error ? ts.error.message : "Tailscale の様子を読んでいます"}</p>
-      ) : !t.installed ? (
-        <p>Tailscale が入っていません。Vega は Tailscale を通してつなぎます（家の中でも）。</p>
-      ) : !t.running ? (
-        <p>Tailscale が止まっています。Tailscale にログインしてから、もう一度開いてください。</p>
-      ) : (
-        <>
-          <dl className="facts">
-            <dt>Vega の URL</dt>
-            <dd>{t.url ? <code className="select">{t.url}</code> : "—"}</dd>
-            <dt>8443 の転送</dt>
-            <dd>{t.serve?.state === "ours" ? "Altair に向いています" : t.serve?.state === "other" ? `ほか（${t.serve.target}）に向いています` : "まだ設定していません"}</dd>
-          </dl>
-          {t.serve?.state !== "ours" && (
-            <>
-              <p className="sub">
-                「設定する」は次のコマンドを動かします（管理者の権限は要りません）。
-                {t.serve?.state === "other" && "8443 をほかのアプリが使っているので、Altair は変えません。"}
-              </p>
-              <code className="block">{t.command}</code>
-              <button type="button" className="btn primary" disabled={busy || t.serve?.state === "other"} onClick={serve}>
-                {busy ? "設定しています" : "設定する"}
-              </button>
-            </>
-          )}
-        </>
-      )}
-    </section>
-  );
-}
-
-// ---------- リポジトリ ----------
-
 const DESTINATIONS: { v: Repo["destination"]; label: string; note: string }[] = [
   { v: "local", label: "ローカルだけ", note: "外部の AI に送りません（仕事のコードはこれ）" },
   { v: "no_retention", label: "記録を残さない所だけ", note: "学習に使わず記録を残さない経路だけ（M2 から）" },
@@ -457,7 +284,6 @@ const DESTINATIONS: { v: Repo["destination"]; label: string; note: string }[] = 
 
 /** 登録したリポジトリと、登録・変更（2026-12-07 から設定の「リポジトリ」。その前は作業の画面の下の「登録・変更」） */
 export function RepoManager({ onChanged }: { onChanged?: () => void }) {
-  const live = useLive();
   const toast = useToast();
   const repos = useData<{ repos: Repo[] }>("/api/repos");
   const [confirm, setConfirm] = useState<string | null>(null);
@@ -476,7 +302,6 @@ export function RepoManager({ onChanged }: { onChanged?: () => void }) {
       });
   return (
     <>
-      {live.vega && <p className="sub">リポジトリの登録と変更は、PC の Altair の窓から行います。</p>}
       <section className="section">
         <h3>登録したリポジトリ</h3>
         {list.length === 0 ? (
@@ -487,12 +312,12 @@ export function RepoManager({ onChanged }: { onChanged?: () => void }) {
               <li key={r.id} className="device">
                 <span className="row-main">
                   <span className="strong">{r.name}</span>
-                  {!live.vega && <span className="sub path">{r.path}</span>}
+                  {<span className="sub path">{r.path}</span>}
                   <span className="sub">
                     送り先：{DESTINATIONS.find((d) => d.v === r.destination)?.label}　確認：{r.checkCommand ? <code>{r.checkCommand}</code> : "なし"}
                   </span>
                 </span>
-                {!live.vega && (
+                {(
                   <span className="row-actions">
                     {confirm === r.id ? (
                       <>
@@ -527,7 +352,7 @@ export function RepoManager({ onChanged }: { onChanged?: () => void }) {
           </ul>
         )}
       </section>
-      {!live.vega && editingRepo && (
+      {editingRepo && (
         <EditRepo
           key={editingRepo.id}
           repo={editingRepo}
@@ -539,7 +364,7 @@ export function RepoManager({ onChanged }: { onChanged?: () => void }) {
           }}
         />
       )}
-      {!live.vega && (
+      {(
         <AddRepo
           onAdded={() => {
             repos.reload();
@@ -901,7 +726,7 @@ function AgentSettings() {
       <StepsSettings />
       <UpdateSettings />
       {/* Release は PC の窓だけ（2026-12-06） */}
-      {!live.vega && <ReleaseSettings />}
+      {<ReleaseSettings />}
     </>
   );
 }
@@ -923,7 +748,6 @@ function toolText(f: Fact<boolean>): string {
 }
 
 function ModelSettings() {
-  const live = useLive();
   const toast = useToast();
   const list = useData<{ models: ModelInfo[]; localContext: number; freeOnly: boolean }>("/api/models");
   const [busy, setBusy] = useState<string | null>(null);
@@ -965,7 +789,7 @@ function ModelSettings() {
         <span className="sub">{m.task.ok ? "作業に使えます" : `作業には使いません（${m.task.reasons}）`}</span>
         {m.trainsOnInput && <span className="sub">入力が学習に使われ得るので、個人の話・外へ出さない会話には使いません</span>}
       </span>
-      {!live.vega && m.probable && (
+      {m.probable && (
         <span className="row-actions">
           <button
             type="button"
@@ -981,7 +805,7 @@ function ModelSettings() {
           </button>
         </span>
       )}
-      {!live.vega && m.preparable && (
+      {m.preparable && (
         <span className="row-actions">
           <button
             type="button"
@@ -1008,7 +832,7 @@ function ModelSettings() {
       <section className="section">
         <h3>外のモデル</h3>
         <p className="sub">作業のモデルは Altair が決めます。分からない能力は使える扱いにしません。</p>
-        {!live.vega && (
+        {(
           <label className="radio">
             <input
               type="checkbox"
@@ -1028,7 +852,7 @@ function ModelSettings() {
           送り先が「ローカルだけ」のリポジトリの作業と、ローカルのモデルを選んだ会話に使います。外へは送りません。Ollama の既定の窓では作業の指示が入りきらないので、作業に使うには「作業用に準備」で窓 {(list.data?.localContext ?? 32768).toLocaleString()} の Altair 用のモデルを作り、道具を呼べるか試します（初めは 1〜2 分かかります）。
         </p>
         {local.length === 0 ? <p className="sub">まだ読んでいません。Ollama が動いていれば「読み直す」で一覧を読みます。</p> : <ul className="rows">{local.map(row)}</ul>}
-        {!live.vega && (
+        {(
           <div className="form-actions">
             <button type="button" className="btn" disabled={busy !== null} onClick={() => void run("refresh", "/api/models/refresh", undefined, (r: { count: number }) => `Ollama のモデルを ${r.count} 個読みました`)}>
               {busy === "refresh" ? "読んでいます" : "読み直す"}
@@ -1049,7 +873,6 @@ interface ToolInfo {
 }
 
 function ToolsSettings() {
-  const live = useLive();
   const toast = useToast();
   const list = useData<{ tools: ToolInfo[]; config?: ToolConfig }>("/api/tools");
   const [busy, setBusy] = useState<string | null>(null);
@@ -1100,8 +923,8 @@ function ToolsSettings() {
                 <button
                   type="button"
                   className={t.enabled ? "btn" : "btn primary"}
-                  disabled={busy !== null || live.vega}
-                  title={live.vega ? "道具の入切は PC の Altair の窓から行います" : undefined}
+                  disabled={busy !== null}
+                  title={undefined}
                   onClick={() => void toggle(t)}
                 >
                   {busy === t.name ? "変えています" : t.enabled ? "外す" : "入れる"}
@@ -1111,8 +934,7 @@ function ToolsSettings() {
           ))}
         </ul>
       )}
-      {live.vega && <p className="sub">道具の入切は PC の Altair の窓から行います。</p>}
-      {list.data?.config && !live.vega && <ToolConfigForm key={JSON.stringify(list.data.config)} config={list.data.config} onSaved={list.reload} />}
+      {list.data?.config && <ToolConfigForm key={JSON.stringify(list.data.config)} config={list.data.config} onSaved={list.reload} />}
     </section>
   );
 }

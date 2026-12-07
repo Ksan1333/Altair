@@ -6,7 +6,7 @@
 
 ## 1. ひとことで
 
-持ち主専用のジャービス風 AI。PC（Windows）の Tauri アプリが本体（Altair）で、スマホは Tailscale 越しにブラウザーで同じ画面を開く（Vega）。会話・声・コード編集の作業（OpenCode に任せる）・支出の管理・記憶・先回りの知らせをする。Deneb（完全ローカルの会話）も中に入っているが、データも機能も Altair とは混ぜない。
+持ち主専用のジャービス風 AI。PC（Windows）の Tauri アプリ（Altair）だけで使う（スマホの画面 Vega は 2026-12-07 にやめた）。会話・声・コード編集の作業（OpenCode に任せる）・支出の管理・記憶・先回りの知らせをする。Deneb（完全ローカルの会話）も中に入っているが、データも機能も Altair とは混ぜない。
 
 ## 2. 入口
 
@@ -23,7 +23,7 @@
 | 文字の会話と道具 | `chat.rs`（中継に直接頼む）→ `tools.rs`（道具の一覧と確認）→ `pctools.rs`・`work/assist.rs` など |
 | 声 | `crates/altair-core/src/voice/`（`flow.rs` が流れ）、録音と再生は `src-tauri/src/voice.rs` |
 | 記憶 | `memory.rs`（候補作り・FTS で探す）、表は `db/memories.rs` |
-| 先回りの知らせ | `notify.rs`（決める）・`notify/ahead.rs`（見張り）・`notify/push.rs`（Web Push） |
+| 先回りの知らせ | `notify.rs`（決める）・`notify/ahead.rs`（見張り）・`notify/daily.rs`（昼・夜・バックアップの声かけ） |
 | DB の表・版上げ | `crates/altair-core/src/db/mod.rs`（`PRAGMA user_version` で順に上げる） |
 | 画面 | `web/src/App.tsx` → `web/src/screens/`・`web/src/components/`、API の呼び方は `web/src/lib/api.ts` |
 | Deneb | 本体 `crates/deneb-core`、コマンドの写し `crates/deneb-host`、画面 `web/deneb`、道は `server/deneb.rs` |
@@ -31,9 +31,8 @@
 ## 3. データの流れ
 
 ```
-PC の窓（WebView2）─┐
-                    ├→ 内蔵サーバー 127.0.0.1:8790（axum。画面と /api）→ altair-core の処理 → SQLite（.ksanhub\Altair\altair.db）
-Vega（スマホ）──────┘   ↑ tailscale serve（HTTPS :8443）だけが外からの入口
+PC の窓（WebView2）→ 内蔵サーバー 127.0.0.1:8790（axum。画面と /api）→ altair-core の処理 → SQLite（.ksanhub\Altair\altair.db）
+                     外からの入口はない（tailscale serve を通った要求も断る）
 
 作業： Altair → OpenCode（空いているポート）→ git worktree（%USERPROFILE%\.altair-work）
        OpenCode のモデル呼び出し → 中継（別のポート）→ 鍵を付けて DeepSeek などへ。使った量と金額を usage に書く
@@ -49,7 +48,7 @@ Vega（スマホ）──────┘   ↑ tailscale serve（HTTPS :8443）�
 
 - 作業は OpenCode に任せ、Altair は「どこで・何を・いくらまで」を決めて確かめるだけ — モデルの「通った」を信じず、確認を仕組みのほうで回すため（7 章）
 - 中継を挟んで鍵を Altair だけが持つ — エージェントが動かすコマンドから鍵を読ませない（M0 で環境変数は読めると分かった）
-- 内蔵サーバーは 127.0.0.1 だけで待ち、外は `tailscale serve` 1 か所 — 入口を 1 つにして守りやすくする
+- 内蔵サーバーは 127.0.0.1 だけで待ち、PC の窓の持ち主の鍵がある要求だけを受ける — 外からの入口を持たない（2026-12-07 に Vega と `tailscale serve` をやめた）
 - モデルは決定論で選び、勝手に上げない（3+2） — 費用の上振れを防ぐ。上のモデルは持ち主の承認つきだけ
 - `altair-core` は Tauri に依存しない — テストを core に置き、Windows でテストの exe が起動しない `src-tauri` を避けるため
 - 作業の地図は頼むたびに worktree から作る — `docs/REPO_MAP.md` が古くても、作業には新しい地図が届く

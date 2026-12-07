@@ -1,4 +1,4 @@
-//! 窓なしで内蔵サーバーだけを動かす（画面をヘッドレスのブラウザーで確かめるときや、Vega を作るとき用）。
+//! 窓なしで内蔵サーバーだけを動かす（画面をヘッドレスのブラウザーで確かめるとき用）。
 //!
 //!   cargo run -p altair-core --example dev_server -- <データのフォルダー> [ポート] [--sample]
 //!
@@ -6,8 +6,7 @@
 //! 始まったら `{"port": …, "ownerKey": "…"}` を 1 行出す。ownerKey はこの起動だけの持ち主の鍵で、
 //! ブラウザーの Cookie（`altair_owner`）に入れると PC の窓と同じに扱われる。止めるときはプロセスを終わらせる。
 //!
-//! `--sample` を付けると、画面を撮るための架空のデータ（作業・承認待ち・TODO・支出・端末）を入れ、
-//! Vega として開くための `vegaKey`（端末の鍵）と `tailscaleLogin`（`Tailscale-User-Login` に付ける値）も出す。
+//! `--sample` を付けると、画面を撮るための架空のデータ（作業・承認待ち・TODO・支出）を入れる。
 //! 空のフォルダーにだけ入れる（2 回目は入れない）。
 //!
 //! 声（M3）を試すとき：`--voice <声の部品の場所>` で本物の whisper-server と VOICEVOX を使い、声を入れる。
@@ -22,7 +21,6 @@ use altair_core::settings::Settings;
 use serde_json::json;
 use std::path::PathBuf;
 
-const SAMPLE_LOGIN: &str = "sample@example.invalid";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -57,18 +55,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let settings = Settings::load(&settings_path)?;
     let key = auth::new_secret();
     let mut out = json!({ "ownerKey": key });
-    if sample {
-        if fresh {
-            let vega = auth::new_secret();
-            fill_sample(&store, &vega, settings.yen_per_usd)?;
-            std::fs::write(dir.join("vega-key.txt"), &vega)?;
-        }
-        out["vegaKey"] = json!(
-            std::fs::read_to_string(dir.join("vega-key.txt"))
-                .unwrap_or_default()
-                .trim()
-        );
-        out["tailscaleLogin"] = json!(SAMPLE_LOGIN);
+    if sample && fresh {
+        fill_sample(&store, settings.yen_per_usd)?;
     }
     let state = AppState::new(store, settings, Some(settings_path), Some(key.clone()));
     // Deneb も渡したフォルダーの中に作る（本物の Deneb のデータは開かない）
@@ -81,7 +69,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     state.set_keys(keys);
     if sample {
-        state.set_tailscale_login(Some(SAMPLE_LOGIN.into()));
         if let Some(r) = state
             .store
             .repos()?
@@ -198,7 +185,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// 架空の見本（名前は sample-*。実在の人・端末・リポジトリの名前は使わない）
-fn fill_sample(s: &Store, vega_key: &str, rate: f64) -> Result<(), Box<dyn std::error::Error>> {
+fn fill_sample(s: &Store, rate: f64) -> Result<(), Box<dyn std::error::Error>> {
     let now = altair_core::now_ms();
     let min = 60_000;
     // ローカルのモデル（架空の Ollama の読み取り）：既定の窓のままの元のモデルと、作業用に準備した派生モデル
@@ -851,8 +838,6 @@ export default function App() {
     for (id, n) in saved {
         s.set_artifact_message(&id, n, m.id)?;
     }
-    let dev = s.add_device("[端末名]", &auth::hash_secret(vega_key))?;
-    s.touch_device(dev)?;
     Ok(())
 }
 

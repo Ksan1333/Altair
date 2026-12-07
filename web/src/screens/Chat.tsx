@@ -1,9 +1,9 @@
 // 会話（仕様書 10 章「会話」）。文字で話し、返事は流しながら出す。モデルを選べ、話した内容から作業を頼める。
-// PC は左に会話の一覧・右に中身。Vega は一覧と中身を別の画面にする（#/chat と #/chat/<id>）。
-// 声（M3）：PC で入れていれば送る欄の横に話すボタン（Vega は声を使わない）。声で頼まれた作業の提案は「頼む・やめる」で答えられる。返事の下に、使った記憶と覚えたこと（取り消せる）を出す（M4）。
-// ピン止め（2026-12-02）：一覧の右クリック（Vega は長押し）と見出しのボタンで。ピン止めした会話は一覧の上にまとめる。
-// アーティファクト（2026-12-02）：返事の中の印をカードにし、押すと PC は会話の右、Vega は画面いっぱいに中身を開く。返事で作ったら自動で開く。
-import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+// 会話の一覧は左のサイドバー（SideList）。
+// 声（M3）：PC で入れていれば送る欄の横に話すボタン。声で頼まれた作業の提案は「頼む・やめる」で答えられる。返事の下に、使った記憶と覚えたこと（取り消せる）を出す（M4）。
+// ピン止め（2026-12-02）：一覧の右クリックと見出しのボタンで。ピン止めした会話は一覧の上にまとめる。
+// アーティファクト（2026-12-02）：返事の中の印をカードにし、押すと会話の右に中身を開く。返事で作ったら自動で開く。
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Modal } from "../components/Modal";
 import { ArtifactCard, ArtifactDraft, ArtifactPanel } from "../components/ArtifactPanel";
 import { ChatTasks } from "../components/ChatTasks";
@@ -14,9 +14,8 @@ import { useToast } from "../components/Toast";
 import { conversationsChanged } from "../components/SideList";
 import { api } from "../lib/api";
 import { kindLabel, lastMark, segments, stripRuby, type Artifact } from "../lib/artifact";
-import { binaryKind, dayGroups, FILE_MAX, fileParts, FILES_MAX, IMAGE_MAX, imageParts, isTextFile, PDF_MAX, say, toBase64, splitSources, toMarkdown, type Attached, type ChatMessage, type Conversation, type SearchResult } from "../lib/chat";
-import { ago, clock, yen } from "../lib/format";
-import { useLive } from "../lib/live";
+import { binaryKind, FILE_MAX, fileParts, FILES_MAX, IMAGE_MAX, imageParts, isTextFile, PDF_MAX, say, toBase64, splitSources, toMarkdown, type Attached, type ChatMessage, type Conversation } from "../lib/chat";
+import { clock, yen } from "../lib/format";
 import { go } from "../lib/route";
 import type { ModelInfo, Repo, Task } from "../lib/types";
 import { useData } from "../lib/useData";
@@ -47,12 +46,11 @@ function modelLabel(id: string | null): string {
 }
 
 export function Chat({ id }: { id?: string }) {
-  const live = useLive();
   const list0 = useData<{ conversations: Conversation[] }>("/api/conversations", 15000);
   // 会話が変わったら、PC の左の一覧（SideList）にも読み直させる
   const list = { ...list0, reload: () => (list0.reload(), conversationsChanged()) };
   const convs = list.data?.conversations ?? [];
-  const { menu, setMenu, bind } = useMenu();
+  const { menu, setMenu } = useMenu();
   const toast = useToast();
 
   const [withPanel, setWithPanel] = useState(false);
@@ -62,19 +60,6 @@ export function Chat({ id }: { id?: string }) {
       .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
       .finally(list.reload);
 
-  const remove = (c: Conversation) =>
-    api(`/api/conversations/${c.id}`, { method: "DELETE" })
-      .then(() => {
-        toast({ text: `「${c.title}」を消しました` });
-        if (c.id === id) go({ name: "chat" });
-      })
-      .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
-      .finally(list.reload);
-
-  // 会話を探す（題名とひとことの文字。2026-12-02）
-  const [query, setQuery] = useState("");
-  const q = query.trim();
-  const found = useData<{ results: SearchResult[] }>(q ? `/api/conversations/search?q=${encodeURIComponent(q)}` : null);
 
   // 会話を Markdown に書き出す（アーティファクトは中身ごと）
   const exportMd = async (c: Conversation) => {
@@ -100,116 +85,12 @@ export function Chat({ id }: { id?: string }) {
     }
   };
 
-  const pinned = convs.filter((c) => c.pinnedMs != null);
-  const others = convs.filter((c) => c.pinnedMs == null);
-  const row = (c: Conversation) => (
-    <li key={c.id}>
-      <a
-        href={`#/chat/${encodeURIComponent(c.id)}`}
-        aria-current={c.id === id ? "page" : undefined}
-        {...bind(c.title, () => [
-          { label: "開く", onSelect: () => go({ name: "chat", id: c.id }) },
-          c.pinnedMs != null ? { label: "ピン止めを外す", onSelect: () => void pin(c, false) } : { label: "ピン止めする", onSelect: () => void pin(c, true) },
-          { label: "Markdown で書き出す", onSelect: () => void exportMd(c) },
-          { label: "消す", danger: true, onSelect: () => void remove(c) },
-        ])}
-      >
-        <span className="chat-title">
-          {c.pinnedMs != null && <Icon name="pin" size={14} label="ピン止め" />}
-          <span>{c.title}</span>
-        </span>
-        <span className="sub">
-          {ago(c.updatedMs)}
-          {c.origin === "vega" ? "・スマホ" : c.origin === "voice" ? "・声" : ""}
-        </span>
-      </a>
-    </li>
-  );
 
-  const listView = (
-    <nav className="chat-list" aria-label="会話の一覧">
-      {/* Vega の一覧の画面は、上がそのまま新しい会話の欄なので出さない */}
-      {!(live.vega && !id) && (
-        <button type="button" className="btn" onClick={() => go({ name: "chat" })}>
-          <Icon name="plus" /> 新しい会話
-        </button>
-      )}
-      <input
-        type="search"
-        className="chat-search"
-        aria-label="会話を探す"
-        placeholder="会話を探す"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        onKeyDown={(e) => e.key === "Escape" && setQuery("")}
-      />
-      {q ? (
-        <>
-          <h3 className="chat-group">「{q}」を探した結果</h3>
-          {found.data && found.data.results.length === 0 && <p className="sub">見つかりませんでした。</p>}
-          <ul>
-            {(found.data?.results ?? []).map((r) => (
-              <li key={r.conversation.id}>
-                <a href={`#/chat/${encodeURIComponent(r.conversation.id)}`} aria-current={r.conversation.id === id ? "page" : undefined}>
-                  <span className="chat-title">
-                    <span>{r.conversation.title}</span>
-                  </span>
-                  <span className="sub">{r.message ? `${r.message.role === "user" ? "あなた" : "Altair"}：${r.message.snippet}` : ago(r.conversation.updatedMs)}</span>
-                </a>
-              </li>
-            ))}
-          </ul>
-        </>
-      ) : (
-        <>
-      {convs.length === 0 && <p className="sub">まだ会話はありません。</p>}
-      {pinned.length > 0 && (
-        <>
-          <h3 className="chat-group">ピン止め</h3>
-          <ul>{pinned.map(row)}</ul>
-        </>
-      )}
-      {/* ほかの会話は、最後に話した日で分ける */}
-      {dayGroups(others).map((g) => (
-        <Fragment key={g.label}>
-          <h3 className="chat-group">{g.label}</h3>
-          <ul>{g.items.map(row)}</ul>
-        </Fragment>
-      ))}
-        </>
-      )}
-    </nav>
-  );
-
-  // Vega：会話を選んでいないときは一覧と、新しく話す欄
-  if (live.vega && !id) {
-    return (
-      <div className="page chat-page chat-new">
-        <header className="page-head">
-          <div>
-            <h1>会話</h1>
-            <p className="sub">Altair と文字で話します。リポジトリのファイルを読んで答え、「作業にして」と頼めばそのまま作業を始めます。</p>
-          </div>
-        </header>
-        <Thread key="new" onStarted={(c) => go({ name: "chat", id: c.id })} onChanged={list.reload} />
-        <section className="section">
-          <h2>前の会話</h2>
-          {listView}
-        </section>
-        <Menu menu={menu} onClose={() => setMenu(null)} sheet />
-      </div>
-    );
-  }
 
   const current = convs.find((c) => c.id === id);
   return (
     <div className={`page chat-page${withPanel ? " with-artifact" : ""}`}>
       <div className="chat-main">
-        {live.vega && (
-          <a className="back" href="#/chat">
-            <Icon name="back" /> 会話
-          </a>
-        )}
         <header className="page-head">
           <div>
             <h1>{id ? (current?.title ?? "会話") : "新しい会話"}</h1>
@@ -236,7 +117,7 @@ export function Chat({ id }: { id?: string }) {
         </header>
         <Thread key={id ?? "new"} id={id} onStarted={(c) => go({ name: "chat", id: c.id })} onChanged={list.reload} onPanel={setWithPanel} />
       </div>
-      <Menu menu={menu} onClose={() => setMenu(null)} sheet={live.vega} />
+      <Menu menu={menu} onClose={() => setMenu(null)} />
     </div>
   );
 }
@@ -255,7 +136,6 @@ function useWide(query: string): boolean {
 }
 
 function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted: (c: Conversation) => void; onChanged: () => void; onPanel?: (open: boolean) => void }) {
-  const live = useLive();
   const detail = useData<{ conversation: Conversation; messages: ChatMessage[]; proposal: VoiceProposal | null; memories?: MemoryNotes; artifacts?: Artifact[]; tasks?: Task[] }>(id ? `/api/conversations/${id}` : null, 0, "tasks");
   const artifacts = detail.data?.artifacts ?? [];
   // 開いているアーティファクト（新しい会話で作ったものは、会話の道に移ってから開く）
@@ -372,8 +252,8 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
 
   // PC の窓で開いた会話に、ホットキー・呼びかけの声を続ける
   useEffect(() => {
-    if (id && !live.vega) focusConversation(id);
-  }, [id, live.vega]);
+    if (id) focusConversation(id);
+  }, [id]);
 
   // 声のやりとりが進んだら（聞き取って考え始めた・話し始めた・終わった）、この会話を読み直す
   // 聞き取った文が入った・やりとりが終わった（版が上がった）ら必ず読み直す。様子だけが変わったときは、聞いている間を除いて読み直す
@@ -546,7 +426,7 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
 
   // この会話から頼んだ作業を右の列に出すか（PC の広い窓で、作業があり、アーティファクトを開いていないとき。ユーザーの希望「作業を行った場合は右側に関連情報を」）
   const tasks = detail.data?.tasks ?? [];
-  const sideTasks = !live.vega && wideChat && tasks.length > 0;
+  const sideTasks = wideChat && tasks.length > 0;
   const chatTasks = (
     <ChatTasks
       tasks={tasks}
@@ -773,7 +653,7 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
         <textarea
           aria-label="Altair に話すこと"
           value={text}
-          rows={live.vega ? 2 : 3}
+          rows={3}
           maxLength={8000}
           placeholder="話しかける（Enter で送る・Shift+Enter で改行）"
           onChange={(e) => setText(e.target.value)}
@@ -820,11 +700,11 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
             onClick={() => fileInput.current?.click()}
             disabled={busy}
             aria-label="ファイルを付ける"
-            title={live.vega ? "画像・PDF・文字のファイルを付ける" : "画像・PDF・文字のファイルを付ける（ここへ落とす・貼り付けるでも付けられます）"}
+            title={"画像・PDF・文字のファイルを付ける（ここへ落とす・貼り付けるでも付けられます）"}
           >
             <Icon name="file" />
             {/* Vega は幅が足りないので記号だけ */}
-            {!live.vega && "ファイル"}
+            {"ファイル"}
           </button>
           <button
             type="button"
@@ -836,9 +716,9 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
             title="リサーチ：5〜10 回調べて、出典の番号を付けた報告書にします（数分かかり、検索の回数を多く使います）"
           >
             <Icon name="search" />
-            {!live.vega && "リサーチ"}
+            {"リサーチ"}
           </button>
-          {voiceOn && !live.vega && (
+          {voiceOn && (
             <TalkButton className="btn talk-inline" conversationId={id} follow={!id}>
               <Icon name="mic" />
               話す
@@ -856,7 +736,7 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
           )}
         </div>
       </form>
-      {voiceOn && !live.vega && <p className="credit sub">声：{creditOf(voiceStatus.data)}</p>}
+      {voiceOn && <p className="credit sub">声：{creditOf(voiceStatus.data)}</p>}
     </div>
   );
   if (!openArtifact || !opened) {
@@ -873,7 +753,7 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
   return (
     <div className="thread-with-artifact">
       {thread}
-      <ArtifactPanel artifact={openArtifact} version={opened.version} onVersion={(v) => setOpened({ id: openArtifact.id, version: v })} onClose={closePanel} vega={live.vega} />
+      <ArtifactPanel artifact={openArtifact} version={opened.version} onVersion={(v) => setOpened({ id: openArtifact.id, version: v })} onClose={closePanel} />
     </div>
   );
 }

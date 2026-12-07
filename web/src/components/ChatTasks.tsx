@@ -55,7 +55,7 @@ function ChatTask({ task, onChanged }: { task: Task; onChanged: () => void }) {
           approval={a}
           taskTitle={task.title}
           repoName={task.repoName}
-          vega={live.vega}
+         
           hidden={live.hidden.has(a.id)}
           onHide={live.hide}
           onDone={done}

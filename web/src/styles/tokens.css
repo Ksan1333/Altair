@@ -58,16 +58,6 @@
   --button-height: 32px;
   --button-height-approval: 36px;
 }
-[data-surface="vega"] {
-  --text-caption: 13px;
-  --text-body: 15px;
-  --text-section: 17px;
-  --text-title: 22px;
-  --radius-control: 12px;
-  --radius-surface: 20px;
-  --button-height: 48px;
-  --button-height-approval: 48px;
-}
 
 /* ---------- 色：シンプル ---------- */
 [data-style="simple"][data-theme="dark"] {
@@ -170,9 +160,6 @@
 [data-surface="altair"][data-icon="B"] { --accent-on-dark: #46D3EA; --accent-on-light: #0A7287; }
 [data-surface="altair"][data-icon="A"] { --accent-on-dark: #F0B65A; --accent-on-light: #9A5B0C; }
 [data-surface="altair"][data-icon="C"] { --accent-on-dark: #F07A5A; --accent-on-light: #B23E22; }
-[data-surface="vega"][data-icon="B"] { --accent-on-dark: #A894FF; --accent-on-light: #5B45C2; }
-[data-surface="vega"][data-icon="A"] { --accent-on-dark: #8DB8FF; --accent-on-light: #2B5CB0; }
-[data-surface="vega"][data-icon="C"] { --accent-on-dark: #F07A5A; --accent-on-light: #B23E22; }
 
 /* つながりの印（Altair ━━ Vega）の 2 つの点 */
 [data-icon="B"] { --star-altair-on-dark: #46D3EA; --star-altair-on-light: #0A7287; --star-vega-on-dark: #A894FF; --star-vega-on-light: #5B45C2; }

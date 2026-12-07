@@ -4,7 +4,6 @@ import { useState, type FormEvent } from "react";
 import { Menu, useMenu } from "../components/Menu";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
-import { useLive } from "../lib/live";
 import { useData } from "../lib/useData";
 
 export type MemoryKind = "preference" | "decision" | "fact" | "project";
@@ -39,7 +38,6 @@ export function memoryNote(m: Memory): string {
 }
 
 export function MemoryScreen() {
-  const live = useLive();
   const toast = useToast();
   const { menu, setMenu, bind } = useMenu();
   const [q, setQ] = useState("");
@@ -184,7 +182,7 @@ export function MemoryScreen() {
         )}
       </section>
       <p className="sub">鍵・パスワードらしいものと、送り先が「ローカルだけ」のリポジトリの会話は覚えません。</p>
-      <Menu menu={menu} onClose={() => setMenu(null)} sheet={live.vega} />
+      <Menu menu={menu} onClose={() => setMenu(null)} />
     </div>
   );
 }

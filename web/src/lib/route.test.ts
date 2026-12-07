@@ -12,8 +12,7 @@ describe("画面の道", () => {
       { name: "spend" },
       { name: "memory" },
       { name: "settings" },
-      { name: "settings", section: "devices" },
-      { name: "more" },
+      { name: "settings", section: "repos" },
     ];
     for (const r of routes) expect(parseRoute(routeHash(r))).toEqual(r);
   });
@@ -27,17 +26,12 @@ describe("画面の道", () => {
     // 知らせは別の画面。前の道からも開ける
     expect(parseRoute("#/notices")).toEqual({ name: "notices" });
     expect(parseRoute("#/settings/notify")).toEqual({ name: "notices" });
-    expect(navKey({ name: "notices" }, false)).toBe("notices");
-    expect(navKey({ name: "notices" }, true)).toBe("more");
+    expect(navKey({ name: "notices" })).toBe("notices");
     expect(parseRoute("#/tech")).toEqual({ name: "tech" });
-    expect(navKey({ name: "tech" }, false)).toBe("tech");
-    expect(navKey({ name: "tech" }, true)).toBe("more");
+    expect(navKey({ name: "tech" })).toBe("tech");
   });
 
-  it("作業の詳しい画面は「作業」、Vega では記憶・設定は「その他」を選んだ形", () => {
-    expect(navKey({ name: "work-detail", id: "x" }, false)).toBe("work");
-    expect(navKey({ name: "memory" }, true)).toBe("more");
-    expect(navKey({ name: "settings", section: "look" }, true)).toBe("more");
-    expect(navKey({ name: "spend" }, true)).toBe("spend");
+  it("作業の詳しい画面は「作業」", () => {
+    expect(navKey({ name: "work-detail", id: "x" })).toBe("work");
   });
 });

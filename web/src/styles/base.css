@@ -37,10 +37,6 @@ pre {
   font-weight: 600;
 }
 
-[data-surface="vega"] .boot h1 {
-  font-weight: 700;
-}
-
 .boot p {
   margin: 0 0 var(--space-2);
 }

@@ -8,7 +8,6 @@
 import { useEffect, useRef, useState } from "react";
 import { captionText } from "../lib/artifact";
 import type { ChatMessage } from "../lib/chat";
-import { useLive } from "../lib/live";
 import { go } from "../lib/route";
 import { useData } from "../lib/useData";
 import { useVoice } from "../lib/voice";
@@ -47,7 +46,6 @@ export function bubblesOf(messages: ChatMessage[], partial: string, listening: b
 }
 
 export function Caption({ openConversationId }: { openConversationId: string | null }) {
-  const live = useLive();
   const v = useVoice();
   const [speakingUntil, setSpeakingUntil] = useState(0);
   const [now, setNow] = useState(() => Date.now());
@@ -92,7 +90,7 @@ export function Caption({ openConversationId }: { openConversationId: string | n
   if (list.length === 0) return null;
   const open = () => id && go({ name: "chat", id });
   return (
-    <div className={`vtalk${live.vega ? " vtalk-vega" : ""}`} role="status" aria-live="polite" aria-label="声のやりとり">
+    <div className={`vtalk${""}`} role="status" aria-live="polite" aria-label="声のやりとり">
       <ol className="vtalk-list">
         {list.map((b) => (
           <li key={b.key} className={`vtalk-row vtalk-${b.who}`}>

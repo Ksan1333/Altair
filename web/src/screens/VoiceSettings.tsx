@@ -6,7 +6,6 @@ import { useToast } from "../components/Toast";
 import { useVoiceStatus } from "../components/TalkButton";
 import { api } from "../lib/api";
 import { clock } from "../lib/format";
-import { useLive } from "../lib/live";
 import { creditOf, previewVoice, saveVoiceSettings, seconds } from "../lib/voice";
 
 const VOICES = [
@@ -20,7 +19,6 @@ interface Speaker {
 }
 
 export function VoiceSettingsView() {
-  const live = useLive();
   const toast = useToast();
   const status = useVoiceStatus(10000);
   const s = status.data;
@@ -65,7 +63,7 @@ export function VoiceSettingsView() {
   }, [canLoad, speakers]);
 
   if (!s) return <p className="sub">{status.error?.message ?? "読み込んでいます…"}</p>;
-  const owner = !live.vega;
+  const owner = true;
   const save = (p: Parameters<typeof saveVoiceSettings>[0], done?: string) =>
     saveVoiceSettings(p)
       .then(() => {

@@ -2,14 +2,12 @@
 // 写しの作業を反映したら「元に戻す」。終わったら、仮の登録を残すか消すかを聞く。PC の窓だけ操作できる。
 import { useState } from "react";
 import { api } from "../lib/api";
-import { useLive } from "../lib/live";
 import type { TaskDetail } from "../lib/types";
 import { useToast } from "./Toast";
 
 const FINISHED = ["done", "failed", "canceled"];
 
 export function FolderCard({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
-  const live = useLive();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [settled, setSettled] = useState(false);
@@ -46,9 +44,7 @@ export function FolderCard({ task, onDone }: { task: TaskDetail; onDone: () => v
             : `元のフォルダーに ${count} 件を反映しました（書き換え ${rec.modified.length}・追加 ${rec.added.length}・削除 ${rec.deleted.length}）。`}
         </p>
       )}
-      {live.vega ? (
-        (rec && !rec.undoneMs) || (finished && !settled) ? <p className="sub">元に戻す・登録を片づけるのは、PC の窓からだけです。</p> : null
-      ) : (
+      {(
         <div className="approval-actions">
           {rec && !rec.undoneMs && (
             <button type="button" className="btn" disabled={busy} onClick={() => post(`/api/tasks/${task.id}/folder/undo`, {}, "元に戻しました")}>

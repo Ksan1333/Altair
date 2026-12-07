@@ -2,7 +2,6 @@
 // PC：押すと本体が録音を始め、話し終わり（無音 0.8 秒）で区切る。録音中にもう一度押すと、そこで区切る。読み上げ中に押すと止めて聞く。
 // Vega：声は使わない（押して話すは 2026-12-02 にやめた）。押すと会話を開く。PC で声を切っているときも会話を開く。
 import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
-import { useLive } from "../lib/live";
 import { go } from "../lib/route";
 import { useData } from "../lib/useData";
 import { pcListen, useVoice, warmVoice, type VoiceStatus } from "../lib/voice";
@@ -24,7 +23,6 @@ export function TalkButton({
   follow?: boolean;
   children?: ReactNode;
 }) {
-  const live = useLive();
   const status = useVoiceStatus();
   const v = useVoice();
   const startedHere = useRef(false);
@@ -34,8 +32,8 @@ export function TalkButton({
 
   // 話すボタンが出たら（ホーム・会話を開いたら）、声の部品を先に起こしてもらう
   useEffect(() => {
-    if (!live.vega && enabled && status.data?.settings.warmOnOpen) warmVoice();
-  }, [live.vega, enabled, status.data?.settings.warmOnOpen]);
+    if (enabled && status.data?.settings.warmOnOpen) warmVoice();
+  }, [enabled, status.data?.settings.warmOnOpen]);
 
   // 聞き取れたら会話を開く
   useEffect(() => {
@@ -49,17 +47,17 @@ export function TalkButton({
     if (v.state === "idle") startedHere.current = false;
   }, [v.state]);
 
-  const label = live.vega ? "会話を開く" : !enabled ? "話しかける（会話を開く）" : listening ? "話し終わったら押す（区切る）" : "話しかける";
+  const label = !enabled ? "話しかける（会話を開く）" : listening ? "話し終わったら押す（区切る）" : "話しかける";
 
   const ring = listening ? 4 : 0;
   // --ring-k は 0〜1（早見盤の太陽の光の線を伸ばす）
   const style = { "--ring": `${ring}px`, "--ring-k": ring / 8 } as CSSProperties;
 
   // Vega は声を使わない（押して話すは 2026-12-02 にやめた）。押すと会話を開く
-  if (live.vega || !enabled) {
+  if (!enabled) {
     return (
       <button type="button" className={className} aria-label={label} title={label} onClick={() => go({ name: "chat" })}>
-        {children ?? <Icon name={live.vega ? "chat" : "mic"} size={24} />}
+        {children ?? <Icon name={"mic"} size={24} />}
       </button>
     );
   }

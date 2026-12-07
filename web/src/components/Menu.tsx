@@ -52,7 +52,7 @@ export function useMenu() {
   return { menu, setMenu, bind };
 }
 
-export function Menu({ menu, onClose, sheet }: { menu: MenuState | null; onClose: () => void; sheet: boolean }) {
+export function Menu({ menu, onClose }: { menu: MenuState | null; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!menu) return;
@@ -80,8 +80,7 @@ export function Menu({ menu, onClose, sheet }: { menu: MenuState | null; onClose
     e.preventDefault();
   };
   const list = (
-    <div ref={ref} className={sheet ? "sheet" : "menu"} role="menu" aria-label={menu.title} onKeyDown={keys} style={sheet ? undefined : { left: Math.min(menu.x, window.innerWidth - 248), top: Math.min(menu.y, window.innerHeight - 40 * menu.items.length - 16) }}>
-      {sheet && <p className="sheet-title">{menu.title}</p>}
+    <div ref={ref} className="menu" role="menu" aria-label={menu.title} onKeyDown={keys} style={{ left: Math.min(menu.x, window.innerWidth - 248), top: Math.min(menu.y, window.innerHeight - 40 * menu.items.length - 16) }}>
       {menu.items.map((it) => (
         <button
           key={it.label}
@@ -99,5 +98,5 @@ export function Menu({ menu, onClose, sheet }: { menu: MenuState | null; onClose
       ))}
     </div>
   );
-  return sheet ? <div className="scrim">{list}</div> : list;
+  return list;
 }

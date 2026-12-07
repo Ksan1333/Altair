@@ -103,25 +103,3 @@ export function SideNav({ current, home, waiting, route, collapsed, setCollapsed
   );
 }
 
-export function BottomTabs({ current, home, waiting }: { current: NavKey; home: HomeLook; waiting: number }) {
-  const items: Item[] = [
-    homeItem(home),
-    { key: "chat", label: "会話", icon: "chat", route: { name: "chat" } },
-    { key: "work", label: "作業", icon: "work", route: { name: "work" } },
-    { key: "spend", label: "支出", icon: "spend", route: { name: "spend" } },
-    { key: "more", label: "その他", icon: "more", route: { name: "more" } },
-  ];
-  return (
-    <nav className="tabs" aria-label="画面">
-      {items.map((it) => (
-        <a key={it.key} href={routeHash(it.route)} className={`tab${current === it.key ? " on" : ""}`} aria-current={current === it.key ? "page" : undefined}>
-          <span className="tab-icon">
-            <Icon name={it.icon} size={22} />
-            {it.key === "work" && waiting > 0 && <span className="tab-badge" aria-label={`承認待ち ${waiting} 件`} />}
-          </span>
-          <span className="tab-label">{it.label}</span>
-        </a>
-      ))}
-    </nav>
-  );
-}

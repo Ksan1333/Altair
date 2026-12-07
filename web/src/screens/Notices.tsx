@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
 import { ago } from "../lib/format";
-import { useLive } from "../lib/live";
 import { useData } from "../lib/useData";
 import { requestNewWork } from "./Work";
 
@@ -135,75 +134,6 @@ function NoticeRows({ items, list, onChanged }: { items: NoticeItem[]; list: Not
 }
 
 /** 文字の base64url を、applicationServerKey に渡すバイトにする */
-function keyBytes(b64: string): Uint8Array {
-  const s = atob(b64.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((b64.length + 3) % 4));
-  return Uint8Array.from(s, (c) => c.charCodeAt(0));
-}
-
-function PushSetting({ subscribed, onDone }: { subscribed: boolean; onDone: () => void }) {
-  const toast = useToast();
-  const [busy, setBusy] = useState(false);
-  const can = "serviceWorker" in navigator && "PushManager" in window && location.protocol === "https:";
-  const on = async () => {
-    setBusy(true);
-    try {
-      if ((await Notification.requestPermission()) !== "granted") throw new Error("通知が許可されていません。ブラウザーの設定で Altair の通知を許可してください");
-      const { publicKey } = await api<{ publicKey: string }>("/api/push/key");
-      const reg = await navigator.serviceWorker.ready;
-      const old = await reg.pushManager.getSubscription();
-      if (old) await old.unsubscribe();
-      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) as BufferSource });
-      await api("/api/push/subscription", { method: "POST", body: sub.toJSON() });
-      toast({ text: "この端末にお知らせが届くようにしました" });
-    } catch (e) {
-      toast({ text: message(e) });
-    } finally {
-      setBusy(false);
-      onDone();
-    }
-  };
-  const off = async () => {
-    setBusy(true);
-    try {
-      const reg = await navigator.serviceWorker.ready;
-      await (await reg.pushManager.getSubscription())?.unsubscribe();
-      await api("/api/push/subscription", { method: "DELETE" });
-      toast({ text: "この端末へのお知らせを止めました" });
-    } catch (e) {
-      toast({ text: message(e) });
-    } finally {
-      setBusy(false);
-      onDone();
-    }
-  };
-  return (
-    <section className="section" aria-labelledby="h-push">
-      <h3 id="h-push">この端末に届ける</h3>
-      {!can ? (
-        <p className="sub">この画面では通知を受け取れません。Tailscale の入り口（https）から開き、ホーム画面に足してから登録してください。</p>
-      ) : (
-        <>
-          <p className="sub">
-            {subscribed ? "この端末に届きます。" : "まだ届きません。"}PC を操作しているあいだ（最後の操作から 2 分）は、PC だけに出します。中身は題名と 1 行だけで、コードや差分は送りません。
-          </p>
-          <div className="row-actions">
-            {subscribed ? (
-              <button type="button" className="btn" disabled={busy} onClick={off}>
-                届けるのをやめる
-              </button>
-            ) : (
-              <button type="button" className="btn primary" disabled={busy} onClick={on}>
-                この端末に届ける
-              </button>
-            )}
-          </div>
-        </>
-      )}
-    </section>
-  );
-}
-
-/** 知らせの画面（ナビの設定の上。2026-12-02 に設定から分けた） */
 export function NoticesScreen() {
   return (
     <div className="page">
@@ -220,7 +150,6 @@ export function NoticesScreen() {
 
 /** 知らせの中身：履歴・この端末に届ける・種類・うるさくしない */
 export function NoticeSettings() {
-  const live = useLive();
   const toast = useToast();
   const { data, reload } = useData<NoticeList>("/api/notices");
   const [s, setS] = useState<NotifySettings>();
@@ -257,7 +186,6 @@ export function NoticeSettings() {
         </div>
         {data.items.length === 0 ? <p className="sub">まだお知らせはありません。</p> : <NoticeRows items={data.items} list={data} onChanged={reload} />}
       </section>
-      {live.vega && <PushSetting subscribed={data.subscribed} onDone={reload} />}
       <section className="section" aria-labelledby="h-kinds">
         <h3 id="h-kinds">知らせる種類</h3>
         {data.kinds.map((k) => (

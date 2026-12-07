@@ -4,12 +4,8 @@ use super::*;
 use crate::db::{Store, Task};
 use crate::settings::Settings;
 use axum::Router;
-use axum::body::Bytes;
-use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{get, post};
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use web_push_native::p256;
+use axum::http::HeaderMap;
+use axum::routing::get;
 
 /// 日本時間の 2026-12-01 の h 時
 fn at(h: i64) -> i64 {
@@ -270,76 +266,6 @@ async fn 月の予算の80パーセントは月に1回() {
             false
         )
     );
-}
-
-/// 配達サービスのまね。受けた中身を覚え、2 回目からは 410（宛先が消えた）を返す
-async fn fake_push() -> (String, std::sync::Arc<Mutex<Vec<(HeaderMap, Bytes)>>>) {
-    let got = std::sync::Arc::new(Mutex::new(Vec::new()));
-    let g = got.clone();
-    let app = Router::new().route(
-        "/push/1",
-        post(move |h: HeaderMap, b: Bytes| {
-            let g = g.clone();
-            async move {
-                let mut v = g.lock().unwrap();
-                v.push((h, b));
-                if v.len() == 1 {
-                    StatusCode::CREATED
-                } else {
-                    StatusCode::GONE
-                }
-            }
-        }),
-    );
-    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/push/1", l.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
-    (url, got)
-}
-
-#[tokio::test]
-async fn web_pushは暗号にしてvapidを付け_消えた宛先は消す() {
-    let st = app();
-    let (url, got) = fake_push().await;
-    let ua = p256::SecretKey::from_slice(&[7u8; 32]).unwrap();
-    let ua_pub = URL_SAFE_NO_PAD.encode(ua.public_key().to_sec1_bytes());
-    let auth = [3u8; 16];
-    push::check_keys(&ua_pub, &URL_SAFE_NO_PAD.encode(auth)).unwrap();
-    assert!(push::check_keys("abc", &URL_SAFE_NO_PAD.encode(auth)).is_err());
-    let d = st.store.add_device("[端末名]", "h").unwrap();
-    st.store
-        .add_push_target(d, &url, &ua_pub, &URL_SAFE_NO_PAD.encode(auth))
-        .unwrap();
-    let n = Notice::new("approval", "承認待ち：[題名]", "x", "k")
-        .urgent()
-        .link("#/work/t1");
-    assert_eq!(push::to_all(&st, &n).await, 1);
-    {
-        let v = got.lock().unwrap();
-        let (h, body) = &v[0];
-        assert_eq!(h["content-encoding"], "aes128gcm");
-        assert_eq!(h["urgency"], "high");
-        let vapid = h["authorization"].to_str().unwrap();
-        assert!(
-            vapid.starts_with("vapid t=")
-                && vapid.contains(&format!("k={}", push::public_key(&st).unwrap()))
-        );
-        let plain = web_push_native::decrypt(
-            body.to_vec(),
-            &ua,
-            &web_push_native::Auth::clone_from_slice(&auth),
-        )
-        .unwrap();
-        let j: Value = serde_json::from_slice(&plain).unwrap();
-        assert_eq!(j["title"], "承認待ち：[題名]");
-        assert_eq!(j["link"], "#/work/t1");
-    }
-    // 鍵は作ったものを使い続ける
-    let k1 = push::public_key(&st).unwrap();
-    assert_eq!(push::public_key(&st).unwrap(), k1);
-    // 410 なら宛先を消す
-    assert_eq!(push::to_all(&st, &n).await, 0);
-    assert!(st.store.push_targets().unwrap().is_empty());
 }
 
 #[tokio::test]

@@ -1,8 +1,9 @@
 //! アーティファクトとピン止めの試験。モデルへの中継は、テストの中に立てる偽のサーバーで試す。
 
+
 use crate::chat::{self, ChatLink};
 use crate::db::Store;
-use crate::server::auth::{CSRF_HEADER, OWNER_COOKIE, TOKEN_COOKIE, TS_LOGIN_HEADER};
+use crate::server::auth::{CSRF_HEADER, OWNER_COOKIE, TS_LOGIN_HEADER};
 use crate::server::{AppState, Shared};
 use crate::settings::Settings;
 use axum::Router;
@@ -289,69 +290,6 @@ async fn 会話の中身にアーティファクトが出て_中身と見せる�
     )
     .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
-}
-
-#[tokio::test]
-async fn 会話はvegaからもピン止めでき_一覧の先に出る() {
-    let (st, _) = env().await;
-    st.set_tailscale_login(Some("someone@example.com".into()));
-    let token = crate::server::auth::new_secret();
-    st.store
-        .add_device("[端末名]", &crate::server::auth::hash_secret(&token))
-        .unwrap();
-    let vega = format!("{TOKEN_COOKIE}={token}");
-    let old = st.store.add_conversation("古い", "pc").unwrap();
-    st.store
-        .conn()
-        .execute(
-            "UPDATE conversations SET updated_ms = 1 WHERE id = ?1",
-            [&old.id],
-        )
-        .unwrap();
-    st.store.add_conversation("新しい", "pc").unwrap();
-    let (s, _, _) = call(
-        &st,
-        "PUT",
-        &format!("/api/conversations/{}/pin", old.id),
-        &vega,
-        true,
-        Some(json!({ "pinned": true })),
-    )
-    .await;
-    assert_eq!(s, StatusCode::NO_CONTENT);
-    let (_, _, j) = call(&st, "GET", "/api/conversations", &vega, true, None).await;
-    let j: Value = serde_json::from_str(&j).unwrap();
-    assert_eq!(j["conversations"][0]["title"], "古い");
-    assert!(j["conversations"][0]["pinnedMs"].is_i64());
-    assert!(j["conversations"][1]["pinnedMs"].is_null());
-    let (s, _, _) = call(
-        &st,
-        "PUT",
-        "/api/conversations/nope/pin",
-        &vega,
-        true,
-        Some(json!({ "pinned": true })),
-    )
-    .await;
-    assert_eq!(s, StatusCode::NOT_FOUND);
-    let (s, _, _) = call(
-        &st,
-        "PUT",
-        &format!("/api/conversations/{}/pin", old.id),
-        &vega,
-        true,
-        Some(json!({ "pinned": false })),
-    )
-    .await;
-    assert_eq!(s, StatusCode::NO_CONTENT);
-    assert!(
-        st.store
-            .conversation(&old.id)
-            .unwrap()
-            .unwrap()
-            .pinned_ms
-            .is_none()
-    );
 }
 
 /// 考える部分だけで出力の上限に達し、本文がないまま止まる上流（2026-12-02 に本物の DeepSeek で起きた）

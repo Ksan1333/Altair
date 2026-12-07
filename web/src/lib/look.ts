@@ -1,12 +1,10 @@
 // 見た目（ホームの見た目・アイコン・明るさ）を <html> の 4 つの属性に置き、tokens.css の変数を切り替える。
 //   data-style   = "sky" | "simple"
 //   data-theme   = "dark" | "light"（設定が「Windows／端末に合わせる」なら prefers-color-scheme から決める）
-//   data-surface = "altair"（PC の窓） | "vega"（スマホ）
+//   data-surface = "altair"（2026-12-07 に Vega をやめたので、いつも PC の窓）
 //   data-icon    = "B" | "A" | "C"
-// 正は設定（PC と Vega で 1 つ）。次に開いたときに最初から同じ見た目で出せるよう、localStorage にも写す。
+// 正は設定。次に開いたときに最初から同じ見た目で出せるよう、localStorage にも写す。
 import type { AppIcon, HomeLook, Look, ThemeSetting } from "./api";
-
-export type Surface = "altair" | "vega";
 
 export const DEFAULT_LOOK: Look = { home: "sky", icon: "B", theme: "dark", motion: true, sound: true, volume: 80 };
 const KEY = "altair.look";
@@ -32,16 +30,11 @@ export function resolveTheme(theme: ThemeSetting, systemDark: boolean): "dark" |
   return theme;
 }
 
-/** PC の窓か。窓は起動のたびに持ち主の鍵を Cookie に置く（中身は見ない。持ち主かを決めるのはサーバー） */
-export function surfaceFromCookie(cookie: string): Surface {
-  return cookie.split(";").some((kv) => kv.trim().startsWith("altair_owner=")) ? "altair" : "vega";
-}
-
-export function lookAttributes(look: Look, surface: Surface, systemDark: boolean): Record<string, string> {
+export function lookAttributes(look: Look, systemDark: boolean): Record<string, string> {
   return {
     "data-style": look.home,
     "data-theme": resolveTheme(look.theme, systemDark),
-    "data-surface": surface,
+    "data-surface": "altair",
     "data-icon": look.icon,
   };
 }
@@ -64,7 +57,7 @@ export function savedLook(): Look {
 /** 見た目を画面に当てる */
 export function applyLook(look: Look) {
   current = look;
-  const attrs = lookAttributes(look, surfaceFromCookie(document.cookie), systemDark());
+  const attrs = lookAttributes(look, systemDark());
   for (const [k, v] of Object.entries(attrs)) document.documentElement.setAttribute(k, v);
   try {
     localStorage.setItem(KEY, JSON.stringify(look));

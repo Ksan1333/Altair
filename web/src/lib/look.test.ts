@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_LOOK, lookAttributes, parseLook, resolveTheme, surfaceFromCookie } from "./look";
+import { DEFAULT_LOOK, lookAttributes, parseLook, resolveTheme } from "./look";
 
 describe("見た目", () => {
   it("知らない値は既定に戻して読む", () => {
@@ -16,18 +16,11 @@ describe("見た目", () => {
     expect(resolveTheme("dark", false)).toBe("dark");
   });
 
-  it("持ち主の鍵の Cookie があれば PC の窓、なければ Vega", () => {
-    expect(surfaceFromCookie("a=1; altair_owner=xyz")).toBe("altair");
-    expect(surfaceFromCookie("altair_owner=xyz")).toBe("altair");
-    expect(surfaceFromCookie("")).toBe("vega");
-    expect(surfaceFromCookie("not_altair_owner=1")).toBe("vega");
-  });
-
   it("tokens.css の 4 つの属性にする", () => {
-    expect(lookAttributes({ ...DEFAULT_LOOK, home: "simple", icon: "C", theme: "system" }, "vega", false)).toEqual({
+    expect(lookAttributes({ ...DEFAULT_LOOK, home: "simple", icon: "C", theme: "system" }, false)).toEqual({
       "data-style": "simple",
       "data-theme": "light",
-      "data-surface": "vega",
+      "data-surface": "altair",
       "data-icon": "C",
     });
   });

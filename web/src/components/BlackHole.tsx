@@ -142,7 +142,7 @@ interface KeyInfo {
 
 /** 設定の「鍵の置き場」：入れた鍵は二度と出てこない（画面にも出さない）。入れる・消す・入っているかだけ。PC の窓だけ */
 export function KeysSettings() {
-  const owner = !useLive().vega;
+  const owner = true;
   const [keys, setKeys] = useState<KeyInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const toast = useToast();

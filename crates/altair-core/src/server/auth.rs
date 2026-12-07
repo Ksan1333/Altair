@@ -1,16 +1,14 @@
-//! 誰からの要求か（仕様書 10・11 章。MediaRelay と同じ考え方）。
+//! 誰からの要求か（仕様書 10・11 章）。
 //!
-//! - PC の持ち主（PC の窓）：`127.0.0.1` から、窓だけが知る起動ごとの鍵の Cookie（`altair_owner`）を持って来たとき。
-//!   `tailscale serve` を通った要求は、鍵を持っていても持ち主にしない
-//! - 端末（Vega）：ペアリングで渡した鍵を Cookie（`altair_token`。HttpOnly）か `Authorization: Bearer` で持って来たとき。
-//!   DB には鍵の SHA-256 だけを持つ
+//! 使えるのは PC の持ち主（PC の窓）だけ：`127.0.0.1` から、窓だけが知る起動ごとの鍵の Cookie（`altair_owner`）を持って来たとき。
+//! 2026-12-07 にスマホの画面（Vega）・ペアリング・`tailscale serve` をやめた（ユーザーの希望「スマホから使わない」）。
+//! `tailscale serve` を通った要求（`Tailscale-User-Login` のヘッダーがある）は断る（[`peer_guard`]）。
+//! 状態を変える呼び出しは `X-Altair` のヘッダーも求める（[`csrf_guard`]）。
 //!
-//! `tailscale serve` を通った要求には、Serve が `Tailscale-User-Login` を付ける（外から来た同じ名前のヘッダーは Serve が消す）。
-//! これが自分のログインと同じときだけ受ける（[`peer_guard`]）。状態を変える呼び出しは `X-Altair` のヘッダーも求める（[`csrf_guard`]）。
 //! 同じ PC の中のプログラムは、ヘッダーをまねて直接 `127.0.0.1` につなげる。それは守れない（11 章の「守りきれないこと」）
 
 use super::{ApiError, Shared};
-use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
+use axum::extract::{ConnectInfo, FromRequestParts, Request};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method, header};
 use axum::middleware::Next;
@@ -20,7 +18,6 @@ use sha2::{Digest, Sha256};
 use std::net::SocketAddr;
 
 pub const OWNER_COOKIE: &str = "altair_owner";
-pub const TOKEN_COOKIE: &str = "altair_token";
 /// `tailscale serve` が付ける、つないできた人のログイン名
 pub const TS_LOGIN_HEADER: &str = "tailscale-user-login";
 /// 状態を変える呼び出しに求めるヘッダー（他のサイトからのなりすまし対策）
@@ -55,18 +52,8 @@ pub fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(|(_, v)| v.to_string())
 }
 
-fn bearer(headers: &HeaderMap) -> Option<String> {
-    let v = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
-    v.strip_prefix("Bearer ").map(|t| t.trim().to_string())
-}
-
-/// `tailscale serve` を通った要求か（Serve の付けるヘッダーがあるか）
-pub fn via_tailscale(headers: &HeaderMap) -> bool {
-    headers.contains_key(TS_LOGIN_HEADER)
-}
-
-/// 自分の PC の中（ループバック）以外からの接続を断り、`tailscale serve` を通った要求は自分のログインのときだけ通す
-pub async fn peer_guard(State(st): State<Shared>, req: Request, next: Next) -> Response {
+/// 自分の PC の中（ループバック）以外からの接続と、`tailscale serve` を通った要求を断る
+pub async fn peer_guard(req: Request, next: Next) -> Response {
     let loopback = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
@@ -74,14 +61,8 @@ pub async fn peer_guard(State(st): State<Shared>, req: Request, next: Next) -> R
     if !loopback {
         return ApiError::forbidden("この PC の外からは直接つなげません").into_response();
     }
-    if let Some(login) = req.headers().get(TS_LOGIN_HEADER) {
-        let ok = match (login.to_str().ok(), st.tailscale_login()) {
-            (Some(got), Some(expected)) => got.eq_ignore_ascii_case(&expected),
-            _ => false,
-        };
-        if !ok {
-            return ApiError::forbidden("この Tailscale のログインからは使えません（PC の Tailscale と同じログインの端末だけが使えます）").into_response();
-        }
+    if req.headers().contains_key(TS_LOGIN_HEADER) {
+        return ApiError::forbidden("スマホからは使えません（Vega はやめました）").into_response();
     }
     next.run(req).await
 }
@@ -101,8 +82,6 @@ pub async fn csrf_guard(req: Request, next: Next) -> Response {
 pub enum Caller {
     /// PC の窓
     Owner,
-    /// ペアリングした端末
-    Device { id: i64, name: String },
 }
 
 impl Caller {
@@ -113,7 +92,6 @@ impl Caller {
     pub fn name(&self) -> &str {
         match self {
             Caller::Owner => "この PC",
-            Caller::Device { name, .. } => name,
         }
     }
 }
@@ -122,7 +100,7 @@ fn is_owner(parts: &Parts, st: &Shared) -> bool {
     let Some(key) = st.owner_key() else {
         return false;
     };
-    !via_tailscale(&parts.headers)
+    !parts.headers.contains_key(TS_LOGIN_HEADER)
         && cookie(&parts.headers, OWNER_COOKIE).is_some_and(|v| ct_eq(&v, key))
 }
 
@@ -133,18 +111,7 @@ impl FromRequestParts<Shared> for Caller {
         if is_owner(parts, st) {
             return Ok(Caller::Owner);
         }
-        let token = cookie(&parts.headers, TOKEN_COOKIE)
-            .or_else(|| bearer(&parts.headers))
-            .ok_or_else(ApiError::unauthorized)?;
-        let device = st
-            .store
-            .device_by_token_hash(&hash_secret(&token))?
-            .ok_or_else(ApiError::unauthorized)?;
-        st.store.touch_device(device.id)?;
-        Ok(Caller::Device {
-            id: device.id,
-            name: device.name,
-        })
+        Err(ApiError::unauthorized())
     }
 }
 
@@ -188,6 +155,6 @@ mod tests {
             "a=1; altair_owner=xyz; b=2".parse().unwrap(),
         );
         assert_eq!(cookie(&h, OWNER_COOKIE).as_deref(), Some("xyz"));
-        assert_eq!(cookie(&h, TOKEN_COOKIE), None);
+        assert_eq!(cookie(&h, "altair_token"), None);
     }
 }

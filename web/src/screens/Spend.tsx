@@ -3,7 +3,6 @@ import { useState, type FormEvent } from "react";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
 import { deepseekBand, percent, whenLabel, yen } from "../lib/format";
-import { useLive } from "../lib/live";
 import { routeHash } from "../lib/route";
 import type { ClaudeEffect, ClaudeWallet, Spend as SpendData } from "../lib/types";
 import { useData } from "../lib/useData";
@@ -39,7 +38,6 @@ export function SpendSummary({ s, compact = false }: { s: SpendData; compact?: b
 }
 
 export function Spend() {
-  const live = useLive();
   const toast = useToast();
   const d = useData<SpendData>("/api/spend", 15000);
   const s = d.data;
@@ -160,14 +158,14 @@ export function Spend() {
               </tbody>
             </table>
           )}
-          <AddSubscription onAdded={d.reload} vega={live.vega} />
+          <AddSubscription onAdded={d.reload} />
         </section>
       </div>
     </div>
   );
 }
 
-function AddSubscription({ onAdded, vega }: { onAdded: () => void; vega: boolean }) {
+function AddSubscription({ onAdded }: { onAdded: () => void }) {
   const [name, setName] = useState("");
   const [monthly, setMonthly] = useState("");
   const [error, setError] = useState("");
@@ -184,7 +182,7 @@ function AddSubscription({ onAdded, vega }: { onAdded: () => void; vega: boolean
     }
   };
   return (
-    <form className={`inline-form${vega ? " stack" : ""}`} onSubmit={submit}>
+    <form className={`inline-form${""}`} onSubmit={submit}>
       <input aria-label="契約の名前" placeholder="契約の名前" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
       <input aria-label="月額（円）" placeholder="月額（円）" inputMode="numeric" value={monthly} onChange={(e) => setMonthly(e.target.value.replace(/\D/g, ""))} />
       <button type="submit" className="btn" disabled={!name.trim() || !monthly}>

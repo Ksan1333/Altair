@@ -1,9 +1,9 @@
-//! 知らせの API（仕様書 8 章・M2-4）。履歴を見る・既読にする・種類を止める・Vega の Web Push の登録
+//! 知らせの API（仕様書 8 章・M2-4）。履歴を見る・既読にする・種類を止める（Vega の Web Push は 2026-12-07 にやめた）
 
 use super::Shared;
 use super::auth::Caller;
 use super::error::{ApiError, ApiResult};
-use crate::notify::{self, KINDS, push};
+use crate::notify::{self, KINDS};
 use crate::settings::Notify;
 use axum::Json;
 use axum::extract::State;
@@ -18,7 +18,7 @@ fn kinds() -> Value {
 }
 
 /// 履歴（新しい順に 50 件）・読んでいない数・設定
-pub async fn list(caller: Caller, State(st): State<Shared>) -> ApiResult<Json<Value>> {
+pub async fn list(_caller: Caller, State(st): State<Shared>) -> ApiResult<Json<Value>> {
     let now = crate::now_ms();
     let items: Vec<Value> = st
         .store
@@ -38,12 +38,8 @@ pub async fn list(caller: Caller, State(st): State<Shared>) -> ApiResult<Json<Va
         })
         .collect();
     let unread = st.store.unread_notices().map_err(ApiError::internal)?;
-    let subscribed = match &caller {
-        Caller::Device { id, .. } => st.store.device_has_push(*id).map_err(ApiError::internal)?,
-        Caller::Owner => false,
-    };
     Ok(Json(
-        json!({ "items": items, "unread": unread, "settings": st.settings().notify, "kinds": kinds(), "subscribed": subscribed }),
+        json!({ "items": items, "unread": unread, "settings": st.settings().notify, "kinds": kinds() }),
     ))
 }
 
@@ -155,66 +151,7 @@ pub async fn answer(
     }))
 }
 
-/// VAPID の公開鍵
-pub async fn key(_caller: Caller, State(st): State<Shared>) -> ApiResult<Json<Value>> {
-    let k = tokio::task::spawn_blocking(move || push::public_key(&st))
-        .await
-        .map_err(ApiError::internal)?
-        .map_err(ApiError::internal)?;
-    Ok(Json(json!({ "publicKey": k })))
-}
-
-#[derive(Deserialize)]
-pub struct SubKeys {
-    p256dh: String,
-    auth: String,
-}
-
-#[derive(Deserialize)]
-pub struct Subscribe {
-    endpoint: String,
-    keys: SubKeys,
-}
-
-fn device(caller: &Caller) -> ApiResult<i64> {
-    match caller {
-        Caller::Device { id, .. } => Ok(*id),
-        Caller::Owner => Err(ApiError::bad_request(
-            "PC には Windows の通知で出します。Web Push はスマホ（Vega）から登録してください",
-        )),
-    }
-}
-
-/// 端末の Web Push の宛先を入れる
-pub async fn subscribe(
-    caller: Caller,
-    State(st): State<Shared>,
-    Json(b): Json<Subscribe>,
-) -> ApiResult<Json<Value>> {
-    let id = device(&caller)?;
-    if !b.endpoint.starts_with("https://") || b.endpoint.len() > 2048 {
-        return Err(ApiError::bad_request("通知の宛先が正しくありません"));
-    }
-    push::check_keys(&b.keys.p256dh, &b.keys.auth).map_err(ApiError::bad_request)?;
-    st.store
-        .add_push_target(id, &b.endpoint, &b.keys.p256dh, &b.keys.auth)
-        .map_err(ApiError::internal)?;
-    tracing::info!("{} が通知を受け取るようにしました", caller.name());
-    Ok(Json(json!({ "ok": true })))
-}
-
-/// 端末の宛先を消す
-pub async fn unsubscribe(caller: Caller, State(st): State<Shared>) -> ApiResult<Json<Value>> {
-    let id = device(&caller)?;
-    let n = st
-        .store
-        .remove_device_push(id)
-        .map_err(ApiError::internal)?;
-    tracing::info!("{} が通知を止めました", caller.name());
-    Ok(Json(json!({ "removed": n })))
-}
-
-/// 試しに知らせる（決まりを通さず、PC と登録した端末に出す。履歴には残さない）
+/// 試しに知らせる（決まりを通さず、PC に出す。履歴には残さない）
 pub async fn test(caller: Caller, State(st): State<Shared>) -> ApiResult<Json<Value>> {
     let n = notify::Notice::new(
         "test",
@@ -232,6 +169,5 @@ pub async fn test(caller: Caller, State(st): State<Shared>) -> ApiResult<Json<Va
     if let Some(f) = &toast {
         f(&n);
     }
-    let sent = push::to_all(&st, &n).await;
-    Ok(Json(json!({ "pc": toast.is_some(), "pushed": sent })))
+    Ok(Json(json!({ "pc": toast.is_some() })))
 }

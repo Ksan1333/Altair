@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Removed
+
+- スマホの画面（Vega）をやめた（2026-12-07。スマホから使わないため）。ペアリングと端末の鍵・`tailscale serve` の設定と Tailscale のログインの確かめ・Web Push（VAPID・`web-push-native`）・manifest と service worker・Vega のアイコン・下のタブと「その他」の画面・設定の「端末と Vega」を外した。内蔵サーバーは PC の窓の持ち主の鍵だけを受け、`tailscale serve` を通った要求は断る。DB の端末と通知の宛先の表はそのまま残す（読み書きしない）。
+
 ### Added
 
 - KsanHub の道具を足した（2026-12-07）：app_status（アプリの最新の版と最後のバックアップを見る）と app_backup（1 つのアプリのバックアップを KsanHub で取る。確認つき）。インストール・更新・アンインストール・AWS への配置は KsanHub にコマンドの入口がないので、KsanHub を開いて頼む。

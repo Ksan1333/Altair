@@ -443,7 +443,7 @@ async fn キャラクターの一覧からクレジットの名前を覚える()
 
 mod api {
     use super::*;
-    use crate::server::auth::{self, CSRF_HEADER, OWNER_COOKIE, TOKEN_COOKIE, TS_LOGIN_HEADER};
+    use crate::server::auth::{self, CSRF_HEADER, OWNER_COOKIE, TS_LOGIN_HEADER};
     use axum::body::Body;
     use axum::extract::ConnectInfo;
     use axum::http::{Request, StatusCode, header};
@@ -452,6 +452,8 @@ mod api {
     use tower::ServiceExt;
 
     const LOGIN: &str = "someone@example.com";
+    /// 2026-12-07 にやめた端末（Vega）の鍵の Cookie。今は断られる要求として使う
+    const TOKEN_COOKIE: &str = "altair_token";
 
     async fn call(
         st: &Shared,
@@ -485,7 +487,6 @@ mod api {
     }
 
     fn vega_token(st: &Shared) -> String {
-        st.set_tailscale_login(Some(LOGIN.into()));
         let token = auth::new_secret();
         st.store
             .add_device("[端末名]", &auth::hash_secret(&token))
@@ -498,7 +499,7 @@ mod api {
     }
 
     #[tokio::test]
-    async fn 録った声を送ると_聞き取り_返事_声_終わりの順に流し_vega_からは断る() {
+    async fn 録った声を送ると_聞き取り_返事_声_終わりの順に流し_持ち主でなければ断る() {
         let (st, f) = env().await;
         let token = vega_token(&st);
         // Vega の押して話すはやめた（2026-12-02）
@@ -556,7 +557,7 @@ mod api {
             &st,
             "GET",
             "/api/voice",
-            Some(&token),
+            None,
             Body::empty(),
             "application/json",
         )
@@ -564,11 +565,11 @@ mod api {
         let j: Value = serde_json::from_str(&j).unwrap();
         assert_eq!(j["median"]["count"], 1);
         assert!(j["median"]["pc"].is_i64());
-        assert_eq!(j["owner"], false);
+        assert_eq!(j["owner"], true);
     }
 
     #[tokio::test]
-    async fn 声を切っていれば断り_vega_は入れる_ホットキーを変えられない() {
+    async fn 声を切っていれば断り_持ち主でなければ変えられない() {
         let (st, _) = env().await;
         let token = vega_token(&st);
         st.update_settings(|s| s.voice.enabled = false).unwrap();
@@ -606,7 +607,7 @@ mod api {
             &st,
             "PUT",
             "/api/voice/settings",
-            Some(&token),
+            None,
             js(json!({ "speaker": 53, "speed": 3.0 })),
             "application/json",
         )
@@ -713,7 +714,7 @@ mod api {
             &st,
             "GET",
             "/api/voice",
-            Some(&token),
+            None,
             Body::empty(),
             "application/json",
         )
@@ -721,12 +722,12 @@ mod api {
         let j: Value = serde_json::from_str(&j).unwrap();
         assert!(j["hotkeyError"].as_str().unwrap().contains("ほかのアプリ"));
         assert_eq!(j["settings"]["keepWarm"], true);
-        // 先に起こす入れ口は Vega からも呼べる
+        // 先に起こす入れ口を呼べる
         let (s, _) = call(
             &st,
             "POST",
             "/api/voice/warm",
-            Some(&token),
+            None,
             Body::empty(),
             "application/json",
         )
@@ -808,7 +809,7 @@ mod api {
     #[tokio::test]
     async fn 画面から提案をやめられ_会話の中身に提案が出る() {
         let (st, f) = env().await;
-        let token = vega_token(&st);
+        vega_token(&st);
         repo(&st, "sample-app", "open");
         f.heard.lock().unwrap().push_back("直して".into());
         f.replies
@@ -820,7 +821,7 @@ mod api {
             &st,
             "GET",
             &format!("/api/conversations/{id}"),
-            Some(&token),
+            None,
             Body::empty(),
             "application/json",
         )
@@ -833,7 +834,7 @@ mod api {
             &st,
             "POST",
             &format!("/api/voice/proposals/{id}"),
-            Some(&token),
+            None,
             js(json!({ "accept": false })),
             "application/json",
         )
@@ -844,7 +845,7 @@ mod api {
             &st,
             "POST",
             &format!("/api/voice/proposals/{id}"),
-            Some(&token),
+            None,
             js(json!({ "accept": false })),
             "application/json",
         )

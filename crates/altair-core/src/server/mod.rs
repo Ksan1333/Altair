@@ -14,7 +14,6 @@ mod live;
 mod memories;
 mod models;
 mod notices;
-mod pairing;
 mod repos;
 pub(crate) mod spend;
 pub(crate) mod steps;
@@ -38,7 +37,7 @@ use axum::extract::Request;
 use axum::http::HeaderValue;
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{any, delete, get, post, put};
+use axum::routing::{any, get, post, put};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -54,8 +53,6 @@ pub struct AppState {
     settings_path: Option<PathBuf>,
     /// PC の窓だけに渡す、起動ごとの鍵（None なら持ち主の操作はできない）
     owner_key: Option<String>,
-    /// `tailscale serve` から来た要求を受けるログイン名（`tailscale status` の自分）。分からないうちは受けない
-    tailscale_login: RwLock<Option<String>>,
     /// 見た目が変わったときに呼ぶ（PC の窓のタイトルバーの色をそろえる）
     look_hook: RwLock<Option<LookHook>>,
     /// OpenCode（窓の側が中継を始めてから入れる。テストでは None）
@@ -64,8 +61,6 @@ pub struct AppState {
     work_root: RwLock<Option<PathBuf>>,
     /// 持ち主のホームのフォルダー（KsanHub の catalog.json を読むのに使う。窓の側が入れる。テストでは None）
     home: RwLock<Option<PathBuf>>,
-    /// いま出しているペアリングの番号（1 度に 1 つ）
-    pairing: std::sync::Mutex<Option<pairing::PairCode>>,
     /// 窓の操作（窓の側が入れる。テストと窓なしの起動では None）
     window_hook: RwLock<Option<WindowHook>>,
     /// 会話からモデルへの中継への道（窓の側が中継を始めてから入れる）
@@ -121,12 +116,10 @@ impl AppState {
             settings: RwLock::new(settings),
             settings_path,
             owner_key,
-            tailscale_login: RwLock::new(None),
             look_hook: RwLock::new(None),
             opencode: RwLock::new(None),
             work_root: RwLock::new(None),
             home: RwLock::new(None),
-            pairing: std::sync::Mutex::new(None),
             window_hook: RwLock::new(None),
             chat_link: RwLock::new(None),
             search_base: RwLock::new(crate::search::DEFAULT_BASE.to_string()),
@@ -385,20 +378,6 @@ impl AppState {
         Ok(next)
     }
 
-    pub fn tailscale_login(&self) -> Option<String> {
-        self.tailscale_login
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-    }
-
-    pub fn set_tailscale_login(&self, login: Option<String>) {
-        *self
-            .tailscale_login
-            .write()
-            .unwrap_or_else(|e| e.into_inner()) = login;
-    }
-
     pub fn set_opencode(&self, oc: Option<Arc<crate::opencode::OpenCode>>) {
         *self.opencode.write().unwrap_or_else(|e| e.into_inner()) = oc;
     }
@@ -605,12 +584,6 @@ pub fn router(state: Shared) -> Router {
         .route("/api/artifacts/{id}", get(artifacts::detail))
         .route("/api/artifacts/{id}/{version}", get(artifacts::version))
         .route("/api/artifacts/{id}/{version}/view", get(artifacts::view))
-        .route("/api/pairing", post(pairing::start).delete(pairing::cancel))
-        .route("/api/pair", post(pairing::pair))
-        .route("/api/devices", get(pairing::devices))
-        .route("/api/devices/{id}", delete(pairing::remove_device))
-        .route("/api/tailscale", get(pairing::tailscale_status))
-        .route("/api/tailscale/serve", post(pairing::tailscale_serve))
         .route("/api/repos", get(repos::list).post(repos::add))
         .route("/api/repos/inspect", post(repos::inspect))
         .route("/api/repos/github", get(repos::github))
@@ -659,11 +632,6 @@ pub fn router(state: Shared) -> Router {
         .route("/api/notices/{id}/answer", post(notices::answer))
         .route("/api/notices/settings", put(notices::put_settings))
         .route("/api/notices/test", post(notices::test))
-        .route("/api/push/key", get(notices::key))
-        .route(
-            "/api/push/subscription",
-            post(notices::subscribe).delete(notices::unsubscribe),
-        )
         .route("/api/voice", get(voice::status))
         .route("/api/voice/settings", put(voice::put_settings))
         .route("/api/voice/wake-learn", post(voice::wake_learn))
@@ -680,7 +648,6 @@ pub fn router(state: Shared) -> Router {
         .route("/api/voice/stop", post(voice::stop))
         .route("/api/voice/warm", post(voice::warm))
         .route("/api/voice/proposals/{id}", post(voice::answer_proposal))
-        .route("/manifest.webmanifest", get(web::manifest))
         .route("/api/{*rest}", any(api::not_found))
         .fallback(web::static_handler)
         .layer(middleware::from_fn(auth::csrf_guard))

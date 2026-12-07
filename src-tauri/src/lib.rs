@@ -1,6 +1,6 @@
 //! Altair の PC アプリ。本体（altair-core）の内蔵サーバーとモデルへの中継を動かし、窓（WebView2）とタスクトレイを出す（仕様書 10・14 章）。
 //!
-//! - 窓は `http://127.0.0.1:<ポート>/` を開くだけ（Vega と同じ画面）。起動ごとに作る鍵を Cookie（`altair_owner`）で窓にだけ渡す
+//! - 窓は `http://127.0.0.1:<ポート>/` を開くだけ。起動ごとに作る鍵を Cookie（`altair_owner`）で窓にだけ渡す
 //! - 窓を閉じてもトレイに残る。終わるのはトレイの「終了」だけ
 //! - `--hidden` で起動すると窓を出さない（ログインしたときの起動）。二重には起動しない（2 つ目は、動いている方の窓を出して終わる）
 //! - 起動できないとき（DB が壊れている・ポートが使われているなど）は、理由を出して終わる。DB には何も書かない
@@ -220,10 +220,6 @@ fn start_core(data_dir: &Path, user_home: &Path) -> Result<Ctx, String> {
         let st = state.clone();
         tauri::async_runtime::spawn(async move { st.voice().engines.warm(v.gpu).await });
     }
-    // Vega からの要求は、Tailscale の自分のログインのときだけ受ける（読めるまでは受けない）
-    tauri::async_runtime::spawn(altair_core::tailscale::watch_login(
-        std::sync::Arc::downgrade(&state),
-    ));
     Ok(Ctx {
         server: Mutex::new(Some(running)),
         relay: Mutex::new(Some(relay)),

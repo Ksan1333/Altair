@@ -9,7 +9,6 @@ import { useData } from "./useData";
 
 export interface Live {
   me: Me;
-  vega: boolean;
   look: Look;
   setLook: (l: Look) => void;
   approvals: Approval[];
@@ -28,7 +27,7 @@ export function useLive(): Live {
   return v;
 }
 
-export function LiveProvider({ me, vega, look, setLook, children }: { me: Me; vega: boolean; look: Look; setLook: (l: Look) => void; children: ReactNode }) {
+export function LiveProvider({ me, look, setLook, children }: { me: Me; look: Look; setLook: (l: Look) => void; children: ReactNode }) {
   const approvals = useData<{ approvals: Approval[] }>("/api/approvals", 5000, "approvals");
   const tasks = useData<{ tasks: Task[] }>("/api/tasks", 5000, "tasks");
   const agent = useData<AgentStatus>("/api/agent", 10000);
@@ -64,7 +63,6 @@ export function LiveProvider({ me, vega, look, setLook, children }: { me: Me; ve
   const value = useMemo<Live>(
     () => ({
       me,
-      vega,
       look,
       setLook,
       approvals: approvals.data?.approvals ?? [],
@@ -74,7 +72,7 @@ export function LiveProvider({ me, vega, look, setLook, children }: { me: Me; ve
       hide,
       reload,
     }),
-    [me, vega, look, setLook, approvals.data, tasks.data, agent.data, hidden, hide, reload],
+    [me, look, setLook, approvals.data, tasks.data, agent.data, hidden, hide, reload],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

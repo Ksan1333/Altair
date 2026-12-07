@@ -32,10 +32,6 @@ h3 {
   font-weight: 600;
   margin-top: var(--space-4);
 }
-[data-surface="vega"] h1,
-[data-surface="vega"] h2 {
-  font-weight: 700;
-}
 p {
   margin: 0 0 var(--space-2);
 }
@@ -102,11 +98,6 @@ input[type="checkbox"] {
   margin: 0;
   accent-color: var(--accent);
 }
-[data-surface="vega"] input[type="radio"],
-[data-surface="vega"] input[type="checkbox"] {
-  width: 20px;
-  height: 20px;
-}
 
 .btn {
   display: inline-flex;
@@ -132,9 +123,6 @@ input[type="checkbox"] {
   color: var(--on-accent);
   font-weight: 600;
 }
-[data-surface="vega"] .btn.primary {
-  font-weight: 700;
-}
 .btn.primary:hover:not(:disabled) {
   background: var(--accent);
   filter: brightness(1.08);
@@ -155,9 +143,6 @@ input[type="checkbox"] {
 .btn.small {
   height: 28px;
   padding: 0 var(--space-3);
-}
-[data-surface="vega"] .btn.small {
-  height: 48px;
 }
 .btn.wide {
   width: 100%;
@@ -215,10 +200,6 @@ input[type="checkbox"] {
   display: flex;
   gap: var(--space-6);
   flex-wrap: wrap;
-}
-[data-surface="vega"] .radios {
-  flex-direction: column;
-  gap: 0;
 }
 
 /* ---------- PC の窓の骨組み ---------- */
@@ -460,11 +441,6 @@ a.sb-item:hover {
   border-top-style: dashed;
 }
 
-/* ---------- Vega の骨組み ---------- */
-.app.vega {
-  min-height: 100dvh;
-  padding-bottom: calc(80px + env(safe-area-inset-bottom));
-}
 .tabs {
   position: fixed;
   left: 0;
@@ -490,30 +466,9 @@ a.sb-item:hover {
 .tab:hover {
   text-decoration: none;
 }
-.tab-icon {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 56px;
-  height: 32px;
-  border-radius: 16px;
-}
 .tab.on {
   color: var(--text);
   font-weight: 700;
-}
-.tab.on .tab-icon {
-  background: var(--line);
-}
-.tab-badge {
-  position: absolute;
-  top: 2px;
-  right: 12px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
 }
 
 /* ---------- 画面 ---------- */
@@ -533,12 +488,6 @@ a.sb-item:hover {
   background: var(--film);
   border-radius: var(--radius-surface);
 }
-[data-surface="vega"] .page:not(.sky) {
-  --film-gap: var(--space-2);
-}
-[data-surface="vega"] .page {
-  padding: var(--space-4) var(--space-4) var(--space-8);
-}
 .page-head {
   display: flex;
   justify-content: space-between;
@@ -557,16 +506,6 @@ a.sb-item:hover {
   display: flex;
   gap: var(--space-2);
   flex-shrink: 0;
-}
-[data-surface="vega"] .page-head {
-  flex-direction: column;
-}
-[data-surface="vega"] .head-actions {
-  width: 100%;
-  flex-wrap: wrap;
-}
-[data-surface="vega"] .head-actions .btn {
-  flex: 1;
 }
 .section {
   margin-bottom: var(--space-6);
@@ -613,9 +552,6 @@ a.sb-item:hover {
   border: 1px solid color-mix(in srgb, var(--text) 55%, transparent);
   border-radius: var(--radius-surface);
   scroll-margin-top: var(--space-4);
-}
-[data-surface="vega"] .settings-group {
-  padding: var(--space-4);
 }
 .settings-group > .section:last-child {
   margin-bottom: 0;
@@ -669,13 +605,6 @@ a.sb-item:hover {
   .sky-grid {
     grid-template-columns: 1fr;
   }
-}
-[data-surface="vega"] .two-col,
-[data-surface="vega"] .home-grid,
-[data-surface="vega"] .detail-grid,
-[data-surface="vega"] .sky-grid {
-  grid-template-columns: 1fr;
-  gap: 0;
 }
 
 /* 行は角を丸めず、線で区切る */
@@ -748,29 +677,6 @@ a.sb-item:hover {
   text-align: right;
 }
 
-/* Vega の作業の行（2 段） */
-.work-row {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 2px var(--space-3);
-  padding: var(--space-3) 0;
-  color: var(--text);
-  min-height: 56px;
-}
-.work-row:hover {
-  text-decoration: none;
-}
-.wr-yen,
-.wr-repo {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.wr-stage {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
 /* ---------- 星座線 ---------- */
 .stage {
   display: inline-flex;
@@ -832,14 +738,6 @@ a.sb-item:hover {
 }
 .stage-names .on {
   font-weight: 700;
-}
-[data-surface="vega"] .stage.big svg {
-  width: 100%;
-  height: auto;
-}
-[data-surface="vega"] .stage-names {
-  grid-template-columns: repeat(4, 1fr);
-  margin-left: 0;
 }
 .stage-now {
   font-weight: 600;
@@ -921,15 +819,6 @@ a.sb-item:hover {
 .approval-open {
   margin-left: auto;
 }
-[data-surface="vega"] .approval-actions .btn {
-  flex: 1;
-}
-[data-surface="vega"] .approval-open {
-  width: 100%;
-  margin: var(--space-2) 0 0;
-  text-align: center;
-  line-height: 48px;
-}
 /* 計画の文（承認待ちのカードの中。長いときはカードの中で送る。Markdown は components/Markdown.tsx で整える） */
 .plan-text {
   max-height: 360px;
@@ -989,10 +878,6 @@ a.sb-item:hover {
   min-height: 32px;
   line-height: 32px;
 }
-[data-surface="vega"] .check-tail summary {
-  min-height: 48px;
-  line-height: 48px;
-}
 .check-tail pre {
   font-family: var(--font-code);
   font-size: 13px;
@@ -1032,9 +917,6 @@ a.sb-item:hover {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-2);
 }
-.shots-group.vega .shots-grid {
-  grid-template-columns: 1fr;
-}
 .shot {
   margin: 0;
   min-width: 0;
@@ -1054,8 +936,7 @@ a.sb-item:hover {
   overflow-wrap: anywhere;
 }
 @media (max-width: 640px) {
-  .shots-grid,
-  .shots-group.vega .shots-grid {
+  .shots-grid {
     grid-template-columns: 1fr;
   }
 }
@@ -1095,27 +976,6 @@ a.sb-item:hover {
   font-weight: 700;
   border-bottom-color: var(--accent);
 }
-[data-surface="vega"] .tabs-inline {
-  gap: var(--space-2);
-  border-bottom: 0;
-  overflow-x: auto;
-}
-[data-surface="vega"] .tabs-inline > a,
-[data-surface="vega"] .tabs-inline > button {
-  flex: 1;
-  min-height: 48px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-[data-surface="vega"] .tabs-inline > .on {
-  background: var(--line);
-  border-color: var(--line);
-}
 .log-row,
 .news {
   display: flex;
@@ -1147,10 +1007,6 @@ a.sb-item:hover {
   color: var(--sub);
   min-height: 32px;
   line-height: 32px;
-}
-[data-surface="vega"] .plan-more > summary {
-  min-height: 48px;
-  line-height: 48px;
 }
 .facts {
   display: grid;
@@ -1215,9 +1071,6 @@ select.model-select {
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
   gap: var(--space-4);
-}
-[data-surface="vega"] .files {
-  grid-template-columns: 1fr;
 }
 .file-list {
   list-style: none;
@@ -1294,9 +1147,6 @@ select.model-select {
 .diff tr.del .sg {
   color: var(--bad);
 }
-[data-surface="vega"] .diff .ln {
-  padding: 0 var(--space-1);
-}
 
 /* ---------- タスク ---------- */
 .todo {
@@ -1306,9 +1156,6 @@ select.model-select {
   justify-content: space-between;
   min-height: 44px;
   padding: var(--space-2) 0;
-}
-[data-surface="vega"] .todo {
-  min-height: 56px;
 }
 .todo:focus-visible {
   outline-offset: -2px;
@@ -1320,9 +1167,6 @@ select.model-select {
   cursor: pointer;
   flex: 1;
   min-height: 32px;
-}
-[data-surface="vega"] .check {
-  min-height: 48px;
 }
 .due {
   white-space: nowrap;
@@ -1377,11 +1221,6 @@ select.model-select {
 }
 .chat-list a[aria-current="page"] {
   background: var(--surface);
-}
-[data-surface="vega"] .chat-list a {
-  min-height: 48px;
-  justify-content: center;
-  padding: var(--space-2) 0;
 }
 .chat-title {
   overflow: hidden;
@@ -1487,9 +1326,6 @@ select.model-select {
   color: var(--accent);
   border-color: var(--accent);
 }
-[data-surface="vega"] .memory .pin {
-  min-height: 48px;
-}
 .memory-edit {
   display: flex;
   flex-wrap: wrap;
@@ -1515,9 +1351,6 @@ button.link {
   margin-top: var(--space-1);
   cursor: pointer;
 }
-[data-surface="vega"] button.link {
-  min-height: 48px;
-}
 /* 送る欄は画面の下に置き、会話の中身だけを動かす（2026-12-02 ユーザーの希望。欄を面で囲まない） */
 .composer {
   display: flex;
@@ -1530,18 +1363,7 @@ button.link {
   height: calc(100% - 2 * var(--film-gap));
   padding-bottom: var(--space-4);
 }
-.app.vega .chat-page {
-  height: calc(100dvh - 80px - env(safe-area-inset-bottom) - 2 * var(--film-gap));
-  padding-bottom: var(--space-3);
-}
-/* 会話を選んでいない Vega の画面は、上に新しい会話の欄、下に前の会話を並べて
-   ページごと動かす（窓の高さに固定すると、一覧の分だけ送る欄が潰れて重なる） */
-.app.vega .chat-page.chat-new {
-  height: auto;
-}
-.app.vega .chat-page.chat-new .thread {
-  flex: none;
-}
+
 .chat-page.chat-split {
   grid-template-rows: minmax(0, 1fr);
 }
@@ -1622,10 +1444,7 @@ button.link {
 .grip.dragging .grip-thumb {
   cursor: grabbing;
 }
-/* Vega は指でつかめるよう、つかめる幅を広く（見えるつまみは同じ細さ） */
-.app.vega .grip {
-  width: 24px;
-}
+
 .composer textarea {
   width: 100%;
   resize: vertical;
@@ -1642,9 +1461,6 @@ button.link {
 }
 .composer-row .btn {
   flex: none;
-}
-[data-surface="vega"] .composer-row select {
-  flex: 1;
 }
 
 /* ---------- 支出 ---------- */
@@ -1690,10 +1506,6 @@ button.link {
 .choices.three {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-[data-surface="vega"] .choices.two,
-[data-surface="vega"] .choices.three {
-  grid-template-columns: 1fr;
-}
 .choice {
   display: flex;
   gap: var(--space-3);
@@ -1731,46 +1543,8 @@ button.link {
   display: flex;
   gap: var(--space-3);
 }
-.pair-code {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  flex-wrap: wrap;
-}
-.pair-code .code {
-  font-size: 32px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  font-variant-numeric: tabular-nums;
-}
 code.select {
   user-select: all;
-}
-
-/* ---------- ペアリング（Vega） ---------- */
-.pair {
-  max-width: 480px;
-  margin: 0 auto;
-  padding: var(--space-8) var(--space-4);
-}
-.pair-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  margin-bottom: var(--space-4);
-}
-.pair-head img {
-  border-radius: 12px;
-}
-.code-input {
-  font-size: 24px;
-  letter-spacing: 0.3em;
-  min-height: 56px;
-  font-variant-numeric: tabular-nums;
-}
-[data-surface="vega"] input,
-[data-surface="vega"] select {
-  min-height: 48px;
 }
 
 /* ---------- メニュー ---------- */
@@ -1817,21 +1591,6 @@ code.select {
   display: flex;
   align-items: flex-end;
 }
-.sheet {
-  width: 100%;
-  background: var(--surface);
-  border-radius: var(--radius-surface) var(--radius-surface) 0 0;
-  padding: var(--space-3) var(--space-2) calc(var(--space-4) + env(safe-area-inset-bottom));
-  box-shadow: var(--shadow-float);
-}
-.sheet-title {
-  font-weight: 700;
-  padding: var(--space-2) var(--space-3);
-  margin: 0;
-}
-.sheet .menu-item {
-  height: 52px;
-}
 
 /* ---------- 短い知らせ ---------- */
 /* 字幕：声のやりとりの吹き出し（components/Caption.tsx。2026-12-03）。Altair は右（右下のキャラクターへしっぽ）、
@@ -1844,11 +1603,6 @@ code.select {
   z-index: 55;
   pointer-events: none;
   animation: toast-in var(--dur-toast) ease-out;
-}
-.vtalk-vega {
-  left: var(--space-3);
-  right: var(--space-3);
-  bottom: calc(96px + env(safe-area-inset-bottom));
 }
 .vtalk-list {
   display: flex;
@@ -1949,10 +1703,6 @@ code.select {
   transform: translateX(-50%);
   z-index: 60;
 }
-[data-surface="vega"] .toast-area {
-  bottom: calc(96px + env(safe-area-inset-bottom));
-  width: calc(100% - 32px);
-}
 .toast {
   display: flex;
   align-items: center;
@@ -2047,9 +1797,6 @@ code.select {
   fill: var(--text);
   font-size: 15px;
 }
-[data-surface="vega"] .dial-num {
-  font-size: 13px;
-}
 .dial-tick {
   stroke: var(--text);
   stroke-opacity: 0.6;
@@ -2136,10 +1883,6 @@ code.select {
   display: flex;
   align-items: center;
   justify-content: center;
-}
-[data-surface="vega"] .talk {
-  width: 64px;
-  height: 64px;
 }
 /* まん中の太陽（2026-12-01 に「マイクがダサい。太陽とかは？」と言われて替えた）。光の線は 2 分で 1 周し、
    聞いている間は声の大きさで伸び、考えている間は速く回る。光る影・ぼかしは使わない */
@@ -2291,22 +2034,6 @@ code.select {
   .toast {
     animation: none;
   }
-}
-
-/* Vega：行の中のリンクも押せる大きさ（48px）にする */
-[data-surface="vega"] .news a,
-[data-surface="vega"] .table td a {
-  display: flex;
-  align-items: center;
-  min-height: 48px;
-}
-[data-surface="vega"] .sky-row a {
-  min-height: 48px;
-  justify-content: center;
-}
-[data-surface="vega"] .dial-label,
-[data-surface="vega"] .dial-sub {
-  font-size: 13px;
 }
 
 /* ---------- 背景の宇宙（design-system.md「背景の宇宙」）。全部の後ろに置き、操作は素通りさせる ---------- */
@@ -2563,12 +2290,6 @@ code.select {
   user-select: none;
   -webkit-user-select: none;
 }
-[data-surface="vega"] .talk,
-[data-surface="vega"] .talk-inline {
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-}
 .voice-line {
   margin-top: var(--space-2);
   text-align: center;
@@ -2583,10 +2304,6 @@ code.select {
   .talk-inline.listening {
     transition: none;
   }
-}
-/* Vega の速さのつまみ：指で押せる高さ（48px）にする */
-[data-surface="vega"] .volume input[type="range"] {
-  height: 48px;
 }
 
 /* 設定の「リポジトリ」：GitHub から選ぶ（名前と説明を左、操作を右） */
@@ -2617,9 +2334,6 @@ code.select {
 .gh-name .sub {
   overflow: hidden;
   text-overflow: ellipsis;
-}
-[data-surface="vega"] .gh-row .btn {
-  min-height: 48px;
 }
 
 /* ---------- 右下のキャラクター（Character.tsx。design-system.md「右下のキャラクター」） ---------- */
@@ -2699,21 +2413,6 @@ code.select {
 [data-theme="light"] .statusbar {
   background: var(--sky-panel);
 }
-/* Vega は左右の余白が 16px なので、面の広げ方を 8px にする */
-[data-surface="vega"][data-theme="light"] .page-head,
-[data-surface="vega"][data-theme="light"] .group-title,
-[data-surface="vega"][data-theme="light"] .tabs-inline,
-[data-surface="vega"][data-theme="light"] .section,
-[data-surface="vega"][data-theme="light"] .chat-list,
-[data-surface="vega"][data-theme="light"] .thread-scroll,
-[data-surface="vega"][data-theme="light"] .artifact-strip,
-[data-surface="vega"][data-theme="light"] .repo-dock,
-[data-surface="vega"][data-theme="light"] .legend,
-[data-surface="vega"][data-theme="light"] .voice-line,
-[data-surface="vega"][data-theme="light"] .crumbs,
-[data-surface="vega"][data-theme="light"] .more-waiting {
-  box-shadow: 0 0 0 var(--space-2) var(--sky-panel);
-}
 
 /* 「詳しく」：説明をたたんでおく（設定の声など。2026-12-02 ユーザーの希望「文字が多すぎて見にくい」） */
 details.more {
@@ -2725,11 +2424,6 @@ details.more > summary {
   font-size: var(--text-caption);
   width: fit-content;
 }
-[data-surface="vega"] details.more > summary {
-  min-height: 48px;
-  display: flex;
-  align-items: center;
-}
 details.more > ul {
   margin: var(--space-2) 0 0;
   padding-left: var(--space-5);
@@ -2739,12 +2433,6 @@ details.more li + li {
 }
 
 /* ---------- 会話のピン止め（2026-12-02） ---------- */
-.chat-group {
-  margin: var(--space-3) 0 var(--space-1);
-  font-size: var(--text-caption);
-  font-weight: 700;
-  color: var(--sub);
-}
 .chat-title {
   display: flex;
   align-items: center;
@@ -2840,15 +2528,7 @@ details.more li + li {
 [data-theme="light"] .artifact-panel {
   background: var(--sky-panel);
 }
-/* Vega：画面いっぱいに重ねる（下のタブも隠す。戻るで閉じる） */
-.artifact-panel.sheet {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  border: 0;
-  border-radius: 0;
-  padding-bottom: env(safe-area-inset-bottom);
-}
+
 .artifact-head {
   display: flex;
   align-items: center;
@@ -2884,12 +2564,6 @@ details.more li + li {
   display: flex;
   gap: var(--space-2);
   padding: var(--space-2) 0;
-}
-[data-surface="vega"] .artifact-actions {
-  width: 100%;
-}
-[data-surface="vega"] .artifact-actions .btn {
-  flex: 1;
 }
 .artifact-body {
   flex: 1;
@@ -2965,9 +2639,6 @@ details.more li + li {
   white-space: nowrap;
   cursor: pointer;
 }
-[data-surface="vega"] .repo-dock .chip {
-  min-height: 48px;
-}
 .repo-dock .chip:hover {
   border-color: var(--accent);
   color: var(--accent);
@@ -2989,10 +2660,6 @@ details.more li + li {
 }
 .app.pc .modal-scrim {
   top: 32px;
-}
-[data-surface="vega"] .modal-scrim {
-  padding: var(--space-3);
-  align-items: end;
 }
 .modal {
   display: flex;
@@ -3126,9 +2793,6 @@ details.more li + li {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-[data-surface="vega"] .artifact-strip .chip {
-  min-height: 48px;
-}
 .chat-search {
   width: 100%;
 }
@@ -3161,11 +2825,6 @@ details.more li + li {
   border-color: var(--accent);
   color: var(--accent);
 }
-[data-surface="vega"] .tech-index .chip {
-  min-height: 48px;
-  display: inline-flex;
-  align-items: center;
-}
 .tech-page .section {
   scroll-margin-top: var(--space-4);
 }
@@ -3188,10 +2847,6 @@ details.more li + li {
   line-height: 1.8;
   overflow-wrap: anywhere;
 }
-[data-surface="vega"] .tech-rows > div {
-  grid-template-columns: 1fr;
-  gap: var(--space-1);
-}
 
 /* ---------- 返事の下の写真と出典（2026-12-03） ---------- */
 .msg-images {
@@ -3210,9 +2865,6 @@ details.more li + li {
   border: 1px solid var(--line);
   border-radius: var(--radius-surface);
   background: var(--surface);
-}
-[data-surface="vega"] .msg-images img {
-  width: calc((100vw - 64px) / 2);
 }
 .msg-sources {
   margin-top: var(--space-2);
@@ -3244,9 +2896,6 @@ details.more li + li {
   top: var(--space-4);
   max-height: calc(100vh - 32px - 28px - var(--space-8));
   overflow-y: auto;
-}
-.work-list > .chat-group:first-child {
-  margin-top: 0;
 }
 .work-main {
   min-width: 0;
@@ -3446,16 +3095,6 @@ details.more li + li {
 .lines-del {
   color: var(--bad);
 }
-[data-surface="vega"] .msg-sources summary {
-  display: flex;
-  align-items: center;
-  min-height: 48px;
-}
-[data-surface="vega"] .msg-sources li a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 48px;
-}
 
 /* ---------- 写真を大きく見る（2026-12-03） ---------- */
 .msg-image {
@@ -3629,27 +3268,6 @@ details.more li + li {
 .arch-link {
   margin: var(--space-2) 0 0;
 }
-[data-surface="vega"] .arch {
-  grid-template-columns: 1fr;
-}
-[data-surface="vega"] .arch-pc ul {
-  grid-template-columns: 1fr;
-}
-[data-surface="vega"] .flow {
-  flex-direction: column;
-  gap: 0;
-}
-[data-surface="vega"] .flow > li {
-  flex-direction: column;
-}
-[data-surface="vega"] .flow-step {
-  max-width: none;
-}
-[data-surface="vega"] .flow > li + li::before {
-  content: "↓";
-  justify-content: center;
-  padding: var(--space-1) 0;
-}
 
 /* ---------- 計画の「こう受け取りました」（2026-12-03） ---------- */
 .plan-interpret {
@@ -3745,73 +3363,6 @@ details.more li + li {
 }
 .talk-closed {
   padding-top: var(--space-3);
-}
-[data-surface="vega"] .talk-scroll {
-  max-height: none;
-}
-/* Vega のやりとりは、キーボードを出しても下の入力欄を残し、履歴だけを動かす
-   （2026-12-04） */
-.app.vega .page.detail.talk-open {
-  display: flex;
-  flex-direction: column;
-  height: calc(100dvh - 80px - env(safe-area-inset-bottom) - 2 * var(--film-gap));
-  overflow: hidden;
-}
-.app.vega .page.detail.talk-open > .page-head,
-.app.vega .page.detail.talk-open > .section,
-.app.vega .page.detail.talk-open > .approval,
-.app.vega .page.detail.talk-open > .detail-grid {
-  flex: none;
-}
-.app.vega .page.detail.talk-open > .detail-grid {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  min-height: 0;
-}
-.app.vega .page.detail.talk-open .detail-main {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  min-height: 0;
-}
-.app.vega .page.detail.talk-open .detail-main > .tabs-inline {
-  flex: none;
-}
-.app.vega .page.detail.talk-open .tab-panel.talk-panel {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 0;
-  min-height: 0;
-  overflow: hidden;
-}
-.app.vega .page.detail.talk-open .talk-panel > .sub {
-  flex: none;
-}
-.app.vega .page.detail.talk-open .talk-panel .task-talk {
-  flex: 1 1 0;
-  min-height: 0;
-}
-.app.vega .page.detail.talk-open .talk-panel .talk-view {
-  flex: 1 1 0;
-  min-height: 0;
-}
-.app.vega .page.detail.talk-open .talk-panel .talk-scroll {
-  flex: 1 1 0;
-  min-height: 0;
-  max-height: none;
-  overflow-y: auto;
-}
-.app.vega .page.detail.talk-open .talk-panel .composer,
-.app.vega .page.detail.talk-open .talk-panel .talk-closed {
-  flex: none;
-}
-[data-surface="vega"] .talk-tools summary,
-[data-surface="vega"] .talk-think summary,
-[data-surface="vega"] .talk-altair summary {
-  min-height: 48px;
-  display: flex;
-  align-items: center;
 }
 
 /* 新しい作業の上限（2026-12-02） */
@@ -4010,14 +3561,6 @@ details.more li + li {
 }
 .chat-task .approval {
   margin: var(--space-2) 0 0;
-}
-[data-surface="vega"] .chat-task-head {
-  align-items: center;
-}
-[data-surface="vega"] .chat-task-title {
-  display: inline-flex;
-  align-items: center;
-  min-height: 48px;
 }
 
 /* 会話の道具 ask の「ほかの答え」（T1） */

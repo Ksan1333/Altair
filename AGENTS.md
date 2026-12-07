@@ -7,11 +7,11 @@
 - 何を作るかは仕様書 `docs/APP_SPECIFICATION.md`（先頭に対象の版）に従う。元は Claude のドキュメント「Altair 設計書」だが、直すのはこのファイル。
 - 作りの地図は `ARCHITECTURE.md`（入口・データの流れ・意図・触ってはいけない所。手で直す）、ファイルと関数の索引は `docs/REPO_MAP.md`（AgentRules の `kit/repo-map.mjs` が作る。手で直さない）。どこを触るか迷ったら先にこの 2 つを見る。入口や流れを変えたら ARCHITECTURE.md も直す。
 - M0（下調べ）は 2026-11-30 に次へ進む条件を満たした（`docs/m0/results.md`）。M1・M2 は済み、M3（声）は作り終えて、本物の DeepSeek・マイク・スマホでの確かめが残っている（仕様書の 15 章の「M3 の進み具合」。測った結果は `docs/m3/results.md`）。M4（記憶・先回りの知らせ・Claude に回す）は 2026-12-02 に作り終えて、本物の DeepSeek での記憶の候補作り・本物の clone での知らせ・`claude` の起動の確かめと、2 週間使って直すこと（1.0 の条件）が残っている（15 章の「M4 の進み具合」）。OpenCode を起こすときは、M0 で分かった問題（Windows のシェル・`.git` のフック）を直した形で起こす（results.md の「M1 で直すこと」）。
-- PC の本体が Altair、スマホのブラウザーの画面が Vega。識別子は `com.ksan1333.altair`。
+- PC の本体が Altair。識別子は `com.ksan1333.altair`。スマホの画面（Vega）は 2026-12-07 にやめた（ペアリング・`tailscale serve`・Web Push も外した）。足し直すのは持ち主が頼んだときだけ。
 - Deneb（完全ローカルの会話）は 2026-12-07 に Altair へ統合した：本体は `crates/deneb-core`、Tauri のコマンドの写しは `crates/deneb-host`、画面は `web/deneb`（`/deneb/`。PC の窓だけ）。Altair の機能と Deneb の機能は互いに干渉させない（Altair が Deneb のデータを読まない・その逆もしない）。Deneb のデータ（`.ksanhub/Deneb`・`iori.db`）はエージェントが開かない・読まない。試験と試し撮りでは本物の Deneb のデータを開かない（一時フォルダーか `use_deneb_dir`）。
-- 構成は Iori に合わせる。`crates/altair-core` は Tauri に依存しない本体、`src-tauri` は窓・トレイ・内蔵サーバー、`web` は画面（React・Vite・TypeScript。PC の窓と Vega で共通）。
+- 構成は Iori に合わせる。`crates/altair-core` は Tauri に依存しない本体、`src-tauri` は窓・トレイ・内蔵サーバー、`web` は画面（React・Vite・TypeScript。PC の窓）。
 - データは `%USERPROFILE%\.ksanhub\Altair`（環境変数 `KSANHUB_HOME` があればそちら）。テストでは環境変数を見ない。作業用の git worktree は `%USERPROFILE%\.altair-work` に置き、データの場所には置かない。
-- 内蔵サーバーは `127.0.0.1` でだけ待つ。外からは `tailscale serve`（HTTPS の 8443）だけで、LAN や Tailscale の IP では待たない。スマホの紐づけは MediaRelay と同じペアリングを使い、新しいログインの仕組みは足さない。
+- 内蔵サーバーは `127.0.0.1` でだけ待ち、使えるのは PC の窓（起動ごとの持ち主の鍵の Cookie）だけ。LAN・Tailscale からは受けない。新しいログインの仕組みは足さない。
 - API の鍵は Windows の資格情報マネージャー（`altair.<名前>`）に置く。DB・設定ファイル・git には入れない。
 - Claude の契約のログイン（OAuth）を Altair から使わない。Claude は `claude remote-control` を起動するだけで、トークンには触れない。
 - Altair が動かすエージェント（OpenCode）に `git push`・`git tag`・`gh release`・`gh workflow` をさせない。push は確認のコマンドが通ったあと Altair が行う。

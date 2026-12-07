@@ -59,7 +59,7 @@ export function Approvals() {
           <h2 id="h-asks">{asks.some((a) => a.kind === "question") ? "質問とコマンドの許可" : "コマンドの許可"}</h2>
           {asks.map((a) => {
             const t = a.taskId ? byId.get(a.taskId) : undefined;
-            return <ApprovalCard key={a.id} approval={a} taskTitle={t?.title} repoName={t?.repoName} vega={live.vega} hidden={false} onHide={live.hide} onDone={live.reload} />;
+            return <ApprovalCard key={a.id} approval={a} taskTitle={t?.title} repoName={t?.repoName} hidden={false} onHide={live.hide} onDone={live.reload} />;
           })}
         </section>
       )}

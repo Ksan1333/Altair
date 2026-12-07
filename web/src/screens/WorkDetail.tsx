@@ -75,16 +75,10 @@ export function WorkDetail({ id, embedded = false }: { id: string; embedded?: bo
     <div className={`${embedded ? "detail" : "page detail"}${tab === "talk" ? " talk-open" : ""}`}>
       <header className="page-head">
         <div>
-          {!embedded && !live.vega && (
+          {!embedded && (
             <nav className="crumbs sub" aria-label="場所">
               <a href={routeHash({ name: "home" })}>{homeName}</a> › <a href={routeHash({ name: "work" })}>作業</a>
             </nav>
-          )}
-          {!embedded && live.vega && (
-            <a className="back" href={routeHash({ name: "work" })}>
-              <Icon name="back" size={20} />
-              作業
-            </a>
           )}
           <h1>{t.title}</h1>
           {t.branch && (
@@ -218,7 +212,7 @@ export function WorkDetail({ id, embedded = false }: { id: string; embedded?: bo
                 </dd>
                 <dt>出力</dt>
                 <dd>{t.usage.output.toLocaleString("ja-JP")} トークン</dd>
-                {!live.vega && (
+                {(
                   <>
                     <dt>worktree</dt>
                     <dd className="path">{t.worktree ?? "（消しました）"}</dd>
@@ -229,7 +223,7 @@ export function WorkDetail({ id, embedded = false }: { id: string; embedded?: bo
           </aside>
         )}
       </div>
-      <Menu menu={menu} onClose={() => setMenu(null)} sheet={live.vega} />
+      <Menu menu={menu} onClose={() => setMenu(null)} />
     </div>
   );
 }

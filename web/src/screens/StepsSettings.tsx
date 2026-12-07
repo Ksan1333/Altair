@@ -4,7 +4,6 @@
 import { useEffect, useState } from "react";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
-import { useLive } from "../lib/live";
 import type { Repo } from "../lib/types";
 import { useData } from "../lib/useData";
 
@@ -24,7 +23,6 @@ export interface Steps {
 
 /** あいまいな頼みは、計画の前に 1 問だけ聞く（T1。2026-12-06） */
 export function AskFirstSetting() {
-  const live = useLive();
   const toast = useToast();
   const { data, reload } = useData<{ askFirst: boolean }>("/api/work/ask-first");
   const save = (v: boolean) =>
@@ -36,7 +34,7 @@ export function AskFirstSetting() {
     <section className="section" aria-labelledby="h-ask-first">
       <h3 id="h-ask-first">頼みがあいまいなとき</h3>
       <label className="radio">
-        <input type="checkbox" checked={data?.askFirst ?? true} disabled={live.vega || !data} onChange={(e) => void save(e.target.checked)} />
+        <input type="checkbox" checked={data?.askFirst ?? true} disabled={!data} onChange={(e) => void save(e.target.checked)} />
         計画の前に 1 問だけ聞く
       </label>
       <p className="sub">「直して」「いい感じに」のような短い・あいまいな頼みは、計画を省く設定でも計画を書かせ、その前にエージェントが選択肢つきで 1 問だけ聞きます。答えは作業の「やりとり」と承認の一覧で返せます。</p>
@@ -74,9 +72,8 @@ export function toggleRepoOff(off: Record<string, string[]>, repoId: string, ste
 }
 
 export function StepsSettings() {
-  const live = useLive();
   const toast = useToast();
-  const readOnly = live.vega;
+  const readOnly = false;
   const loaded = useData<{ steps: Steps }>("/api/steps");
   const repos = useData<{ repos: Repo[] }>("/api/repos").data?.repos ?? [];
   const [steps, setSteps] = useState<Steps | null>(null);

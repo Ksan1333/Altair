@@ -175,7 +175,7 @@ export function SideList({ route, searching, onSearch, onSearchEnd }: { route: R
           </>
         )}
       </div>
-      <Menu menu={menu} onClose={() => setMenu(null)} sheet={false} />
+      <Menu menu={menu} onClose={() => setMenu(null)} />
     </div>
   );
 }

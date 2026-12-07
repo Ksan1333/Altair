@@ -4,7 +4,6 @@
 import { useState } from "react";
 import { useToast } from "../components/Toast";
 import { api, type KsanHubApp } from "../lib/api";
-import { useLive } from "../lib/live";
 import { useData } from "../lib/useData";
 
 interface Catalog {
@@ -23,7 +22,6 @@ function note(a: KsanHubApp): string | null {
 }
 
 export function Apps() {
-  const live = useLive();
   const toast = useToast();
   const { data, error, reload } = useData<Catalog>("/api/ksanhub");
   const [busy, setBusy] = useState<string | null>(null);
@@ -42,19 +40,11 @@ export function Apps() {
 
   const action = (a: KsanHubApp) => {
     // PC の窓（持ち主）は、PC のアプリと公開ページを開ける（Altair 自身は除く）
-    if (!live.vega && a.id !== "altair" && (a.kind === "pages" || a.installed === true)) {
+    if (a.id !== "altair" && (a.kind === "pages" || a.installed === true)) {
       return (
         <button type="button" className="btn" disabled={busy === a.id} onClick={() => void open(a)}>
           開く
         </button>
-      );
-    }
-    // Vega は公開ページだけ、リンクで開く
-    if (live.vega && a.kind === "pages" && a.url) {
-      return (
-        <a className="btn" href={a.url} target="_blank" rel="noreferrer">
-          開く
-        </a>
       );
     }
     const n = note(a);
@@ -67,9 +57,7 @@ export function Apps() {
         <div>
           <h1>アプリ</h1>
           <p className="sub">
-            {live.vega
-              ? "この PC に入っている KsanHub のアプリです。公開ページはここから開けます。"
-              : "この PC に入っている KsanHub のアプリです。PC のアプリは起動し、公開ページはブラウザーで開きます。"}
+            この PC に入っている KsanHub のアプリです。PC のアプリは起動し、公開ページはブラウザーで開きます。
           </p>
         </div>
       </header>

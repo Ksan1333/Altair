@@ -95,12 +95,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             altair_core::power::KeepAwake::start(),
         ));
     }
-    // Vega として頼むときに付ける `Tailscale-User-Login`（架空の名前。本物の Tailscale は読まない）
-    let login = "probe@example.invalid";
-    state.set_tailscale_login(Some(login.into()));
     println!(
         "{}",
-        serde_json::json!({ "port": srv.port(), "ownerKey": owner, "tailscaleLogin": login })
+        serde_json::json!({ "port": srv.port(), "ownerKey": owner })
     );
     std::future::pending::<()>().await;
     Ok(())

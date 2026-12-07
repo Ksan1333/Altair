@@ -1,5 +1,5 @@
-// 作業：Altair に頼んだ作業の一覧と、新しい作業を頼む。行は右クリック（Vega は長押し）でメニュー、Enter で開く。
-import { Fragment, useEffect, useState } from "react";
+// 作業：Altair に頼んだ作業の一覧と、新しい作業を頼む。行は右クリックでメニュー、Enter で開く。
+import { useEffect, useState } from "react";
 import { Menu, useMenu, type MenuItem } from "../components/Menu";
 import { Stage } from "../components/Stage";
 import { useToast } from "../components/Toast";
@@ -72,30 +72,7 @@ export function WorkRows({ tasks, now, grouped = false }: { tasks: Task[]; now: 
   const groups = grouped ? dayGroups(tasks, now) : [{ label: "", items: tasks }];
   return (
     <>
-      {live.vega ? (
-        groups.map((g) => (
-          <Fragment key={g.label}>
-            {g.label && <h3 className="chat-group">{g.label}</h3>}
-            <ul className="rows">
-              {g.items.map((t) => (
-                <li key={t.id} {...bind(t.title, () => taskMenu(t, live.reload, toast))}>
-                  <a className="work-row" href={routeHash({ name: "work-detail", id: t.id })}>
-                    <span className="wr-title strong">{t.title}</span>
-                    <span className="wr-yen">{yen(t.yen)}</span>
-                    <span className="wr-stage">
-                      <Stage status={t.status} why={t.stuckWhy} />
-                      {RUNNING.includes(t.status) && <span className="sub">{duration(t.createdMs, now)}</span>}
-                    </span>
-                    <span className="wr-repo sub">
-                      {[t.repoName ?? "", scaleText(t)].filter(Boolean).join(" · ")}
-                    </span>
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </Fragment>
-        ))
-      ) : (
+      {(
         <table className="table work-table">
           <thead>
             <tr>
@@ -158,7 +135,7 @@ export function WorkRows({ tasks, now, grouped = false }: { tasks: Task[]; now: 
           ))}
         </table>
       )}
-      <Menu menu={menu} onClose={() => setMenu(null)} sheet={live.vega} />
+      <Menu menu={menu} onClose={() => setMenu(null)} />
     </>
   );
 }
@@ -173,13 +150,6 @@ function LinesCell({ lines }: { lines: NonNullable<Task["lines"]> }) {
   );
 }
 
-/** Vega の行に出す規模の短い文 */
-function scaleText(t: Task): string {
-  const parts: string[] = [];
-  if (t.lines) parts.push(`+${t.lines.added} −${t.lines.removed}`);
-  if (t.tokens) parts.push(`${tokens(t.tokens)} トークン`);
-  return parts.join(" · ");
-}
 
 /** 取り込みの承認待ちをまとめて取り込む（2 件以上のとき）。1 回目で確かめ、2 回目で順に取り込む。PC は承認の画面の上（2026-12-07 に作業の一覧の画面から移した） */
 export function MergeAll({ tasks }: { tasks: Task[] }) {
@@ -216,43 +186,10 @@ export function MergeAll({ tasks }: { tasks: Task[] }) {
 }
 
 export function Work({ id }: { id?: string }) {
-  const live = useLive();
   // PC は作業の一覧の画面をやめた（左のサイドバーに会話と作業の一覧がある。2026-12-07）。作業の道だけで来たら、新しい会話を開く（作業は会話で頼む）
   useEffect(() => {
-    if (!live.vega && !id) go({ name: "chat" });
-  }, [live.vega, id]);
-  if (id) return live.vega ? <WorkDetail id={id} /> : <div className="page work-page"><WorkDetail key={id} id={id} embedded /></div>;
-  if (!live.vega) return null;
-  return <VegaWorkList />;
-}
-
-/** Vega の作業のタブ：動いている作業と終わった作業の一覧（Vega には左のサイドバーがないので残す）。新しい作業は会話で頼む */
-function VegaWorkList() {
-  const live = useLive();
-  const now = Date.now();
-  const mine = live.tasks.filter((t) => t.assignee === "altair");
-  const active = mine.filter((t) => RUNNING.includes(t.status));
-  // 終わった作業は、最後に動いた日の新しい順（日にちで分けるため）
-  const past = mine.filter((t) => !RUNNING.includes(t.status)).sort((a, b) => b.updatedMs - a.updatedMs);
-  return (
-    <div className="page">
-      <header className="page-head">
-        <div>
-          <h1>作業</h1>
-          <p className="sub">Altair に頼んだ作業です。動いているもの {active.length} 件。</p>
-        </div>
-        <div className="head-actions">
-          <MergeAll tasks={mine.filter((t) => t.status === "review" && !t.folder)} />
-        </div>
-      </header>
-      <section className="section">
-        <h2>動いている作業</h2>
-        {active.length ? <WorkRows tasks={active} now={now} /> : <p className="sub">いま動いている作業はありません。</p>}
-      </section>
-      <section className="section">
-        <h2>終わった作業</h2>
-        {past.length ? <WorkRows tasks={past} now={now} grouped /> : <p className="sub">まだありません。</p>}
-      </section>
-    </div>
-  );
+    if (!id) go({ name: "chat" });
+  }, [id]);
+  if (id) return <div className="page work-page"><WorkDetail key={id} id={id} embedded /></div>;
+  return null;
 }

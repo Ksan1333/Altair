@@ -255,7 +255,7 @@ pub async fn say(
                 chat::title_of(&text)
             };
             st.store
-                .add_conversation(&title, if caller.is_owner() { "pc" } else { "vega" })?
+                .add_conversation(&title, "pc")?
         }
     };
     for (name, mime, bytes) in &images {

@@ -15,7 +15,6 @@ export function ApprovalCard({
   approval,
   taskTitle,
   repoName,
-  vega,
   hidden,
   onHide,
   onDone,
@@ -24,7 +23,6 @@ export function ApprovalCard({
   approval: Approval;
   taskTitle?: string;
   repoName?: string | null;
-  vega: boolean;
   hidden: boolean;
   onHide: (id: number, hide: boolean) => void;
   onDone: () => void;
@@ -87,7 +85,7 @@ export function ApprovalCard({
           {clock(approval.createdMs)}（{ago(approval.createdMs)}）
         </span>
       </div>
-      {vega || !detail ? (
+      {!detail ? (
         <>
           <p className="approval-q">
             {where}

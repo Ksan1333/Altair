@@ -73,7 +73,7 @@ export function Character() {
   const live = useLive();
   const v = useVoice();
   const [visible, setVisible] = useState(false);
-  const status = useData<VoiceStatus>(visible && !live.vega ? "/api/voice" : null, 60_000);
+  const status = useData<VoiceStatus>(visible ? "/api/voice" : null, 60_000);
   const [spoke, setSpoke] = useState<number | null>(null);
   const speaker = spoke ?? status.data?.settings.speaker ?? null;
   const images = useMouthImages(visible ? speaker : null);
@@ -138,7 +138,7 @@ export function Character() {
     return () => cancelAnimationFrame(raf);
   }, [visible]);
 
-  if (live.vega || !visible || speaker == null || !CROPS[speaker] || !images) return null;
+  if (!visible || speaker == null || !CROPS[speaker] || !images) return null;
   const f = CROPS[speaker];
   const [cx, cy, cw, ch] = f.crop;
   const s = WIDTH / cw;

@@ -53,7 +53,6 @@ mod search_tests;
 pub mod selfupdate;
 pub mod server;
 pub mod settings;
-pub mod tailscale;
 pub mod title;
 pub mod tools;
 #[cfg(test)]
