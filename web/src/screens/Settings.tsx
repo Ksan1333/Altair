@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState, type ComponentType, type FormEvent } from "react";
 import { KeysSettings } from "../components/BlackHole";
 import { Icon } from "../components/Icon";
+import { lookAttributes } from "../lib/look";
 import { useToast } from "../components/Toast";
 import { api, type AccentSetting, type AppIcon, type HomeLook, type Look, type ThemeSetting } from "../lib/api";
 import { useLive } from "../lib/live";
@@ -179,10 +180,9 @@ function LookSettings() {
   // 主なボタンの色（2026-12-07 ユーザーの希望「どのテーマでも選べるように」。見本はデザインの比べ方と同じ形）
   const accents: { v: AccentSetting; label: string; note: string }[] = [
     { v: "auto", label: "色に合わせる", note: "夜空と昼はアイコンの星の色、青焼きは黄色" },
-    { v: "cyan", label: "水色", note: "今までの夜空の色" },
     { v: "white", label: "星明かり", note: "文字と同じ色。暗い地では白、明るい地では紺で静か" },
     { v: "gold", label: "星図の金", note: "紺の地に金の、昔の星図の配色" },
-    { v: "ice", label: "氷の青", note: "水色より落ち着いた青" },
+    { v: "ice", label: "氷の青", note: "落ち着いた青" },
   ];
   return (
     <>
@@ -227,13 +227,23 @@ function LookSettings() {
       </section>
       <section className="section" aria-labelledby="h-theme">
         <h3 id="h-theme">色</h3>
-        <div className="radios" role="radiogroup" aria-labelledby="h-theme">
+        <div className="choices palette-choices" role="radiogroup" aria-labelledby="h-theme">
           {themes.map((t) => (
-            <label key={t.v} className="radio">
-              <input type="radio" name="theme" checked={look.theme === t.v} onChange={() => save({ ...look, theme: t.v })} />
-              <span>
-                {t.label}
-                {t.note && <span className="sub">　{t.note}</span>}
+            <label key={t.v} className={`choice col palette-choice${look.theme === t.v ? " on" : ""}`}>
+              <span className="choice-top">
+                <input type="radio" name="theme" checked={look.theme === t.v} onChange={() => save({ ...look, theme: t.v })} />
+                <span>
+                  <span className="strong">{t.label}</span>
+                  {t.note && <span className="sub"> {t.note}</span>}
+                </span>
+              </span>
+              <span className="palette-preview" aria-hidden="true" {...lookAttributes({ ...look, theme: t.v }, dark)}>
+                <span className="palette-title">今日の空</span>
+                <span className="sub">承認待ち 1 件・動いている作業 2 件</span>
+                <span className="accent-row">
+                  <span className="btn primary">新しい会話</span>
+                  <span className="btn">断る</span>
+                </span>
               </span>
             </label>
           ))}
@@ -244,9 +254,9 @@ function LookSettings() {
         <p className="sub">どの色でも選べます。見本は今の色の地で描いています。承認待ち・今の段階・フォーカスの輪も同じ色になります。</p>
         <div className="choices accent-choices" role="radiogroup" aria-labelledby="h-accent">
           {accents.map((a) => (
-            <label key={a.v} className={`choice col accent-sample${look.accent === a.v ? " on" : ""}`} data-accent={a.v}>
+            <label key={a.v} className={`choice col accent-sample${(look.accent === "cyan" ? "auto" : look.accent) === a.v ? " on" : ""}`} data-accent={a.v}>
               <span className="choice-top">
-                <input type="radio" name="accent" checked={look.accent === a.v} onChange={() => save({ ...look, accent: a.v })} />
+                <input type="radio" name="accent" checked={(look.accent === "cyan" ? "auto" : look.accent) === a.v} onChange={() => save({ ...look, accent: a.v })} />
                 <span className="strong">
                   {a.label}
                   {a.v === "auto" && <span className="sub"> 既定</span>}

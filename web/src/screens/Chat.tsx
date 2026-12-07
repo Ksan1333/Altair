@@ -669,6 +669,31 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
           disabled={busy}
         />
         <div className="composer-row">
+          <span className="composer-left">
+          <button
+            type="button"
+            className="btn icon ghost"
+            onClick={() => fileInput.current?.click()}
+            disabled={busy}
+            aria-label="ファイルを付ける"
+            title={"画像・PDF・文字のファイルを付ける（ここへ落とす・貼り付けるでも付けられます）"}
+          >
+            <Icon name="plus" />
+          </button>
+          <button
+            type="button"
+            className={research ? "btn ghost research on" : "btn icon ghost research"}
+            aria-pressed={research}
+            onClick={() => setResearch(!research)}
+            disabled={busy}
+            aria-label="リサーチ（何度も調べて報告書にする）"
+            title="リサーチ：5〜10 回調べて、出典の番号を付けた報告書にします（数分かかり、検索の回数を多く使います）"
+          >
+            <Icon name="search" />
+            {research && "リサーチ"}
+          </button>
+          </span>
+          <span className="composer-right">
           <select aria-label="モデル" value={model} onChange={(e) => setModel(e.target.value)} disabled={busy}>
             {MODELS.map((m) => (
               <option key={m.id} value={m.id}>
@@ -694,46 +719,21 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
               e.target.value = "";
             }}
           />
-          <button
-            type="button"
-            className="btn"
-            onClick={() => fileInput.current?.click()}
-            disabled={busy}
-            aria-label="ファイルを付ける"
-            title={"画像・PDF・文字のファイルを付ける（ここへ落とす・貼り付けるでも付けられます）"}
-          >
-            <Icon name="file" />
-            {/* Vega は幅が足りないので記号だけ */}
-            {"ファイル"}
-          </button>
-          <button
-            type="button"
-            className={research ? "btn research on" : "btn research"}
-            aria-pressed={research}
-            onClick={() => setResearch(!research)}
-            disabled={busy}
-            aria-label="リサーチ（何度も調べて報告書にする）"
-            title="リサーチ：5〜10 回調べて、出典の番号を付けた報告書にします（数分かかり、検索の回数を多く使います）"
-          >
-            <Icon name="search" />
-            {"リサーチ"}
-          </button>
           {voiceOn && (
-            <TalkButton className="btn talk-inline" conversationId={id} follow={!id}>
+            <TalkButton className="btn icon ghost talk-inline" conversationId={id} follow={!id}>
               <Icon name="mic" />
-              話す
             </TalkButton>
           )}
           {busy ? (
-            <button type="button" className="btn" onClick={stop} title="返事をここで止めます（書いた所までは残ります）">
+            <button type="button" className="btn icon send" onClick={stop} aria-label="止める" title="返事をここで止めます（書いた所までは残ります）">
               <Icon name="stop" />
-              止める
             </button>
           ) : (
-            <button type="submit" className="btn primary" disabled={!text.trim() && files.length === 0}>
-              {editing ? "直して送る" : "送る"}
+            <button type="submit" className="btn primary icon send" disabled={!text.trim() && files.length === 0} aria-label={editing ? "直して送る" : "送る"} title={editing ? "直して送る（Enter）" : "送る（Enter）"}>
+              <Icon name="send" />
             </button>
           )}
+          </span>
         </div>
       </form>
       {voiceOn && <p className="credit sub">声：{creditOf(voiceStatus.data)}</p>}

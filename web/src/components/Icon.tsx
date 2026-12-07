@@ -16,6 +16,7 @@ export type IconName =
   | "settings"
   | "more"
   | "plus"
+  | "send"
   | "back"
   | "phone"
   | "trash"
@@ -48,6 +49,8 @@ const PATHS: Record<IconName, string> = {
   settings:
     "M10 7a3 3 0 1 0 0 6a3 3 0 1 0 0-6M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4",
   more: "M5 10h.01M10 10h.01M15 10h.01",
+  // 送る：上向きの矢印（Claude の送るボタンと同じ形）
+  send: "M10 15.5V4.5M5 9.5l5-5 5 5",
   plus: "M10 4v12M4 10h12",
   back: "M12.5 4.5L7 10l5.5 5.5",
   phone: "M6.5 2.5h7v15h-7zM9.3 15h1.4",

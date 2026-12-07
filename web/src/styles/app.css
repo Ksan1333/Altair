@@ -4325,3 +4325,71 @@ details.more li + li {
   color: var(--sub);
   font-size: 13px;
 }
+
+/* 設定の「色」の見本（2026-12-07）。見本ごとにその色の組の属性を付け、地・文字・ボタンをその色で描く */
+.palette-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--space-3);
+}
+.palette-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-surface);
+  background: var(--bg);
+  color: var(--text);
+}
+.palette-preview .sub {
+  color: var(--sub);
+}
+.palette-preview .palette-title {
+  font-weight: 700;
+}
+
+/* 会話の送る欄（2026-12-07 Claude の形に）：入力欄の枠をなくし、下の段は左に付ける・リサーチ、右にモデル・話す・送る（丸いボタン） */
+.composer textarea {
+  border: 0;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+  resize: none;
+  padding: var(--space-2) var(--space-1);
+}
+.composer textarea:focus-visible {
+  outline: none;
+}
+.composer-row {
+  align-items: center;
+}
+.composer-left,
+.composer-right {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+}
+.composer-right {
+  margin-left: auto;
+}
+.composer-right select {
+  border: 0;
+  background: transparent;
+  color: var(--sub);
+}
+.btn.ghost {
+  border-color: transparent;
+  background: transparent;
+}
+.btn.ghost:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+.btn.ghost.research.on {
+  color: var(--accent);
+}
+.btn.icon.send {
+  border-radius: 50%;
+}
