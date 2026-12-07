@@ -137,7 +137,7 @@ pub fn specs() -> Vec<(&'static str, &'static str, bool, Value)> {
             true,
             json!({ "type": "function", "function": {
                 "name": KURASHI_WEIGHT,
-                "description": "持ち主の Kurashi（食事と運動の記録の Web アプリ）に、その日の体重を記録する。ほかの記録（習慣・食事・メモ）は変えない。記録を頼まれたら、文で聞き返さずにすぐ呼ぶ（書く前の確認は Altair が画面と声で出す）。",
+                "description": "持ち主の Kurashi（食事と運動の記録の Web アプリ）に、その日の体重を記録する。ほかの記録（習慣・食事・メモ）は変えない。声では「暮らし」「クラシ」「クラス」などと聞き取られることがある。記録を頼まれたら、文で聞き返さずにすぐ呼ぶ（書く前の確認は Altair が画面と声で出す）。",
                 "parameters": { "type": "object", "properties": {
                     "weight": { "type": "number", "description": "体重（kg。20〜300。0.1 kg まで）" },
                     "date": { "type": "string", "description": "日付 YYYY-MM-DD（日本時間。省くと今日。7 日前まで）" }

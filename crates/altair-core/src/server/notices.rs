@@ -65,7 +65,12 @@ pub async fn put_settings(
     body.muted.retain(|k| KINDS.iter().any(|(n, _)| n == k));
     body.muted.sort();
     body.muted.dedup();
-    if body.night_from > 23 || body.night_to > 23 || body.morning_hour > 23 {
+    if body.night_from > 23
+        || body.night_to > 23
+        || body.morning_hour > 23
+        || body.noon_hour > 17
+        || body.evening_hour > 23
+    {
         return Err(ApiError::bad_request("夜の時刻は 0〜23 時で入れてください"));
     }
     if !(body.balance_floor_usd.is_finite() && (0.0..=10_000.0).contains(&body.balance_floor_usd)) {
@@ -74,6 +79,7 @@ pub async fn put_settings(
         ));
     }
     body.daily_max = body.daily_max.min(100);
+    body.backup_days = body.backup_days.clamp(1, 365);
     // 問いへの答えで止めているものは、設定の画面から消さない
     body.snoozed = st.settings().notify.snoozed;
     let s = st

@@ -51,10 +51,68 @@ pub struct CatalogApp {
 
 /// catalog.json の場所（`%USERPROFILE%\Documents\Claude\KsanHub\catalog.json`）
 pub fn catalog_path(home: &Path) -> PathBuf {
-    home.join("Documents")
+    let clone = home
+        .join("Documents")
         .join("Claude")
         .join("KsanHub")
-        .join("catalog.json")
+        .join("catalog.json");
+    // clone がなければ、入っている KsanHub が持っている写しを読む（2026-12-07。clone がなく一覧が読めていなかった）
+    let installed = home
+        .join("AppData")
+        .join("Local")
+        .join("Programs")
+        .join("KsanHub")
+        .join("catalog.json");
+    if !clone.is_file() && installed.is_file() {
+        return installed;
+    }
+    clone
+}
+
+/// アプリの様子（会話の道具 app_status。2026-12-07）：KsanHub が覚えた最新の版（`<ksanhub>\KsanHub\latest.json`）と、
+/// 最後のバックアップ（KsanHub のバックアップの記録）。id が空なら全部
+pub fn status(ksan_home: &Path, id: &str) -> serde_json::Value {
+    let read = |p: PathBuf| {
+        std::fs::read_to_string(p)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(t.trim_start_matches('\u{feff}')).ok())
+            .unwrap_or(serde_json::Value::Null)
+    };
+    let latest = read(ksan_home.join("KsanHub").join("latest.json"));
+    let backups = read(crate::notify::daily::backup_state_path(ksan_home));
+    let mut ids: Vec<String> = latest
+        .as_object()
+        .map(|m| m.keys().filter(|k| !k.contains(':')).cloned().collect())
+        .unwrap_or_default();
+    if let Some(m) = backups["apps"].as_object() {
+        ids.extend(m.keys().cloned());
+    }
+    ids.sort();
+    ids.dedup();
+    if !id.is_empty() {
+        ids.retain(|k| k == id);
+    }
+    let apps: Vec<serde_json::Value> = ids
+        .iter()
+        .map(|k| {
+            let b = &backups["apps"][k.as_str()];
+            serde_json::json!({
+                "id": k,
+                "latestVersion": latest[k.as_str()].as_str(),
+                "lastBackupAt": b["at"].as_str(),
+                "lastBackupStatus": b["status"].as_str(),
+            })
+        })
+        .collect();
+    serde_json::json!({ "apps": apps })
+}
+
+/// KsanHub.exe の場所（catalog の ksanhub の launch。入っていなければ None）
+pub fn hub_exe(home: &Path, vars: &BTreeMap<String, String>) -> Option<PathBuf> {
+    match launch_target(home, vars, "ksanhub")? {
+        LaunchTarget::Path(p) => Some(p),
+        LaunchTarget::Url(_) => None,
+    }
 }
 
 /// `%名前%` を、引数で渡した「名前→値」で展開する（純粋。環境変数は読まない）。
@@ -369,5 +427,36 @@ mod tests {
             reason.as_deref(),
             Some("KsanHub の catalog.json が見つかりません")
         );
+    }
+
+    #[test]
+    fn 一覧はcloneがなければ入っているksanhubの写しを読む() {
+        let dir = tempfile::tempdir().unwrap();
+        let inst = dir.path().join("AppData/Local/Programs/KsanHub");
+        std::fs::create_dir_all(&inst).unwrap();
+        std::fs::write(inst.join("catalog.json"), "{}").unwrap();
+        assert_eq!(catalog_path(dir.path()), inst.join("catalog.json"));
+        let clone = dir.path().join("Documents/Claude/KsanHub");
+        std::fs::create_dir_all(&clone).unwrap();
+        std::fs::write(clone.join("catalog.json"), "{}").unwrap();
+        assert_eq!(catalog_path(dir.path()), clone.join("catalog.json"));
+    }
+
+    #[test]
+    fn アプリの様子は最新の版と最後のバックアップ() {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = dir.path().join("KsanHub");
+        std::fs::create_dir_all(hub.join("backups")).unwrap();
+        std::fs::write(hub.join("latest.json"), r#"{"kiln":"2.6.1","web:x":{"tree":"a"}}"#).unwrap();
+        std::fs::write(
+            hub.join("backups/backup-state.json"),
+            r#"{"apps":{"kiln":{"at":"2026-11-29T12:00:00+09:00","status":"ok"},"notoha":{"at":"2026-11-28T12:00:00+09:00","status":"warn"}}}"#,
+        )
+        .unwrap();
+        let all = status(dir.path(), "");
+        assert_eq!(all["apps"].as_array().unwrap().len(), 2);
+        let k = status(dir.path(), "kiln");
+        assert_eq!(k["apps"][0]["latestVersion"], "2.6.1");
+        assert_eq!(k["apps"][0]["lastBackupStatus"], "ok");
     }
 }

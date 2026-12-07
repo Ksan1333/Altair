@@ -300,6 +300,15 @@ pub async fn turn(app: &Shared, req: TurnRequest, tx: mpsc::Sender<Out>) {
         );
         (a, yes)
     });
+    // 会話の道具の確認がもう閉じていたら（取り消し・時間切れ・画面で答えた）、はい・いいえもふつうの会話としてモデルに渡す。
+    // 2026-12-07：道具の確認を取り消したあと、モデルが文で聞き直した「記録しますか？」への「はい」が古い問いに吸われ、記録されなかった
+    let pending = match pending {
+        Some((a, Some(_))) if a.kind() == "tool" && !super::ask::still_open(app, &a) => {
+            hub.clear_ask();
+            None
+        }
+        p => p,
+    };
     if let Some((a, Some(yes))) = pending {
         hub.clear_ask();
         let pc = hub.pc_conversation();

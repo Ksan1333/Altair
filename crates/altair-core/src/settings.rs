@@ -220,6 +220,12 @@ pub struct Notify {
     pub balance_floor_usd: f64,
     /// 朝のまとめを出す時（日本時間。M4-2）。期限の知らせもこの時を過ぎてから出す
     pub morning_hour: u8,
+    /// 昼のリマインドを出す時（日本時間。2026-12-07）。この時から 18 時まで
+    pub noon_hour: u8,
+    /// 夜の日課（MediaShelf のダウンロード）を聞く時（日本時間。2026-12-07）
+    pub evening_hour: u8,
+    /// 最後のバックアップからこの日数たったら、取るかを聞く（2026-12-07）
+    pub backup_days: u32,
     /// 問いの知らせに「明日」「無視」と答えたもの（キーの頭と、また出してよい時刻。T1。2026-12-06）
     pub snoozed: Vec<Snooze>,
 }
@@ -241,6 +247,9 @@ impl Default for Notify {
             night_to: 7,
             balance_floor_usd: 5.0,
             morning_hour: 8,
+            noon_hour: 12,
+            evening_hour: 21,
+            backup_days: 14,
             snoozed: Vec::new(),
         }
     }

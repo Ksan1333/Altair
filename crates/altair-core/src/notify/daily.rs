@@ -14,18 +14,13 @@ use crate::server::Shared;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// 昼の声かけを出す時間（日本時間）
-pub const NOON_FROM: u8 = 12;
+/// 昼の声かけを出し終える時（日本時間）。始めと夜の日課の時刻・バックアップの日数は設定（notify の noon_hour・evening_hour・backup_days）
 pub const NOON_TO: u8 = 18;
-/// 夜の日課を聞く時刻（日本時間）
-pub const EVENING_FROM: u8 = 21;
-/// バックアップを聞くまでの日数
-pub const BACKUP_DAYS: i64 = 14;
 
 /// 昼の声かけ。今日の期限・期限切れのまだ済んでいない自分のタスクと、承認待ちの数。何もなければ出さない
-pub fn noon_notice(tasks: &[Task], waiting: usize, now: i64) -> Option<Notice> {
+pub fn noon_notice(tasks: &[Task], waiting: usize, now: i64, from: u8) -> Option<Notice> {
     let h = hour_jst(now);
-    if !(NOON_FROM..NOON_TO).contains(&h) {
+    if !(from..NOON_TO).contains(&h) {
         return None;
     }
     let tomorrow = day_start_jst(now) + DAY_MS;
@@ -59,9 +54,9 @@ pub fn noon_notice(tasks: &[Task], waiting: usize, now: i64) -> Option<Notice> {
 }
 
 /// 夜の日課（MediaShelf のダウンロード）を聞く。夜の静かな時間に入っていたら出さない
-pub fn routine_notice(now: i64, night_from: u8, night_to: u8) -> Option<Notice> {
+pub fn routine_notice(now: i64, from: u8, night_from: u8, night_to: u8) -> Option<Notice> {
     let h = hour_jst(now);
-    if h < EVENING_FROM || is_night(h, night_from, night_to) {
+    if h < from || is_night(h, night_from, night_to) {
         return None;
     }
     Some(
@@ -75,10 +70,10 @@ pub fn routine_notice(now: i64, night_from: u8, night_to: u8) -> Option<Notice> 
     )
 }
 
-/// バックアップを聞く。最後のバックアップから BACKUP_DAYS 日以上たっていれば出す（記録がなければ出さない）
-pub fn backup_notice(last_ms: Option<i64>, now: i64) -> Option<Notice> {
+/// バックアップを聞く。最後のバックアップから limit 日以上たっていれば出す（記録がなければ出さない）
+pub fn backup_notice(last_ms: Option<i64>, now: i64, limit: u32) -> Option<Notice> {
     let days = (now - last_ms?) / DAY_MS;
-    if days < BACKUP_DAYS {
+    if days < i64::from(limit) {
         return None;
     }
     let mut n = Notice::new(
@@ -165,7 +160,7 @@ pub async fn tick(app: &Shared, now: i64, waiting: usize) {
     let muted = |k: &str| s.muted.iter().any(|m| m == k);
     if !muted("noon") {
         let tasks = app.store.tasks(Some("me"), None).unwrap_or_default();
-        if let Some(n) = noon_notice(&tasks, waiting, now) {
+        if let Some(n) = noon_notice(&tasks, waiting, now, s.noon_hour) {
             send(app, n, now).await;
         }
     }
@@ -175,7 +170,7 @@ pub async fn tick(app: &Shared, now: i64, waiting: usize) {
         return;
     }
     if !muted("routine")
-        && let Some(n) = routine_notice(now, s.night_from, s.night_to)
+        && let Some(n) = routine_notice(now, s.evening_hour, s.night_from, s.night_to)
         && has_mediashelf(&home)
     {
         send(app, n, now).await;
@@ -185,7 +180,7 @@ pub async fn tick(app: &Shared, now: i64, waiting: usize) {
         let last = std::fs::read_to_string(path)
             .ok()
             .and_then(|t| last_backup_ms(&t));
-        if let Some(n) = backup_notice(last, now) {
+        if let Some(n) = backup_notice(last, now, s.backup_days) {
             send(app, n, now).await;
         }
     }
@@ -218,30 +213,30 @@ mod tests {
             task("済んだ", Some(jst(2026, 12, 7, 9)), "done"),
             task("あした", Some(jst(2026, 12, 8, 9)), "todo"),
         ];
-        let n = noon_notice(&tasks, 2, now).unwrap();
+        let n = noon_notice(&tasks, 2, now, 12).unwrap();
         assert_eq!(n.body, "まだ済んでいないタスク「請求書を出す」と承認待ち 2 件があります");
         assert_eq!(n.key, "noon:2026-12-07");
-        assert!(noon_notice(&tasks, 0, jst(2026, 12, 7, 11)).is_none());
-        assert!(noon_notice(&tasks, 0, jst(2026, 12, 7, 18)).is_none());
-        assert!(noon_notice(&[], 0, now).is_none());
+        assert!(noon_notice(&tasks, 0, jst(2026, 12, 7, 11), 12).is_none());
+        assert!(noon_notice(&tasks, 0, jst(2026, 12, 7, 18), 12).is_none());
+        assert!(noon_notice(&[], 0, now, 12).is_none());
     }
 
     #[test]
     fn 夜の日課は21時から静かな時間の前まで() {
-        assert!(routine_notice(jst(2026, 12, 7, 20), 23, 7).is_none());
-        let n = routine_notice(jst(2026, 12, 7, 21), 23, 7).unwrap();
+        assert!(routine_notice(jst(2026, 12, 7, 20), 21, 23, 7).is_none());
+        let n = routine_notice(jst(2026, 12, 7, 21), 21, 23, 7).unwrap();
         assert_eq!(n.key, "routine:mediashelf:2026-12-07");
-        assert!(routine_notice(jst(2026, 12, 7, 23), 23, 7).is_none());
+        assert!(routine_notice(jst(2026, 12, 7, 23), 21, 23, 7).is_none());
         // 静かな時間が 21 時からなら出さない
-        assert!(routine_notice(jst(2026, 12, 7, 21), 21, 7).is_none());
+        assert!(routine_notice(jst(2026, 12, 7, 21), 21, 21, 7).is_none());
     }
 
     #[test]
     fn バックアップは14日たったら聞く() {
         let now = jst(2026, 12, 7, 10);
-        assert!(backup_notice(None, now).is_none());
-        assert!(backup_notice(Some(now - 13 * DAY_MS), now).is_none());
-        let n = backup_notice(Some(now - 24 * DAY_MS), now).unwrap();
+        assert!(backup_notice(None, now, 14).is_none());
+        assert!(backup_notice(Some(now - 13 * DAY_MS), now, 14).is_none());
+        let n = backup_notice(Some(now - 24 * DAY_MS), now, 14).unwrap();
         assert!(n.body.contains("24 日"));
         assert_eq!(n.window_ms, 3 * DAY_MS);
     }

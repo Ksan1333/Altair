@@ -29,6 +29,10 @@ export interface NotifySettings {
   balanceFloorUsd: number;
   /** 朝のまとめを出す時（日本時間） */
   morningHour: number;
+  /** 昼のリマインドを出す時・夜の日課を聞く時・バックアップを聞くまでの日数（2026-12-07） */
+  noonHour: number;
+  eveningHour: number;
+  backupDays: number;
 }
 
 interface NoticeList {
@@ -285,6 +289,21 @@ export function NoticeSettings() {
           <span>朝のまとめを出す時刻（期限の知らせもこの時刻から）</span>
           <input type="number" min={0} max={23} value={s.morningHour} aria-label="朝のまとめの時（時）" onChange={(e) => save({ ...s, morningHour: num(e.target.value, 0, 23) })} />
           <span>時</span>
+        </label>
+        <label className="field-inline">
+          <span>昼のリマインド（今日までのタスク・承認待ち）を出す時刻</span>
+          <input type="number" min={0} max={17} value={s.noonHour} aria-label="昼のリマインドの時（時）" onChange={(e) => save({ ...s, noonHour: num(e.target.value, 0, 17) })} />
+          <span>時</span>
+        </label>
+        <label className="field-inline">
+          <span>夜の日課（MediaShelf のダウンロード）を聞く時刻</span>
+          <input type="number" min={0} max={23} value={s.eveningHour} aria-label="夜の日課の時（時）" onChange={(e) => save({ ...s, eveningHour: num(e.target.value, 0, 23) })} />
+          <span>時</span>
+        </label>
+        <label className="field-inline">
+          <span>前回のバックアップからこの日数たったら、取るかを聞く</span>
+          <input type="number" min={1} max={365} value={s.backupDays} aria-label="バックアップを聞くまでの日数" onChange={(e) => save({ ...s, backupDays: num(e.target.value, 1, 365) })} />
+          <span>日</span>
         </label>
         <label className="field-inline">
           <span>DeepSeek の残高がこれを下回ったら知らせる（ドル）</span>

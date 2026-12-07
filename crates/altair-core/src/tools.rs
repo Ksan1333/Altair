@@ -20,6 +20,11 @@ pub const TASKS: &str = "tasks";
 pub const SPEND: &str = "spend";
 pub const APPS: &str = "apps";
 pub const APP_OPEN: &str = "app_open";
+/// KsanHub のアプリの最新の版と最後のバックアップを見る・1 つのアプリのバックアップを取る（2026-12-07）
+pub const APP_STATUS: &str = "app_status";
+pub const APP_BACKUP: &str = "app_backup";
+/// バックアップを待つ長さ
+const BACKUP_MS: u64 = 15 * 60 * 1000;
 pub const REMIND: &str = "remind";
 /// 選択肢つきで持ち主に聞く（T1。2026-12-06）
 pub const ASK: &str = "ask";
@@ -119,6 +124,26 @@ pub fn catalog() -> Vec<ToolDef> {
             no_local_model: false,
             needs_search_key: false,
             spec: app_open_spec(),
+        },
+        ToolDef {
+            name: APP_STATUS,
+            summary: "KsanHub のアプリの最新の版と最後のバックアップを見る",
+            outbound: true,
+            confirm: false,
+            no_research: true,
+            no_local_model: false,
+            needs_search_key: false,
+            spec: app_status_spec(),
+        },
+        ToolDef {
+            name: APP_BACKUP,
+            summary: "KsanHub で 1 つのアプリのバックアップを取る（確認が要る）",
+            outbound: true,
+            confirm: true,
+            no_research: true,
+            no_local_model: false,
+            needs_search_key: false,
+            spec: app_backup_spec(),
         },
         ToolDef {
             name: REMIND,
@@ -289,6 +314,26 @@ fn apps_spec() -> Value {
     } })
 }
 
+fn app_status_spec() -> Value {
+    json!({ "type": "function", "function": {
+        "name": APP_STATUS,
+        "description": "KsanHub のアプリの最新の版（KsanHub が最後に確かめたもの）と、最後のバックアップの時刻・結果を見る（読み取り専用）。id を省くと全部。",
+        "parameters": { "type": "object", "properties": {
+            "id": { "type": "string", "description": "apps の一覧の id（省くと全部）" }
+        } }
+    } })
+}
+
+fn app_backup_spec() -> Value {
+    json!({ "type": "function", "function": {
+        "name": APP_BACKUP,
+        "description": "KsanHub で 1 つのアプリのバックアップを取る（持ち主の確認が要る。全部を一度には取らない）。id は apps の一覧の id。終わるまで数分かかることがある。インストール・更新・アンインストール・AWS への配置は道具ではできないので、KsanHub を app_open で開いて持ち主に頼む。",
+        "parameters": { "type": "object", "properties": {
+            "id": { "type": "string", "description": "apps の一覧の id" }
+        }, "required": ["id"] }
+    } })
+}
+
 fn app_open_spec() -> Value {
     json!({ "type": "function", "function": {
         "name": APP_OPEN,
@@ -429,6 +474,7 @@ fn confirm_summary(name: &str, arguments: &str) -> String {
                 .collect::<String>()
         ),
         APP_OPEN => format!("アプリを開く：{}", v["id"].as_str().unwrap_or_default()),
+        APP_BACKUP => format!("KsanHub でバックアップを取る：{}", v["id"].as_str().unwrap_or_default()),
         _ => crate::pctools::confirm_summary(name, &v)
             .unwrap_or_else(|| format!("{name} を実行します")),
     }
@@ -493,6 +539,39 @@ async fn execute(
             let vars = env_vars();
             let (apps, reason) = crate::ksanhub::list(&home, &vars);
             json!({ "apps": apps, "reason": reason }).to_string()
+        }
+        APP_STATUS => {
+            let Some(home) = app.home() else {
+                return json!({ "error": "ホームのフォルダーが分かりません" }).to_string();
+            };
+            let id = v["id"].as_str().unwrap_or_default().trim();
+            crate::ksanhub::status(&crate::home::ksan_home(&home), id).to_string()
+        }
+        APP_BACKUP => {
+            let id = v["id"].as_str().unwrap_or_default().trim().to_string();
+            if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                return json!({ "error": "バックアップするアプリの id を入れてください" }).to_string();
+            }
+            let Some(home) = app.home() else {
+                return json!({ "error": "ホームのフォルダーが分かりません" }).to_string();
+            };
+            let Some(exe) = crate::ksanhub::hub_exe(&home, &env_vars()) else {
+                return json!({ "error": "KsanHub が入っていません" }).to_string();
+            };
+            let mut cmd = tokio::process::Command::new(exe);
+            cmd.args(["--backup", "--only", &id]).kill_on_drop(true);
+            #[cfg(windows)]
+            cmd.creation_flags(0x0800_0000);
+            tracing::info!("会話から KsanHub でバックアップを取ります: {id}");
+            match tokio::time::timeout(Duration::from_millis(BACKUP_MS), cmd.output()).await {
+                Ok(Ok(out)) => {
+                    let after = crate::ksanhub::status(&crate::home::ksan_home(&home), &id);
+                    let msg: String = String::from_utf8_lossy(&out.stderr).chars().take(300).collect();
+                    json!({ "ok": out.status.success(), "exitCode": out.status.code(), "message": msg, "status": after }).to_string()
+                }
+                Ok(Err(e)) => json!({ "error": format!("KsanHub を動かせません: {e}") }).to_string(),
+                Err(_) => json!({ "error": "15 分たっても終わりませんでした" }).to_string(),
+            }
         }
         APP_OPEN => {
             let id = v["id"].as_str().unwrap_or_default().trim();
