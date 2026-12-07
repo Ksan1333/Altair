@@ -226,6 +226,8 @@ pub struct Notify {
     pub evening_hour: u8,
     /// 最後のバックアップからこの日数たったら、取るかを聞く（2026-12-07）
     pub backup_days: u32,
+    /// 朝のまとめ・昼のリマインド・夜の日課・バックアップを、PC にいるとき声で呼びかける（声を入れているときだけ。2026-12-07）
+    pub call_out: bool,
     /// 問いの知らせに「明日」「無視」と答えたもの（キーの頭と、また出してよい時刻。T1。2026-12-06）
     pub snoozed: Vec<Snooze>,
 }
@@ -250,6 +252,7 @@ impl Default for Notify {
             noon_hour: 12,
             evening_hour: 21,
             backup_days: 14,
+            call_out: true,
             snoozed: Vec::new(),
         }
     }

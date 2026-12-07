@@ -119,6 +119,8 @@ pub struct Watch {
     pub morning_day: Option<i64>,
     /// 朝のまとめの読み上げ（その日・文）。PC を最初にさわったときに読む
     pub morning_speech: Option<(i64, String)>,
+    /// 昼・夜・バックアップの声の呼びかけ（読む期限・文・「はい」で開くアプリ）。PC にいるときに 1 つずつ読む（2026-12-07）
+    pub call_outs: Vec<(i64, String, Option<crate::voice::ask::Ask>)>,
 }
 
 /// 知らせの置き場（AppState が持つ）

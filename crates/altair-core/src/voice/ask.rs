@@ -31,6 +31,11 @@ pub enum Ask {
         id: String,
         summary: String,
     },
+    /// 毎日の声の呼びかけの問い（「はい」でそのアプリを開く。2026-12-07）
+    Open {
+        app_id: String,
+        label: String,
+    },
     /// 会話の道具 ask の問い（選択肢を声で答える。T1。2026-12-06）
     Choice {
         id: String,
@@ -48,6 +53,7 @@ impl Ask {
             Ask::Merge { .. } => "merge",
             Ask::Tool { .. } => "tool",
             Ask::Choice { .. } => "choice",
+            Ask::Open { .. } => "open",
         }
     }
 }
@@ -197,6 +203,7 @@ pub fn still_open(app: &Shared, ask: &Ask) -> bool {
         }),
         Ask::Tool { id, .. } => app.confirm_open(id),
         Ask::Choice { id, .. } => app.choice_open(id),
+        Ask::Open { .. } => true,
     }
 }
 
@@ -453,6 +460,21 @@ pub async fn answer(app: &Shared, ask: &Ask, yes: bool) -> String {
             }
         }
         Ask::Choice { .. } => String::new(),
+        Ask::Open { app_id, label } => {
+            if !yes {
+                return "分かりました。".into();
+            }
+            let Some(home) = app.home() else {
+                return format!("{label} を開けませんでした。");
+            };
+            match crate::ksanhub::launch_target(&home, &crate::ksanhub::env_vars(), app_id)
+                .ok_or_else(|| "見つかりません".to_string())
+                .and_then(|t| crate::ksanhub::open_target(&t))
+            {
+                Ok(()) => format!("{label} を開きます。"),
+                Err(_) => format!("{label} を開けませんでした。KsanHub から開いてください。"),
+            }
+        }
         Ask::Merge { task_id } => {
             if !yes {
                 return "取り込まずに置いておきます。".into();

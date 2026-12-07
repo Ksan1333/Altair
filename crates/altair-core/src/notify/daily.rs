@@ -8,7 +8,8 @@
 //!
 //! どれも種類ごとに設定の「もう知らせない」で止められる（noon・routine・backup）。
 
-use super::{DAY_MS, HOUR_MS, JST_MS, Notice, day_start_jst, hour_jst, is_night, send};
+use super::{DAY_MS, HOUR_MS, JST_MS, Notice, day_start_jst, hour_jst, is_night};
+use crate::voice::ask::Ask;
 use crate::db::Task;
 use crate::server::Shared;
 use serde_json::Value;
@@ -161,7 +162,8 @@ pub async fn tick(app: &Shared, now: i64, waiting: usize) {
     if !muted("noon") {
         let tasks = app.store.tasks(Some("me"), None).unwrap_or_default();
         if let Some(n) = noon_notice(&tasks, waiting, now, s.noon_hour) {
-            send(app, n, now).await;
+            let speech = format!("お昼です。{}。", n.body);
+            send_calling(app, n, now, speech, None).await;
         }
     }
     let Some(home) = app.home() else { return };
@@ -179,7 +181,8 @@ pub async fn tick(app: &Shared, now: i64, waiting: usize) {
         )["doneToday"]
             != serde_json::Value::Bool(true)
     {
-        send(app, n, now).await;
+        let ask = Ask::Open { app_id: "mediashelf".into(), label: "MediaShelf".into() };
+        send_calling(app, n, now, "今日の MediaShelf のダウンロードはまだです。MediaShelf を開きますか？".into(), Some(ask)).await;
     }
     if !muted("backup") {
         let path = backup_state_path(&crate::home::ksan_home(&home));
@@ -187,8 +190,27 @@ pub async fn tick(app: &Shared, now: i64, waiting: usize) {
             .ok()
             .and_then(|t| last_backup_ms(&t));
         if let Some(n) = backup_notice(last, now, s.backup_days) {
-            send(app, n, now).await;
+            let speech = format!("{}。KsanHub を開きますか？", n.body.split('。').next().unwrap_or_default());
+            let ask = Ask::Open { app_id: "ksanhub".into(), label: "KsanHub".into() };
+            send_calling(app, n, now, speech, Some(ask)).await;
         }
+    }
+}
+
+/// 声で呼びかける長さ（これを過ぎても PC にいなければ読まない）
+const CALL_OUT_MS: i64 = 3 * HOUR_MS;
+
+/// 知らせ、出したら（夜にまとめず・上限で止めず）PC にいるときに声で呼びかける
+async fn send_calling(app: &Shared, n: Notice, now: i64, speech: String, ask: Option<Ask>) {
+    let sent = matches!(super::send_with_fate(app, n, now).await, Some((_, super::Fate::Sent)));
+    let s = app.settings();
+    if sent && s.voice.enabled && s.notify.call_out {
+        app.notifier()
+            .watch
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .call_outs
+            .push((now + CALL_OUT_MS, speech, ask));
     }
 }
 

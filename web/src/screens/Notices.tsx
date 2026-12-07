@@ -32,6 +32,8 @@ export interface NotifySettings {
   noonHour: number;
   eveningHour: number;
   backupDays: number;
+  /** 朝・昼・夜の声かけを、PC にいるとき声で呼びかける（2026-12-07） */
+  callOut: boolean;
 }
 
 interface NoticeList {
@@ -217,6 +219,10 @@ export function NoticeSettings() {
           <span>朝のまとめを出す時刻（期限の知らせもこの時刻から）</span>
           <input type="number" min={0} max={23} value={s.morningHour} aria-label="朝のまとめの時（時）" onChange={(e) => save({ ...s, morningHour: num(e.target.value, 0, 23) })} />
           <span>時</span>
+        </label>
+        <label className="radio">
+          <input type="checkbox" checked={s.callOut} onChange={(e) => save({ ...s, callOut: e.target.checked })} />
+          朝のまとめ・昼のリマインド・夜の日課・バックアップを、PC にいるとき声で呼びかける（声を入れているときだけ。夜の日課とバックアップは「はい」と答えるとアプリを開く）
         </label>
         <label className="field-inline">
           <span>昼のリマインド（今日までのタスク・承認待ち）を出す時刻</span>

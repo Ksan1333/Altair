@@ -229,6 +229,8 @@ const TALK_TAB = "[...document.querySelectorAll('[role=tab]')].find((b) => b.tex
 shots.push({ name: "pc-work-talk-link", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work-talk", eval: TALK_TAB, wait: 1000 });
 shots.push({ name: "pc960-work-transcript", vega: false, size: { w: 960, h: 800 }, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work-talk" });
 shots.push({ name: "pc-notices", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/notices" });
+// 知らせの設定の「うるさくしない」（声の呼びかけのチェック。2026-12-07）
+shots.push({ name: "pc-notices-quiet", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/notices", eval: "document.getElementById('h-quiet')?.scrollIntoView({ block: 'start' })", wait: 300 });
 // アーティファクトとピン止め（2026-12-02）
 const OPEN_CARD = "document.querySelector('.artifact-card').click()";
 const OPEN_CODE = "document.querySelector('.artifact-card').click(); setTimeout(() => document.querySelectorAll('.artifact-tabs button')[1].click(), 400)";

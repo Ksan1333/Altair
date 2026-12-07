@@ -327,6 +327,7 @@ pub async fn tick(app: &Shared, now: i64) {
     }
     morning(app, now).await;
     speak_morning(app, now);
+    speak_call_outs(app, now);
     // 昼のリマインド・夜の日課・バックアップの声かけ（2026-12-07）
     let waiting = app
         .store
@@ -410,7 +411,8 @@ async fn morning(app: &Shared, now: i64) {
     let _ = app.store.summarize_night();
     let key = format!("morning:{}", crate::clock::ymd(now, JST_MS));
     let n = Notice::new("summary", "朝のまとめ", m.line(), key).link("#/notices");
-    if send(app, n, now).await.is_some() && app.settings().voice.enabled {
+    let s = app.settings();
+    if send(app, n, now).await.is_some() && s.voice.enabled && s.notify.call_out {
         app.notifier()
             .watch
             .lock()
@@ -440,6 +442,26 @@ fn speak_morning(app: &Shared, now: i64) {
         drop(w);
         app.voice().announce(text, None);
     }
+}
+
+/// 昼・夜・バックアップの声の呼びかけを、PC にいるときに 1 つずつ読む（期限を過ぎたものは捨てる。2026-12-07）
+fn speak_call_outs(app: &Shared, now: i64) {
+    let mut w = app
+        .notifier()
+        .watch
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    w.call_outs.retain(|(until, ..)| *until > now);
+    if w.call_outs.is_empty()
+        || app.voice().busy()
+        || !crate::power::idle_ms().is_some_and(|ms| ms < ACTIVE_MS)
+        || !app.settings().voice.enabled
+    {
+        return;
+    }
+    let (_, text, ask) = w.call_outs.remove(0);
+    drop(w);
+    app.voice().announce(text, ask);
 }
 
 #[cfg(test)]
