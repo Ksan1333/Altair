@@ -170,6 +170,15 @@ pub fn pick_trip<'a>(list: &'a [Value], want: &str) -> Result<&'a Value, String>
     }
 }
 
+/// 知らせ用：旅行の一覧（Altair を端末として登録していなければ・読めなければ None）
+pub async fn trip_list(app: &Shared) -> Option<Vec<Value>> {
+    let c = connect(app).ok()?;
+    match get(&c, "/trips").await {
+        Ok(Value::Array(a)) => Some(a),
+        _ => None,
+    }
+}
+
 async fn read(app: &Shared, v: &Value) -> Value {
     let c = match connect(app) {
         Ok(c) => c,

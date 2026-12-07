@@ -165,6 +165,12 @@ async fn state(c: &Conn) -> Result<Value, Value> {
     }
 }
 
+/// 知らせ用：Kurashi の今の記録（URL と合言葉がなければ・読めなければ None）
+pub async fn fetch_state(app: &Shared) -> Option<Value> {
+    let c = connect(app).ok()?;
+    state(&c).await.ok()
+}
+
 async fn read(app: &Shared, v: &Value) -> Value {
     let (from, to) = match read_range(v, crate::now_ms()) {
         Ok(x) => x,

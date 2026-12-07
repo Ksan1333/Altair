@@ -133,6 +133,17 @@ fn range(v: &Value, now_ms: i64) -> Result<(String, String), String> {
 }
 
 /// 読む（読み取り専用で開く）
+/// 知らせ用：その日（YYYY-MM-DD）に入れた実績の件数（DB がない・読めなければ None）
+pub fn count_on(path: &Path, date: &str) -> Option<i64> {
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    db.query_row(
+        "SELECT COUNT(*) FROM work_records WHERE tombstone = 0 AND worked_on = ?1",
+        params![date],
+        |r| r.get(0),
+    )
+    .ok()
+}
+
 pub fn read(path: &Path, v: &Value, now_ms: i64) -> Value {
     let db = match Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
         Ok(d) => d,

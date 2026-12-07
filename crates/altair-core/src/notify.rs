@@ -8,6 +8,7 @@
 
 pub mod ahead;
 pub mod daily;
+pub mod apps;
 
 use crate::db::Task;
 use crate::server::{AppState, Shared};
@@ -36,6 +37,9 @@ pub const KINDS: &[(&str, &str)] = &[
     ("noon", "昼のリマインド"),
     ("routine", "夜の日課（MediaShelf）"),
     ("backup", "バックアップの声かけ"),
+    ("reviewinsight", "ReviewInsight の実績の入れ忘れ"),
+    ("kurashi", "Kurashi の記録の入れ忘れ"),
+    ("basho", "Basho の旅行の前日"),
 ];
 
 /// 出したい知らせ
@@ -133,7 +137,7 @@ pub struct Notifier {
 }
 
 /// 日本時間の時（0〜23）
-fn hour_jst(ms: i64) -> u8 {
+pub(crate) fn hour_jst(ms: i64) -> u8 {
     (((ms + JST_MS).rem_euclid(DAY_MS)) / HOUR_MS) as u8
 }
 

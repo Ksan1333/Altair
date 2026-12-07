@@ -195,13 +195,15 @@ pub async fn tick(app: &Shared, now: i64, waiting: usize) {
             send_calling(app, n, now, speech, Some(ask)).await;
         }
     }
+    // 自作アプリ（ReviewInsight・Kurashi・Basho）の声かけ
+    super::apps::tick(app, now).await;
 }
 
 /// 声で呼びかける長さ（これを過ぎても PC にいなければ読まない）
 const CALL_OUT_MS: i64 = 3 * HOUR_MS;
 
 /// 知らせ、出したら（夜にまとめず・上限で止めず）PC にいるときに声で呼びかける
-async fn send_calling(app: &Shared, n: Notice, now: i64, speech: String, ask: Option<Ask>) {
+pub(crate) async fn send_calling(app: &Shared, n: Notice, now: i64, speech: String, ask: Option<Ask>) {
     let sent = matches!(super::send_with_fate(app, n, now).await, Some((_, super::Fate::Sent)));
     let s = app.settings();
     if sent && s.voice.enabled && s.notify.call_out {
