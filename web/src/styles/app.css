@@ -3890,6 +3890,8 @@ details.more li + li {
 [data-palette="chart"] .crumbs,
 [data-palette="chart"] .more-waiting {
   box-shadow: none;
+}
+
 /* ---------- カレンダー（2026-12-07。上半分が月、下半分が 3 列：会話・Kurashi・支出） ---------- */
 .calendar-page {
   display: grid;
