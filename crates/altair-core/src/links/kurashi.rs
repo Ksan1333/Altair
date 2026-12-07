@@ -36,7 +36,7 @@ pub fn specs() -> Vec<(&'static str, &'static str, bool, Value)> {
             true,
             json!({ "type": "function", "function": {
                 "name": UPDATE,
-                "description": "持ち主の Kurashi のその日の記録に書き足す。渡した項目だけを変え、ほかはそのまま残す。習慣のキーは kurashi_read の habits の k を使う。体重だけなら kurashi_weight を使う。頼まれたら文で聞き返さずにすぐ呼ぶ（書く前の確認は Altair が出す）。",
+                "description": "持ち主の Kurashi のその日の記録に書き足す。渡した項目だけを変え、ほかはそのまま残す。朝食・昼食・夕食の文を書くと、その食事のチェック（習慣の breakfast・lunch・supper）も Altair が付ける（「なし」「抜き」は付けない）。食べなかった食事は meals に書かなくてよい。習慣のキーは kurashi_read の habits の k を使う。体重だけなら kurashi_weight を使う。頼まれたら文で聞き返さずにすぐ呼ぶ（書く前の確認は Altair が出す）。",
                 "parameters": { "type": "object", "properties": {
                     "date": { "type": "string", "description": "日付 YYYY-MM-DD（日本時間。省くと今日。7 日前まで）" },
                     "weight": { "type": "number", "description": "体重（kg。30〜200）" },
@@ -293,6 +293,12 @@ async fn update(app: &Shared, v: &Value) -> Value {
     }
 }
 
+/// 食事の文が「食べなかった」という意味か
+fn skipped_meal(t: &str) -> bool {
+    let t = t.trim_end_matches(['。', '.', '！', '!']);
+    ["なし", "無し", "ナシ", "抜き", "ぬき", "食べてない", "食べていない", "食べなかった", "スキップ"].iter().any(|w| t == *w || t.ends_with(w))
+}
+
 /// 今のその日の記録に、渡した項目だけを足す（Kurashi の PUT はその日をまるごと置き換えるので、知っている項目をそろえて返す）
 pub fn merge_day(existing: Option<&Value>, v: &Value, now_ms: i64) -> Result<Value, String> {
     let e = existing.cloned().unwrap_or_else(|| json!({}));
@@ -310,6 +316,9 @@ pub fn merge_day(existing: Option<&Value>, v: &Value, now_ms: i64) -> Result<Val
         changed = true;
     }
     let mut meals = obj("meals");
+    // 朝食・昼食・夕食は Kurashi の既定の習慣（同じキー）でもあり、画面ではチェックで「食べた」を付ける。
+    // 食事の文を書いたら、そのチェックも付ける（「なし」「抜き」などは付けない。undone に入れたら付けない）
+    let mut ate: Vec<String> = Vec::new();
     if let Some(m) = v["meals"].as_object() {
         for (k, t) in m {
             let Some(t) = t.as_str().map(str::trim).filter(|t| !t.is_empty()) else { continue };
@@ -318,6 +327,9 @@ pub fn merge_day(existing: Option<&Value>, v: &Value, now_ms: i64) -> Result<Val
             }
             if t.chars().count() > 300 {
                 return Err("食事の文は 300 字までです".into());
+            }
+            if k != "snack" && !skipped_meal(t) {
+                ate.push(k.clone());
             }
             meals.insert(k.clone(), json!(t));
             changed = true;
@@ -336,6 +348,12 @@ pub fn merge_day(existing: Option<&Value>, v: &Value, now_ms: i64) -> Result<Val
                 checks.remove(h);
             }
             changed = true;
+        }
+    }
+    let undone: Vec<&str> = v["undone"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::trim)).collect();
+    for k in ate {
+        if !undone.contains(&k.as_str()) {
+            checks.insert(k, json!(true));
         }
     }
     let mut nums = obj("nums");
@@ -440,7 +458,7 @@ mod tests {
         let d = merge_day(Some(&old), &v, 1_000_000).unwrap();
         assert_eq!(d["weight"], 70.2);
         assert_eq!(d["meals"], json!({ "breakfast": "パン", "lunch": "定食" }));
-        assert_eq!(d["checks"], json!({ "gym": true }));
+        assert_eq!(d["checks"], json!({ "gym": true, "lunch": true }));
         assert_eq!(d["nums"]["steps"], 8000.0);
         assert_eq!(d["ex"][0]["name"], "スクワット");
         assert_eq!(d["ex"][0]["sets"], 3);
@@ -449,6 +467,17 @@ mod tests {
         assert_eq!(d["review"]["text"], "よい");
         assert_eq!(d["photos"]["lunch"], "photos/2026-12-07/lunch-1.jpg");
         assert_eq!(d["cheat"], false);
+    }
+
+    #[test]
+    fn 食事を書いたらその食事のチェックも付け_なしや間食は付けない() {
+        let v = json!({ "meals": { "breakfast": "なし", "lunch": "マクドとおにぎり、サンドイッチ", "supper": "抜き。", "snack": "チョコ" } });
+        let d = merge_day(None, &v, 0).unwrap();
+        assert_eq!(d["checks"], json!({ "lunch": true }));
+        assert_eq!(d["meals"]["breakfast"], "なし");
+        // undone に入れた食事は付けない
+        let v = json!({ "meals": { "lunch": "定食", "supper": "鍋" }, "undone": ["supper"] });
+        assert_eq!(merge_day(None, &v, 0).unwrap()["checks"], json!({ "lunch": true }));
     }
 
     #[test]
