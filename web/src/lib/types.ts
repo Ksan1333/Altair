@@ -226,6 +226,12 @@ export interface TailscaleInfo {
   command: string;
 }
 
+/** 登録したフォルダー（設定の「フォルダー」。2026-12-08） */
+export interface RepoFolder {
+  path: string;
+  destination: "open" | "no_retention" | "local";
+}
+
 export interface Repo {
   id: string;
   name: string;

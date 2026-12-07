@@ -1,4 +1,7 @@
 // ホーム。早見盤（既定。今日の 24 時間の円）とシンプル（一覧）。中身と操作はどちらも同じで、並べ方だけが違う。
+import { Modal } from "../components/Modal";
+import { ReleaseSettings } from "./ReleaseSettings";
+import { UpdateSettings } from "./UpdateSettings";
 import { useEffect, useRef, useState } from "react";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { Icon } from "../components/Icon";
@@ -21,7 +24,32 @@ function summary(waiting: number, running: number): string {
 
 export function Home() {
   const live = useLive();
-  return live.look.home === "sky" ? <SkyHome /> : <SimpleHome />;
+  return (
+    <>
+      {live.look.home === "sky" ? <SkyHome /> : <SimpleHome />}
+      <HomeMaintenance />
+    </>
+  );
+}
+
+/** Altair を最新にする・Release する（2026-12-08 にエージェントの設定からホームへ移した）。押すと枠で開く */
+function HomeMaintenance() {
+  const [open, setOpen] = useState<"update" | "release" | null>(null);
+  return (
+    <div className="home-maint">
+      <button type="button" className="btn small" onClick={() => setOpen("update")}>
+        Altair を最新にする
+      </button>
+      <button type="button" className="btn small" onClick={() => setOpen("release")}>
+        Release する
+      </button>
+      {open && (
+        <Modal title={open === "update" ? "Altair を最新にする" : "Release する"} wide onClose={() => setOpen(null)}>
+          {open === "update" ? <UpdateSettings /> : <ReleaseSettings />}
+        </Modal>
+      )}
+    </div>
+  );
 }
 
 function Approvals({ live, max }: { live: Live; max: number }) {

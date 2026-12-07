@@ -14,15 +14,16 @@ export type Route =
   | { name: "settings"; section?: SettingsSection }
   | { name: "notices" }
   | { name: "knowledge"; tab?: KnowledgeTab }
+  | { name: "ai" }
   | { name: "approvals" };
 
-export type SettingsSection = "look" | "voice" | "agent" | "models" | "keys" | "repos";
-const SECTIONS: SettingsSection[] = ["look", "voice", "agent", "models", "keys", "repos"];
+export type SettingsSection = "look" | "voice" | "keys" | "repos";
+const SECTIONS: SettingsSection[] = ["look", "voice", "keys", "repos"];
 /** 知識の画面のタブ（2026-12-07：設定の技術と Kurashi のガイドをまとめた） */
 export type KnowledgeTab = "tech" | "guide";
 
 /** ナビの項目（どれを選んだ形にするか） */
-export type NavKey = "home" | "chat" | "work" | "apps" | "spend" | "memory" | "calendar" | "tools" | "knowledge" | "notices" | "settings";
+export type NavKey = "home" | "chat" | "work" | "apps" | "spend" | "memory" | "calendar" | "tools" | "knowledge" | "ai" | "notices" | "settings";
 
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
@@ -42,6 +43,8 @@ export function parseRoute(hash: string): Route {
     // 技術は 2026-12-07 に知識の画面のタブにした（前の道 #/tech もそちらへ）
     case "tech":
       return { name: "knowledge", tab: "tech" };
+    case "ai":
+      return { name: "ai" };
     case "knowledge":
       return parts[1] === "guide" || parts[1] === "tech" ? { name: "knowledge", tab: parts[1] } : { name: "knowledge" };
     case "kurashi":
@@ -51,6 +54,8 @@ export function parseRoute(hash: string): Route {
     case "settings": {
       // 知らせは 2026-12-02 に設定から別の画面にした（前の知らせの道 #/settings/notify もそちらへ）
       if (parts[1] === "notify") return { name: "notices" };
+      // モデルとエージェントは 2026-12-08 に左のナビの 1 つの画面にした
+      if (parts[1] === "agent" || parts[1] === "models") return { name: "ai" };
       // 道具は 2026-12-07 に左のナビの「ツール」へ移した
       if (parts[1] === "tools") return { name: "tools" };
       if (parts[1] === "tech") return { name: "knowledge", tab: "tech" };

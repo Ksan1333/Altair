@@ -14,7 +14,117 @@ use serde_json::{Value, json};
 use std::path::{Path as FsPath, PathBuf};
 
 pub async fn list(_caller: Caller, State(st): State<Shared>) -> ApiResult<Json<Value>> {
+    sync_folders(&st).await;
     Ok(Json(json!({ "repos": st.store.repos()? })))
+}
+
+/// フォルダーの中の git のリポジトリ：そのフォルダー自身がリポジトリならそれだけ、でなければすぐ下のリポジトリ（名前順）
+pub fn found_repos(folder: &FsPath) -> Vec<PathBuf> {
+    if folder.join(".git").exists() {
+        return vec![folder.to_path_buf()];
+    }
+    let mut out: Vec<PathBuf> = std::fs::read_dir(folder)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir() && p.join(".git").exists())
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
+
+/// 登録したフォルダーの中の、まだ登録していないリポジトリを既定の形で登録する。
+/// push は「見てから」、送り先はフォルダーの決め方、確認のコマンドは候補の 1 つ目（なければ空）
+pub async fn sync_folders(st: &Shared) -> usize {
+    let folders = st.settings().repo_folders;
+    let mut added = 0;
+    for f in folders {
+        let known: Vec<String> = st
+            .store
+            .repos()
+            .map(|v| v.into_iter().map(|r| r.path.to_lowercase()).collect())
+            .unwrap_or_default();
+        let dir = PathBuf::from(&f.path);
+        let found = tokio::task::spawn_blocking(move || found_repos(&dir))
+            .await
+            .unwrap_or_default();
+        for p in found {
+            if known.contains(&p.to_string_lossy().to_lowercase()) {
+                continue;
+            }
+            let p2 = p.clone();
+            let (branch, candidates) = tokio::task::spawn_blocking(move || {
+                (git::default_branch(&p2).unwrap_or_else(|_| "main".into()), check_candidates(&p2))
+            })
+            .await
+            .unwrap_or_else(|_| ("main".into(), Vec::new()));
+            let input = RepoInput {
+                path: p.to_string_lossy().into_owned(),
+                name: String::new(),
+                default_branch: branch,
+                check_command: candidates.into_iter().next().unwrap_or_default(),
+                allow_commands: Vec::new(),
+                push_mode: "review".into(),
+                destination: f.destination.clone(),
+                show_diff: true,
+                needs_release: false,
+            };
+            match checked(st, input, None).await {
+                Ok(repo) if st.store.repo_by_path(&repo.path).ok().flatten().is_none() => {
+                    if st.store.add_repo(&repo).is_ok() {
+                        tracing::info!("フォルダーの中のリポジトリを登録しました（{}。送り先 {}）", repo.name, repo.destination);
+                        added += 1;
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => tracing::debug!("{} は登録しませんでした: {}", p.display(), e.message),
+            }
+        }
+    }
+    added
+}
+
+pub async fn folders(_caller: Caller, State(st): State<Shared>) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({ "folders": st.settings().repo_folders })))
+}
+
+#[derive(Deserialize)]
+pub struct FoldersInput {
+    folders: Vec<crate::settings::RepoFolder>,
+}
+
+pub async fn put_folders(
+    _owner: Owner,
+    State(st): State<Shared>,
+    Json(p): Json<FoldersInput>,
+) -> ApiResult<Json<Value>> {
+    if p.folders.len() > 20 {
+        return Err(ApiError::bad_request("フォルダーは 20 個までにしてください"));
+    }
+    let mut out: Vec<crate::settings::RepoFolder> = Vec::new();
+    for f in p.folders {
+        let path = f.path.trim().trim_end_matches(['\\', '/']).to_string();
+        let dir = FsPath::new(&path);
+        if path.is_empty() || !dir.is_absolute() || !dir.is_dir() {
+            return Err(ApiError::bad_request(format!("「{path}」はフォルダーとして見つかりません（絶対パスで入れてください）")));
+        }
+        if let Some(work) = st.work_root()
+            && (dir.starts_with(&work) || work.starts_with(dir))
+        {
+            return Err(ApiError::bad_request("Altair の作業の場所（.altair-work）を含むフォルダーは登録できません"));
+        }
+        if !matches!(f.destination.as_str(), "open" | "no_retention" | "local") {
+            return Err(ApiError::bad_request("送り先は open・no_retention・local のどれかにしてください"));
+        }
+        if !out.iter().any(|o| o.path.eq_ignore_ascii_case(&path)) {
+            out.push(crate::settings::RepoFolder { path, destination: f.destination });
+        }
+    }
+    st.update_settings(|s| s.repo_folders = out.clone()).map_err(internal)?;
+    let added = sync_folders(&st).await;
+    Ok(Json(json!({ "folders": out, "added": added })))
 }
 
 #[derive(Deserialize)]
@@ -363,6 +473,21 @@ pub fn check_candidates(top: &FsPath) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn フォルダーの中のリポジトリを見つける() {
+        let d = tempfile::tempdir().unwrap();
+        for n in ["b-app", "a-app", "notes"] {
+            std::fs::create_dir_all(d.path().join(n)).unwrap();
+        }
+        std::fs::create_dir_all(d.path().join("a-app").join(".git")).unwrap();
+        std::fs::write(d.path().join("b-app").join(".git"), "gitdir: x").unwrap();
+        let found = found_repos(d.path());
+        assert_eq!(found, vec![d.path().join("a-app"), d.path().join("b-app")]);
+        // フォルダー自身がリポジトリならそれだけ
+        assert_eq!(found_repos(&d.path().join("a-app")), vec![d.path().join("a-app")]);
+        assert!(found_repos(&d.path().join("none")).is_empty());
+    }
 
     #[test]
     fn しない操作を見分ける() {

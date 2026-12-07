@@ -540,6 +540,17 @@ pub struct Settings {
     pub steps: Steps,
     /// フォルダーを選んで頼んだときの仮の登録（リポジトリの ID → 中身。2026-12-06）
     pub temp_repos: BTreeMap<String, TempRepo>,
+    /// 登録したフォルダー（2026-12-07 ユーザーの希望「フォルダを登録しておくだけ」）。
+    /// 中の git のリポジトリ（そのフォルダー自身か、すぐ下のフォルダー）を Altair が見つけて登録する
+    pub repo_folders: Vec<RepoFolder>,
+}
+
+/// 登録したフォルダーと、その中のリポジトリの送り先（open・no_retention・local。仕事のフォルダーは local にする）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RepoFolder {
+    pub path: String,
+    pub destination: String,
 }
 
 impl Default for Settings {
@@ -568,6 +579,7 @@ impl Default for Settings {
             tools: Tools::default(),
             steps: Steps::default(),
             temp_repos: BTreeMap::new(),
+            repo_folders: Vec::new(),
         }
     }
 }

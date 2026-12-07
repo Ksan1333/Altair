@@ -485,8 +485,6 @@ a.sb-item:hover {
   --film-gap: var(--space-4);
   width: calc(100% - 2 * var(--film-gap));
   margin: var(--film-gap) auto;
-  background: var(--film);
-  border-radius: var(--radius-surface);
 }
 .page-head {
   display: flex;
@@ -4405,4 +4403,58 @@ details.more li + li {
 .cal-usage {
   display: block;
   font-size: 13px;
+}
+
+/* 設定の「フォルダー」（2026-12-08） */
+.folder-list {
+  list-style: none;
+  margin: 0 0 var(--space-4);
+  padding: 0;
+}
+.folder-list li {
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+}
+.folder-row,
+.folder-add {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.folder-row code {
+  flex: 1;
+  min-width: 12em;
+  overflow-wrap: anywhere;
+}
+.folder-add input {
+  flex: 1;
+  min-width: 16em;
+}
+.folder-list .sub {
+  margin: var(--space-1) 0 0;
+}
+/* モデルとエージェント（2 列。狭い窓では 1 列） */
+.ai-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-8);
+  align-items: start;
+}
+@media (max-width: 1100px) {
+  .ai-cols {
+    grid-template-columns: 1fr;
+  }
+}
+.ai-col > h2 {
+  margin: 0 0 var(--space-3);
+}
+/* ホームの右下：最新にする・Release */
+.home-maint {
+  position: fixed;
+  right: var(--space-6);
+  bottom: calc(28px + var(--space-4));
+  display: flex;
+  gap: var(--space-2);
+  z-index: 2;
 }

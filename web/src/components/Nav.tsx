@@ -41,6 +41,7 @@ export function SideNav({ current, home, waiting, route, collapsed, setCollapsed
     { key: "memory", label: "記憶", icon: "memory", route: { name: "memory" } },
     { key: "tools", label: "ツール", icon: "tools", route: { name: "tools" } },
     { key: "knowledge", label: "知識", icon: "knowledge", route: { name: "knowledge" } },
+    { key: "ai", label: "モデルとエージェント", icon: "chip", route: { name: "ai" } },
   ];
   const [searching, setSearching] = useState(false);
   // 読んでいないお知らせの数（お知らせの画面を開くと既読になるので、画面が変わるたびに読み直す）

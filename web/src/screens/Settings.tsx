@@ -9,27 +9,21 @@ import { useToast } from "../components/Toast";
 import { api, type AccentSetting, type AppIcon, type HomeLook, type Look, type ThemeSetting } from "../lib/api";
 import { useLive } from "../lib/live";
 import { routeHash, type SettingsSection } from "../lib/route";
-import type { Fact, ModelInfo, Repo } from "../lib/types";
+import type { Fact, ModelInfo, Repo, RepoFolder } from "../lib/types";
 import { useData } from "../lib/useData";
-import { ReleaseSettings } from "./ReleaseSettings";
 import { AskFirstSetting, StepsSettings } from "./StepsSettings";
-import { UpdateSettings } from "./UpdateSettings";
 import { VoiceSettingsView } from "./VoiceSettings";
 
 const SECTIONS: { key: SettingsSection; label: string }[] = [
   { key: "look", label: "見た目" },
   { key: "voice", label: "声" },
-  { key: "repos", label: "リポジトリ" },
-  { key: "agent", label: "エージェント" },
-  { key: "models", label: "モデル" },
+  { key: "repos", label: "フォルダー" },
   { key: "keys", label: "鍵の置き場" },
 ];
 
 const BODIES: Record<SettingsSection, ComponentType> = {
   look: LookSettings,
   voice: VoiceSettingsView,
-  agent: AgentSettings,
-  models: ModelSettings,
   keys: KeysSettings,
   repos: RepoSettings,
 };
@@ -125,7 +119,7 @@ export function Settings({ section }: { section?: SettingsSection }) {
 
 // リポジトリの登録と変更（PC の窓だけ）。2026-12-02 に作業の画面の下へ移したが、2026-12-07 に PC の作業の一覧の画面をやめたので設定に戻した
 function RepoSettings() {
-  return <RepoManager />;
+  return <FolderSettings />;
 }
 
 // ---------- 見た目 ----------
@@ -330,425 +324,93 @@ const DESTINATIONS: { v: Repo["destination"]; label: string; note: string }[] = 
   { v: "open", label: "制限なし", note: "DeepSeek・Kimi にも送ります（自分の公開・個人のアプリ）" },
 ];
 
-/** 登録したリポジトリと、登録・変更（2026-12-07 から設定の「リポジトリ」。その前は作業の画面の下の「登録・変更」） */
-export function RepoManager({ onChanged }: { onChanged?: () => void }) {
+/** 登録したフォルダー（2026-12-08 ユーザーの希望「フォルダを登録しておくだけ」）。
+ *  中の git のリポジトリ（そのフォルダー自身か、すぐ下）を Altair が見つけて、push は「見てから」・送り先はフォルダーの決め方で登録する */
+function FolderSettings() {
   const toast = useToast();
+  const folders = useData<{ folders: RepoFolder[] }>("/api/repos/folders");
   const repos = useData<{ repos: Repo[] }>("/api/repos");
-  const [confirm, setConfirm] = useState<string | null>(null);
-  const [editing, setEditing] = useState<string | null>(null);
-  const list = repos.data?.repos ?? [];
-  const editingRepo = list.find((r) => r.id === editing);
-  const remove = (r: Repo) =>
-    api(`/api/repos/${r.id}`, { method: "DELETE" })
-      .then(() => toast({ text: `「${r.name}」を外しました（フォルダーはそのままです）` }))
-      .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
-      .finally(() => {
-        setConfirm(null);
-        if (editing === r.id) setEditing(null);
-        repos.reload();
-        onChanged?.();
-      });
-  return (
-    <>
-      <section className="section">
-        <h3>登録したリポジトリ</h3>
-        {list.length === 0 ? (
-          <p className="sub">まだありません。</p>
-        ) : (
-          <ul className="rows">
-            {list.map((r) => (
-              <li key={r.id} className="device">
-                <span className="row-main">
-                  <span className="strong">{r.name}</span>
-                  {<span className="sub path">{r.path}</span>}
-                  <span className="sub">
-                    送り先：{DESTINATIONS.find((d) => d.v === r.destination)?.label}　確認：{r.checkCommand ? <code>{r.checkCommand}</code> : "なし"}
-                  </span>
-                </span>
-                {(
-                  <span className="row-actions">
-                    {confirm === r.id ? (
-                      <>
-                        <button type="button" className="btn danger" onClick={() => void remove(r)}>
-                          外す
-                        </button>
-                        <button type="button" className="btn" onClick={() => setConfirm(null)}>
-                          やめる
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          className="btn"
-                          onClick={() => {
-                            setConfirm(null);
-                            setEditing(r.id);
-                          }}
-                        >
-                          変更
-                        </button>
-                        <button type="button" className="btn" onClick={() => setConfirm(r.id)}>
-                          外す
-                        </button>
-                      </>
-                    )}
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-      {editingRepo && (
-        <EditRepo
-          key={editingRepo.id}
-          repo={editingRepo}
-          onCancel={() => setEditing(null)}
-          onSaved={() => {
-            setEditing(null);
-            repos.reload();
-            onChanged?.();
-          }}
-        />
-      )}
-      {(
-        <AddRepo
-          onAdded={() => {
-            repos.reload();
-            onChanged?.();
-          }}
-        />
-      )}
-    </>
-  );
-}
-
-/** 登録したリポジトリの名前・フォルダー・ブランチ・確認のコマンド・送り先を変える（持ち主の PC だけ） */
-function EditRepo({ repo, onSaved, onCancel }: { repo: Repo; onSaved: () => void; onCancel: () => void }) {
-  const toast = useToast();
-  const [path, setPath] = useState(repo.path);
-  const [name, setName] = useState(repo.name);
-  const [branch, setBranch] = useState(repo.defaultBranch);
-  const [check, setCheck] = useState(repo.checkCommand);
-  const [dest, setDest] = useState<Repo["destination"]>(repo.destination);
-  const [candidates, setCandidates] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  const moved = path.trim() !== repo.path;
-
-  // 別のフォルダーに移すとき：そのフォルダーを調べ、ブランチと確認のコマンドを入れ直す
-  const look = async () => {
-    setError("");
-    try {
-      const r = await api<Inspect>("/api/repos/inspect", { method: "POST", body: { path: path.trim() } });
-      if (r.registered && r.registered !== repo.id) {
-        setError("そのフォルダーはほかの登録で使っています");
-        return;
-      }
-      setPath(r.path);
-      setName(r.name);
-      setBranch(r.defaultBranch);
-      setCheck(r.checkCandidates[0] ?? "");
-      setCandidates(r.checkCandidates);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const save = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      await api(`/api/repos/${repo.id}`, {
-        method: "PUT",
-        body: {
-          path: path.trim(),
-          name: name.trim(),
-          defaultBranch: branch.trim(),
-          checkCommand: check.trim(),
-          allowCommands: repo.allowCommands,
-          pushMode: repo.pushMode,
-          destination: dest,
-          showDiff: repo.showDiff,
-          needsRelease: repo.needsRelease,
-        },
-      });
-      toast({ text: `「${name.trim()}」に変更しました` });
-      onSaved();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <section className="section">
-      <h3>「{repo.name}」を変更する</h3>
-      <form className="form" onSubmit={save}>
-        <div className="field">
-          <span>フォルダー</span>
-          <div className="inline-form">
-            <input aria-label="リポジトリのフォルダー" className="grow mono" value={path} onChange={(e) => setPath(e.target.value)} />
-            <button type="button" className="btn" disabled={!path.trim() || busy} onClick={() => void look()}>
-              調べる
-            </button>
-          </div>
-          {moved && <span className="sub">別のフォルダーに移すときは「調べる」でブランチと確認のコマンドを入れ直せます。</span>}
-        </div>
-        <label className="field">
-          <span>名前</span>
-          <input value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
-        </label>
-        <label className="field">
-          <span>既定のブランチ</span>
-          <input value={branch} onChange={(e) => setBranch(e.target.value)} />
-        </label>
-        <label className="field">
-          <span>確認のコマンド（作業の終わりに通るか確かめる）</span>
-          <input value={check} list="edit-check-candidates" maxLength={200} onChange={(e) => setCheck(e.target.value)} className="mono" />
-          <datalist id="edit-check-candidates">
-            {candidates.map((c) => (
-              <option key={c} value={c} />
-            ))}
-          </datalist>
-        </label>
-        <fieldset className="field">
-          <legend>コードの送り先</legend>
-          {DESTINATIONS.map((d) => (
-            <label key={d.v} className="radio">
-              <input type="radio" name="edit-dest" checked={dest === d.v} onChange={() => setDest(d.v)} />
-              <span>
-                {d.label}
-                <span className="sub">　{d.note}</span>
-              </span>
-            </label>
-          ))}
-        </fieldset>
-        <div className="form-actions">
-          <button type="submit" className="btn primary" disabled={busy || !path.trim() || !name.trim() || !branch.trim()}>
-            {busy ? "変更しています…" : "変更する"}
-          </button>
-          <button type="button" className="btn" disabled={busy} onClick={onCancel}>
-            やめる
-          </button>
-        </div>
-      </form>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-    </section>
-  );
-}
-
-interface Inspect {
-  path: string;
-  name: string;
-  defaultBranch: string;
-  checkCandidates: string[];
-  registered: string | null;
-}
-
-interface GhRepo {
-  name: string;
-  fullName: string;
-  private: boolean;
-  description: string | null;
-  path: string;
-  local: boolean;
-  registered: string | null;
-}
-
-function AddRepo({ onAdded }: { onAdded: () => void }) {
-  const toast = useToast();
   const [path, setPath] = useState("");
-  const [found, setFound] = useState<Inspect | null>(null);
-  const [name, setName] = useState("");
-  const [branch, setBranch] = useState("");
-  const [check, setCheck] = useState("");
-  const [dest, setDest] = useState<Repo["destination"]>("local");
+  const [dest, setDest] = useState<Repo["destination"]>("open");
   const [error, setError] = useState("");
-
-  // GitHub の一覧（この PC の gh で読む）と、clone している名前
-  const [gh, setGh] = useState<GhRepo[] | null>(null);
-  const [ghLoading, setGhLoading] = useState(false);
-  const [cloning, setCloning] = useState<string | null>(null);
-
-  const loadGh = async () => {
-    setError("");
-    setGhLoading(true);
-    try {
-      setGh((await api<{ repos: GhRepo[] }>("/api/repos/github")).repos);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setGhLoading(false);
-    }
-  };
-
-  // 1 回で登録する（2026-12-01 に「登録が面倒」と言われた）：手元になければ clone し、調べた候補をそのまま使う。
-  // 自分の GitHub のリポジトリなので送り先は「制限なし」、push は「見てから」、確認のコマンドは見つかった最初のもの
-  const quickAdd = async (r: GhRepo) => {
-    setError("");
-    setCloning(r.fullName);
-    try {
-      const p = r.local ? r.path : (await api<{ path: string }>("/api/repos/clone", { method: "POST", body: { fullName: r.fullName } })).path;
-      const ins = await api<Inspect>("/api/repos/inspect", { method: "POST", body: { path: p } });
-      if (!ins.registered) {
-        const checkCommand = ins.checkCandidates[0] ?? "";
-        await api("/api/repos", { method: "POST", body: { path: ins.path, name: ins.name, defaultBranch: ins.defaultBranch, checkCommand, allowCommands: [], pushMode: "review", destination: "open" } });
-        toast({ text: checkCommand ? `「${ins.name}」を登録しました（確認：${checkCommand}）` : `「${ins.name}」を登録しました。確認のコマンドが見つからないので、取り込みはできません` });
-      }
-      setGh((list) => list?.map((x) => (x.fullName === r.fullName ? { ...x, local: true, registered: "yes" } : x)) ?? null);
-      onAdded();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setCloning(null);
-    }
-  };
-
-  const look = async (e: FormEvent) => {
-    e.preventDefault();
-    await inspectPath(path.trim());
-  };
-
-  const inspectPath = async (p: string) => {
+  const list = folders.data?.folders ?? [];
+  const save = async (next: RepoFolder[]) => {
     setError("");
     try {
-      const r = await api<Inspect>("/api/repos/inspect", { method: "POST", body: { path: p } });
-      if (r.registered) {
-        setError("このリポジトリはもう登録してあります");
-        return;
-      }
-      setFound(r);
-      setName(r.name);
-      setBranch(r.defaultBranch);
-      setCheck(r.checkCandidates[0] ?? "");
+      const r = await api<{ folders: RepoFolder[]; added: number }>("/api/repos/folders", { method: "PUT", body: { folders: next } });
+      folders.reload();
+      repos.reload();
+      if (r.added > 0) toast({ text: `リポジトリを ${r.added} 個見つけて登録しました` });
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      return false;
     }
   };
-
   const add = async (e: FormEvent) => {
     e.preventDefault();
-    if (!found) return;
-    setError("");
-    try {
-      await api("/api/repos", { method: "POST", body: { path: found.path, name: name.trim(), defaultBranch: branch.trim(), checkCommand: check.trim(), allowCommands: [], pushMode: "review", destination: dest } });
-      toast({ text: `「${name.trim()}」を登録しました` });
-      setFound(null);
-      setPath("");
-      onAdded();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
+    if (path.trim() && (await save([...list, { path: path.trim(), destination: dest }]))) setPath("");
   };
-
+  const under = (folder: string) => (repos.data?.repos ?? []).filter((r) => r.path.toLowerCase().startsWith(folder.toLowerCase()));
   return (
     <section className="section">
-      <h3>リポジトリを登録する</h3>
-      {!found ? (
-        <form className="inline-form" onSubmit={look}>
-          <input aria-label="リポジトリのフォルダー" className="grow" value={path} onChange={(e) => setPath(e.target.value)} placeholder="C:\Users\[名前]\Documents\[リポジトリ]" />
-          <button type="submit" className="btn primary" disabled={!path.trim()}>
-            調べる
-          </button>
-        </form>
-      ) : null}
-      {!found && (
-        <div className="gh-pick">
-          <h3>GitHub から選ぶ</h3>
-          <p className="sub">
-            この PC の GitHub CLI（gh）で自分のリポジトリの一覧を読み、押すだけで登録します（手元になければドキュメントの Claude フォルダーに clone してから）。送り先は「制限なし」、push は「見てから」、確認のコマンドは README などから見つけたものにします。違う形で登録したいときは、上にフォルダーを入れて「調べる」から。Altair は GitHub の鍵を持ちません。
-          </p>
-          {!gh ? (
-            <button type="button" className="btn" disabled={ghLoading} onClick={() => void loadGh()}>
-              {ghLoading ? "読んでいます…" : "GitHub の一覧を読む"}
-            </button>
-          ) : (
-            <ul className="rows gh-rows">
-              {gh.map((r) => (
-                <li key={r.fullName} className="gh-row">
-                  <div className="gh-name">
-                    <span>
-                      {r.name}
-                      {r.private && <span className="sub">　非公開</span>}
-                    </span>
-                    {r.description && <span className="sub">{r.description}</span>}
-                  </div>
-                  {r.registered ? (
-                    <span className="sub">登録してあります</span>
-                  ) : (
-                    <button type="button" className="btn" disabled={cloning !== null} onClick={() => void quickAdd(r)}>
-                      {cloning === r.fullName ? (r.local ? "登録しています…" : "clone しています…") : r.local ? "登録する" : "clone して登録"}
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+      <h3>フォルダー</h3>
+      <p className="sub">
+        登録したフォルダーの中の git のリポジトリ（そのフォルダー自身か、すぐ下のフォルダー）を、Altair が見つけて作業の頼み先にします。push は「見てから」で、送り先はフォルダーごとに決めます。
+      </p>
+      {list.length === 0 ? (
+        <p className="sub">まだありません。たとえば Documents\Claude のような、clone を置くフォルダーを入れてください。</p>
+      ) : (
+        <ul className="folder-list">
+          {list.map((f, i) => (
+            <li key={f.path}>
+              <div className="folder-row">
+                <code>{f.path}</code>
+                <select
+                  aria-label={`${f.path} の送り先`}
+                  value={f.destination}
+                  onChange={(e) => void save(list.map((x, j) => (j === i ? { ...x, destination: e.target.value as Repo["destination"] } : x)))}
+                >
+                  {DESTINATIONS.map((d) => (
+                    <option key={d.v} value={d.v}>
+                      {d.label}
+                    </option>
+                  ))}
+                </select>
+                <button type="button" className="link" onClick={() => void save(list.filter((_, j) => j !== i))}>
+                  外す
+                </button>
+              </div>
+              <p className="sub">
+                {under(f.path).length > 0 ? `見つけたリポジトリ：${under(f.path).map((r) => r.name).join("・")}` : "リポジトリはまだ見つかっていません"}
+              </p>
+            </li>
+          ))}
+        </ul>
       )}
-      {found && (
-        <form className="form" onSubmit={add}>
-          <p className="sub path">{found.path}</p>
-          <label className="field">
-            <span>名前</span>
-            <input value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
-          </label>
-          <label className="field">
-            <span>既定のブランチ</span>
-            <input value={branch} onChange={(e) => setBranch(e.target.value)} />
-          </label>
-          <label className="field">
-            <span>確認のコマンド（作業の終わりに通るか確かめる）</span>
-            <input value={check} list="check-candidates" maxLength={200} onChange={(e) => setCheck(e.target.value)} className="mono" />
-            <datalist id="check-candidates">
-              {found.checkCandidates.map((c) => (
-                <option key={c} value={c} />
-              ))}
-            </datalist>
-          </label>
-          <fieldset className="field">
-            <legend>コードの送り先</legend>
-            {DESTINATIONS.map((d) => (
-              <label key={d.v} className="radio">
-                <input type="radio" name="dest" checked={dest === d.v} onChange={() => setDest(d.v)} />
-                <span>
-                  {d.label}
-                  <span className="sub">　{d.note}</span>
-                </span>
-              </label>
-            ))}
-          </fieldset>
-          <div className="form-actions">
-            <button type="submit" className="btn primary" disabled={!name.trim() || !branch.trim()}>
-              登録する
-            </button>
-            <button type="button" className="btn" onClick={() => setFound(null)}>
-              やめる
-            </button>
-          </div>
-        </form>
-      )}
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
+      <form className="folder-add" onSubmit={add}>
+        <input aria-label="足すフォルダー" placeholder="C:\Users\[名前]\Documents\Claude" value={path} onChange={(e) => setPath(e.target.value)} />
+        <select aria-label="送り先" value={dest} onChange={(e) => setDest(e.target.value as Repo["destination"])}>
+          {DESTINATIONS.map((d) => (
+            <option key={d.v} value={d.v}>
+              {d.label}
+            </option>
+          ))}
+        </select>
+        <button type="submit" className="btn" disabled={!path.trim()}>
+          足す
+        </button>
+      </form>
+      <p className="sub">{DESTINATIONS.find((d) => d.v === dest)?.note}　仕事のコードのフォルダーは「ローカルだけ」にしてください。</p>
+      {error && <p className="error">{error}</p>}
     </section>
   );
 }
 
 // ---------- エージェント ----------
 
-function AgentSettings() {
+/** エージェント（2026-12-08 から左のナビの「モデルとエージェント」の右の列） */
+export function AgentSettings() {
   const live = useLive();
   const a = live.agent;
   const state = a?.status.state ?? "stopped";
@@ -772,9 +434,6 @@ function AgentSettings() {
       </section>
       <AskFirstSetting />
       <StepsSettings />
-      <UpdateSettings />
-      {/* Release は PC の窓だけ（2026-12-06） */}
-      {<ReleaseSettings />}
     </>
   );
 }
@@ -795,7 +454,8 @@ function toolText(f: Fact<boolean>): string {
   return `道具の呼び出し：${f.value ? "できます" : "できません"}（${SOURCE[f.source]}）`;
 }
 
-function ModelSettings() {
+/** モデル（2026-12-08 から左のナビの「モデルとエージェント」の左の列） */
+export function ModelSettings() {
   const toast = useToast();
   const list = useData<{ models: ModelInfo[]; localContext: number; freeOnly: boolean }>("/api/models");
   const [busy, setBusy] = useState<string | null>(null);

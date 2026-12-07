@@ -19,6 +19,7 @@ import { KurashiScreen } from "./screens/Kurashi";
 import { CalendarScreen } from "./screens/Calendar";
 import { ToolsScreen } from "./screens/Tools";
 import { KnowledgeScreen } from "./screens/Knowledge";
+import { AiScreen } from "./screens/Ai";
 import { NoticesScreen } from "./screens/Notices";
 import { Settings } from "./screens/Settings";
 import { Work } from "./screens/Work";
@@ -89,6 +90,7 @@ const SCREEN_NAMES: Record<Route["name"], string> = {
   tools: "ツール",
   notices: "お知らせ",
   knowledge: "知識",
+  ai: "モデルとエージェント",
   settings: "設定",
   approvals: "承認",
 };
@@ -138,6 +140,8 @@ function Shell() {
         return <Settings section={route.section} />;
       case "notices":
         return <NoticesScreen />;
+      case "ai":
+        return <AiScreen />;
       case "knowledge":
         return <KnowledgeScreen tab={route.tab} />;
       case "approvals":
