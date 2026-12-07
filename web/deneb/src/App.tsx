@@ -8,7 +8,7 @@ import { SideNav, useCollapsed } from "./components/SideNav";
 import { Sidebar, type SidebarHandle } from "./components/Sidebar";
 import { SidebarResizer, useSidebarWidth } from "./components/SidebarResizer";
 import { StatusBar } from "./components/StatusBar";
-import { api, DEFAULT_SETTINGS, inTauri, type AppStatus, type EngineInfo, type EngineStartResult, type ModelInfo, type Preset, type SearchHit, type Settings } from "./lib/api";
+import { api, DEFAULT_SETTINGS, inTauri, type AppStatus, type EngineInfo, type EngineStartResult, type ModelInfo, type Preset, type Settings } from "./lib/api";
 import { BenchScreen } from "./screens/BenchScreen";
 import { applyLook, lookOf } from "./lib/look";
 import { ChatScreen } from "./screens/ChatScreen";
@@ -70,7 +70,8 @@ function Shell({ status, reloadStatus }: { status: AppStatus; reloadStatus: () =
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // 開いている一時チャット。ほかの会話へ移るときに消す
   const tempRef = useRef<string | null>(null);
-  const [jump, setJump] = useState<{ messageId: string; nonce: number } | null>(null);
+  // 会話の検索から発言へ飛ぶ印（2026-12-07 に検索をやめたので、今は使わない）
+  const jump = null;
   const [newNonce, setNewNonce] = useState(0);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [engine, setEngine] = useState<EngineInfo | null>(null);
@@ -248,11 +249,6 @@ function Shell({ status, reloadStatus }: { status: AppStatus; reloadStatus: () =
       if (k === "n") {
         e.preventDefault();
         newConversation();
-      } else if (k === "k") {
-        e.preventDefault();
-        // 会話の一覧はチャットの画面にしかないので、移ってから検索欄へ
-        setScreen("chat");
-        requestAnimationFrame(() => sidebar.current?.focusSearch());
       } else if (k === "r") {
         e.preventDefault();
       }
@@ -261,23 +257,6 @@ function Shell({ status, reloadStatus }: { status: AppStatus; reloadStatus: () =
     return () => window.removeEventListener("keydown", onKey);
   }, [newConversation]);
 
-  const openHit = useCallback(
-    async (hit: SearchHit) => {
-      if (!(await leaveTemp(hit.conversationId))) return;
-      try {
-        // 別の分岐にある発言でも、その分岐を開いて見せる
-        await api.convSwitchBranch(hit.messageId);
-      } catch (e) {
-        toast(String(e), "error");
-        return;
-      }
-      setScreen("chat");
-      setSelectedId(hit.conversationId);
-      // 開いている会話でも読み直されるよう、ジャンプのたびに nonce を変える
-      setJump({ messageId: hit.messageId, nonce: Date.now() });
-    },
-    [leaveTemp, toast],
-  );
 
   const saveSettings = useCallback(async (next: Settings) => {
     await api.settingsSet(next);
@@ -297,10 +276,6 @@ function Shell({ status, reloadStatus }: { status: AppStatus; reloadStatus: () =
         screen={screen}
         onScreen={setScreen}
         onNew={newConversation}
-        onSearch={() => {
-          setCollapsed(false);
-          requestAnimationFrame(() => sidebar.current?.focusSearch());
-        }}
         collapsed={collapsed}
         setCollapsed={setCollapsed}
       >
@@ -311,7 +286,6 @@ function Shell({ status, reloadStatus }: { status: AppStatus; reloadStatus: () =
           selectedId={chat ? selectedId : null}
           onSelect={selectConversation}
           onNew={newConversation}
-          onJump={openHit}
           onChanged={touchConversation}
         />
       </SideNav>

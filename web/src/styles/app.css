@@ -1579,24 +1579,19 @@ button.link {
   scrollbar-width: none;
   padding-right: var(--space-4);
 }
-/* 会話の送る欄の「作業を頼む」形（2026-12-07）：上にリポジトリを選ぶ行 */
-.work-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
+/* 会話から頼んだ作業を、PC の広い窓では会話の右の列に出す（2026-12-07）。会話は左に詰める */
+.thread-with-side {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: var(--space-6);
 }
-.work-bar-title {
-  font-weight: 700;
-}
-.work-repo {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.work-repo select {
-  min-width: 220px;
-  max-width: 100%;
+.chat-side {
+  min-height: 0;
+  overflow-y: auto;
+  padding-left: var(--space-4);
+  border-left: 1px solid var(--line);
 }
 /* 会話の右のつまみ（2026-12-07）。溝は見せず、丸いつまみだけ。乗せる・つかむと太く濃くなる */
 .grip {
@@ -4277,4 +4272,16 @@ details.more li + li {
   color: var(--text);
   border: 1px solid var(--line);
   border-radius: 4px;
+}
+
+/* Deneb と同じ形のアイコン（Windows の Segoe Fluent Icons の文字。2026-12-07 の設定の歯車から） */
+.glyph-icon {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets";
+  font-size: 16px;
+  font-style: normal;
+  line-height: 1;
+  text-align: center;
 }

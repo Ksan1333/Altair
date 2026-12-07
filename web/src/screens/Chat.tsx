@@ -20,8 +20,7 @@ import { useLive } from "../lib/live";
 import { go } from "../lib/route";
 import type { ModelInfo, Repo, Task } from "../lib/types";
 import { useData } from "../lib/useData";
-import { takeWorkDraft, WORK_DRAFT, type WorkDraft } from "../lib/workDraft";
-import { WorkComposer } from "../components/WorkComposer";
+import { takeWorkDraft, WORK_DRAFT } from "../lib/workDraft";
 import { ScrollGrip } from "../components/ScrollGrip";
 import { answerProposal, creditOf, focusConversation, STATE_LABEL, useVoice, type VoiceProposal } from "../lib/voice";
 import { MODELS, requestNewWork } from "./Work";
@@ -242,6 +241,19 @@ export function Chat({ id }: { id?: string }) {
   );
 }
 
+/** 窓がその幅以上か（変わったら描き直す） */
+function useWide(query: string): boolean {
+  const [wide, setWide] = useState(() => window.matchMedia?.(query).matches ?? true);
+  useEffect(() => {
+    const mq = window.matchMedia?.(query);
+    if (!mq) return;
+    const on = () => setWide(mq.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, [query]);
+  return wide;
+}
+
 function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted: (c: Conversation) => void; onChanged: () => void; onPanel?: (open: boolean) => void }) {
   const live = useLive();
   const detail = useData<{ conversation: Conversation; messages: ChatMessage[]; proposal: VoiceProposal | null; memories?: MemoryNotes; artifacts?: Artifact[]; tasks?: Task[] }>(id ? `/api/conversations/${id}` : null, 0, "tasks");
@@ -277,13 +289,13 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
   const [thinking, setThinking] = useState(false);
   const [slow, setSlow] = useState(false);
   const [text, setText] = useState("");
-  // 「作業を頼む」形（2026-12-07。「＋ 新しい作業」・Ctrl+N・「作業にする」から。lib/workDraft）
-  const [work, setWork] = useState<WorkDraft | null>(() => takeWorkDraft(id));
+  // 「作業にする」・知らせの提案から来たら、送る欄に「作業にして：…」を入れる（2026-12-07。作業は会話の流れで頼む。lib/workDraft）
   useEffect(() => {
     const on = () => {
       const d = takeWorkDraft(id);
-      if (d) setWork(d);
+      if (d?.goal) setText(`作業にして：${d.goal}`);
     };
+    on();
     window.addEventListener(WORK_DRAFT, on);
     return () => window.removeEventListener(WORK_DRAFT, on);
   }, [id]);
@@ -337,6 +349,7 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
   const localModels = (modelList.data?.models ?? []).filter((m) => m.caps.location === "local" && m.chat.ok);
   const [error, setError] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
+  const wideChat = useWide("(min-width: 1180px)");
   // 会話の中身だけを流す欄（右のつまみが動かす。2026-12-07）
   const scrollRef = useRef<HTMLDivElement>(null);
   const busy = streaming !== null;
@@ -531,6 +544,19 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
     requestNewWork({ title, goal: m.text, conversationId: id });
   };
 
+  // この会話から頼んだ作業を右の列に出すか（PC の広い窓で、作業があり、アーティファクトを開いていないとき。ユーザーの希望「作業を行った場合は右側に関連情報を」）
+  const tasks = detail.data?.tasks ?? [];
+  const sideTasks = !live.vega && wideChat && tasks.length > 0;
+  const chatTasks = (
+    <ChatTasks
+      tasks={tasks}
+      onChanged={() => {
+        detail.reload();
+        onChanged();
+      }}
+    />
+  );
+
   const thread = (
     <div className="thread">
       {/* この会話で作ったファイル（アーティファクト）。会話が長くなっても埋もれないよう上に並べる（2026-12-02） */}
@@ -669,15 +695,8 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
           </li>
         ))}
       </ol>
-      {id && (
-        <ChatTasks
-          tasks={detail.data?.tasks ?? []}
-          onChanged={() => {
-            detail.reload();
-            onChanged();
-          }}
-        />
-      )}
+      {/* この会話から頼んだ作業：PC の広い窓は会話の右の列に出す（2026-12-07）。Vega と狭い窓は会話の下 */}
+      {id && !sideTasks && chatTasks}
       <div ref={endRef} className="thread-end" />
       {id && !detail.data && !detail.error && <p className="sub">読み込んでいます…</p>}
       {detail.error && (
@@ -704,20 +723,6 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
       </div>
       <ScrollGrip target={scrollRef} />
       </div>
-      {work ? (
-        <WorkComposer
-          key={`${work.goal}:${work.repoId ?? ""}`}
-          draft={work}
-          conversationId={id}
-          onCancel={() => setWork(null)}
-          onDone={(c) => {
-            setWork(null);
-            conversationsChanged();
-            if (id) detail.reload();
-            else onStarted(c);
-          }}
-        />
-      ) : (
       <form
         className={`composer${dragging ? " dragging" : ""}`}
         onSubmit={send}
@@ -851,11 +856,20 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
           )}
         </div>
       </form>
-      )}
       {voiceOn && !live.vega && <p className="credit sub">声：{creditOf(voiceStatus.data)}</p>}
     </div>
   );
-  if (!openArtifact || !opened) return thread;
+  if (!openArtifact || !opened) {
+    if (!sideTasks) return thread;
+    return (
+      <div className="thread-with-side">
+        {thread}
+        <aside className="chat-side" aria-label="この会話の作業">
+          {chatTasks}
+        </aside>
+      </div>
+    );
+  }
   return (
     <div className="thread-with-artifact">
       {thread}

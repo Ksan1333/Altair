@@ -4,7 +4,7 @@ import { ApprovalCard } from "../components/ApprovalCard";
 import { Icon } from "../components/Icon";
 import { TalkButton } from "../components/TalkButton";
 import { STATE_LABEL, useVoice } from "../lib/voice";
-import { requestNewWork, WorkRows } from "./Work";
+import { WorkRows } from "./Work";
 import { SpendSummary } from "./Spend";
 import { clock, greeting, statusLabel, yen } from "../lib/format";
 import { RUNNING, useLive, visibleApprovals, waitingCount, type Live } from "../lib/live";
@@ -50,10 +50,11 @@ function HeadActions({ vega }: { vega: boolean }) {
         <Icon name="mic" />
         話しかける
       </TalkButton>
-      <button type="button" className="btn primary" onClick={() => requestNewWork()} title="新しい作業（Ctrl+N）">
+      {/* 新しい作業のボタンは 2026-12-07 にやめた（作業は会話の流れで頼む） */}
+      <a className="btn primary" href="#/chat" title="新しい会話（Ctrl+N）">
         <Icon name="plus" />
-        新しい作業
-      </button>
+        新しい会話
+      </a>
     </div>
   );
 }

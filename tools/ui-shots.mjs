@@ -174,29 +174,12 @@ shots.push({ name: "pc-home-sky-listening", vega: false, size: PC, look: { home:
 // ファイル：送ったものを開いたところと、送る欄に付けたところ
 const FILE_OPEN = "document.querySelector('.msg-file > summary').click(); const dt = new DataTransfer(); dt.items.add(new File(['const a = 1;' + String.fromCharCode(10) + 'export default a;'], 'sample.ts')); const inp = document.querySelector('.composer input[type=file]'); inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true }));";
 shots.push({ name: "pc-chat-file", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-file", eval: FILE_OPEN, wait: 800 });
-// 新しい作業は会話の「作業を頼む」形（2026-12-07）。サイドバーの「＋ 新しい作業」から開き、頼むことを書いて頼むと、有料のモデルを使う確認が出る（本物のモデルは呼ばない）
-const NEW_WORK = "[...document.querySelectorAll('.side-act')].find((b) => b.textContent.includes('新しい作業'))?.click()";
-const WORK_CONFIRM = `(async () => {
-  ${NEW_WORK};
-  // リポジトリの一覧が届くまで待つ
-  await new Promise((r) => setTimeout(r, 1500));
-  const ta = document.querySelector('form[aria-label="作業を頼む"] textarea');
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, "一覧を日にちで分けて、行のどこを押しても開くようにして");
-  ta.dispatchEvent(new Event("input", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 300));
-  document.querySelector('form[aria-label="作業を頼む"] button[type="submit"]')?.click();
-})()`;
 // 送る欄は、会話が空でも画面の下に止まっている（2026-12-07 ユーザーの希望「テキストボックスを固定で最下層に」）
 const COMPOSER_BOTTOM = "(() => { const q = (s) => document.querySelector(s)?.getBoundingClientRect(); const c = q('.composer'), p = q('.chat-page'), t = q('.thread-scroll'), th = q('.thread'), m = q('.chat-main'); return JSON.stringify({ composerBottom: c && Math.round(c.bottom), pageBottom: p && Math.round(p.bottom), mainH: m && Math.round(m.height), threadH: th && Math.round(th.height), scrollH: t && Math.round(t.height) }); })()";
 shots.push({ name: "pc-chat-new", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat", wait: 900, check: COMPOSER_BOTTOM });
-shots.push({ name: "pc-chat-work", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/", eval: NEW_WORK, wait: 1500, check: COMPOSER_BOTTOM });
-shots.push({ name: "pc-chat-work-light", vega: false, size: PC, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/", eval: NEW_WORK, wait: 900 });
-shots.push({ name: "vega-chat-work", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/work", eval: "[...document.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith('新しい作業'))?.click()", wait: 900 });
-// 頼む先の選び口の「フォルダーを選ぶ…」「複数のリポジトリ…」（前の新しい作業の枠にあったもの）
-const WORK_TARGET = (v) => `(async () => { ${NEW_WORK}; await new Promise((r) => setTimeout(r, 1500)); const sel = document.querySelector('form[aria-label="作業を頼む"] select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(sel, "${v}"); sel.dispatchEvent(new Event("change", { bubbles: true })); })()`;
-shots.push({ name: "pc-chat-work-folder", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/", eval: WORK_TARGET("__folder"), wait: 2300 });
-shots.push({ name: "pc-chat-work-multi", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/", eval: WORK_TARGET("__multi"), wait: 2300 });
-shots.push({ name: "pc-chat-work-confirm", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/", eval: WORK_CONFIRM, wait: 2600 });
+// 作業は会話の流れで頼む（2026-12-07。新しい作業のボタンはやめた）。この会話から頼んだ作業は、広い窓では会話の右の列に出る
+shots.push({ name: "pc-chat-side-tasks", vega: false, size: { width: 1440, height: 900 }, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-detail", wait: 2400, check: "JSON.stringify({ side: !!document.querySelector('.chat-side .chat-tasks'), inThread: !!document.querySelector('.thread .chat-tasks') })" });
+shots.push({ name: "pc-chat-side-tasks-light", vega: false, size: { width: 1440, height: 900 }, look: { home: "simple", icon: "A", theme: "light" }, hash: "#/chat-detail", wait: 2400 });
 shots.push({ name: "pc-tech-flow", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/tech", eval: "document.getElementById(\"tech-chat\")?.scrollIntoView()", wait: 500 });
 shots.push({ name: "vega-tech-flow", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/tech", eval: "document.getElementById(\"tech-listen\")?.scrollIntoView()", wait: 500 });
 shots.push({ name: "pc-chat-image", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-image", end: true });

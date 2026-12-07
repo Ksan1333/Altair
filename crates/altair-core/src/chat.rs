@@ -327,6 +327,9 @@ async fn reply_full(
         system.push_str(crate::work::assist::SYSTEM_LINE);
         system.push('\n');
         system.push_str(crate::apps::SYSTEM_LINE);
+        system.push('\n');
+        // 確認つきの道具を、モデルが文で「しますか？」と聞き返して呼ばないことがあった（2026-12-07。Kurashi の体重）
+        system.push_str("- 確認が要る道具（記録する・開く・覚える・スクリプトなど）は、頼まれたら文で「しますか？」と聞き返さず、すぐ道具を呼びます。実行してよいかの確認は Altair が画面と声で出します。");
     }
     if let Some(block) = crate::memory::system_block(&used) {
         system.push('\n');

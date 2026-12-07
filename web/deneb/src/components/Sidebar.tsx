@@ -1,13 +1,13 @@
 // 会話の一覧（チャットの画面のときだけ出す）: 新規、検索、会話／アーカイブ／ゴミ箱、タグの絞り込み、日付ごとの一覧。
 // 項目は「⋯」か右クリックで、名前の変更・ピン留め・アーカイブ・削除ができる。
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { api, onConvUpdated, type ConvPatch, type Conversation, type SearchHit } from "../lib/api";
+import { api, onConvUpdated, type ConvPatch, type Conversation } from "../lib/api";
 import { GROUP_LABEL, groupConversations, shortWhen } from "../lib/dateGroups";
 import { trashDaysLeft } from "../lib/text";
 import { Icon } from "./Icon";
 import { MenuButton, MenuPopup, type MenuAnchor, type MenuEntry } from "./Menu";
 import { useUi } from "./Modal";
-import { SearchField, Segmented } from "./Page";
+import { Segmented } from "./Page";
 
 type View = "active" | "archived" | "trash";
 
@@ -15,7 +15,6 @@ type View = "active" | "archived" | "trash";
 const CONTAIN_FROM = 60;
 
 export interface SidebarHandle {
-  focusSearch: () => void;
   refresh: () => void;
 }
 
@@ -26,21 +25,17 @@ interface Props {
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   onNew: () => void;
-  onJump: (hit: SearchHit) => void;
   /** 一覧から会話を変えたとき（開いている会話なら、チャットの画面に読み直してもらう） */
   onChanged: (id: string) => void;
 }
 
-export const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar({ hidden, embedded, selectedId, onSelect, onNew, onJump, onChanged }, ref) {
+export const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar({ hidden, embedded, selectedId, onSelect, onNew, onChanged }, ref) {
   const { confirm, prompt, toast } = useUi();
   const [view, setView] = useState<View>("active");
   const [tag, setTag] = useState<string | null>(null);
   const [tags, setTags] = useState<string[]>([]);
   const [list, setList] = useState<Conversation[]>([]);
-  const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [context, setContext] = useState<{ conv: Conversation; anchor: MenuAnchor; from: HTMLElement } | null>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(() => {
     api
@@ -56,27 +51,8 @@ export const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar({ hidde
   useEffect(refresh, [refresh]);
   useEffect(() => onConvUpdated(refresh), [refresh]);
 
-  useImperativeHandle(ref, () => ({ focusSearch: () => searchRef.current?.focus(), refresh }), [refresh]);
+  useImperativeHandle(ref, () => ({ refresh }), [refresh]);
 
-  // 打ち終わるのを少し待って検索する
-  useEffect(() => {
-    const q = query.trim();
-    if (!q) {
-      setHits(null);
-      return;
-    }
-    let alive = true;
-    const t = setTimeout(() => {
-      api
-        .convSearch(q)
-        .then((h) => alive && setHits(h))
-        .catch((e) => toast(String(e), "error"));
-    }, 150);
-    return () => {
-      alive = false;
-      clearTimeout(t);
-    };
-  }, [query, toast]);
 
   async function update(c: Conversation, patch: ConvPatch) {
     try {
@@ -171,21 +147,7 @@ export const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar({ hidde
   }
 
   let body;
-  if (hits !== null) {
-    body =
-      hits.length === 0 ? (
-        <div className="side-empty">見つかりませんでした</div>
-      ) : (
-        hits.map((h) => (
-          <div key={h.messageId} className="conv-row">
-            <button type="button" className="conv-item" onClick={() => onJump(h)}>
-              <span className="conv-title">{h.title}</span>
-              <span className="conv-snippet">{h.snippet}</span>
-            </button>
-          </div>
-        ))
-      );
-  } else if (view === "trash") {
+  if (view === "trash") {
     body =
       list.length === 0 ? (
         <div className="side-empty">ゴミ箱は空です。削除した会話は 30 日間ここに残ります</div>
@@ -235,8 +197,7 @@ export const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar({ hidde
           新しい会話
         </button>
       </div>
-      <SearchField ref={searchRef} value={query} onChange={setQuery} placeholder="会話を検索（Ctrl+K）" label="会話を検索" />
-      {hits === null && (
+      {(
         <Segmented
           tabs
           label="表示する会話"
@@ -249,7 +210,7 @@ export const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar({ hidde
           ]}
         />
       )}
-      {hits === null && view !== "trash" && tags.length > 0 && (
+      {view !== "trash" && tags.length > 0 && (
         <div className="tag-row" role="group" aria-label="タグで絞り込む">
           {tags.map((t) => (
             <button key={t} type="button" className="chip tag" aria-pressed={tag === t} onClick={() => setTag(tag === t ? null : t)}>

@@ -584,7 +584,6 @@ pub fn router(state: Shared) -> Router {
             "/api/conversations/{id}",
             get(chat::detail).put(chat::rename).delete(chat::remove),
         )
-        .route("/api/conversations/note", post(chat::note))
         .route("/api/conversations/{id}/pin", put(chat::pin))
         .route("/api/conversations/search", get(chat::search))
         .route("/api/search-image", get(chat::search_image))

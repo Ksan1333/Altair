@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { setWorkDraft, takeWorkDraft, usesPaidModel } from "./workDraft";
+import { setWorkDraft, takeWorkDraft } from "./workDraft";
 
 describe("takeWorkDraft", () => {
   afterEach(() => {
@@ -15,16 +15,5 @@ describe("takeWorkDraft", () => {
   it("会話を決めていない下書きは新しい会話あて", () => {
     setWorkDraft({ goal: "", repoId: "r1" });
     expect(takeWorkDraft(undefined)?.repoId).toBe("r1");
-  });
-});
-
-describe("usesPaidModel", () => {
-  it("ローカルだけのリポジトリと、この PC のモデルは 0 円", () => {
-    expect(usesPaidModel("local", "")).toBe(false);
-    expect(usesPaidModel("open", "local/qwen3")).toBe(false);
-  });
-  it("ほかは有料のモデルを使う", () => {
-    expect(usesPaidModel("open", "")).toBe(true);
-    expect(usesPaidModel("no_retention", "")).toBe(true);
   });
 });

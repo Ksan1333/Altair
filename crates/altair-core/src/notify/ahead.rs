@@ -327,6 +327,15 @@ pub async fn tick(app: &Shared, now: i64) {
     }
     morning(app, now).await;
     speak_morning(app, now);
+    // 昼のリマインド・夜の日課・バックアップの声かけ（2026-12-07）
+    let waiting = app
+        .store
+        .tasks(None, None)
+        .unwrap_or_default()
+        .iter()
+        .filter(|t| t.assignee == "altair" && WAITING.contains(&t.status.as_str()))
+        .count();
+    super::daily::tick(app, now, waiting).await;
 }
 
 /// 登録した clone を読み、Release 忘れ・片づけ忘れを出す

@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import type { HomeLook } from "../lib/api";
 import { go, routeHash, type NavKey, type Route } from "../lib/route";
 import { useData } from "../lib/useData";
-import { requestNewWork } from "../screens/Work";
 import { BlackHole } from "./BlackHole";
 import { Icon, type IconName } from "./Icon";
 import { SideList } from "./SideList";
@@ -83,17 +82,11 @@ export function SideNav({ current, home, waiting, route, collapsed, setCollapsed
         </div>
       </div>
       <div className="side-acts">
-        <button type="button" className="side-act" onClick={() => go({ name: "chat" })} title="新しい会話">
+        <button type="button" className="side-act" onClick={() => go({ name: "chat" })} title="新しい会話（Ctrl+N）。作業も会話で頼めます">
           <span className="side-plus" aria-hidden="true">
             <Icon name="plus" size={14} />
           </span>
           <span className="nav-label">新しい会話</span>
-        </button>
-        <button type="button" className="side-act" onClick={() => requestNewWork()} title="新しい作業（Ctrl+N）">
-          <span className="side-plus quiet" aria-hidden="true">
-            <Icon name="plus" size={14} />
-          </span>
-          <span className="nav-label">新しい作業</span>
         </button>
       </div>
       <div className="nav-list">{items.map(link)}</div>
@@ -102,7 +95,8 @@ export function SideNav({ current, home, waiting, route, collapsed, setCollapsed
         {/* いちばん下のブラックホールの行から Deneb（完全ローカルの会話）へ（2026-12-07。行のどこを押しても開く）。右に設定の歯車 */}
         <BlackHole />
         <a href={routeHash({ name: "settings" })} className={`side-icon side-settings${setOn ? " on" : ""}`} aria-current={setOn ? "page" : undefined} aria-label="設定" title="設定">
-          <Icon name="settings" />
+          {/* Deneb の歯車と同じ形（Windows の Segoe Fluent Icons の文字。2026-12-07） */}
+          <span className="glyph-icon" aria-hidden="true"></span>
         </a>
       </div>
     </nav>

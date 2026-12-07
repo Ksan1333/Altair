@@ -21,7 +21,7 @@ import { TechScreen } from "./screens/Tech";
 import { Pair } from "./screens/Pair";
 import { Settings } from "./screens/Settings";
 import { Spend } from "./screens/Spend";
-import { requestNewWork, Work } from "./screens/Work";
+import { Work } from "./screens/Work";
 
 type Boot = { kind: "loading" } | { kind: "ready"; me: Me; look: Look } | { kind: "pair" } | { kind: "error"; message: string };
 
@@ -110,13 +110,13 @@ function Shell() {
     document.title = live.vega ? `${name} - Vega` : `${name} - Altair`;
   }, [name, live.vega]);
 
-  // PC のキーボード：Ctrl+N 新しい作業、F5 読み直す
+  // PC のキーボード：Ctrl+N 新しい会話（2026-12-07 から。作業は会話の流れで頼む）、F5 読み直す
   useEffect(() => {
     if (live.vega) return;
     const on = (e: KeyboardEvent) => {
       if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
         e.preventDefault();
-        requestNewWork();
+        go({ name: "chat" });
       } else if (e.key === "F5") {
         e.preventDefault();
         window.dispatchEvent(new CustomEvent("altair:reload"));

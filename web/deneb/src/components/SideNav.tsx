@@ -35,7 +35,6 @@ export function SideNav({
   screen,
   onScreen,
   onNew,
-  onSearch,
   collapsed,
   setCollapsed,
   children,
@@ -43,7 +42,6 @@ export function SideNav({
   screen: ScreenId;
   onScreen: (s: ScreenId) => void;
   onNew: () => void;
-  onSearch: () => void;
   collapsed: boolean;
   setCollapsed: (v: boolean) => void;
   children: ReactNode;
@@ -62,17 +60,6 @@ export function SideNav({
             <path d="M3 4h14v12H3zM8 4v12" />
           </svg>
         </button>
-        {!collapsed && (
-          <button
-            type="button"
-            className="ds-icon"
-            onClick={onSearch}
-            aria-label="会話を検索（Ctrl+K）"
-            title="会話を検索（Ctrl+K）"
-          >
-            <Icon name="search" />
-          </button>
-        )}
       </div>
       <button type="button" className="ds-act" onClick={onNew} title="新しい会話（Ctrl+N）">
         <span className="ds-plus" aria-hidden="true">

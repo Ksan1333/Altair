@@ -28,12 +28,3 @@ export function takeWorkDraft(conversationId: string | undefined): WorkDraft | n
   draft = null;
   return d;
 }
-
-/** 前に頼んだリポジトリ（並びの先頭のまま違うリポジトリに頼んでしまったため。2026-12-01） */
-export const LAST_REPO = "altair.work.lastRepo";
-
-/** 有料のモデルを使う頼みか。送り先が「ローカルだけ」のリポジトリと、この PC のモデルを選んだときは 0 円 */
-export function usesPaidModel(destination: string, model: string): boolean {
-  if (model.startsWith("local/")) return false;
-  return destination !== "local";
-}

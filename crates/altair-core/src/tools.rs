@@ -174,7 +174,8 @@ pub fn catalog() -> Vec<ToolDef> {
             name,
             summary,
             outbound: false,
-            confirm: false,
+            // 作業を始めるのは確認つき（有料のモデルを使うかを出す。2026-12-07）
+            confirm: name == crate::work::assist::START,
             no_research: true,
             no_local_model: false,
             needs_search_key: false,
@@ -387,7 +388,11 @@ pub async fn run(
 
 /// 確認を取る。画面へ送り、持ち主が「はい」と答えたら true
 async fn confirm(app: &Shared, name: &str, arguments: &str, tx: &mpsc::Sender<Event>) -> bool {
-    let summary = confirm_summary(name, arguments);
+    let summary = if name == crate::work::assist::START {
+        crate::work::assist::start_summary(app, arguments)
+    } else {
+        confirm_summary(name, arguments)
+    };
     let id = crate::new_id();
     let rx = app.ask_confirm(&id);
     if tx

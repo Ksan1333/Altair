@@ -25,7 +25,7 @@ work_say の task_id を省くと、この会話から頼んだ作業が 1 つ�
 道具 repo_list・repo_find・repo_read で自分で読めます。ファイルやフォルダーのことを聞かれたら、まず自分で探して読んでから答えます。\
 持ち主に「PowerShell で探して」「パスを教えて」と頼みません（見つからないときだけ、何を探したかを言って聞きます）。\
 読めるのは読むことだけで、直すのは作業です。\n\
-- コードを直す・作る頼みで、持ち主が「作業にして」「直して」「やって」などと実行をはっきり頼んだら、道具 work_start で作業を始め、\
+- コードを直す・作る頼みで、持ち主が「作業にして」「直して」「やって」などと実行をはっきり頼んだら、道具 work_start で作業を始め（どのリポジトリか分からなければ repo_list を見て、道具 ask で選択肢つきで 1 回だけ聞く。題名は自分で付ける。有料かどうかの確認は Altair が画面で出す）、\
 何を頼んだか（リポジトリ・題名）を短く言います。頼む文（goal）には、この会話で分かったこと（読んだファイルのパス・やってほしいこと・やらないこと）を具体的に書きます。\
 持ち主が相談しているだけのときは始めずに、「作業にしましょうか」と聞きます。\n\
 - 画面のキャプチャ（スクリーンショット）は撮れません。画面のことは、作っているコードのファイルを読んで答えます。";
@@ -149,6 +149,25 @@ fn root_of(app: &Shared, key: &str) -> Result<Root, String> {
 }
 
 /// 作業を始めるリポジトリ（登録したものだけ。KsanHub の clone も登録していれば頼める）
+/// 会話から作業を始める前の確認の文（2026-12-07 ユーザーの希望「有料のモデルを使うなら確認を取ってほしい」）。
+/// リポジトリ・題名と、有料のモデルで進むか（送り先が「ローカルだけ」でなければ有料）・上限を 1 行で出す
+pub fn start_summary(app: &Shared, arguments: &str) -> String {
+    let v: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
+    let title: String = v["title"].as_str().unwrap_or_default().chars().take(60).collect();
+    let key = v["repo"].as_str().unwrap_or_default();
+    let b = app.settings().budget;
+    match repo_for_work(app, key) {
+        Ok(r) if r.destination == "local" => {
+            format!("作業を頼む：{}「{title}」（この PC のモデルで進めます。0 円）", r.name)
+        }
+        Ok(r) => format!(
+            "作業を頼む：{}「{title}」（有料のモデル（ふだんは DeepSeek）で進めます。1 つの作業の上限は {} 円・{} 分）",
+            r.name, b.task_yen, b.task_min
+        ),
+        Err(_) => format!("作業を頼む：{key}「{title}」"),
+    }
+}
+
 fn repo_for_work(app: &Shared, key: &str) -> Result<crate::db::Repo, String> {
     let key = key.trim();
     let k = key.to_lowercase();

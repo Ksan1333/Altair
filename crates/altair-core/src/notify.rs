@@ -7,6 +7,7 @@
 //!   PC を操作中（最後の入力から 2 分以内）なら Vega には送らない
 
 pub mod ahead;
+pub mod daily;
 pub mod push;
 
 use crate::db::Task;
@@ -35,6 +36,9 @@ pub const KINDS: &[(&str, &str)] = &[
     ("wallet", "Claude 財布の配分"),
     ("model", "モデルの切り替え"),
     ("reminder", "リマインダー"),
+    ("noon", "昼のリマインド"),
+    ("routine", "夜の日課（MediaShelf）"),
+    ("backup", "バックアップの声かけ"),
 ];
 
 /// 出したい知らせ

@@ -1,6 +1,5 @@
 // 作業：Altair に頼んだ作業の一覧と、新しい作業を頼む。行は右クリック（Vega は長押し）でメニュー、Enter で開く。
 import { Fragment, useEffect, useState } from "react";
-import { Icon } from "../components/Icon";
 import { Menu, useMenu, type MenuItem } from "../components/Menu";
 import { Stage } from "../components/Stage";
 import { useToast } from "../components/Toast";
@@ -9,13 +8,12 @@ import { dayGroups } from "../lib/chat";
 import { duration, tokens, yen } from "../lib/format";
 import { RESUMABLE_WHY, RUNNING, STOPPABLE, useLive } from "../lib/live";
 import { go, routeHash } from "../lib/route";
-import type { Repo, Task } from "../lib/types";
-import { useData } from "../lib/useData";
+import type { Task } from "../lib/types";
 import { setWorkDraft } from "../lib/workDraft";
 import { WorkDetail } from "./WorkDetail";
 
-// 新しい作業は会話で頼む（2026-12-07 ユーザーの希望「作業画面を消して、新しい作業を押したら会話が出るように（会話で作業を振りたい）」）。
-// 「＋ 新しい作業」・Ctrl+N・会話の「作業にする」・知らせの提案から、会話の画面を「作業を頼む」形で開く。前の「新しい作業」の枠はやめた
+// 作業は会話の流れで頼む（2026-12-07 ユーザーの希望。会話のモデルが道具 work_start で始め、有料なら確認を出す）。
+// 会話の「作業にする」・知らせの提案は、会話を開いて送る欄に「作業にして：…」を入れる。「新しい作業」のボタンと枠はやめた
 export function requestNewWork(fill?: { title?: string; goal: string; conversationId?: string; repoId?: string }) {
   setWorkDraft({ goal: fill?.goal ?? "", repoId: fill?.repoId, conversationId: fill?.conversationId });
   go({ name: "chat", id: fill?.conversationId });
@@ -219,9 +217,9 @@ export function MergeAll({ tasks }: { tasks: Task[] }) {
 
 export function Work({ id }: { id?: string }) {
   const live = useLive();
-  // PC は作業の一覧の画面をやめた（左のサイドバーに会話と作業の一覧がある。2026-12-07）。作業の道だけで来たら、会話で新しい作業を頼む形を開く
+  // PC は作業の一覧の画面をやめた（左のサイドバーに会話と作業の一覧がある。2026-12-07）。作業の道だけで来たら、新しい会話を開く（作業は会話で頼む）
   useEffect(() => {
-    if (!live.vega && !id) requestNewWork();
+    if (!live.vega && !id) go({ name: "chat" });
   }, [live.vega, id]);
   if (id) return live.vega ? <WorkDetail id={id} /> : <div className="page work-page"><WorkDetail key={id} id={id} embedded /></div>;
   if (!live.vega) return null;
@@ -231,7 +229,6 @@ export function Work({ id }: { id?: string }) {
 /** Vega の作業のタブ：動いている作業と終わった作業の一覧（Vega には左のサイドバーがないので残す）。新しい作業は会話で頼む */
 function VegaWorkList() {
   const live = useLive();
-  const repos = useData<{ repos: Repo[] }>("/api/repos", 60000);
   const now = Date.now();
   const mine = live.tasks.filter((t) => t.assignee === "altair");
   const active = mine.filter((t) => RUNNING.includes(t.status));
@@ -246,10 +243,6 @@ function VegaWorkList() {
         </div>
         <div className="head-actions">
           <MergeAll tasks={mine.filter((t) => t.status === "review" && !t.folder)} />
-          <button type="button" className="btn primary" onClick={() => requestNewWork()} title="会話で新しい作業を頼む">
-            <Icon name="plus" />
-            新しい作業
-          </button>
         </div>
       </header>
       <section className="section">
@@ -260,20 +253,6 @@ function VegaWorkList() {
         <h2>終わった作業</h2>
         {past.length ? <WorkRows tasks={past} now={now} grouped /> : <p className="sub">まだありません。</p>}
       </section>
-      {/* 登録したリポジトリ（下に止めておく。2026-12-02 ユーザーの希望）。押すとそのリポジトリで、会話で新しい作業を頼む */}
-      <footer className="repo-dock" aria-label="リポジトリ">
-        <span className="repo-dock-label sub">リポジトリ</span>
-        <ul className="repo-dock-list">
-          {(repos.data?.repos ?? []).map((r) => (
-            <li key={r.id}>
-              <button type="button" className="chip" title={`${r.name} で新しい作業を頼む`} onClick={() => requestNewWork({ goal: "", repoId: r.id })}>
-                {r.name}
-              </button>
-            </li>
-          ))}
-          {repos.data && repos.data.repos.length === 0 && <li className="sub">まだありません</li>}
-        </ul>
-      </footer>
     </div>
   );
 }

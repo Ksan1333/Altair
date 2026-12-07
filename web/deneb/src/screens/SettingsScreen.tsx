@@ -3,7 +3,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useState } from "react";
 import { useUi } from "../components/Modal";
 import { PageHead, Section, SettingRow, SwitchRow } from "../components/Page";
-import { api, onMoveCloseBlocked, type AppIcon, type AppStatus, type EngineInfo, type GpuStatus, type Layout, type ModelsDirInfo, type MoveProgress, type Settings, type Theme } from "../lib/api";
+import { api, onMoveCloseBlocked, type AppIcon, type AppStatus, type EngineInfo, type GpuStatus, type ModelsDirInfo, type MoveProgress, type Settings, type Theme } from "../lib/api";
 import { logoSrc, systemDark, useLook } from "../lib/look";
 import { formatBytes } from "../lib/text";
 
@@ -231,11 +231,6 @@ function ModelsDirSection({ visible, onChanged }: { visible: boolean; onChanged:
   );
 }
 
-const LAYOUTS: { value: Layout; title: string; desc: string }[] = [
-  { value: "sky", title: "星図", desc: "会話の分岐を、左の星図で見ながら読む" },
-  { value: "simple", title: "シンプル", desc: "会話の一覧と本文だけ。分岐は答えと質問の下で切り替える" },
-];
-
 const ICONS: { value: AppIcon; title: string; desc: string }[] = [
   { value: "b", title: "B　頭文字の D", desc: "白い線の D に琥珀の星" },
   { value: "a", title: "A　天の川の星", desc: "天の川の中に淡い紫の星" },
@@ -243,32 +238,6 @@ const ICONS: { value: AppIcon; title: string; desc: string }[] = [
 ];
 
 /** 会話の見た目の小さな絵（今の明るさの色で描く） */
-function LayoutThumb({ sky }: { sky: boolean }) {
-  const x0 = sky ? 79 : 51;
-  const w = 160 - x0 - 12;
-  return (
-    <svg className={sky ? "layout-thumb sky" : "layout-thumb simple"} viewBox="0 0 160 84" width="160" height="84" aria-hidden="true">
-      <rect className="t-main" x="0.5" y="0.5" width="159" height="83" rx="4" />
-      <rect className="t-frame" x="1" y="1" width="50" height="82" />
-      {[0, 1, 2, 3, 4].map((i) => (
-        <rect key={i} className="t-line" x="18" y={10 + i * 12} width={i % 2 ? 26 : 20} height="4" rx="2" />
-      ))}
-      {sky && (
-        <>
-          <rect className="t-sky" x="51" y="1" width="28" height="82" />
-          <path className="t-trunk" d="M60 12V70M60 26L68 34" />
-          {[12, 26, 42, 56, 70].map((y) => (
-            <circle key={y} className={y === 70 ? "t-star on" : "t-star"} cx="60" cy={y} r="2.5" />
-          ))}
-          <circle className="t-alt" cx="68" cy="34" r="2" />
-        </>
-      )}
-      {[0.5, 1, 0.9, 1, 0.7].map((f, i) => (
-        <rect key={i} className="t-line" x={x0 + 8 + (i === 0 ? w * (1 - f) : 0)} y={12 + i * 12} width={Math.round(w * f) - 8} height="4" rx="2" />
-      ))}
-    </svg>
-  );
-}
 
 /** 設定の「見た目」: 会話の見た目・明るさ・アイコン・見本 */
 function LookSection({ settings, commit }: { settings: Settings; commit: (patch: Partial<Settings>) => void }) {
@@ -282,23 +251,6 @@ function LookSection({ settings, commit }: { settings: Settings; commit: (patch:
   return (
     <Section title="見た目">
       <div className="look-grid">
-        <div className="look-block">
-          <h3 className="look-title">会話の見た目</h3>
-          <p className="note">どちらでも、会話の中身と操作は同じです。</p>
-          <div className="choice-grid two" role="radiogroup" aria-label="会話の見た目">
-            {LAYOUTS.map((o) => (
-              <label key={o.value} className="choice-card">
-                <span className="choice-head">
-                  <input type="radio" name="deneb-layout" checked={settings.layout === o.value} onChange={() => commit({ layout: o.value })} />
-                  {o.title}
-                  {o.value === "sky" && <span className="choice-tag">既定</span>}
-                </span>
-                <LayoutThumb sky={o.value === "sky"} />
-                <span className="choice-desc">{o.desc}</span>
-              </label>
-            ))}
-          </div>
-        </div>
         <div className="look-block" role="radiogroup" aria-label="明るさ">
           <h3 className="look-title">明るさ</h3>
           {brightness.map((o) => (

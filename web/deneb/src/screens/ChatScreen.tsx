@@ -11,9 +11,6 @@ import { MessageView } from "../components/MessageView";
 import { useUi } from "../components/Modal";
 import { ModelSpecLine } from "../components/ModelSpec";
 import { Segmented } from "../components/Page";
-import { StarMap } from "../components/StarMap";
-import { useLook } from "../lib/look";
-import { readingIndex } from "../lib/starmap";
 import { shortModelName, specSummary } from "../lib/modelSpec";
 import {
   api,
@@ -154,14 +151,7 @@ export function ChatScreen({
   const [handoff, setHandoff] = useState<Handoff | null>(null);
   const [summaryDraft, setSummaryDraft] = useState<string | null>(null);
   const [flashId, setFlashId] = useState<string | null>(null);
-  // 会話の星図: 読んでいる発言（本文の送り位置から決める。星を押した発言もここになる）
-  const sky = useLook().layout === "sky";
-  const [readingId, setReadingId] = useState<string | null>(null);
-  /** 星を押した直後は、送り位置から決め直さない（押した発言を読んでいる印のままにする） */
-  const pinReading = useRef(0);
-  const readingFrame = useRef(0);
   /** ほかの枝の星を押したとき、切り替えて読み直したらその発言へ移る */
-  const focusAfterSwitch = useRef<string | null>(null);
   const [loadedCtx, setLoadedCtx] = useState<number | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -697,63 +687,6 @@ export function ChatScreen({
     [selectedId, reload, toast],
   );
 
-  // ---- 会話の星図 ----
-  const updateReading = useCallback(() => {
-    readingFrame.current = 0;
-    const box = scrollRef.current;
-    if (!box || Date.now() < pinReading.current) return;
-    const els = Array.from(box.querySelectorAll<HTMLElement>("[data-mid]"));
-    const top = box.getBoundingClientRect().top;
-    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 8;
-    const i = readingIndex(
-      els.map((el) => el.getBoundingClientRect().top - top),
-      box.clientHeight,
-      atBottom,
-    );
-    const id = i >= 0 ? (els[i].dataset.mid ?? null) : null;
-    setReadingId((prev) => (prev === id ? prev : id));
-  }, []);
-  const scheduleReading = useCallback(() => {
-    if (!readingFrame.current) readingFrame.current = requestAnimationFrame(updateReading);
-  }, [updateReading]);
-  useEffect(() => {
-    if (sky) scheduleReading();
-  }, [sky, detail, scheduleReading]);
-  useEffect(() => () => cancelAnimationFrame(readingFrame.current), []);
-
-  /** 発言のまわりに差し色の輪を出す（1.6 秒で消える）。同じ発言でも出し直す */
-  const flash = useCallback((id: string) => {
-    setFlashId(null);
-    requestAnimationFrame(() => setFlashId(id));
-  }, []);
-
-  /** 星図の星を押した: その発言を本文の真ん中へ（送りは動かさず一度に） */
-  const pickStar = useCallback(
-    (id: string) => {
-      pinReading.current = Date.now() + 500;
-      setReadingId(id);
-      stick.current = false;
-      scrollRef.current?.querySelector(`[data-mid="${id}"]`)?.scrollIntoView({ block: "center" });
-      flash(id);
-    },
-    [flash],
-  );
-
-  /** ほかの枝の星を押した: その枝に切り替え、読み直したらその発言へ移る */
-  const switchStar = useCallback(
-    (id: string) => {
-      focusAfterSwitch.current = id;
-      switchBranch(id);
-    },
-    [switchBranch],
-  );
-  useEffect(() => {
-    const id = focusAfterSwitch.current;
-    if (!id || !detail?.messages.some((m) => m.id === id)) return;
-    focusAfterSwitch.current = null;
-    requestAnimationFrame(() => pickStar(id));
-  }, [detail, pickStar]);
-
   const error = selectedId ? errors[selectedId] : "";
   const messages = detail?.messages ?? [];
   const canRetry = !locked && lastMessage?.role === "user";
@@ -983,7 +916,6 @@ export function ChatScreen({
         onScroll={(e) => {
           const el = e.currentTarget;
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
-          if (sky) scheduleReading();
         }}
       >
         {messages.length === 0 && !stream && !conv?.handoffSummary ? (
@@ -1327,18 +1259,8 @@ export function ChatScreen({
     </>
   );
 
-  // 会話の見た目が星図のときは、会話の星図を本文の左に置く
   return (
     <div className="chat-layout">
-      {sky && (
-        <StarMap
-          messages={messages}
-          readingId={readingId ?? messages[messages.length - 1]?.id ?? null}
-          busy={locked}
-          onPick={pickStar}
-          onSwitch={switchStar}
-        />
-      )}
       <div className="chat-main">{body}</div>
     </div>
   );
