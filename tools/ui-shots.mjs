@@ -274,6 +274,9 @@ shots.push({ name: "pc-settings-boxes-light", vega: false, size: PC, look: { hom
 shots.push({ name: "pc-calendar", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/calendar" });
 shots.push({ name: "pc-calendar-light", vega: false, size: PC, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/calendar" });
 shots.push({ name: "pc-narrow-calendar", vega: false, size: { w: 960, h: 800 }, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/calendar" });
+shots.push({ name: "pc-apps-catalog", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/apps", eval: "document.querySelector('.app-row-main')?.click()" });
+shots.push({ name: "pc-knowledge-guide", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/knowledge/guide", wait: 1500 });
+shots.push({ name: "pc-calendar-write", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/calendar", eval: "document.querySelector('.cal-actions .btn.primary')?.click()", wait: 1500 });
 shots.push({ name: "pc-tools", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/tools" });
 shots.push({ name: "pc-kurashi", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/kurashi/guide", wait: 1500 });
 shots.push({ name: "pc-memory-light", vega: false, size: PC, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/memory" });
@@ -287,6 +290,7 @@ shots.push({ name: "pc-settings-voice", vega: false, size: PC, look: { home: "sk
   const put = (d, body) => fetch(`${base}/api/kurashi/days/${d}`, { method: "PUT", headers: { cookie: `altair_owner=${info.ownerKey}`, "x-altair": "1", "content-type": "application/json" }, body: JSON.stringify(body) });
   await put(day(0), { weight: 70.4, meals: { breakfast: "架空のトーストと卵", lunch: "架空の定食" }, checks: { breakfast: true, lunch: true, walk: true }, nums: { steps: 7200 }, ex: [{ id: "a1", name: "スクワット", sets: 3, reps: 15 }], memo: "架空のメモ。よく歩いた。", todos: [{ id: "t1", text: "架空の買い物", done: false }] });
   await put(day(2), { weight: 70.9, meals: { supper: "架空のカレー" }, checks: { supper: true } });
+  for (const [n, w] of [[5, 71.4], [8, 71.6], [11, 71.1], [14, 71.3], [20, 71.8]]) await put(day(n), { weight: w });
 }
 const tasks = await (await fetch(`${base}/api/tasks`, { headers: { cookie: `altair_owner=${info.ownerKey}` } })).json();
 const waiting = tasks.tasks.find((t) => t.status === "approval");

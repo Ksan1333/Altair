@@ -127,6 +127,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 - 前の版
 ",
         )?;
+        // アプリの画面（KsanHub と同じ見せ方）を撮るための、架空の KsanHub の一覧
+        let hub = dir.join("home").join("Documents").join("Claude").join("KsanHub");
+        std::fs::create_dir_all(&hub)?;
+        std::fs::write(
+            hub.join("catalog.json"),
+            r##"{"groups":[{"id":"tauri","title":"Tauri（Rust）"},{"id":"pages","title":"Web（GitHub Pages）"}],
+"apps":[
+ {"id":"sample-notes","name":"見本ノート","tagline":"架空のメモのアプリ。見出しで分けて書ける","kind":"nsis","group":"tauri","color":"#3F7FB8","launch":"%NOPE%\\sample.exe","features":["見出しごとに折りたたむ","全文を探す"],"stack":["Tauri 2","React"],"spec":{"env":"Windows 11","need":"なし"},"details":["データはこの PC に置く"]},
+ {"id":"sample-map","name":"見本の地図","tagline":"架空の地図のサイト","kind":"pages","group":"pages","color":"#2E8B57","url":"https://example.com/","features":["見るだけ"]}],
+"ended":[{"id":"sample-old","name":"見本の古いアプリ","status":"終了","version":"v1.0.0","endedOn":"2026-12-01","color":"#5D6472","tagline":"架空の終わったアプリ"}]}"##,
+        )?;
         state.set_home(Some(dir.join("home")));
     }
     if let Some(dir) = &voice_dir {

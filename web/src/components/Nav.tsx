@@ -40,6 +40,7 @@ export function SideNav({ current, home, waiting, route, collapsed, setCollapsed
     { key: "calendar", label: "カレンダー", icon: "calendar", route: { name: "calendar" } },
     { key: "memory", label: "記憶", icon: "memory", route: { name: "memory" } },
     { key: "tools", label: "ツール", icon: "tools", route: { name: "tools" } },
+    { key: "knowledge", label: "知識", icon: "knowledge", route: { name: "knowledge" } },
   ];
   const [searching, setSearching] = useState(false);
   // 読んでいないお知らせの数（お知らせの画面を開くと既読になるので、画面が変わるたびに読み直す）
@@ -52,7 +53,7 @@ export function SideNav({ current, home, waiting, route, collapsed, setCollapsed
   const bellLabel = unread > 0 ? `お知らせ（読んでいないもの ${unread} 件）` : "お知らせ";
   // 承認の行は承認の画面のときだけ選んだ形にする（作業の画面は一覧の行で分かる）
   const on = (it: Item) => (it.key === "work" ? route.name === "approvals" : current === it.key);
-  const setOn = current === "settings" || current === "tech";
+  const setOn = current === "settings";
   const link = (it: Item) => (
     <a key={it.key} href={routeHash(it.route)} className={`nav-item${on(it) ? " on" : ""}`} aria-current={on(it) ? "page" : undefined} title={collapsed ? it.label : undefined}>
       <Icon name={it.icon} />

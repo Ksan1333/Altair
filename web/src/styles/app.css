@@ -3938,6 +3938,8 @@ details.more li + li {
   flex: 1;
   display: grid;
   grid-template-columns: repeat(7, 1fr);
+  /* 曜日の段は字の高さだけ、日の段で残りを分ける */
+  grid-template-rows: auto;
   grid-auto-rows: minmax(0, 1fr);
   border-top: 1px solid var(--line);
   border-left: 1px solid var(--line);
@@ -4120,4 +4122,206 @@ details.more li + li {
   justify-content: space-between;
   color: var(--accent);
   font-weight: 700;
+}
+
+/* カレンダーの体重の推移（1 本の線。差し色の 2px、格子と軸は控えめ） */
+.cal-chart {
+  margin: var(--space-4) 0 0;
+}
+.cal-chart figcaption {
+  font-size: 13px;
+  color: var(--sub);
+  margin-bottom: var(--space-1);
+}
+.cal-chart svg {
+  width: 100%;
+  max-width: 420px;
+  height: auto;
+  display: block;
+}
+.cal-chart .grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.cal-chart .axis {
+  fill: var(--sub);
+  font-size: 11px;
+}
+.cal-chart .line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.cal-chart .cross {
+  stroke: var(--sub);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+.cal-chart .pt {
+  fill: var(--accent);
+  stroke: var(--bg);
+  stroke-width: 2;
+}
+.cal-chart .hit {
+  fill: transparent;
+  cursor: default;
+}
+.cal-chart-tip {
+  margin: var(--space-1) 0 0;
+}
+.kurashi-modal-frame {
+  width: 100%;
+  height: min(72vh, 760px);
+}
+/* 知識（技術と Kurashi のガイド） */
+.knowledge-tabs {
+  padding: var(--space-4) var(--space-8) 0;
+  margin-bottom: 0;
+}
+.knowledge-guide {
+  height: calc(100vh - 32px - 28px - 56px);
+}
+
+/* アプリ（KsanHub と同じ見せ方：組の見出し・行・開いたカード） */
+.app-group {
+  margin-bottom: var(--space-4);
+}
+.app-group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.app-group-head .chev {
+  width: 16px;
+  height: 16px;
+  transition: transform 120ms;
+}
+.app-group-head .chev.shut {
+  transform: rotate(-90deg);
+}
+.app-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.app-item {
+  border-bottom: 1px solid var(--line);
+}
+.app-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+}
+.app-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  padding: 0;
+}
+.app-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.app-row-text .sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-item.open .app-row-text .sub {
+  white-space: normal;
+}
+.app-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+  flex: none;
+}
+.app-icon.fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-weight: 700;
+}
+.app-item.ended .app-icon {
+  filter: grayscale(0.6);
+  opacity: 0.8;
+}
+.app-version {
+  white-space: nowrap;
+}
+.pill {
+  font-size: 12px;
+  padding: 2px var(--space-2);
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--sub);
+  white-space: nowrap;
+}
+.app-card {
+  padding: 0 0 var(--space-4) calc(32px + var(--space-3));
+  font-size: 14px;
+}
+.app-card ul {
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-5);
+}
+.app-card .stack {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+}
+.app-card .stack li {
+  font-size: 13px;
+  color: var(--sub);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  padding: 0 var(--space-2);
+}
+.app-card .spec {
+  margin: 0 0 var(--space-3);
+}
+.app-card .spec-title {
+  font-weight: 700;
+  margin-bottom: var(--space-1);
+}
+.app-card .spec-row {
+  display: grid;
+  grid-template-columns: 5em 1fr;
+  gap: var(--space-2);
+  padding: 2px 0;
+}
+.app-card .spec-row dt {
+  color: var(--sub);
+}
+.app-card .spec-row dd {
+  margin: 0;
+}
+.app-card .details {
+  color: var(--sub);
+  font-size: 13px;
 }

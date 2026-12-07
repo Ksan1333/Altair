@@ -460,3 +460,111 @@ mod tests {
         assert_eq!(k["apps"][0]["lastBackupStatus"], "ok");
     }
 }
+
+/// アプリの画面用の一覧（2026-12-07 ユーザーの希望「KsanHub と同じ表示」）：組・アプリ（説明・特徴・技術・必要なもの・詳しいこと）・終了したもの。
+/// catalog.json のうち画面に出す項目だけを写す（PC の道・鍵の名前・配置のコマンドなどは出さない）
+pub fn view(home: &Path, vars: &BTreeMap<String, String>) -> serde_json::Value {
+    use serde_json::{Value, json};
+    let path = catalog_path(home);
+    let Some(c) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else {
+        return json!({ "groups": [], "apps": [], "ended": [], "reason": "KsanHub の catalog.json を読めません" });
+    };
+    let strs = |v: &Value| -> Vec<String> { v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect() };
+    let s = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    let common = |a: &Value| {
+        json!({
+            "id": s(&a["id"]), "name": s(&a["name"]), "tagline": s(&a["tagline"]), "color": s(&a["color"]),
+            "hasIcon": a["icon"].as_str().is_some_and(icon_path_ok),
+            "features": strs(&a["features"]), "stack": strs(&a["stack"]),
+        })
+    };
+    let apps: Vec<Value> = c["apps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|a| {
+            let mut v = common(a);
+            let kind = s(&a["kind"]);
+            let installed = a["launch"].as_str().map(|l| Path::new(&expand(l, vars)).is_file());
+            let spec = &a["spec"];
+            v["kind"] = json!(kind);
+            v["group"] = json!(s(&a["group"]));
+            v["installed"] = json!(installed);
+            v["url"] = if kind == "pages" { a["url"].clone() } else { Value::Null };
+            v["spec"] = json!({ "env": s(&spec["env"]), "need": s(&spec["need"]), "optional": s(&spec["optional"]), "guide": s(&spec["guide"]) });
+            v["details"] = json!(strs(&a["details"]));
+            v
+        })
+        .collect();
+    let ended: Vec<Value> = c["ended"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|a| {
+            let mut v = common(a);
+            for k in ["status", "version", "endedOn", "repo"] {
+                v[k] = json!(s(&a[k]));
+            }
+            v
+        })
+        .collect();
+    let groups: Vec<Value> = c["groups"].as_array().into_iter().flatten().map(|g| json!({ "id": s(&g["id"]), "title": s(&g["title"]) })).collect();
+    json!({ "groups": groups, "apps": apps, "ended": ended, "reason": null })
+}
+
+/// catalog の icon の値として受け付ける形（`icons/<名前>.png` か `.svg`。上のフォルダーへは出ない）
+fn icon_path_ok(p: &str) -> bool {
+    let Some(name) = p.strip_prefix("icons/") else { return false };
+    !name.is_empty()
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && !name.contains("..")
+        && (name.ends_with(".png") || name.ends_with(".svg"))
+}
+
+/// アプリのアイコンの中身と種類（catalog の icon を、catalog.json のあるフォルダーから読む）
+pub fn icon(home: &Path, id: &str) -> Option<(Vec<u8>, &'static str)> {
+    let path = catalog_path(home);
+    let c: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+    let rel = ["apps", "ended"]
+        .iter()
+        .flat_map(|k| c[*k].as_array().cloned().unwrap_or_default())
+        .find(|a| a["id"].as_str() == Some(id))?["icon"]
+        .as_str()
+        .map(String::from)?;
+    if !icon_path_ok(&rel) {
+        return None;
+    }
+    let bytes = std::fs::read(path.parent()?.join(&rel)).ok()?;
+    Some((bytes, if rel.ends_with(".svg") { "image/svg+xml" } else { "image/png" }))
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+
+    #[test]
+    fn 画面用の一覧は決めた項目だけを写し_アイコンはiconsの中だけ() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("Documents").join("Claude").join("KsanHub");
+        std::fs::create_dir_all(dir.join("icons")).unwrap();
+        std::fs::write(dir.join("icons").join("a.png"), b"png").unwrap();
+        std::fs::write(
+            dir.join("catalog.json"),
+            r#"{"groups":[{"id":"tauri","title":"Tauri（Rust）"}],
+               "apps":[{"id":"a","name":"A","tagline":"説明","kind":"nsis","group":"tauri","icon":"icons/a.png","launch":"%NOPE%\\a.exe","deployScript":"秘密","features":["f"],"spec":{"env":"Windows"}},
+                       {"id":"b","name":"B","kind":"pages","url":"https://example.com/","icon":"../x.png"}],
+               "ended":[{"id":"e","name":"E","status":"終了","endedOn":"2026-12-07","icon":"icons/a.png"}]}"#,
+        )
+        .unwrap();
+        let v = view(home.path(), &BTreeMap::new());
+        assert_eq!(v["groups"][0]["id"], "tauri");
+        assert_eq!(v["apps"][0]["hasIcon"], true);
+        assert_eq!(v["apps"][0]["installed"], false);
+        assert!(v["apps"][0].get("deployScript").is_none());
+        assert_eq!(v["apps"][1]["url"], "https://example.com/");
+        assert_eq!(v["apps"][1]["hasIcon"], false);
+        assert_eq!(v["ended"][0]["endedOn"], "2026-12-07");
+        assert_eq!(icon(home.path(), "e").unwrap().0, b"png");
+        assert!(icon(home.path(), "b").is_none());
+    }
+}

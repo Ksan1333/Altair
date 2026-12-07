@@ -27,8 +27,8 @@ describe("画面の道", () => {
     expect(parseRoute("#/notices")).toEqual({ name: "notices" });
     expect(parseRoute("#/settings/notify")).toEqual({ name: "notices" });
     expect(navKey({ name: "notices" })).toBe("notices");
-    expect(parseRoute("#/tech")).toEqual({ name: "tech" });
-    expect(navKey({ name: "tech" })).toBe("tech");
+    expect(parseRoute("#/tech")).toEqual({ name: "knowledge", tab: "tech" });
+    expect(navKey({ name: "knowledge", tab: "guide" })).toBe("knowledge");
   });
 
   it("作業の詳しい画面は「作業」", () => {

@@ -591,6 +591,8 @@ pub fn router(state: Shared) -> Router {
         .route("/api/repos/clone", post(repos::clone))
         .route("/api/repos/{id}", put(repos::update).delete(repos::remove))
         .route("/api/ksanhub", get(ksanhub::list))
+        .route("/api/ksanhub/view", get(ksanhub::view))
+        .route("/api/ksanhub/icon/{id}", get(ksanhub::icon))
         .route("/api/update", get(update::status).post(update::start))
         .route(
             "/api/release",

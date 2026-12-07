@@ -12,6 +12,7 @@ export type IconName =
   | "memory"
   | "calendar"
   | "tools"
+  | "knowledge"
   | "settings"
   | "more"
   | "plus"
@@ -42,6 +43,8 @@ const PATHS: Record<IconName, string> = {
   calendar: "M4 5.5h12v11H4zM4 9h12M7 3.5v3M13 3.5v3",
   // ツール：フォルダー
   tools: "M3.5 6V15.5h13V7.5H9.5L8 5.5H3.5z",
+  // 知識：開いた本
+  knowledge: "M10 6.5C8.5 5 6 4.5 3.5 5v10c2.5-.5 5 0 6.5 1.5 1.5-1.5 4-2 6.5-1.5V5c-2.5-.5-5 0-6.5 1.5zM10 6.5v10",
   settings:
     "M10 7a3 3 0 1 0 0 6a3 3 0 1 0 0-6M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4",
   more: "M5 10h.01M10 10h.01M15 10h.01",

@@ -48,3 +48,19 @@ pub async fn open(
     crate::ksanhub::open_target(&target).map_err(ApiError::internal)?;
     Ok(Json(json!({ "ok": true })))
 }
+
+/// アプリの画面用の一覧（KsanHub と同じ見せ方。組・説明・特徴・技術・必要なもの・終了したもの）
+pub async fn view(_caller: Caller, State(st): State<Shared>) -> ApiResult<Json<Value>> {
+    let Some(home) = st.home() else {
+        return Ok(Json(json!({ "groups": [], "apps": [], "ended": [], "reason": "ホームのフォルダーが分かりません" })));
+    };
+    Ok(Json(crate::ksanhub::view(&home, &crate::ksanhub::env_vars())))
+}
+
+/// アプリのアイコン（catalog の icons/ の中だけ）
+pub async fn icon(_caller: Caller, State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<axum::response::Response> {
+    use axum::response::IntoResponse;
+    let home = st.home().ok_or_else(|| ApiError::not_found("ホームのフォルダーが分かりません"))?;
+    let (bytes, ty) = crate::ksanhub::icon(&home, &id).ok_or_else(|| ApiError::not_found("アイコンがありません"))?;
+    Ok(([(axum::http::header::CONTENT_TYPE, ty), (axum::http::header::CACHE_CONTROL, "private, max-age=3600")], bytes).into_response())
+}

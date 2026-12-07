@@ -21,9 +21,7 @@ const SECTIONS: { key: SettingsSection; label: string }[] = [
   { key: "repos", label: "リポジトリ" },
   { key: "agent", label: "エージェント" },
   { key: "models", label: "モデル" },
-  { key: "tools", label: "道具の設定" },
   { key: "keys", label: "鍵の置き場" },
-  { key: "tech", label: "技術" },
 ];
 
 const BODIES: Record<SettingsSection, ComponentType> = {
@@ -31,9 +29,7 @@ const BODIES: Record<SettingsSection, ComponentType> = {
   voice: VoiceSettingsView,
   agent: AgentSettings,
   models: ModelSettings,
-  tools: ToolsSettings,
   keys: KeysSettings,
-  tech: TechSettings,
   repos: RepoSettings,
 };
 
@@ -129,20 +125,6 @@ export function Settings({ section }: { section?: SettingsSection }) {
 // リポジトリの登録と変更（PC の窓だけ）。2026-12-02 に作業の画面の下へ移したが、2026-12-07 に PC の作業の一覧の画面をやめたので設定に戻した
 function RepoSettings() {
   return <RepoManager />;
-}
-
-// ---------- 技術 ----------
-// 2026-12-07：サイドバーの持ち主のメニューをやめたので、技術の画面へはここから行く（ユーザーの希望「技術は設定のどこかに」）
-
-function TechSettings() {
-  return (
-    <section className="section">
-      <p className="sub">Altair がどんな仕組みで動いているか（この PC の中で動くもの・外へ出るもの・声・モデルの流れ）を図と文で見られます。</p>
-      <a className="btn" href={routeHash({ name: "tech" })}>
-        技術の画面を開く
-      </a>
-    </section>
-  );
 }
 
 // ---------- 見た目 ----------
@@ -929,13 +911,12 @@ interface ToolInfo {
   kit?: string;
 }
 
-/** 設定の「道具の設定」：探すフォルダーと天気の場所（道具の一覧は左のナビの「ツール」） */
-function ToolsSettings() {
+/** 道具の設定：探すフォルダーと天気の場所（2026-12-07 に設定からツールの画面へ移した） */
+export function ToolSettingsPanel() {
   const list = useData<{ config?: ToolConfig }>("/api/tools");
   return (
     <section className="section">
       <h3>道具の設定</h3>
-      <p className="sub">道具の一覧と入れる・外すは、左のナビの「ツール」にあります。</p>
       {list.data?.config && <ToolConfigForm key={JSON.stringify(list.data.config)} config={list.data.config} onSaved={list.reload} />}
     </section>
   );

@@ -14,14 +14,16 @@ export type Route =
   | { name: "tools" }
   | { name: "settings"; section?: SettingsSection }
   | { name: "notices" }
-  | { name: "tech" }
+  | { name: "knowledge"; tab?: KnowledgeTab }
   | { name: "approvals" };
 
-export type SettingsSection = "look" | "voice" | "agent" | "models" | "tools" | "keys" | "tech" | "repos";
-const SECTIONS: SettingsSection[] = ["look", "voice", "agent", "models", "tools", "keys", "tech", "repos"];
+export type SettingsSection = "look" | "voice" | "agent" | "models" | "keys" | "repos";
+const SECTIONS: SettingsSection[] = ["look", "voice", "agent", "models", "keys", "repos"];
+/** 知識の画面のタブ（2026-12-07：設定の技術と Kurashi のガイドをまとめた） */
+export type KnowledgeTab = "tech" | "guide";
 
 /** ナビの項目（どれを選んだ形にするか） */
-export type NavKey = "home" | "chat" | "work" | "apps" | "spend" | "memory" | "calendar" | "tools" | "tech" | "notices" | "settings";
+export type NavKey = "home" | "chat" | "work" | "apps" | "spend" | "memory" | "calendar" | "tools" | "knowledge" | "notices" | "settings";
 
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
@@ -34,9 +36,13 @@ export function parseRoute(hash: string): Route {
     case "calendar":
     case "tools":
     case "notices":
-    case "tech":
     case "approvals":
       return { name: parts[0] };
+    // 技術は 2026-12-07 に知識の画面のタブにした（前の道 #/tech もそちらへ）
+    case "tech":
+      return { name: "knowledge", tab: "tech" };
+    case "knowledge":
+      return parts[1] === "guide" || parts[1] === "tech" ? { name: "knowledge", tab: parts[1] } : { name: "knowledge" };
     case "kurashi":
       return parts[1] ? { name: "kurashi", at: parts[1] } : { name: "kurashi" };
     case "work":
@@ -46,6 +52,7 @@ export function parseRoute(hash: string): Route {
       if (parts[1] === "notify") return { name: "notices" };
       // 道具は 2026-12-07 に左のナビの「ツール」へ移した
       if (parts[1] === "tools") return { name: "tools" };
+      if (parts[1] === "tech") return { name: "knowledge", tab: "tech" };
       const s = parts[1] as SettingsSection | undefined;
       return s && SECTIONS.includes(s) ? { name: "settings", section: s } : { name: "settings" };
     }
@@ -62,6 +69,8 @@ export function routeHash(r: Route): string {
       return `#/work/${encodeURIComponent(r.id)}`;
     case "chat":
       return r.id ? `#/chat/${encodeURIComponent(r.id)}` : "#/chat";
+    case "knowledge":
+      return r.tab ? `#/knowledge/${r.tab}` : "#/knowledge";
     case "kurashi":
       return r.at ? `#/kurashi/${encodeURIComponent(r.at)}` : "#/kurashi";
     case "settings":

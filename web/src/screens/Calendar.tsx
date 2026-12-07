@@ -1,6 +1,8 @@
 // カレンダー（2026-12-07 ユーザーの希望）：上半分が月のカレンダー、下半分が 3 列（その日の会話・その日の Kurashi の記録・今月の支出）。
 // Kurashi の記録は全部ここで見られる（書くときは「Kurashi で書く」でその日の Kurashi の画面を開く）。支出は日を選んでも変えずに今月を出す。
 import { Fragment, useMemo, useState } from "react";
+import { Modal } from "../components/Modal";
+import { frameHash } from "./Kurashi";
 import type { Conversation } from "../lib/chat";
 import { go } from "../lib/route";
 import type { Spend as SpendData } from "../lib/types";
@@ -89,6 +91,8 @@ export function hasRecord(d: KurashiDay | undefined): boolean {
 export function CalendarScreen() {
   const today = dayOf(Date.now());
   const [sel, setSel] = useState(today);
+  // 「Kurashi で書く」はその場の枠で開く（2026-12-07 ユーザーの希望「モーダルに」）。閉じたら記録を読み直す
+  const [writing, setWriting] = useState<string | null>(null);
   const [month, setMonth] = useState(() => ({ y: Number(today.slice(0, 4)), m: Number(today.slice(5, 7)) - 1 }));
   const kurashi = useData<KurashiState>("/api/kurashi/state", 60_000);
   const convs = useData<{ conversations: Conversation[] }>("/api/conversations", 60_000);
@@ -197,16 +201,11 @@ export function CalendarScreen() {
           <h2>Kurashi の記録</h2>
           <KurashiDayView day={kday} habits={habits} />
           <p className="cal-actions">
-            <button type="button" className="btn primary" disabled={sel > today} onClick={() => go({ name: "kurashi", at: sel })}>
+            <button type="button" className="btn primary" disabled={sel > today} onClick={() => setWriting(sel)}>
               Kurashi で書く
             </button>
-            <button type="button" className="btn" onClick={() => go({ name: "kurashi", at: "guide" })}>
-              ガイド
-            </button>
-            <button type="button" className="btn" onClick={() => go({ name: "kurashi", at: "stats" })}>
-              グラフ
-            </button>
           </p>
+          <WeightChart days={kurashi.data?.days ?? {}} end={sel} />
         </div>
 
         <div className="cal-col">
@@ -219,7 +218,77 @@ export function CalendarScreen() {
           </p>
         </div>
       </section>
+      {writing && (
+        <Modal
+          title={`Kurashi（${Number(writing.slice(5, 7))} 月 ${Number(writing.slice(8))} 日）`}
+          wide
+          onClose={() => {
+            setWriting(null);
+            kurashi.reload();
+          }}
+        >
+          <iframe className="kurashi-frame kurashi-modal-frame" src={`/kurashi/${frameHash(writing)}`} title="Kurashi" />
+        </Modal>
+      )}
     </div>
+  );
+}
+
+/** 体重の推移（選んだ日までの 30 日。1 本の線なので凡例は付けず、題で示す。点に乗せると日付と値） */
+export function weightPoints(days: Record<string, KurashiDay>, end: string, span = 30): { day: string; w: number }[] {
+  const out: { day: string; w: number }[] = [];
+  const endMs = Date.parse(`${end}T00:00:00Z`);
+  for (let i = span - 1; i >= 0; i--) {
+    const d = new Date(endMs - i * 86400_000).toISOString().slice(0, 10);
+    const w = days[d]?.weight;
+    if (typeof w === "number") out.push({ day: d, w });
+  }
+  return out;
+}
+
+function WeightChart({ days, end }: { days: Record<string, KurashiDay>; end: string }) {
+  const pts = weightPoints(days, end);
+  const [hover, setHover] = useState<number | null>(null);
+  if (pts.length < 2) return <p className="sub cal-chart-empty">体重の記録が 2 日分たまると、ここに 30 日の推移を出します。</p>;
+  const W = 300, H = 110, L = 34, R = 8, T = 8, B = 20;
+  const ws = pts.map((p) => p.w);
+  const lo = Math.floor(Math.min(...ws) - 0.5), hi = Math.ceil(Math.max(...ws) + 0.5);
+  const startMs = Date.parse(`${end}T00:00:00Z`) - 29 * 86400_000;
+  const x = (d: string) => L + ((Date.parse(`${d}T00:00:00Z`) - startMs) / (29 * 86400_000)) * (W - L - R);
+  const y = (w: number) => T + (1 - (w - lo) / (hi - lo)) * (H - T - B);
+  const line = pts.map((p, i) => `${i ? "L" : "M"}${x(p.day).toFixed(1)},${y(p.w).toFixed(1)}`).join("");
+  const h = hover === null ? null : pts[hover];
+  return (
+    <figure className="cal-chart">
+      <figcaption>体重（{Number(end.slice(5, 7))} 月 {Number(end.slice(8))} 日までの 30 日）</figcaption>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`体重の推移。${pts[0].w} kg から ${pts[pts.length - 1].w} kg`} onMouseLeave={() => setHover(null)}>
+        {[lo, hi].map((t) => (
+          <g key={t}>
+            <line className="grid" x1={L} x2={W - R} y1={y(t)} y2={y(t)} />
+            <text className="axis" x={L - 6} y={y(t) + 4} textAnchor="end">
+              {t}
+            </text>
+          </g>
+        ))}
+        <text className="axis" x={L} y={H - 4}>
+          {Number(pts[0].day.slice(5, 7))}/{Number(pts[0].day.slice(8))}
+        </text>
+        <text className="axis" x={W - R} y={H - 4} textAnchor="end">
+          {Number(end.slice(5, 7))}/{Number(end.slice(8))}
+        </text>
+        <path className="line" d={line} />
+        {h && <line className="cross" x1={x(h.day)} x2={x(h.day)} y1={T} y2={H - B} />}
+        {pts.map((p, i) => (
+          <g key={p.day} onMouseEnter={() => setHover(i)}>
+            <circle className="hit" cx={x(p.day)} cy={y(p.w)} r={9} />
+            <circle className={`pt${hover === i ? " on" : ""}`} cx={x(p.day)} cy={y(p.w)} r={hover === i ? 4 : 2.5} />
+          </g>
+        ))}
+      </svg>
+      <p className="sub cal-chart-tip" aria-live="polite">
+        {h ? `${Number(h.day.slice(5, 7))} 月 ${Number(h.day.slice(8))} 日：${h.w} kg` : `最新 ${pts[pts.length - 1].w} kg`}
+      </p>
+    </figure>
   );
 }
 

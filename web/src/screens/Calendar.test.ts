@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseRoute, routeHash, navKey } from "../lib/route";
-import { dayOf, hasRecord, monthCells, preview } from "./Calendar";
+import { dayOf, hasRecord, monthCells, preview, weightPoints } from "./Calendar";
 import { frameHash } from "./Kurashi";
 
 describe("カレンダー", () => {
@@ -29,5 +29,15 @@ describe("カレンダー", () => {
 describe("会話の先頭の文", () => {
   it("アーティファクトの印を外す", () => {
     expect(preview("直しました。⟦artifact:01a2:8:2⟧ ⟦artifact:0")).toBe("直しました。");
+  });
+});
+
+describe("体重の推移", () => {
+  it("選んだ日までの 30 日の、体重のある日だけを古い順に", () => {
+    const days = { "2026-11-07": { weight: 71 }, "2026-11-08": { weight: 70.8 }, "2026-12-01": { meals: { lunch: "x" } }, "2026-12-07": { weight: 70.2 } };
+    expect(weightPoints(days, "2026-12-07")).toEqual([
+      { day: "2026-11-08", w: 70.8 },
+      { day: "2026-12-07", w: 70.2 },
+    ]);
   });
 });
