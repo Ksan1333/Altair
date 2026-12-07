@@ -12,7 +12,8 @@ interface Status {
   remote: boolean;
 }
 
-export function KurashiScreen() {
+/** at：日付（YYYY-MM-DD）ならその日の記録、guide・stats などならそのタブを開く（カレンダーから） */
+export function KurashiScreen({ at }: { at?: string }) {
   const status = useData<Status>("/api/kurashi/status");
   const frame = useRef<HTMLIFrameElement>(null);
   const [busy, setBusy] = useState(false);
@@ -46,7 +47,14 @@ export function KurashiScreen() {
           </button>
         </div>
       )}
-      <iframe ref={frame} className="kurashi-frame" src="/kurashi/" title="Kurashi" />
+      <iframe ref={frame} className="kurashi-frame" src={`/kurashi/${frameHash(at)}`} title="Kurashi" />
     </div>
   );
+}
+
+/** Kurashi の画面のハッシュ（日付は #today/日付、タブ名はそのまま） */
+export function frameHash(at?: string): string {
+  if (!at) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(at)) return `#today/${at}`;
+  return ["today", "stats", "chat", "guide", "settings"].includes(at) ? `#${at}` : "";
 }

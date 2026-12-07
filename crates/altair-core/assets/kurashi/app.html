@@ -2244,7 +2244,7 @@ $("memo").addEventListener("input", () => {
   memoTimer = setTimeout(() => { const v = $("memo").value; mutate(d => { d.memo = v; }); $("memostate").textContent = "保存しました"; }, 1200);
 });
 document.querySelectorAll("#tabs button").forEach(b => b.addEventListener("click", () => go(b.dataset.v)));
-window.addEventListener("hashchange", () => { const v = location.hash.slice(1); if(["today","stats","chat","guide","settings"].includes(v) && v !== view){ view = v; render(); } });
+window.addEventListener("hashchange", () => { if(hashView()) render(); });
 $("logout").onclick = () => logout(false);
 $("login").addEventListener("submit", async e => {
   e.preventDefault();
@@ -2282,7 +2282,14 @@ setInterval(() => {
 initSettingsForm();
 initFolds();
 restoreCache();
-{ const v = location.hash.slice(1); if(["today","stats","chat","guide","settings"].includes(v)) view = v; }
+function hashView(){
+  const [v, d] = location.hash.slice(1).split("/");
+  if(!["today","stats","chat","guide","settings"].includes(v)) return false;
+  view = v;
+  if(v === "today" && /^d{4}-d{2}-d{2}$/.test(d || "")){ const x = new Date(d + "T00:00:00"); if(!isNaN(x) && +x <= +today0()) cur = x; }
+  return true;
+}
+hashView();
 if(TOKEN){ showApp(); load(); } else logout(false);
 </script>
 </body>

@@ -20,7 +20,7 @@ const SECTIONS: { key: SettingsSection; label: string }[] = [
   { key: "repos", label: "リポジトリ" },
   { key: "agent", label: "エージェント" },
   { key: "models", label: "モデル" },
-  { key: "tools", label: "道具" },
+  { key: "tools", label: "道具の設定" },
   { key: "keys", label: "鍵の置き場" },
   { key: "tech", label: "技術" },
 ];
@@ -876,11 +876,25 @@ interface ToolInfo {
   outbound: boolean;
   confirm: boolean;
   enabled: boolean;
+  kit?: string;
 }
 
+/** 設定の「道具の設定」：探すフォルダーと天気の場所（道具の一覧は左のナビの「ツール」） */
 function ToolsSettings() {
+  const list = useData<{ config?: ToolConfig }>("/api/tools");
+  return (
+    <section className="section">
+      <h3>道具の設定</h3>
+      <p className="sub">道具の一覧と入れる・外すは、左のナビの「ツール」にあります。</p>
+      {list.data?.config && <ToolConfigForm key={JSON.stringify(list.data.config)} config={list.data.config} onSaved={list.reload} />}
+    </section>
+  );
+}
+
+/** 道具の一覧（ツールの画面）。キット（アプリ）ごとのフォルダーにまとめる */
+export function ToolList() {
   const toast = useToast();
-  const list = useData<{ tools: ToolInfo[]; config?: ToolConfig }>("/api/tools");
+  const list = useData<{ tools: ToolInfo[]; kits?: { id: string; label: string }[] }>("/api/tools");
   const [busy, setBusy] = useState<string | null>(null);
   const tools = list.data?.tools ?? [];
   const toggle = async (t: ToolInfo) => {
@@ -900,10 +914,6 @@ function ToolsSettings() {
   };
   return (
     <section className="section">
-      <h3>会話で使う道具</h3>
-      <p className="sub">
-        会話のモデルに渡す道具です。外すと、その道具は会話で使えなくなります。外へ出る道具は、外へ出さない会話（ローカルだけ・Deneb）では渡しません。確認が要る道具は、実行の前に画面と声で確かめます。
-      </p>
       {list.error && (
         <p className="error" role="alert">
           {list.error.message}
@@ -914,8 +924,18 @@ function ToolsSettings() {
       ) : tools.length === 0 ? (
         <p className="sub">道具はありません。</p>
       ) : (
+        (list.data.kits ?? [{ id: "", label: "道具" }]).map((kit) => {
+          const inKit = tools.filter((t) => !kit.id || t.kit === kit.id);
+          if (inKit.length === 0) return null;
+          const on = inKit.filter((t) => t.enabled).length;
+          return (
+          <details key={kit.id} className="tool-folder" open={kit.id === "core"}>
+            <summary>
+              <span className="strong">{kit.label}</span>
+              <span className="sub">{on === inKit.length ? `${inKit.length} 個` : `${inKit.length} 個のうち ${on} 個を使う`}</span>
+            </summary>
         <ul className="rows">
-          {tools.map((t) => (
+          {inKit.map((t) => (
             <li key={t.name} className="device">
               <span className="row-main">
                 <span className="strong">{t.name}</span>
@@ -939,8 +959,10 @@ function ToolsSettings() {
             </li>
           ))}
         </ul>
+          </details>
+          );
+        })
       )}
-      {list.data?.config && <ToolConfigForm key={JSON.stringify(list.data.config)} config={list.data.config} onSaved={list.reload} />}
     </section>
   );
 }

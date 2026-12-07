@@ -5,6 +5,9 @@
 ### Added
 
 - 設定の「見た目」の「明るさ」を「色」にし、今の夜空・昼の空に「昼の星図」と「青焼きの星図」を足した（2026-12-07 ユーザーの希望「今のと②③を切り替えられるように」。デザインの台「Altair・Deneb UIUX 大改革」の案②・③）。昼の星図は白に近い地に紺の文字、青焼きの星図は青焼きの地に白い線と 32px の方眼で、差し色はアイコンによらず自作アプリ共通の黄色 `#FAC775`。どちらも背景の宇宙は出さず、早見盤の円盤も地に合わせる。`tokens.css` の新しい属性 `data-palette`（`sky`・`chart`・`blueprint`）で切り替え、明るさの決まりは `data-theme`（昼の星図は light、青焼きは dark）にそのまま乗せた。設定の値は `theme` の `chart`・`blueprint`（`altair-core` の `Theme`）。タイトルバーの色も合わせる（`look::window_colors`）。Deneb の画面の設定の「色」にも同じ 2 つを足した（Deneb の設定は今まで通り Altair と別に持つ）。
+- 左のナビに「カレンダー」と「ツール」を足し、「Kurashi」と「支出」をはずした（2026-12-07）。
+  - カレンダー（`screens/Calendar.tsx`）：上半分が月のカレンダー（Kurashi の記録と会話のある日に点、体重）、下半分が 3 列（選んだ日の会話・選んだ日の Kurashi の記録の全部・今月の支出）。「Kurashi で書く」「ガイド」「グラフ」でその日・そのタブの Kurashi の画面を開く（Kurashi の画面は `#today/日付` で日を選べるようにした）。支出の詳しい画面も列から開く。
+  - ツール（`screens/Tools.tsx`）：会話で使う道具を、キット（アプリ）ごとのフォルダーにまとめて見せ、入れる・外すもここで行う。設定の「道具」は「道具の設定」（探すフォルダー・天気の場所）だけにした。
 - Kurashi（食事・運動の習慣の記録。AWS の Web アプリ）を Altair に統合した（2026-12-07）。左の「Kurashi」で前と同じ画面を開く（内蔵サーバーの `/kurashi/` を iframe で開く。API は `/api/kurashi/…`、PC の窓の持ち主だけ）。
   - 記録・設定・ガイド・相談・週まとめは Altair のデータの `kurashidata.json`、食事の写真は `kurashiphotos` に置く（`crates/altair-core/src/kurashi`）。
   - AI レビュー（写真つき）・週まとめ・相談（ガイドの書き換えつき）は Altair の中継で Claude（`claude-haiku-5-5`）に頼む。鍵は Altair の鍵の置き場の Claude、額は Claude の財布に数える。

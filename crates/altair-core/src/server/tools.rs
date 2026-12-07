@@ -24,10 +24,15 @@ fn view(st: &Shared) -> Value {
                 "outbound": d.outbound,
                 "confirm": d.confirm,
                 "enabled": !disabled.iter().any(|n| n == d.name),
+                "kit": crate::toolkit::kit_of(d.name),
             })
         })
         .collect();
-    json!({ "tools": tools, "config": {
+    // 道具の画面でキットごとのフォルダーにまとめる（基本が先頭）
+    let kits: Vec<Value> = std::iter::once(json!({ "id": crate::toolkit::CORE, "label": "基本（いつも使う）" }))
+        .chain(crate::toolkit::KITS.iter().map(|(id, label, _)| json!({ "id": id, "label": label })))
+        .collect();
+    json!({ "tools": tools, "kits": kits, "config": {
         "folders": t.folders,
         "weatherPlace": t.weather_place,
         "weatherLat": t.weather_lat,

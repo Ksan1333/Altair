@@ -264,11 +264,24 @@ for (const k of ["react", "markdown", "mermaid"]) {
 shots.push({ name: "pc-chat-kinds", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-kinds", eval: "document.querySelectorAll('.artifact-strip .chip')[0].click()", wait: 3500 });
 shots.push({ name: "pc-chat-search", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat", eval: "(() => { const i = document.querySelector('.chat-search'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, '手順'); i.dispatchEvent(new Event('input', { bubbles: true })); })()", wait: 1200 });
 shots.push({ name: "pc-settings-boxes-light", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/settings/agent" });
+// カレンダー・ツール・Kurashi（2026-12-07）
+shots.push({ name: "pc-calendar", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/calendar" });
+shots.push({ name: "pc-calendar-light", vega: false, size: PC, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/calendar" });
+shots.push({ name: "pc-narrow-calendar", vega: false, size: { w: 960, h: 800 }, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/calendar" });
+shots.push({ name: "pc-tools", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/tools" });
+shots.push({ name: "pc-kurashi", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/kurashi/guide", wait: 1500 });
 shots.push({ name: "pc-memory-light", vega: false, size: PC, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/memory" });
 shots.push({ name: "pc-settings-voice", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/voice" });
 
 
 // 作業の詳しい画面は、承認待ちの作業を開く
+// Kurashi の架空の記録（今日と 2 日前）
+{
+  const day = (n) => new Date(Date.now() + 9 * 3600_000 - n * 86400_000).toISOString().slice(0, 10);
+  const put = (d, body) => fetch(`${base}/api/kurashi/days/${d}`, { method: "PUT", headers: { cookie: `altair_owner=${info.ownerKey}`, "x-altair": "1", "content-type": "application/json" }, body: JSON.stringify(body) });
+  await put(day(0), { weight: 70.4, meals: { breakfast: "架空のトーストと卵", lunch: "架空の定食" }, checks: { breakfast: true, lunch: true, walk: true }, nums: { steps: 7200 }, ex: [{ id: "a1", name: "スクワット", sets: 3, reps: 15 }], memo: "架空のメモ。よく歩いた。", todos: [{ id: "t1", text: "架空の買い物", done: false }] });
+  await put(day(2), { weight: 70.9, meals: { supper: "架空のカレー" }, checks: { supper: true } });
+}
 const tasks = await (await fetch(`${base}/api/tasks`, { headers: { cookie: `altair_owner=${info.ownerKey}` } })).json();
 const waiting = tasks.tasks.find((t) => t.status === "approval");
 const planned = tasks.tasks.find((t) => t.status === "plan");

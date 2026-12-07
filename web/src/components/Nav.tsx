@@ -37,9 +37,9 @@ export function SideNav({ current, home, waiting, route, collapsed, setCollapsed
     homeItem(home),
     { key: "work", label: "承認", icon: "work", route: { name: "approvals" } },
     { key: "apps", label: "アプリ", icon: "apps", route: { name: "apps" } },
-    { key: "spend", label: "支出", icon: "spend", route: { name: "spend" } },
+    { key: "calendar", label: "カレンダー", icon: "calendar", route: { name: "calendar" } },
     { key: "memory", label: "記憶", icon: "memory", route: { name: "memory" } },
-    { key: "kurashi", label: "Kurashi", icon: "kurashi", route: { name: "kurashi" } },
+    { key: "tools", label: "ツール", icon: "tools", route: { name: "tools" } },
   ];
   const [searching, setSearching] = useState(false);
   // 読んでいないお知らせの数（お知らせの画面を開くと既読になるので、画面が変わるたびに読み直す）
