@@ -1451,13 +1451,15 @@ button.link {
 }
 .composer-row {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: var(--space-2);
 }
-/* 狭いとき（アーティファクトを右に開いたときなど）はモデルの選び口を縮め、送るボタンを切らない */
+/* 狭いとき（アーティファクトを右に開いたときなど）はボタンを次の行に折り返し、右の画面の下に隠さない
+   （2026-12-07 ユーザーの指摘「ボタンがかぶってる」）。モデルの選び口は名前が読める幅を残す */
 .composer-row select {
   flex: 0 1 auto;
-  min-width: 0;
+  min-width: 9em;
 }
 .composer-row .btn {
   flex: none;
