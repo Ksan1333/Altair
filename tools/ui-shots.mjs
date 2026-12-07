@@ -151,9 +151,12 @@ if (voiceDir) {
 // 吹き出し（2026-12-03）：本物の会話の直近 2 往復と、いま話している返事。右下のキャラクターと一緒に
 const TALK = SAY(14, "speaking", 60).replaceAll("zz", "__TALKED__");
 shots.push({ name: "pc-home-talk", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", eval: TALK, wait: 1500 });
-shots.push({ name: "pc-work-talk-light", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/work", eval: TALK, wait: 1500 });
+shots.push({ name: "pc-work-talk-light", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/work-detail", eval: TALK, wait: 1500 });
 shots.push({ name: "vega-home-caption", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", eval: CAPTION, wait: 500 });
 // 会話を下まで読んでも、左の会話の一覧は動かない
+// 送る欄は下に止めたまま、会話の中身だけが動く。右のつまみ（2026-12-07）
+shots.push({ name: "pc-chat-grip", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-detail", eval: "setTimeout(() => { const t = document.querySelector('.thread-scroll'); if (t) t.scrollTop = (t.scrollHeight - t.clientHeight) / 3; }, 600)", wait: 1200 });
+shots.push({ name: "vega-chat-grip", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/chat-detail", eval: "setTimeout(() => { const t = document.querySelector('.thread-scroll'); if (t) t.scrollTop = (t.scrollHeight - t.clientHeight) / 3; }, 600)", wait: 1200 });
 shots.push({ name: "pc-chat-detail-end", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-detail", end: true });
 // 会話の流れに出る、この会話から頼んだ作業のカード（2026-12-04）
 const CHAT_TASKS_END = "(() => { const go = () => { for (const sel of ['.thread-scroll', '.main']) { const s = document.querySelector(sel); if (s) s.scrollTop = 1e6; } }; go(); const t = setInterval(go, 100); setTimeout(() => { clearInterval(t); go(); }, 2200); })()";
@@ -161,42 +164,39 @@ const CHAT_TASKS_CHECK = "(async () => { const id = location.hash.split('/').pop
 shots.push({ name: "pc-chat-tasks", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-detail", eval: CHAT_TASKS_END, wait: 2400, check: CHAT_TASKS_CHECK });
 shots.push({ name: "vega-chat-tasks", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/chat-detail", eval: CHAT_TASKS_END, wait: 2400, check: CHAT_TASKS_CHECK });
 // GitHub から選ぶ（この PC の gh で読んだ一覧）
-// リポジトリは作業の画面の下（2026-12-02）。「登録・変更」を開いて、GitHub から選ぶ
-const OPEN_REPOS = "[...document.querySelectorAll('.repo-dock .btn')].find((b) => b.textContent.includes('登録')).click(); setTimeout(() => document.querySelector('.gh-pick .btn')?.click(), 400)";
-shots.push({ name: "pc-work-repos", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/work", eval: OPEN_REPOS, wait: 1500 });
-shots.push({ name: "pc-work-repos-light", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work" });
+// リポジトリは設定の「リポジトリ」（2026-12-07 に PC の作業の一覧の画面をやめて設定に戻した）。GitHub から選ぶ
+const OPEN_REPOS = "setTimeout(() => document.querySelector('.gh-pick .btn')?.click(), 400)";
+shots.push({ name: "pc-settings-repos", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/repos", eval: OPEN_REPOS, wait: 1500 });
+shots.push({ name: "pc-settings-repos-light", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/settings/repos", wait: 800 });
 // 声を聞いている間、背景の星がきらめく（2026-12-02）
 const HEARING = "window.dispatchEvent(new CustomEvent('altair:voice',{detail:{type:'state',state:'listening',conversationId:null}}))";
 shots.push({ name: "pc-home-sky-listening", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", eval: HEARING, wait: 1200 });
 // ファイル：送ったものを開いたところと、送る欄に付けたところ
 const FILE_OPEN = "document.querySelector('.msg-file > summary').click(); const dt = new DataTransfer(); dt.items.add(new File(['const a = 1;' + String.fromCharCode(10) + 'export default a;'], 'sample.ts')); const inp = document.querySelector('.composer input[type=file]'); inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true }));";
 shots.push({ name: "pc-chat-file", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-file", eval: FILE_OPEN, wait: 800 });
-// 分け方を確かめる枠（分ける API は偽の答えに差し替える。本物のモデルは呼ばない）
-const SPLIT = `(async () => {
-  const of = window.fetch;
-  window.fetch = (u, o) => String(u).includes("/api/tasks/split")
-    ? Promise.resolve(new Response(JSON.stringify({ parts: [
-        { title: "[一覧を日にちで分ける]", goal: "作業の一覧を、最後に動いた日で分ける（今日・昨日・この 7 日）。" },
-        { title: "[行のどこでも開く]", goal: "一覧の行は、題名だけでなく行のどこを押しても開くようにする。" },
-        { title: "[変えた行を出す]", goal: "一覧に、足した行・消した行の数を出す。（要確認：取り込んだあとも残すか）" } ],
-        notes: "感想の部分は作業にしていません" }), { headers: { "content-type": "application/json" } }))
-    : of(u, o);
-  window.dispatchEvent(new Event("altair:new-work"));
-  await new Promise((r) => setTimeout(r, 500));
-  const form = document.querySelector('form[aria-label="新しい作業"]');
-  const ti = form.querySelector('input:not([type])');
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(ti, "[作業の一覧を見やすく]");
-  ti.dispatchEvent(new Event("input", { bubbles: true }));
-  const ta = form.querySelector("textarea");
-  // 2 行あるので、頼むと先に分ける
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, "一覧を日にちで分けて、行のどこを押しても開くようにして\\n変えた行も出して");
+// 新しい作業は会話の「作業を頼む」形（2026-12-07）。サイドバーの「＋ 新しい作業」から開き、頼むことを書いて頼むと、有料のモデルを使う確認が出る（本物のモデルは呼ばない）
+const NEW_WORK = "[...document.querySelectorAll('.side-act')].find((b) => b.textContent.includes('新しい作業'))?.click()";
+const WORK_CONFIRM = `(async () => {
+  ${NEW_WORK};
+  // リポジトリの一覧が届くまで待つ
+  await new Promise((r) => setTimeout(r, 1500));
+  const ta = document.querySelector('form[aria-label="作業を頼む"] textarea');
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, "一覧を日にちで分けて、行のどこを押しても開くようにして");
   ta.dispatchEvent(new Event("input", { bubbles: true }));
   await new Promise((r) => setTimeout(r, 300));
-  form.querySelector('button[type="submit"]')?.click();
+  document.querySelector('form[aria-label="作業を頼む"] button[type="submit"]')?.click();
 })()`;
-shots.push({ name: "pc-work-new", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work", eval: "window.dispatchEvent(new Event(\"altair:new-work\"))", wait: 800 });
-shots.push({ name: "vega-work-new", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/work", eval: "window.dispatchEvent(new Event(\"altair:new-work\"))", wait: 800 });
-shots.push({ name: "pc-work-split", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work", eval: SPLIT, wait: 1800 });
+// 送る欄は、会話が空でも画面の下に止まっている（2026-12-07 ユーザーの希望「テキストボックスを固定で最下層に」）
+const COMPOSER_BOTTOM = "(() => { const q = (s) => document.querySelector(s)?.getBoundingClientRect(); const c = q('.composer'), p = q('.chat-page'), t = q('.thread-scroll'), th = q('.thread'), m = q('.chat-main'); return JSON.stringify({ composerBottom: c && Math.round(c.bottom), pageBottom: p && Math.round(p.bottom), mainH: m && Math.round(m.height), threadH: th && Math.round(th.height), scrollH: t && Math.round(t.height) }); })()";
+shots.push({ name: "pc-chat-new", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat", wait: 900, check: COMPOSER_BOTTOM });
+shots.push({ name: "pc-chat-work", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/", eval: NEW_WORK, wait: 1500, check: COMPOSER_BOTTOM });
+shots.push({ name: "pc-chat-work-light", vega: false, size: PC, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/", eval: NEW_WORK, wait: 900 });
+shots.push({ name: "vega-chat-work", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/work", eval: "[...document.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith('新しい作業'))?.click()", wait: 900 });
+// 頼む先の選び口の「フォルダーを選ぶ…」「複数のリポジトリ…」（前の新しい作業の枠にあったもの）
+const WORK_TARGET = (v) => `(async () => { ${NEW_WORK}; await new Promise((r) => setTimeout(r, 1500)); const sel = document.querySelector('form[aria-label="作業を頼む"] select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(sel, "${v}"); sel.dispatchEvent(new Event("change", { bubbles: true })); })()`;
+shots.push({ name: "pc-chat-work-folder", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/", eval: WORK_TARGET("__folder"), wait: 2300 });
+shots.push({ name: "pc-chat-work-multi", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/", eval: WORK_TARGET("__multi"), wait: 2300 });
+shots.push({ name: "pc-chat-work-confirm", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/", eval: WORK_CONFIRM, wait: 2600 });
 shots.push({ name: "pc-tech-flow", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/tech", eval: "document.getElementById(\"tech-chat\")?.scrollIntoView()", wait: 500 });
 shots.push({ name: "vega-tech-flow", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/tech", eval: "document.getElementById(\"tech-listen\")?.scrollIntoView()", wait: 500 });
 shots.push({ name: "pc-chat-image", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-image", end: true });
@@ -207,7 +207,7 @@ shots.push({ name: "pc-work-detail-model", vega: false, size: PC, look: { home: 
 shots.push({ name: "vega-work-detail-model", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work-detail", eval: "document.querySelector(\".model-switch\")?.scrollIntoView({ block: \"center\" })", wait: 600 });
 // エージェントの聞き返し（2026-12-06）：質問で止まっている作業の詳しい画面と、会話の作業のカード
 const OPEN_QUESTION = "[...document.querySelectorAll('button,a')].find((e) => e.textContent.trim().startsWith('一覧に絞り込みを足す'))?.click()";
-shots.push({ name: "pc-work-question", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work", eval: OPEN_QUESTION, wait: 1500 });
+shots.push({ name: "pc-work-question", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/", eval: OPEN_QUESTION, wait: 3000 });
 shots.push({ name: "vega-work-question", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work", eval: OPEN_QUESTION, wait: 1500 });
 // 決まった手順（2026-12-06）
 // 無料枠のクラウドのモデル（道具を試す・学習に使われる。T2）と、あいまいな頼みは先に聞く（T1）
@@ -216,21 +216,15 @@ shots.push({ name: "pc-settings-ask-first", vega: false, size: PC, look: { home:
 shots.push({ name: "pc-settings-steps", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/settings/agent", eval: "document.getElementById('h-steps')?.scrollIntoView({ block: 'start' })", wait: 800 });
 shots.push({ name: "vega-settings-steps", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/settings/agent", eval: "document.getElementById('h-steps')?.scrollIntoView({ block: 'start' })", wait: 800 });
 // フォルダーを選ぶ（2026-12-06。PC の窓だけ）：新しい作業の欄と、写しの作業の反映
-const OPEN_NEW_FOLDER = "[...document.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith('新しい作業'))?.click(); setTimeout(() => [...document.querySelectorAll('input[name=target]')][1]?.click(), 400)";
-shots.push({ name: "pc-work-new-folder", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work", eval: OPEN_NEW_FOLDER, wait: 1200 });
 const OPEN_FOLDER_TASK = "[...document.querySelectorAll('button,a')].find((b) => b.textContent.includes('見出しの色を直す'))?.click()";
-shots.push({ name: "pc-work-folder-review", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work", eval: OPEN_FOLDER_TASK, wait: 1200 });
+shots.push({ name: "pc-work-folder-review", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/", eval: OPEN_FOLDER_TASK, wait: 3000 });
 // 複数のリポジトリ（2026-12-06）：新しい作業の欄と、まとめた作業
-const OPEN_NEW_MULTI = "[...document.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith('新しい作業'))?.click(); setTimeout(() => { [...document.querySelectorAll('input[name=target]')][1]?.click(); setTimeout(() => [...document.querySelectorAll('.multi-repos input[type=checkbox]')].slice(0, 2).forEach((c) => c.click()), 300); }, 400)";
-shots.push({ name: "pc-work-new-multi", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work", eval: OPEN_NEW_MULTI, wait: 1500 });
-shots.push({ name: "vega-work-new-multi", vega: true, size: PHONE, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work", eval: OPEN_NEW_MULTI, wait: 1500 });
 const OPEN_GROUP = "[...document.querySelectorAll('button,a')].find((b) => b.textContent.includes('日付の書式を全体でそろえる'))?.click()";
-shots.push({ name: "pc-work-group", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/work", eval: OPEN_GROUP, wait: 1200 });
+shots.push({ name: "pc-work-group", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/", eval: OPEN_GROUP, wait: 3000 });
 // Release する（2026-12-06。PC の窓だけ）：設定のエージェントの終わりと、確かめの枠
 const OPEN_RELEASE = "document.getElementById('h-release')?.scrollIntoView({ block: 'start' }); setTimeout(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Release する')?.click(), 300)";
 shots.push({ name: "pc-settings-release", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/settings/agent", eval: "document.getElementById('h-release')?.scrollIntoView({ block: 'center' })", wait: 800 });
 shots.push({ name: "pc-settings-release-confirm", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/settings/agent", eval: OPEN_RELEASE, wait: 1200 });
-shots.push({ name: "pc-work-end", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work", end: true });
 shots.push({ name: "pc-chat-found", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-found", end: true });
 shots.push({ name: "vega-chat-found", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/chat-found", end: true });
 shots.push({ name: "vega-chat-file", vega: true, size: PHONE, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/chat-file", eval: FILE_OPEN, wait: 800 });
@@ -242,14 +236,17 @@ shots.push({ name: "vega-settings-agent-end", vega: true, size: PHONE, look: { h
 shots.push({ name: "pc-settings-look-light", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/settings/look" });
 // サイドバーを閉じた形（56px のアイコンの列）・持ち主のメニュー（2026-12-07。Claude の Windows 版の形）
 shots.push({ name: "pc-side-collapsed", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", eval: "document.querySelector('.side-head .side-icon')?.click()", wait: 500 });
-shots.push({ name: "pc-side-owner-menu", vega: false, size: PC, look: { home: "simple", icon: "A", theme: "light" }, hash: "#/", eval: "document.querySelector('.side-owner')?.click()", wait: 500 });
+// サイドバーの上のお知らせのベル（読んでいないものがあれば点）と、下の Deneb の行・設定の歯車（2026-12-07）
+shots.push({ name: "pc-side-bell", vega: false, size: PC, look: { home: "simple", icon: "A", theme: "light" }, hash: "#/", wait: 800 });
+// Deneb の左は Altair の左と同じ高さ・余白（2026-12-07 ユーザーの希望「Deneb を Altair に寄せて」）。いちばん下は「Altair に戻る」の行と設定の歯車
+shots.push({ name: "pc-deneb-side", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "deneb/", wait: 1500 });
 shots.push({ name: "pc-deneb-collapsed", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "deneb/", eval: "document.querySelector('.ds-head .ds-icon')?.click()", wait: 800 });
 // サイドバーのいちばん下のブラックホールから Deneb（2026-12-07 に統合）へ。Deneb の画面は /deneb/（データは dev_server のフォルダーの中）
 shots.push({ name: "pc-deneb-enter", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", eval: "document.querySelector('.nav-deneb .blackhole')?.click()", wait: 450 });
 for (const [screen, label] of [["chat", "チャット"], ["compare", "比較"], ["memory", "メモリ"], ["models", "モデル"], ["presets", "プリセット"], ["bench", "ベンチ"], ["settings", "設定"]]) {
   shots.push({ name: `pc-deneb-${screen}`, vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "deneb/", eval: `[...document.querySelectorAll('.rail-item')].find((b) => b.textContent.includes(${JSON.stringify(label)}))?.click()`, wait: 1200 });
 }
-for (const [name, hash, home] of [["work", "#/work", "simple"], ["work-detail", "#/work-detail", "simple"], ["chat", "#/chat-detail", "sky"], ["home-sky", "#/", "sky"], ["home-simple", "#/", "simple"]]) {
+for (const [name, hash, home] of [["work-detail", "#/work-detail", "simple"], ["chat", "#/chat-detail", "sky"], ["home-sky", "#/", "sky"], ["home-simple", "#/", "simple"]]) {
   shots.push({ name: `pc-wide-${name}`, vega: false, size: WIDE, look: { home, icon: "B", theme: "dark" }, hash });
 }
 shots.push({ name: "pc-narrow-home-simple", vega: false, size: NARROW, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/" });
@@ -331,7 +328,6 @@ for (const k of ["react", "markdown", "mermaid"]) {
 }
 shots.push({ name: "pc-chat-kinds", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-kinds", eval: "document.querySelectorAll('.artifact-strip .chip')[0].click()", wait: 3500 });
 shots.push({ name: "pc-chat-search", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat", eval: "(() => { const i = document.querySelector('.chat-search'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, '手順'); i.dispatchEvent(new Event('input', { bubbles: true })); })()", wait: 1200 });
-shots.push({ name: "pc-work-manage", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/work", eval: "[...document.querySelectorAll('.repo-dock .btn')].find((b) => b.textContent.includes('登録'))?.click()", wait: 1200 });
 shots.push({ name: "pc-settings-boxes-light", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/settings/devices" });
 shots.push({ name: "pc-memory-light", vega: false, size: PC, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/memory" });
 shots.push({ name: "vega-memory-light", vega: true, size: PHONE, look: { home: "simple", icon: "C", theme: "light" }, hash: "#/memory" });

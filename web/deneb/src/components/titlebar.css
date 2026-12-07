@@ -1,7 +1,8 @@
 /* 窓のいちばん上の帯（TitleBar.tsx）。Ksan1333 の PC アプリで共通の形。
    色は各アプリのテーマで --tb-bg（地）・--tb-fg（文字）・--tb-muted（窓が裏にあるときの文字）を決める。 */
+/* Altair の窓の中の Deneb は、Altair の帯（32px）と同じ高さにする（2026-12-07 ユーザーの希望「Deneb を Altair に寄せて」。同じ窓で行き来するので、帯の高さが変わると左がずれて見える） */
 :root {
-  --titlebar-h: 40px;
+  --titlebar-h: 32px;
 }
 
 .ksan-titlebar {

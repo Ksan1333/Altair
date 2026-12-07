@@ -1,36 +1,25 @@
 // 作業：Altair に頼んだ作業の一覧と、新しい作業を頼む。行は右クリック（Vega は長押し）でメニュー、Enter で開く。
-import { Fragment, useCallback, useEffect, useState, type FormEvent } from "react";
-import { Modal } from "../components/Modal";
+import { Fragment, useEffect, useState } from "react";
 import { Icon } from "../components/Icon";
 import { Menu, useMenu, type MenuItem } from "../components/Menu";
 import { Stage } from "../components/Stage";
-import { emptyFolder, FolderPicker, folderReady, type FolderChoice } from "../components/FolderPicker";
-import { ModelPicker } from "../components/ModelPicker";
-import { MultiRepoPicker, strictest } from "../components/MultiRepoPicker";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
 import { dayGroups } from "../lib/chat";
 import { duration, tokens, yen } from "../lib/format";
 import { RESUMABLE_WHY, RUNNING, STOPPABLE, useLive } from "../lib/live";
 import { go, routeHash } from "../lib/route";
-import { clearSplit, editParts, runSplit, shouldSplit, splitSnapshot, titleFromGoal, useSplit } from "../lib/split";
-import type { Repo, Spend, Task } from "../lib/types";
+import type { Repo, Task } from "../lib/types";
 import { useData } from "../lib/useData";
-import { RepoManager } from "./Settings";
+import { setWorkDraft } from "../lib/workDraft";
 import { WorkDetail } from "./WorkDetail";
 
-// Ctrl+N（ほかの画面からも）で新しい作業の欄を開く
-let pendingNew = false;
-/** 新しい作業の欄に先に入れておくもの（会話の「作業にする」から） */
-let prefill: { title: string; goal: string; conversationId?: string; repoId?: string } | null = null;
-export function requestNewWork(fill?: { title: string; goal: string; conversationId?: string; repoId?: string }) {
-  pendingNew = true;
-  prefill = fill ?? null;
-  go({ name: "work" });
-  window.dispatchEvent(new Event("altair:new-work"));
+// 新しい作業は会話で頼む（2026-12-07 ユーザーの希望「作業画面を消して、新しい作業を押したら会話が出るように（会話で作業を振りたい）」）。
+// 「＋ 新しい作業」・Ctrl+N・会話の「作業にする」・知らせの提案から、会話の画面を「作業を頼む」形で開く。前の「新しい作業」の枠はやめた
+export function requestNewWork(fill?: { title?: string; goal: string; conversationId?: string; repoId?: string }) {
+  setWorkDraft({ goal: fill?.goal ?? "", repoId: fill?.repoId, conversationId: fill?.conversationId });
+  go({ name: "chat", id: fill?.conversationId });
 }
-
-const LAST_REPO = "altair.work.lastRepo";
 
 export const MODELS: { id: string; label: string }[] = [
   { id: "deepseek/deepseek-flash", label: "DeepSeek（ふだん）" },
@@ -194,8 +183,8 @@ function scaleText(t: Task): string {
   return parts.join(" · ");
 }
 
-/** 取り込みの承認待ちをまとめて取り込む（2 件以上のとき）。1 回目で確かめ、2 回目で順に取り込む */
-function MergeAll({ tasks }: { tasks: Task[] }) {
+/** 取り込みの承認待ちをまとめて取り込む（2 件以上のとき）。1 回目で確かめ、2 回目で順に取り込む。PC は承認の画面の上（2026-12-07 に作業の一覧の画面から移した） */
+export function MergeAll({ tasks }: { tasks: Task[] }) {
   const toast = useToast();
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -228,426 +217,63 @@ function MergeAll({ tasks }: { tasks: Task[] }) {
   );
 }
 
-// PC でも窓が狭いときは、一覧と詳しい画面を分ける（2 列にすると段階の星座線が入らない）
-function useWideSplit() {
-  const query = "(min-width: 1181px)";
-  const [wide, setWide] = useState(() => window.matchMedia?.(query).matches ?? true);
-  useEffect(() => {
-    const mq = window.matchMedia?.(query);
-    if (!mq) return;
-    const on = () => setWide(mq.matches);
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
-  }, []);
-  return wide;
-}
-
 export function Work({ id }: { id?: string }) {
   const live = useLive();
-  const wide = useWideSplit();
-  // 分ける途中なら、画面を移って戻ってきても新しい作業の欄を開き直す（2026-12-03）
-  const split = useSplit();
-  const [creating, setCreating] = useState(() => pendingNew || split.active);
-  // 下のリポジトリから頼むと、新しい作業の欄をそのリポジトリで開き直す
-  const [newKey, setNewKey] = useState(0);
-  const [managing, setManaging] = useState(false);
-  const closeManage = useCallback(() => setManaging(false), []);
-  const closeNew = useCallback(() => {
-    clearSplit();
-    setCreating(false);
-  }, []);
+  // PC は作業の一覧の画面をやめた（左のサイドバーに会話と作業の一覧がある。2026-12-07）。作業の道だけで来たら、会話で新しい作業を頼む形を開く
+  useEffect(() => {
+    if (!live.vega && !id) requestNewWork();
+  }, [live.vega, id]);
+  if (id) return live.vega ? <WorkDetail id={id} /> : <div className="page work-page"><WorkDetail key={id} id={id} embedded /></div>;
+  if (!live.vega) return null;
+  return <VegaWorkList />;
+}
+
+/** Vega の作業のタブ：動いている作業と終わった作業の一覧（Vega には左のサイドバーがないので残す）。新しい作業は会話で頼む */
+function VegaWorkList() {
+  const live = useLive();
   const repos = useData<{ repos: Repo[] }>("/api/repos", 60000);
   const now = Date.now();
-  useEffect(() => {
-    pendingNew = false;
-    const on = () => {
-      pendingNew = false;
-      setCreating(true);
-    };
-    window.addEventListener("altair:new-work", on);
-    return () => window.removeEventListener("altair:new-work", on);
-  }, []);
-
   const mine = live.tasks.filter((t) => t.assignee === "altair");
   const active = mine.filter((t) => RUNNING.includes(t.status));
   // 終わった作業は、最後に動いた日の新しい順（日にちで分けるため）
   const past = mine.filter((t) => !RUNNING.includes(t.status)).sort((a, b) => b.updatedMs - a.updatedMs);
-  const showNew = creating || split.active;
-  const header = (
-    <header className="page-head">
-      <div>
-        <h1>作業</h1>
-        <p className="sub">Altair に頼んだ作業です。動いているもの {active.length} 件。</p>
-      </div>
-      <div className="head-actions">
-        <MergeAll tasks={mine.filter((t) => t.status === "review" && !t.folder)} />
-        <button type="button" className="btn primary" onClick={() => setCreating(true)} title="新しい作業（Ctrl+N）">
-          <Icon name="plus" />
-          新しい作業
-        </button>
-      </div>
-    </header>
-  );
-  const newWork = showNew && <NewWork key={newKey} onClose={closeNew} onManage={() => setManaging(true)} />;
-  // 登録・変更は画面の上に重ねる枠で開く（2026-12-03 ユーザーの希望「モーダルで出して」）
-  const manage = managing && (
-    <Modal title="リポジトリの登録と変更" onClose={closeManage} wide>
-      <RepoManager onChanged={repos.reload} />
-    </Modal>
-  );
-  // 登録したリポジトリ（下に止めておく。2026-12-02 ユーザーの希望）。押すとそのリポジトリで新しい作業を開く
-  const repoDock = (
-    <footer className="repo-dock" aria-label="リポジトリ">
-      <span className="repo-dock-label sub">リポジトリ</span>
-      <ul className="repo-dock-list">
-        {(repos.data?.repos ?? []).map((r) => (
-          <li key={r.id}>
-            <button
-              type="button"
-              className="chip"
-              title={`${r.name} で新しい作業を頼む`}
-              onClick={() => {
-                localStorage.setItem(LAST_REPO, r.id);
-                setNewKey((k) => k + 1);
-                setCreating(true);
-              }}
-            >
-              {r.name}
-            </button>
-          </li>
-        ))}
-        {repos.data && repos.data.repos.length === 0 && <li className="sub">まだありません</li>}
-      </ul>
-      {!live.vega && (
-        <button type="button" className="btn" onClick={() => setManaging((m) => !m)} aria-expanded={managing}>
-          登録・変更
-        </button>
-      )}
-    </footer>
-  );
-
-  // Vega と、狭い PC の窓は一覧と詳しい画面を別にする
-  if (live.vega || !wide) {
-    if (id) return <WorkDetail id={id} />;
-    return (
-      <div className="page">
-        {header}
-        {newWork}
-        <section className="section">
-          <h2>動いている作業</h2>
-          {active.length ? <WorkRows tasks={active} now={now} /> : <p className="sub">いま動いている作業はありません。</p>}
-        </section>
-        <section className="section">
-          <h2>終わった作業</h2>
-          {past.length ? <WorkRows tasks={past} now={now} grouped /> : <p className="sub">まだありません。</p>}
-        </section>
-        {manage}
-        {repoDock}
-      </div>
-    );
-  }
-
-  // PC は会話と同じく、左に一覧・右に選んだ作業の詳しい内容を出す（2026-12-03）
   return (
-    <div className="page work-page">
-      {header}
-      {newWork}
-      <div className="work-split">
-        {/* 作業の一覧は PC の左のナビ（会話とまとめた一覧）に出す（2026-12-06） */}
-        <div className="work-main">
-          {id ? <WorkDetail key={id} id={id} embedded /> : <p className="sub work-empty">左のナビの一覧から作業を選ぶと、ここに詳しい内容が出ます。動いている作業は一覧のいちばん上です。</p>}
+    <div className="page">
+      <header className="page-head">
+        <div>
+          <h1>作業</h1>
+          <p className="sub">Altair に頼んだ作業です。動いているもの {active.length} 件。</p>
         </div>
-      </div>
-      {manage}
-      {repoDock}
+        <div className="head-actions">
+          <MergeAll tasks={mine.filter((t) => t.status === "review" && !t.folder)} />
+          <button type="button" className="btn primary" onClick={() => requestNewWork()} title="会話で新しい作業を頼む">
+            <Icon name="plus" />
+            新しい作業
+          </button>
+        </div>
+      </header>
+      <section className="section">
+        <h2>動いている作業</h2>
+        {active.length ? <WorkRows tasks={active} now={now} /> : <p className="sub">いま動いている作業はありません。</p>}
+      </section>
+      <section className="section">
+        <h2>終わった作業</h2>
+        {past.length ? <WorkRows tasks={past} now={now} grouped /> : <p className="sub">まだありません。</p>}
+      </section>
+      {/* 登録したリポジトリ（下に止めておく。2026-12-02 ユーザーの希望）。押すとそのリポジトリで、会話で新しい作業を頼む */}
+      <footer className="repo-dock" aria-label="リポジトリ">
+        <span className="repo-dock-label sub">リポジトリ</span>
+        <ul className="repo-dock-list">
+          {(repos.data?.repos ?? []).map((r) => (
+            <li key={r.id}>
+              <button type="button" className="chip" title={`${r.name} で新しい作業を頼む`} onClick={() => requestNewWork({ goal: "", repoId: r.id })}>
+                {r.name}
+              </button>
+            </li>
+          ))}
+          {repos.data && repos.data.repos.length === 0 && <li className="sub">まだありません</li>}
+        </ul>
+      </footer>
     </div>
-  );
-}
-
-function NewWork({ onClose, onManage }: { onClose: () => void; onManage: () => void }) {
-  const live = useLive();
-  const toast = useToast();
-  // 分ける途中の状態（画面の外で持つ。画面を移って戻っても入れ直す）
-  const s = useSplit();
-  const repos = useData<{ repos: Repo[] }>("/api/repos");
-  const list = repos.data?.repos ?? [];
-  // 前に頼んだリポジトリを覚えておく（並びの先頭のまま違うリポジトリに頼んでしまったため。2026-12-01）
-  const [repoId, setRepoIdState] = useState(() => (s.active && s.repoId ? s.repoId : prefill?.repoId ?? localStorage.getItem(LAST_REPO) ?? ""));
-  const setRepoId = (id: string) => {
-    setRepoIdState(id);
-    localStorage.setItem(LAST_REPO, id);
-  };
-  const [title, setTitle] = useState(() => (s.active ? s.title : prefill?.title ?? ""));
-  const [conversationId] = useState(() => (s.active ? s.conversationId : prefill?.conversationId ?? ""));
-  const [goal, setGoal] = useState(() => {
-    const g = s.active ? s.goal : prefill?.goal ?? "";
-    prefill = null;
-    return g;
-  });
-  // 有料のモデルは選べない（Altair が決める。2026-12-04 持ち主の決定）。準備したローカルのモデル（0 円）は選べる（2026-12-06）
-  const [model, setModel] = useState("");
-  // 1 つの作業の上限（2026-12-02）。空なら設定の既定
-  const spend = useData<Spend>("/api/spend");
-  const [limitYen, setLimitYen] = useState(() => (s.active ? s.limitYen : ""));
-  const [limitMin, setLimitMin] = useState(() => (s.active ? s.limitMin : ""));
-  const limitBody = () => ({ limitYen: limitYen.trim() ? Number(limitYen) : undefined, limitMin: limitMin.trim() ? Number(limitMin) : undefined });
-  const [start, setStart] = useState<"now" | "offpeak" | "at">("now");
-  const [startAt, setStartAt] = useState("");
-  // 長い頼みでも自動で分けず、1 つの作業として頼む（2026-12-04 ユーザーの希望）
-  const [noSplit, setNoSplit] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const repo = list.find((r) => r.id === repoId) ?? list[0];
-  // リポジトリの代わりにフォルダーを選ぶ（2026-12-06。PC の窓だけ）
-  const [target, setTarget] = useState<"repo" | "folder" | "multi">("repo");
-  const [folder, setFolder] = useState<FolderChoice>(emptyFolder);
-  const byFolder = target === "folder" && !live.vega;
-  // 複数のリポジトリにまたがる作業（2026-12-06）。主のリポジトリで計画を書かせ、承認したらリポジトリごとに順に進める
-  const multi = target === "multi";
-  const [picked, setPicked] = useState<string[]>([]);
-  const [primary, setPrimary] = useState("");
-  const multiReady = picked.length >= 2 && picked.includes(primary);
-  // 大きな頼みを分けて順に進める（2026-12-03）。Altair が分けた案を見て、直してから頼む。
-  // 分ける途中は lib/split で持つので、画面を移っても分けた結果は消えない（2026-12-03）
-  const parts = s.parts;
-  const notes = s.notes;
-  const splitting = s.splitting;
-  const closeParts = useCallback(() => clearSplit(), []);
-  const sendParts = async () => {
-    if (!repo || !parts) return;
-    setBusy(true);
-    try {
-      const r = await api<{ tasks: Task[] }>("/api/tasks/batch", { method: "POST", body: { repoId: repo.id, original: s.goal, parts: parts.map((p) => ({ title: p.title.trim(), goal: p.goal.trim() })), conversationId: s.conversationId || undefined, model: model || undefined, ...limitBody() } });
-      toast({ text: `${r.tasks.length} 個の作業に分けて頼みました（上から順に進めます）` });
-      live.reload();
-      clearSplit();
-      onClose();
-    } catch (err) {
-      toast({ text: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if ((!byFolder && !multi && !repo) || s.splitting || !goal.trim()) return;
-    if (multi) {
-      if (!multiReady) {
-        setError("リポジトリを 2 つ以上選び、主のリポジトリを決めてください");
-        return;
-      }
-      setBusy(true);
-      try {
-        const t = await api<Task>("/api/tasks/multi", { method: "POST", body: { repoIds: picked, primaryId: primary, title: title.trim(), goal: goal.trim(), conversationId: conversationId || undefined, model: model || undefined, ...limitBody() } });
-        toast({ text: `「${t.title}」を頼みました（まず計画を書きます）` });
-        live.reload();
-        onClose();
-        go({ name: "work-detail", id: t.id });
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setBusy(false);
-      }
-      return;
-    }
-    if (byFolder && !folderReady(folder)) {
-      setError("フォルダーを確かめてから頼んでください");
-      return;
-    }
-    setError("");
-    // 作業の名前は空でよい。空なら頼むことの最初の行から付ける（2026-12-04 ユーザーの希望）
-    const titleText = title.trim() || titleFromGoal(goal);
-    // ボタンは「頼む」1 つ。今すぐ頼む長い頼みは、先に分けさせる（2026-12-03 ユーザーの希望。2026-12-04 から分けるのもふだんのモデル）。
-    // 「分けずに依頼する」に印が付いていれば分けない。2 つ以上に分かれたら分け方を見せて確かめ、1 つならそのまま頼む
-    let fallback = "";
-    if (!byFolder && !multi && repo && start === "now" && !noSplit && shouldSplit(goal)) {
-      await runSplit({ repoId: repo.id, goal: goal.trim(), title: titleText, limitYen, limitMin, conversationId });
-      const r = splitSnapshot();
-      if (!r.active) return; // 分けている間に閉じた
-      if (r.parts && r.parts.length > 1) return; // 分け方を確かめる枠に替わる
-      if (r.error) fallback = "（分けられなかったので、1 つの作業として頼みました）";
-      clearSplit();
-    }
-    setBusy(true);
-    try {
-      const t = await api<Task>("/api/tasks", { method: "POST", body: { kind: "edit", ...(byFolder ? { folder: { path: folder.path, destination: folder.destination, confirmLarge: folder.confirmLarge } } : { repoId: repo?.id }), title: titleText, goal: goal.trim(), conversationId: conversationId || undefined, model: model || undefined, ...limitBody(), start, startAtMs: start === "at" ? new Date(startAt).getTime() : undefined } });
-      toast({ text: t.status === "queued" ? `「${t.title}」を予約しました` : `「${t.title}」を頼みました${fallback}` });
-      live.reload();
-      onClose();
-      go({ name: "work-detail", id: t.id });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  // 新しい作業は、画面の上に重ねる枠（モーダル）で開く（2026-12-03 ユーザーの希望）。
-  // 「分けて順に進める」の確かめも、同じ枠の中で中身を切り替える（重ねて開くと Esc で両方閉じるため）
-  return (
-    <Modal
-      title={parts ? `分け方を確かめる（${parts.length} 個）` : "新しい作業"}
-      onClose={parts ? closeParts : onClose}
-      wide={!!parts}
-    >
-      {parts ? (
-        <>
-          <p className="sub">上から順に 1 つずつ進め、確認が通って取り込まれたら次を始めます。題名と中身は直せます。要らないものは外してください。</p>
-          <ol className="parts">
-            {parts.map((p, i) => (
-              <li key={i}>
-                <label className="field">
-                  <span>{i + 1}. 題名</span>
-                  <input value={p.title} maxLength={100} onChange={(e) => editParts(parts.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))} />
-                </label>
-                <label className="field">
-                  <span>頼むこと</span>
-                  <textarea value={p.goal} rows={3} maxLength={20000} onChange={(e) => editParts(parts.map((x, j) => (j === i ? { ...x, goal: e.target.value } : x)))} />
-                </label>
-                <button type="button" className="link" disabled={parts.length <= 1} onClick={() => editParts(parts.filter((_, j) => j !== i))}>
-                  この作業を外す
-                </button>
-              </li>
-            ))}
-          </ol>
-          {notes && <p className="sub">作業にしなかったこと：{notes}</p>}
-          <div className="form-actions">
-            <button type="button" className="btn primary" disabled={busy || parts.some((p) => !p.title.trim() || !p.goal.trim())} onClick={() => void sendParts()}>
-              {busy ? "頼んでいます" : `この分け方で頼む（${parts.length} 個）`}
-            </button>
-            <button type="button" className="btn" onClick={closeParts}>
-              やめる
-            </button>
-          </div>
-        </>
-      ) : (
-        <form className="form" onSubmit={submit} aria-label="新しい作業">
-          <fieldset className="field">
-            <legend>頼む先</legend>
-            <div className="radios">
-              <label className="radio">
-                <input type="radio" name="target" checked={target === "repo"} onChange={() => setTarget("repo")} />
-                登録したリポジトリ
-              </label>
-              {list.length >= 2 && (
-                <label className="radio">
-                  <input type="radio" name="target" checked={multi} onChange={() => setTarget("multi")} />
-                  複数のリポジトリ
-                </label>
-              )}
-              {!live.vega && (
-                <label className="radio">
-                  <input type="radio" name="target" checked={target === "folder"} onChange={() => setTarget("folder")} />
-                  フォルダーを選ぶ
-                </label>
-              )}
-            </div>
-          </fieldset>
-          {!byFolder && repos.data && list.length === 0 ? (
-            <p className="sub">
-              まだリポジトリを登録していません。
-              {live.vega ? (
-                "PC の Altair の窓の、作業の画面の下にある「登録・変更」から登録してください。"
-              ) : (
-                <>
-                  下の
-                  <button type="button" className="link" onClick={onManage}>
-                    登録・変更
-                  </button>
-                  から登録してください。
-                </>
-              )}
-            </p>
-          ) : (
-            <>
-              {byFolder ? (
-                <FolderPicker value={folder} onChange={setFolder} />
-              ) : multi ? (
-                <MultiRepoPicker repos={list} picked={picked} primary={primary} onPicked={setPicked} onPrimary={setPrimary} />
-              ) : (
-                <label className="field">
-                  <span>リポジトリ</span>
-                  <select value={repo?.id ?? ""} onChange={(e) => setRepoId(e.target.value)}>
-                    {list.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.name}
-                      </option>
-                    ))}
-                  </select>
-                  {repo && repo.destination !== "open" && <span className="sub">このリポジトリは送り先が「{repo.destination === "local" ? "ローカルだけ" : "記録を残さない所だけ"}」なので、外部のモデルには頼まず、この PC のモデルで作業します。</span>}
-                </label>
-              )}
-              <label className="field">
-                <span>モデル</span>
-                <ModelPicker value={model} destination={byFolder ? folder.destination : multi ? strictest(list.filter((r) => picked.includes(r.id)).map((r) => r.destination)) : repo?.destination ?? "open"} onChange={setModel} />
-                <span className="sub">ふだんは自動のままで構いません。この PC のモデル（設定の「モデル」で作業用に準備したもの）を選ぶと 0 円で作業します。大きいモデルほど賢く、遅くなります。作業の途中でも替えられます。</span>
-              </label>
-              <label className="field">
-                <span>作業の名前（空でよい）</span>
-                <input value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} placeholder="空なら「頼むこと」の最初の行から付けます" />
-              </label>
-              <label className="field">
-                <span>頼むこと</span>
-                <textarea value={goal} rows={4} maxLength={4000} onChange={(e) => setGoal(e.target.value)} autoFocus placeholder="何をしてほしいか、終わりの形（どうなったら終わりか）" />
-                <span className="sub">長い頼みや何行もある頼みは、今すぐ頼むとき、Altair が作業に分けます（分けるのにモデルを 1 回使います）。2 つ以上に分かれたら分け方を見せ、上から順に進めます。分けたくないときは、下の「分けずに依頼する」に印を付けてください。</span>
-              </label>
-              <fieldset className="field">
-                <legend>1 つの作業の上限（空でよい）</legend>
-                <div className="limit-fields">
-                  <label>
-                    <input type="number" inputMode="numeric" min={1} max={100000} value={limitYen} onChange={(e) => setLimitYen(e.target.value)} placeholder={String(spend.data?.budget.taskYen ?? 30)} aria-label="金額の上限（円）" />
-                    円
-                  </label>
-                  <label>
-                    <input type="number" inputMode="numeric" min={1} max={1440} value={limitMin} onChange={(e) => setLimitMin(e.target.value)} placeholder={String(spend.data?.budget.taskMin ?? 30)} aria-label="時間の上限（分）" />
-                    分
-                  </label>
-                </div>
-                <span className="sub">空なら設定の既定（{yen(spend.data?.budget.taskYen ?? 30)}・{spend.data?.budget.taskMin ?? 30} 分）。分けて頼むときは、分けた作業それぞれの上限です。</span>
-              </fieldset>
-              <fieldset className="field">
-                <legend>始める時刻</legend>
-                <div className="radios">
-                  {(
-                    [
-                      ["now", "今すぐ"],
-                      ["offpeak", "空き時間帯"],
-                      ["at", "日時を決める"],
-                    ] as const
-                  ).map(([v, label]) => (
-                    <label key={v} className="radio">
-                      <input type="radio" name="start" value={v} checked={start === v} onChange={() => setStart(v)} />
-                      {label}
-                    </label>
-                  ))}
-                </div>
-                {start === "offpeak" && <span className="sub">DeepSeek の混む時間帯（平日の 10〜13 時・15〜19 時）を避けて始めます。いま空いていれば、すぐ始めます。</span>}
-                {start === "at" && <input type="datetime-local" aria-label="始める日時" value={startAt} onChange={(e) => setStartAt(e.target.value)} />}
-              </fieldset>
-              {start === "now" && (
-                <label className="radio">
-                  <input type="checkbox" checked={noSplit} onChange={(e) => setNoSplit(e.target.checked)} />
-                  分けずに依頼する
-                </label>
-              )}
-              {(error || s.error) && (
-                <p className="error" role="alert">
-                  {error || s.error}
-                </p>
-              )}
-            </>
-          )}
-          <div className="form-actions">
-            <button type="submit" className="btn primary" disabled={busy || splitting || (byFolder ? !folderReady(folder) : multi ? !multiReady : !repo) || !goal.trim() || (start === "at" && !startAt)}>
-              {splitting ? "分けるか見ています…" : busy ? "頼んでいます" : start === "now" ? "頼む" : "予約する"}
-            </button>
-            <button type="button" className="btn" onClick={onClose}>
-              やめる
-            </button>
-          </div>
-        </form>
-      )}
-    </Modal>
   );
 }

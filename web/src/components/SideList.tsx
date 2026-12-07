@@ -1,9 +1,10 @@
 // PC の左のサイドバーの中の、会話と作業を 1 つにまとめた一覧（2026-12-06 ユーザーの希望「会話と作業を一つにまとめ、サイドバーに今までのツール群と会話一覧を載せたい」）。
-// 2026-12-07 から Claude の Windows 版の形：題名を 1 行ずつ、見出しは「ピン止め」「動いている作業」「最近」。作業は右に短い段階の字（色だけで分けない）。
+// 2026-12-07 から Claude の Windows 版の形：題名を 1 行ずつ、見出しは「ピン止め」「動いている作業」と、ほかは最後に動いた日で「今日」「昨日」「この 7 日」「この 30 日」、それより前は月ごと
+// （同じ日のユーザーの希望「日で分けたい」。分け方は Vega の会話の一覧・作業の一覧と同じ lib/chat の dayGroups）。作業は右に短い段階の字（色だけで分けない）。
 // 乗せたとき・選んだときだけ右に … のボタン（右クリックと同じメニュー。会話は「開く・ピン止め・消す」、作業は作業の画面と同じもの）。
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
-import type { Conversation, SearchResult } from "../lib/chat";
+import { dayGroups, type Conversation, type SearchResult } from "../lib/chat";
 import { isWaiting, statusLabel } from "../lib/format";
 import { RUNNING, useLive } from "../lib/live";
 import { go, type Route } from "../lib/route";
@@ -165,12 +166,12 @@ export function SideList({ route, searching, onSearch, onSearchEnd }: { route: R
                 <ul>{running.map(row)}</ul>
               </>
             )}
-            {rest.length > 0 && (
-              <>
-                <h3 className="side-group">最近</h3>
-                <ul>{rest.map(row)}</ul>
-              </>
-            )}
+            {dayGroups(rest).map((g) => (
+              <section key={g.label} aria-label={g.label}>
+                <h3 className="side-group">{g.label}</h3>
+                <ul>{g.items.map(row)}</ul>
+              </section>
+            ))}
           </>
         )}
       </div>

@@ -97,15 +97,20 @@ export function BlackHole() {
       window.location.assign("/deneb/");
       return;
     }
-    const r = button.current?.getBoundingClientRect();
+    // 宇宙はブラックホールの中心から広げる（行の真ん中からではなく）
+    const r = (button.current?.querySelector(".blackhole") ?? button.current)?.getBoundingClientRect();
     setFrom(r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : { x: 0, y: window.innerHeight });
     window.setTimeout(() => window.location.assign("/deneb/"), 900);
   };
 
+  // 2026-12-07：行のどこ（字・横の空き）を押しても開く（ユーザーの希望「文字や横どこタップしても反応するように」）
   return (
     <>
-      <button ref={button} type="button" className="blackhole" onClick={enter} aria-label="Deneb を開く（完全ローカルの会話）" title="Deneb（完全ローカルの会話）">
-        <canvas ref={mini} aria-hidden="true" />
+      <button ref={button} type="button" className="nav-deneb" onClick={enter} aria-label="Deneb を開く（完全ローカルの会話）" title="Deneb（完全ローカルの会話）">
+        <span className="blackhole" aria-hidden="true">
+          <canvas ref={mini} />
+        </span>
+        <span className="nav-label">Deneb</span>
       </button>
       {from && <VoidView from={from} moving={motion} />}
     </>

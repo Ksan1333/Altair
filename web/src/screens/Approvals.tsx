@@ -6,6 +6,7 @@ import { useLive, visibleApprovals, waitingTasks } from "../lib/live";
 import { routeHash } from "../lib/route";
 import type { Task, TaskDetail } from "../lib/types";
 import { useData } from "../lib/useData";
+import { MergeAll } from "./Work";
 
 function WaitingTask({ task }: { task: Task }) {
   const live = useLive();
@@ -47,6 +48,10 @@ export function Approvals() {
         <div>
           <h1>承認</h1>
           <p className="sub">{n === 0 ? "いま答えを待っているものはありません。" : `答えを待っているものが ${n} 件あります。ほかの作業は待たずに進みます。`}</p>
+        </div>
+        {/* まとめて取り込む（2026-12-07 に PC の作業の一覧の画面をやめたので、ここへ移した） */}
+        <div className="head-actions">
+          <MergeAll tasks={live.tasks.filter((t) => t.assignee === "altair" && t.status === "review" && !t.folder)} />
         </div>
       </header>
       {asks.length > 0 && (

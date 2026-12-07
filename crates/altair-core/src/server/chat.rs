@@ -138,6 +138,54 @@ pub async fn remove(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Note {
+    /// 書き足す会話。なければ新しく始める（題名は文の頭）
+    conversation_id: Option<String>,
+    /// "user"（持ち主の頼み）か "assistant"（Altair の知らせ）
+    role: String,
+    text: String,
+}
+
+/// モデルを呼ばずに、会話にひとことを書き足す（2026-12-07。会話から作業を頼んだとき、頼んだ文と「頼みました」を会話に残す。
+/// ユーザーの希望「新しい作業を押したら会話が出るように（会話で作業を振りたい）」）
+pub async fn note(
+    caller: Caller,
+    State(st): State<Shared>,
+    Json(n): Json<Note>,
+) -> ApiResult<Json<Value>> {
+    let text = n.text.trim();
+    if text.is_empty() {
+        return Err(ApiError::bad_request("書くことがありません"));
+    }
+    if text.chars().count() > TEXT_MAX {
+        return Err(ApiError::bad_request(format!(
+            "1 回に書けるのは {TEXT_MAX} 文字までです"
+        )));
+    }
+    if n.role != "user" && n.role != "assistant" {
+        return Err(ApiError::bad_request("role は user か assistant です"));
+    }
+    let conv = match n.conversation_id.as_deref() {
+        Some(id) => st
+            .store
+            .conversation(id)?
+            .ok_or_else(|| ApiError::not_found("その会話はありません"))?,
+        None => st.store.add_conversation(
+            &chat::title_of(text),
+            if caller.is_owner() { "pc" } else { "vega" },
+        )?,
+    };
+    let m = st
+        .store
+        .add_message(&conv.id, &n.role, text, None, None, "ok")?;
+    let conv = st.store.conversation(&conv.id)?.unwrap_or(conv);
+    Ok(Json(
+        json!({ "conversation": conv, "message": message_view(&st, &m) }),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Say {
     /// 続ける会話。なければ新しく始める
     conversation_id: Option<String>,

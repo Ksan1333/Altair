@@ -1097,6 +1097,63 @@ async fn 会話はvegaからも使え_始まりと終わりを流して記録す
 }
 
 #[tokio::test]
+async fn 会話にモデルを呼ばずにひとことを書き足せる() {
+    let st = state();
+    let pc = |m: &str, uri: &str| json_req(m, uri, &owner_cookie());
+    let (s, _, j) = send(
+        &st,
+        LOOPBACK,
+        pc("POST", "/api/conversations/note"),
+        Body::from(json!({ "role": "user", "text": "見出しの色を直して" }).to_string()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["conversation"]["title"], "見出しの色を直して");
+    let id = j["conversation"]["id"].as_str().unwrap().to_string();
+    let (s, _, _) = send(
+        &st,
+        LOOPBACK,
+        pc("POST", "/api/conversations/note"),
+        Body::from(
+            json!({ "conversationId": id, "role": "assistant", "text": "頼みました" }).to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let msgs = st.store.messages(&id).unwrap();
+    assert_eq!(
+        msgs.iter()
+            .map(|m| (m.role.as_str(), m.text.as_str()))
+            .collect::<Vec<_>>(),
+        [("user", "見出しの色を直して"), ("assistant", "頼みました")]
+    );
+    // 空の文・知らない role・ない会話は断る
+    for (body, want) in [
+        (
+            json!({ "role": "user", "text": "  " }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({ "role": "system", "text": "x" }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({ "conversationId": "nope", "role": "user", "text": "x" }),
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        let (s, _, _) = send(
+            &st,
+            LOOPBACK,
+            pc("POST", "/api/conversations/note"),
+            Body::from(body.to_string()),
+        )
+        .await;
+        assert_eq!(s, want);
+    }
+}
+
+#[tokio::test]
 async fn manifestのアイコンは今の案のurlになる() {
     let st = state();
     st.set_tailscale_login(Some(LOGIN.into()));

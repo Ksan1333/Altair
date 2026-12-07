@@ -3,7 +3,7 @@ import { useCallback, useState } from "react";
 import { clampSidebar, SIDEBAR_MAX, SIDEBAR_MIN } from "../lib/text";
 
 const KEY = "iori.sidebarWidth";
-const DEFAULT_WIDTH = 272;
+const DEFAULT_WIDTH = 260;
 
 /** 幅の状態。未指定（null）の間は CSS の既定の幅を使う。保存は画面の好みなので localStorage に置く */
 export function useSidebarWidth() {

@@ -15,8 +15,8 @@ export type Route =
   | { name: "tech" }
   | { name: "approvals" };
 
-export type SettingsSection = "look" | "voice" | "devices" | "agent" | "models" | "tools" | "keys";
-const SECTIONS: SettingsSection[] = ["look", "voice", "devices", "agent", "models", "tools", "keys"];
+export type SettingsSection = "look" | "voice" | "devices" | "agent" | "models" | "tools" | "keys" | "tech" | "repos";
+const SECTIONS: SettingsSection[] = ["look", "voice", "devices", "agent", "models", "tools", "keys", "tech", "repos"];
 
 /** ナビの項目（どれを選んだ形にするか） */
 export type NavKey = "home" | "chat" | "work" | "apps" | "spend" | "memory" | "tech" | "notices" | "settings" | "more";
@@ -39,8 +39,6 @@ export function parseRoute(hash: string): Route {
     case "settings": {
       // 知らせは 2026-12-02 に設定から別の画面にした（前の知らせの道 #/settings/notify もそちらへ）
       if (parts[1] === "notify") return { name: "notices" };
-      // リポジトリは 2026-12-02 に作業の画面の下へ移した
-      if (parts[1] === "repos") return { name: "work" };
       const s = parts[1] as SettingsSection | undefined;
       return s && SECTIONS.includes(s) ? { name: "settings", section: s } : { name: "settings" };
     }

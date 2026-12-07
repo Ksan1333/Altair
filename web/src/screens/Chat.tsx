@@ -20,6 +20,9 @@ import { useLive } from "../lib/live";
 import { go } from "../lib/route";
 import type { ModelInfo, Repo, Task } from "../lib/types";
 import { useData } from "../lib/useData";
+import { takeWorkDraft, WORK_DRAFT, type WorkDraft } from "../lib/workDraft";
+import { WorkComposer } from "../components/WorkComposer";
+import { ScrollGrip } from "../components/ScrollGrip";
 import { answerProposal, creditOf, focusConversation, STATE_LABEL, useVoice, type VoiceProposal } from "../lib/voice";
 import { MODELS, requestNewWork } from "./Work";
 
@@ -274,6 +277,16 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
   const [thinking, setThinking] = useState(false);
   const [slow, setSlow] = useState(false);
   const [text, setText] = useState("");
+  // 「作業を頼む」形（2026-12-07。「＋ 新しい作業」・Ctrl+N・「作業にする」から。lib/workDraft）
+  const [work, setWork] = useState<WorkDraft | null>(() => takeWorkDraft(id));
+  useEffect(() => {
+    const on = () => {
+      const d = takeWorkDraft(id);
+      if (d) setWork(d);
+    };
+    window.addEventListener(WORK_DRAFT, on);
+    return () => window.removeEventListener(WORK_DRAFT, on);
+  }, [id]);
   // 付けるファイル（文字のファイルだけ。2026-12-02 ユーザーの希望「ファイルを送る機能」）
   const [files, setFiles] = useState<Attached[]>([]);
   const [dragging, setDragging] = useState(false);
@@ -324,6 +337,8 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
   const localModels = (modelList.data?.models ?? []).filter((m) => m.caps.location === "local" && m.chat.ok);
   const [error, setError] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
+  // 会話の中身だけを流す欄（右のつまみが動かす。2026-12-07）
+  const scrollRef = useRef<HTMLDivElement>(null);
   const busy = streaming !== null;
   // 送ってから最初の言葉が来ないまま（調べている間は除く）6 秒たったら謝る
   const waiting = streaming === "" && !searching;
@@ -539,7 +554,9 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
           </ul>
         </nav>
       )}
-      <div className="thread-scroll">
+      {/* 送る欄は下に止めておき、会話の中身だけを流す。右につまみ（2026-12-07 ユーザーの希望「ChatGPT や Grok みたいに」） */}
+      <div className="thread-scroll-wrap">
+      <div className="thread-scroll" ref={scrollRef}>
       <ol className="messages" aria-live="polite">
         {messages.map((m) => (
           <li key={m.id} className={`msg msg-${m.role}${m.status === "error" ? " msg-error" : ""}`}>
@@ -685,6 +702,22 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
         </p>
       )}
       </div>
+      <ScrollGrip target={scrollRef} />
+      </div>
+      {work ? (
+        <WorkComposer
+          key={`${work.goal}:${work.repoId ?? ""}`}
+          draft={work}
+          conversationId={id}
+          onCancel={() => setWork(null)}
+          onDone={(c) => {
+            setWork(null);
+            conversationsChanged();
+            if (id) detail.reload();
+            else onStarted(c);
+          }}
+        />
+      ) : (
       <form
         className={`composer${dragging ? " dragging" : ""}`}
         onSubmit={send}
@@ -818,6 +851,7 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
           )}
         </div>
       </form>
+      )}
       {voiceOn && !live.vega && <p className="credit sub">声：{creditOf(voiceStatus.data)}</p>}
     </div>
   );

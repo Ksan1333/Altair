@@ -1554,7 +1554,18 @@ button.link {
   flex-direction: column;
   min-height: 0;
 }
+/* 会話の列は画面の下まで伸ばす（会話が空・短くても、送る欄は画面の下に止める。2026-12-07 ユーザーの希望「テキストボックスを固定で最下層に」） */
+.chat-page:not(.chat-split) > .chat-main {
+  flex: 1;
+}
 .chat-page .thread {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.thread-scroll-wrap {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -1564,6 +1575,61 @@ button.link {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* ふつうのスクロールバーは隠し、右のつまみ（.grip）で見せる。つまみの分だけ右を空ける */
+  scrollbar-width: none;
+  padding-right: var(--space-4);
+}
+/* 会話の送る欄の「作業を頼む」形（2026-12-07）：上にリポジトリを選ぶ行 */
+.work-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+.work-bar-title {
+  font-weight: 700;
+}
+.work-repo {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.work-repo select {
+  min-width: 220px;
+  max-width: 100%;
+}
+/* 会話の右のつまみ（2026-12-07）。溝は見せず、丸いつまみだけ。乗せる・つかむと太く濃くなる */
+.grip {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 14px;
+  cursor: pointer;
+  touch-action: none;
+}
+.grip-thumb {
+  position: absolute;
+  right: 4px;
+  width: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text) 30%, transparent);
+  cursor: grab;
+  transition: width var(--dur-toast) ease, right var(--dur-toast) ease, background-color var(--dur-toast) ease;
+}
+.grip:hover .grip-thumb,
+.grip.dragging .grip-thumb {
+  right: 3px;
+  width: 8px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 50%, transparent);
+}
+.grip.dragging .grip-thumb {
+  cursor: grabbing;
+}
+/* Vega は指でつかめるよう、つかめる幅を広く（見えるつまみは同じ細さ） */
+.app.vega .grip {
+  width: 24px;
 }
 .composer textarea {
   width: 100%;
@@ -2276,36 +2342,44 @@ code.select {
 
 /* ---------- ブラックホール（サイドバーのいちばん下。Deneb への入口。2026-12-07） ---------- */
 .nav-deneb {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: 2px var(--space-1);
-  font-size: var(--text-caption);
-  color: var(--sub);
+  height: 36px;
+  padding: 0 var(--space-1);
+  font: inherit;
+  color: var(--text);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.nav-deneb:hover {
+  background: var(--line);
 }
 .nav-deneb .blackhole,
 .nav-deneb .blackhole canvas {
   width: 32px;
   height: 32px;
 }
+.nav-deneb:hover .blackhole canvas {
+  transform: scale(1.06);
+}
 .blackhole {
   flex: none;
+  display: block;
   width: 56px;
   height: 56px;
-  padding: 0;
-  border: 0;
   border-radius: 50%;
-  background: transparent;
-  cursor: pointer;
   animation: blackhole-appear 1.2s var(--ease-arrive) both;
 }
 .blackhole canvas {
   display: block;
   width: 56px;
   height: 56px;
-}
-.blackhole:hover canvas {
-  transform: scale(1.06);
 }
 @keyframes blackhole-appear {
   from {
@@ -3970,6 +4044,30 @@ details.more li + li {
   justify-content: space-between;
   height: 36px;
 }
+.side-head-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+/* 選んでいる画面（お知らせ・設定）のときは、アイコンの地を面の色に */
+.side-icon.on {
+  color: var(--text);
+  background: var(--surface);
+}
+/* お知らせのベルの、読んでいないものがあるときの点（Vega の下のタブの点と同じ 8px・差し色） */
+.side-bell {
+  position: relative;
+}
+.side-dot {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg);
+}
 .side-icon {
   width: 32px;
   height: 32px;
@@ -4053,7 +4151,8 @@ details.more li + li {
   font-weight: 400;
   color: var(--sub);
 }
-.side-scroll > .side-group:first-child {
+.side-scroll > .side-group:first-child,
+.side-scroll > section:first-child > .side-group {
   margin-top: var(--space-1);
 }
 .side-scroll ul {
@@ -4122,53 +4221,10 @@ details.more li + li {
 }
 .side-foot {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 2px;
   padding-top: var(--space-2);
   border-top: 1px solid var(--line);
-}
-.side-owner {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: 44px;
-  padding: var(--space-1);
-  font: inherit;
-  color: var(--text);
-  text-align: left;
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-control);
-  cursor: pointer;
-}
-.side-owner:hover,
-.side-owner.on {
-  background: var(--line);
-}
-.side-avatar {
-  flex: none;
-  width: 32px;
-  height: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  font-weight: 700;
-  color: var(--on-accent);
-  background: var(--accent);
-}
-.side-owner-name {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  line-height: 1.3;
-}
-.side-owner-sub {
-  font-size: var(--text-caption);
-  color: var(--sub);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 /* 閉じたとき（幅 56px）：アイコンだけ。名前・数は隠す（乗せると説明が出る） */
 .sidenav.collapsed {
@@ -4182,7 +4238,7 @@ details.more li + li {
 }
 .sidenav.collapsed .nav-item,
 .sidenav.collapsed .side-act,
-.sidenav.collapsed .side-owner {
+.sidenav.collapsed .nav-deneb {
   justify-content: center;
   width: 40px;
   padding: 0;
@@ -4196,8 +4252,14 @@ details.more li + li {
   align-items: center;
   width: 100%;
 }
+.sidenav.collapsed .side-head,
+.sidenav.collapsed .side-head-tools,
+.sidenav.collapsed .side-foot {
+  flex-direction: column;
+  height: auto;
+}
 .sidenav.collapsed .nav-deneb {
-  padding: 2px 0;
+  flex: none;
 }
 
 /* 道具の確認のスクリプトの中身（T5。2026-12-06）。長ければ枠の中だけで流す */

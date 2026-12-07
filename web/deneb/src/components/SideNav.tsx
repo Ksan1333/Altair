@@ -1,6 +1,6 @@
 // Deneb の左のサイドバー（2026-12-07。Altair のサイドバーと同じ形：ユーザーの希望「デネブのサイドバーも Altair と同じようにして」）。
 // 上から、サイドバーを閉じる・探す、「＋ 新しい会話」、画面の行（チャット・比較・メモリ・モデル・プリセット・ベンチ）、会話の一覧、
-// いちばん下に「Altair に戻る」と「設定」。閉じると幅 56px のアイコンの列になる（一覧は隠す）。
+// いちばん下に「Altair に戻る」の行と設定の歯車（2026-12-07 に Altair の Deneb の行と設定の歯車に合わせた）。閉じると幅 56px のアイコンの列になる（一覧は隠す）。
 import { useEffect, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./Icon";
 import type { ScreenId } from "./NavRail";
@@ -83,13 +83,12 @@ export function SideNav({
       <div className="ds-list">{MAIN.map(row)}</div>
       {collapsed ? <div className="ds-fill" /> : <div className="ds-convs">{children}</div>}
       <div className="ds-foot">
-        <button type="button" className="ds-item" title="Altair に戻る" onClick={() => window.location.assign("/")}>
-          <img src="/icons/altair-b.svg" width={16} height={16} alt="" className="ds-altair" />
+        <button type="button" className="ds-back" title="Altair に戻る" onClick={() => window.location.assign("/")}>
+          <img src="/icons/altair-b.svg" width={32} height={32} alt="" className="ds-altair" />
           <span className="ds-label">Altair に戻る</span>
         </button>
-        <button type="button" className={`ds-item${screen === "settings" ? " on" : ""}`} aria-current={screen === "settings" ? "page" : undefined} title="設定" onClick={() => onScreen("settings")}>
+        <button type="button" className={`ds-icon${screen === "settings" ? " on" : ""}`} aria-current={screen === "settings" ? "page" : undefined} aria-label="設定" title="設定" onClick={() => onScreen("settings")}>
           <Icon name="settings" />
-          <span className="ds-label">設定</span>
         </button>
       </div>
     </nav>

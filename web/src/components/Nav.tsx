@@ -1,11 +1,11 @@
 // ナビ。PC は左のサイドバー（幅 260px。閉じると 56px。Claude の Windows 版の形）、Vega は下の 5 つのタブ（design-system.md「PC と Vega で分けること」）。
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { HomeLook } from "../lib/api";
 import { go, routeHash, type NavKey, type Route } from "../lib/route";
+import { useData } from "../lib/useData";
 import { requestNewWork } from "../screens/Work";
 import { BlackHole } from "./BlackHole";
 import { Icon, type IconName } from "./Icon";
-import { Menu, useMenu } from "./Menu";
 import { SideList } from "./SideList";
 
 interface Item {
@@ -21,7 +21,8 @@ function homeItem(home: HomeLook): Item {
 
 // 2026-12-07：Claude の Windows 版の形にした（ユーザーの希望「サイドバーを Claude の画面にしてほしい」）。
 // 上から、サイドバーを閉じる・探す、「＋ 新しい会話」「＋ 新しい作業」、道具の行、会話と作業の題名の一覧（ピン止め・動いている作業・最近）、
-// いちばん下に Deneb のブラックホールと持ち主の行（押すと技術・お知らせ・設定のメニュー）。閉じると幅 56px のアイコンの列になる。
+// いちばん下に Deneb のブラックホールの行と設定の歯車。閉じると幅 56px のアイコンの列になる。
+// 同じ日：持ち主の行はやめて設定の歯車にし、お知らせは左上のベル（読んでいないものがあれば差し色の点）、技術は設定の中へ（ユーザーの希望）。
 const SIDE_KEY = "altair.side.collapsed";
 
 export function useSideCollapsed(): [boolean, (v: boolean) => void] {
@@ -41,11 +42,17 @@ export function SideNav({ current, home, waiting, route, collapsed, setCollapsed
     { key: "memory", label: "記憶", icon: "memory", route: { name: "memory" } },
   ];
   const [searching, setSearching] = useState(false);
-  const owner = useRef<HTMLButtonElement>(null);
-  const { menu, setMenu } = useMenu();
+  // 読んでいないお知らせの数（お知らせの画面を開くと既読になるので、画面が変わるたびに読み直す）
+  const notices = useData<{ unread: number }>("/api/notices", 60_000);
+  const reloadNotices = notices.reload;
+  useEffect(() => {
+    reloadNotices();
+  }, [route.name, reloadNotices]);
+  const unread = current === "notices" ? 0 : (notices.data?.unread ?? 0);
+  const bellLabel = unread > 0 ? `お知らせ（読んでいないもの ${unread} 件）` : "お知らせ";
   // 承認の行は承認の画面のときだけ選んだ形にする（作業の画面は一覧の行で分かる）
   const on = (it: Item) => (it.key === "work" ? route.name === "approvals" : current === it.key);
-  const footOn = current === "tech" || current === "notices" || current === "settings";
+  const setOn = current === "settings" || current === "tech";
   const link = (it: Item) => (
     <a key={it.key} href={routeHash(it.route)} className={`nav-item${on(it) ? " on" : ""}`} aria-current={on(it) ? "page" : undefined} title={collapsed ? it.label : undefined}>
       <Icon name={it.icon} />
@@ -53,20 +60,6 @@ export function SideNav({ current, home, waiting, route, collapsed, setCollapsed
       {it.key === "work" && waiting > 0 && <span className="nav-count" aria-label={`承認待ち ${waiting} 件`}>{waiting}</span>}
     </a>
   );
-  const openOwner = () => {
-    const r = owner.current?.getBoundingClientRect();
-    if (!r) return;
-    setMenu({
-      x: r.left + 8,
-      y: r.top - 4,
-      title: "持ち主",
-      items: [
-        { label: "技術", onSelect: () => go({ name: "tech" }) },
-        { label: "お知らせ", onSelect: () => go({ name: "notices" }) },
-        { label: "設定", onSelect: () => go({ name: "settings" }) },
-      ],
-    });
-  };
   const search = () => {
     setCollapsed(false);
     setSearching(true);
@@ -77,11 +70,17 @@ export function SideNav({ current, home, waiting, route, collapsed, setCollapsed
         <button type="button" className="side-icon" onClick={() => setCollapsed(!collapsed)} aria-label={collapsed ? "サイドバーを開く" : "サイドバーを閉じる"} title={collapsed ? "サイドバーを開く" : "サイドバーを閉じる"}>
           <Icon name="panel" />
         </button>
-        {!collapsed && (
-          <button type="button" className="side-icon" onClick={search} aria-label="会話と作業を探す（Ctrl+K）" title="会話と作業を探す（Ctrl+K）">
-            <Icon name="search" />
-          </button>
-        )}
+        <div className="side-head-tools">
+          <a href={routeHash({ name: "notices" })} className={`side-icon side-bell${current === "notices" ? " on" : ""}`} aria-current={current === "notices" ? "page" : undefined} aria-label={bellLabel} title={bellLabel}>
+            <Icon name="bell" />
+            {unread > 0 && <span className="side-dot" aria-hidden="true" />}
+          </a>
+          {!collapsed && (
+            <button type="button" className="side-icon" onClick={search} aria-label="会話と作業を探す（Ctrl+K）" title="会話と作業を探す（Ctrl+K）">
+              <Icon name="search" />
+            </button>
+          )}
+        </div>
       </div>
       <div className="side-acts">
         <button type="button" className="side-act" onClick={() => go({ name: "chat" })} title="新しい会話">
@@ -100,22 +99,12 @@ export function SideNav({ current, home, waiting, route, collapsed, setCollapsed
       <div className="nav-list">{items.map(link)}</div>
       {collapsed ? <div className="side-fill" /> : <SideList route={route} searching={searching} onSearchEnd={() => setSearching(false)} onSearch={search} />}
       <div className="side-foot">
-        {/* いちばん下のブラックホールから Deneb（完全ローカルの会話）へ（2026-12-07） */}
-        <div className="nav-deneb">
-          <BlackHole />
-          <span className="nav-label">Deneb</span>
-        </div>
-        <button ref={owner} type="button" className={`side-owner${footOn ? " on" : ""}`} onClick={openOwner} aria-haspopup="menu" title="技術・お知らせ・設定">
-          <span className="side-avatar" aria-hidden="true">
-            持
-          </span>
-          <span className="nav-label side-owner-name">
-            持ち主
-            <span className="side-owner-sub">技術・お知らせ・設定</span>
-          </span>
-        </button>
+        {/* いちばん下のブラックホールの行から Deneb（完全ローカルの会話）へ（2026-12-07。行のどこを押しても開く）。右に設定の歯車 */}
+        <BlackHole />
+        <a href={routeHash({ name: "settings" })} className={`side-icon side-settings${setOn ? " on" : ""}`} aria-current={setOn ? "page" : undefined} aria-label="設定" title="設定">
+          <Icon name="settings" />
+        </a>
       </div>
-      <Menu menu={menu} onClose={() => setMenu(null)} sheet={false} />
     </nav>
   );
 }

@@ -3170,7 +3170,7 @@ summary.step-head {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  width: var(--sidebar-width, 272px);
+  width: var(--sidebar-width, 260px);
   max-width: calc(100vw - 420px);
   min-width: 0;
   padding: 4px 8px 8px;
@@ -3215,7 +3215,7 @@ summary.step-head {
   gap: 12px;
   width: 100%;
   height: 32px;
-  padding: 0 8px;
+  padding: 0 12px;
   font: inherit;
   color: var(--text);
   text-align: left;
@@ -3226,6 +3226,7 @@ summary.step-head {
 }
 .ds-act {
   height: 36px;
+  padding: 0 8px;
   margin-bottom: 4px;
 }
 .ds-act:hover,
@@ -3240,8 +3241,8 @@ summary.step-head {
   content: "";
   position: absolute;
   left: 0;
-  top: 9px;
-  bottom: 9px;
+  top: 10px;
+  bottom: 10px;
   width: 3px;
   border-radius: 2px;
   background: var(--accent);
@@ -3258,8 +3259,35 @@ summary.step-head {
   background: var(--accent);
   font-size: 12px;
 }
+/* いちばん下：「Altair に戻る」の行（Altair の Deneb の行と同じ 36px・32px の印。行のどこを押しても戻る）と設定の歯車 */
+.ds-back {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 36px;
+  padding: 0 4px;
+  font: inherit;
+  color: var(--text);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r);
+  cursor: pointer;
+}
+.ds-back:hover {
+  background: var(--tint);
+}
 .ds-altair {
-  border-radius: 4px;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+}
+.ds-icon.on {
+  color: var(--text);
+  background: var(--surface);
 }
 .ds-list,
 .ds-foot {
@@ -3269,6 +3297,8 @@ summary.step-head {
   width: 100%;
 }
 .ds-foot {
+  flex-direction: row;
+  align-items: center;
   padding-top: 8px;
   border-top: 1px solid var(--line);
 }
@@ -3297,6 +3327,46 @@ summary.step-head {
 .dside.collapsed .ds-list,
 .dside.collapsed .ds-foot {
   align-items: center;
+}
+.dside.collapsed .ds-head,
+.dside.collapsed .ds-foot {
+  flex-direction: column;
+  height: auto;
+}
+.dside.collapsed .ds-back {
+  flex: none;
+  justify-content: center;
+  width: 40px;
+  padding: 0;
+}
+/* サイドバーの中の会話の行は Altair の一覧と同じ：題名を 1 行・高さ 32px、見出しは 13px の細字（2026-12-07 ユーザーの希望「Deneb を Altair に寄せて」） */
+.sidebar.embedded .conv-list {
+  gap: 0;
+}
+.sidebar.embedded .conv-group {
+  gap: 0;
+}
+.sidebar.embedded .conv-group-title {
+  margin: 12px 0 4px;
+  padding: 0 8px;
+  font-weight: 400;
+}
+.sidebar.embedded .conv-group:first-child .conv-group-title {
+  margin-top: 4px;
+}
+/* 探した結果（抜き出しの 2 行目）とゴミ箱（残りの日数）は 2 行のまま */
+.sidebar.embedded .conv-row:not(.trash) .conv-item:not(:has(.conv-snippet)) {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 8px;
+}
+.sidebar.embedded .conv-title {
+  flex: 1;
+  min-width: 0;
+}
+.sidebar.embedded .conv-row:not(.trash) .conv-meta {
+  display: none;
 }
 /* サイドバーの中の会話の一覧：枠と余白はサイドバーが持つ */
 .sidebar.embedded {

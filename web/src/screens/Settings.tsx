@@ -1,6 +1,6 @@
 // 設定：見た目・声・端末と Vega・リポジトリ・エージェントを 1 ページに並べ、上の項目の名前で飛ぶ
 // （2026-12-02 ユーザーの希望「設定が見にくい。1 ページにまとめるとか」）。項目ごとに枠で囲む（同じ日「どの設定か分かりにくい」）。
-// 知らせは別の画面（#/notices。ナビの設定の上）。Vega では声の項目を出さない（Vega の押して話すはやめた）。ペアリングの番号・tailscale serve・リポジトリの登録は PC の窓だけ。
+// 知らせは別の画面（#/notices。PC はサイドバーの左上のベルから）。Vega では声の項目を出さない（Vega の押して話すはやめた）。ペアリングの番号・tailscale serve・リポジトリの登録は PC の窓だけ。
 import { useEffect, useRef, useState, type ComponentType, type FormEvent } from "react";
 import { KeysSettings } from "../components/BlackHole";
 import { useToast } from "../components/Toast";
@@ -19,10 +19,12 @@ const SECTIONS: { key: SettingsSection; label: string }[] = [
   { key: "look", label: "見た目" },
   { key: "voice", label: "声" },
   { key: "devices", label: "端末と Vega" },
+  { key: "repos", label: "リポジトリ" },
   { key: "agent", label: "エージェント" },
   { key: "models", label: "モデル" },
   { key: "tools", label: "道具" },
   { key: "keys", label: "鍵の置き場" },
+  { key: "tech", label: "技術" },
 ];
 
 const BODIES: Record<SettingsSection, ComponentType> = {
@@ -33,6 +35,8 @@ const BODIES: Record<SettingsSection, ComponentType> = {
   models: ModelSettings,
   tools: ToolsSettings,
   keys: KeysSettings,
+  tech: TechSettings,
+  repos: RepoSettings,
 };
 
 /** 項目の場所（ページの中の印） */
@@ -41,7 +45,7 @@ const anchor = (s: SettingsSection) => `set-${s}`;
 export function Settings({ section }: { section?: SettingsSection }) {
   const live = useLive();
   // 鍵の置き場は PC の窓だけ（鍵を入れられるのは持ち主の窓から）
-  const sections = live.vega ? SECTIONS.filter((s) => s.key !== "voice" && s.key !== "keys") : SECTIONS;
+  const sections = live.vega ? SECTIONS.filter((s) => s.key !== "voice" && s.key !== "keys" && s.key !== "repos") : SECTIONS;
   const [current, setCurrent] = useState<SettingsSection>(section ?? "look");
   const jump = (s: SettingsSection) => document.getElementById(anchor(s))?.scrollIntoView({ block: "start", behavior: "smooth" });
 
@@ -123,6 +127,25 @@ export function Settings({ section }: { section?: SettingsSection }) {
       })}
       </div>
     </div>
+  );
+}
+
+// リポジトリの登録と変更（PC の窓だけ）。2026-12-02 に作業の画面の下へ移したが、2026-12-07 に PC の作業の一覧の画面をやめたので設定に戻した
+function RepoSettings() {
+  return <RepoManager />;
+}
+
+// ---------- 技術 ----------
+// 2026-12-07：サイドバーの持ち主のメニューをやめたので、技術の画面へはここから行く（ユーザーの希望「技術は設定のどこかに」）
+
+function TechSettings() {
+  return (
+    <section className="section">
+      <p className="sub">Altair がどんな仕組みで動いているか（この PC の中で動くもの・外へ出るもの・声・モデルの流れ）を図と文で見られます。</p>
+      <a className="btn" href={routeHash({ name: "tech" })}>
+        技術の画面を開く
+      </a>
+    </section>
   );
 }
 
@@ -432,7 +455,7 @@ const DESTINATIONS: { v: Repo["destination"]; label: string; note: string }[] = 
   { v: "open", label: "制限なし", note: "DeepSeek・Kimi にも送ります（自分の公開・個人のアプリ）" },
 ];
 
-/** 登録したリポジトリと、登録・変更（2026-12-02 から作業の画面の下の「登録・変更」で開く） */
+/** 登録したリポジトリと、登録・変更（2026-12-07 から設定の「リポジトリ」。その前は作業の画面の下の「登録・変更」） */
 export function RepoManager({ onChanged }: { onChanged?: () => void }) {
   const live = useLive();
   const toast = useToast();
