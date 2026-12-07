@@ -329,7 +329,7 @@ async fn reply_full(
         system.push_str(crate::apps::SYSTEM_LINE);
         system.push('\n');
         // 確認つきの道具を、モデルが文で「しますか？」と聞き返して呼ばないことがあった（2026-12-07。Kurashi の体重）
-        system.push_str("- 確認が要る道具（記録する・開く・覚える・スクリプトなど）は、頼まれたら文で「しますか？」と聞き返さず、すぐ道具を呼びます。実行してよいかの確認は Altair が画面と声で出します。");
+        system.push_str("- 確認が要る道具（記録する・開く・覚える・スクリプトなど）は、頼まれたら文で「しますか？」と聞き返さず、すぐ道具を呼びます。実行してよいかの確認は Altair が画面と声で出します。道具を呼んで結果が返る前に「記録しました」「受け付けました」「ボタンを押してください」とは言いません（呼んでいないなら、何もしていないと正直に言う）。");
     }
     if let Some(block) = crate::memory::system_block(&used) {
         system.push('\n');
@@ -649,7 +649,22 @@ fn add_reply(
     usd: Option<f64>,
     status: &str,
 ) -> crate::Result<Message> {
-    let (text, saved) = crate::artifact::store_reply(&app.store, conversation_id, text)?;
+    let (mut text, mut saved) = crate::artifact::store_reply(&app.store, conversation_id, text)?;
+    // 道具（chart）がこの返事のあいだに作った版で、まだ返事に結ばれていないもの：印が文になければ後ろに足す（2026-12-07）
+    let since = crate::now_ms() - 15 * 60_000;
+    for a in app.store.artifacts_in(conversation_id).unwrap_or_default() {
+        for v in app.store.artifact_versions(&a.id).unwrap_or_default() {
+            if v.message_id.is_some() || v.created_ms < since || saved.contains(&(a.id.clone(), v.version)) {
+                continue;
+            }
+            let m = crate::artifact::marker(&a.id, v.version);
+            if !text.contains(&m) {
+                text = format!("{}
+{m}", text.trim_end());
+            }
+            saved.push((a.id.clone(), v.version));
+        }
+    }
     let msg = app.store.add_message(
         conversation_id,
         "assistant",

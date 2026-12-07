@@ -9,6 +9,7 @@ use crate::server::Shared;
 use serde_json::Value;
 
 pub mod basho;
+pub mod chart;
 pub mod kurashi;
 pub mod pcapps;
 pub mod reviewinsight;

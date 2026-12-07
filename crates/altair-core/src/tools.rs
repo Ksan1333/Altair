@@ -180,6 +180,17 @@ pub fn catalog() -> Vec<ToolDef> {
             spec,
         });
     }
+    // 数字をグラフのアーティファクトにする（2026-12-07）。外へは何も出さない
+    out.push(ToolDef {
+        name: crate::links::chart::NAME,
+        summary: "数字をグラフにして会話に置く",
+        outbound: false,
+        confirm: false,
+        no_research: true,
+        no_local_model: false,
+        needs_search_key: false,
+        spec: crate::links::chart::spec(),
+    });
     // 作業の道具（work::assist）は、まとめて作った仕様から名前で選ぶ
     let assist = crate::work::assist::tool_specs();
     for (name, summary) in [
@@ -549,6 +560,13 @@ async fn execute(
             let id = v["id"].as_str().unwrap_or_default().trim();
             crate::ksanhub::status(&crate::home::ksan_home(&home), id).to_string()
         }
+        crate::links::chart::NAME => match crate::links::chart::build(&v) {
+            Ok((title, html)) => match app.store.save_artifact(conversation_id, &title, "html", &html, true) {
+                Ok((a, ver)) => json!({ "artifact": crate::artifact::marker(&a.id, ver), "note": "この印を返事の文にそのまま 1 行で書くと、グラフが出ます" }).to_string(),
+                Err(e) => json!({ "error": e.to_string() }).to_string(),
+            },
+            Err(e) => json!({ "error": e }).to_string(),
+        },
         APP_BACKUP => {
             let id = v["id"].as_str().unwrap_or_default().trim().to_string();
             if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {

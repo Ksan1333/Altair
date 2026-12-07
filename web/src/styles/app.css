@@ -1733,6 +1733,11 @@ code.select {
 }
 
 /* ---------- 早見盤 ---------- */
+/* 早見盤のホームは早見盤だけを真ん中に（2026-12-07） */
+.sky-center {
+  display: flex;
+  justify-content: center;
+}
 .sky-dial {
   display: flex;
   flex-direction: column;

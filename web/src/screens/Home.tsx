@@ -6,7 +6,7 @@ import { TalkButton } from "../components/TalkButton";
 import { STATE_LABEL, useVoice } from "../lib/voice";
 import { WorkRows } from "./Work";
 import { SpendSummary } from "./Spend";
-import { clock, greeting, statusLabel, yen } from "../lib/format";
+import { clock, greeting, statusLabel } from "../lib/format";
 import { RUNNING, useLive, visibleApprovals, waitingCount, type Live } from "../lib/live";
 import { routeHash } from "../lib/route";
 import type { Spend } from "../lib/types";
@@ -265,9 +265,9 @@ function placeOthers(stars: Star[], nowHour: number, d: Dial, taken: Box[]) {
   return out;
 }
 
-/** PC の早見盤の大きさ：窓の幅に合わせて広げる（1280 幅で 552px、900px まで）。窓の高さからはみ出さない（2026-12-01 ユーザー希望） */
+/** PC の早見盤の大きさ：窓の幅に合わせて広げる（右の列をやめたので幅の 6 割まで。900px まで）。窓の高さからはみ出さない（2026-12-01 ユーザー希望） */
 export function dialSize(w: number, h: number): number {
-  return Math.round(Math.max(420, Math.min(900, w * 0.43, h - 220)));
+  return Math.round(Math.max(420, Math.min(900, w * 0.6, h - 220)));
 }
 
 function useWindowSize() {
@@ -492,7 +492,6 @@ function WakeRipple() {
 
 function SkyHome() {
   const live = useLive();
-  const spend = useData<Spend>("/api/spend", 30000);
   const now = Date.now();
   const waitIds = new Set(visibleApprovals(live).map((a) => a.taskId));
   const work = live.tasks.filter((t) => t.assignee === "altair" && RUNNING.includes(t.status));
@@ -533,7 +532,8 @@ function SkyHome() {
         </div>
         <HeadActions />
       </header>
-      <div className="sky-grid">
+      {/* 早見盤だけを真ん中に置く（右の列の承認・お知らせ・一覧・支出は 2026-12-07 にやめた。承認は上の帯、お知らせはサイドバーのベル） */}
+      <div className="sky-center">
         <div className="sky-dial">
           <div className="dial-wrap" ref={dialRef} data-voice={voice.state} style={{ width: size, height: size }}>
             <SkyDial stars={stars} done={done} now={now} size={size} motion={live.look.motion} />
@@ -547,34 +547,6 @@ function SkyHome() {
             <span className="lg-busy" aria-hidden="true" /> DeepSeek の混む時間帯（平日）　<span className="lg-open" aria-hidden="true" /> 順番待ち
           </p>
         </div>
-        <aside className="side">
-          <Approvals live={live} max={1} />
-          <RecentNotices max={3} />
-          <section className="section">
-            <h2>いまから明日の朝まで</h2>
-            {stars.length === 0 ? (
-              <p className="sub">動いている作業はありません。</p>
-            ) : (
-              <ul className="rows">
-                {stars.map((s) => (
-                  <li key={s.key} className="sky-row">
-                    <span className={`sky-mark ${s.kind}`} aria-hidden="true" />
-                    <span className="sub">{s.kind === "due" ? s.note : s.kind === "queued" && s.hour >= 0 ? s.note.replace("予約 ", "") : "いま"}</span>
-                    <a href={s.href}>
-                      <span>{s.name}</span>
-                      <span className={`sub${s.kind === "wait" ? " wait" : ""}`}>{s.kind === "due" ? "期限" : s.note}</span>
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-          {spend.data && (
-            <p>
-              {Number(spend.data.month.slice(5))} 月の支出は <b>{yen(spend.data.apiYen)}</b>（予算 {yen(spend.data.budget.monthlyYen)} の {Math.round((spend.data.usedRatio ?? 0) * 100)}%）
-            </p>
-          )}
-        </aside>
       </div>
     </div>
   );
