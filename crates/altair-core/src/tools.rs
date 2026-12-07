@@ -339,7 +339,7 @@ fn app_status_spec() -> Value {
 fn app_backup_spec() -> Value {
     json!({ "type": "function", "function": {
         "name": APP_BACKUP,
-        "description": "KsanHub で 1 つのアプリのバックアップを取る（持ち主の確認が要る。全部を一度には取らない）。id は apps の一覧の id。終わるまで数分かかることがある。インストール・更新・アンインストール・AWS への配置は道具ではできないので、KsanHub を app_open で開いて持ち主に頼む。",
+        "description": "KsanHub で 1 つのアプリのバックアップを取る（持ち主の確認が要る。全部を一度には取らない）。id は apps の一覧の id。終わるまで数分かかることがある。入れる・更新するは app_install を使う。アンインストール・AWS への配置は道具ではできないので、KsanHub を app_open で開いて持ち主に頼む。",
         "parameters": { "type": "object", "properties": {
             "id": { "type": "string", "description": "apps の一覧の id" }
         }, "required": ["id"] }

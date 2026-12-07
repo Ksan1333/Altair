@@ -10,7 +10,9 @@ use serde_json::Value;
 
 pub mod basho;
 pub mod chart;
+pub mod extra;
 pub mod kurashi;
+pub mod notoha;
 pub mod pcapps;
 pub mod reviewinsight;
 
@@ -21,6 +23,8 @@ pub fn specs() -> Vec<(&'static str, &'static str, bool, Value)> {
     out.extend(reviewinsight::specs());
     out.extend(pcapps::specs());
     out.extend(basho::specs());
+    out.extend(notoha::specs());
+    out.extend(extra::specs());
     out
 }
 
@@ -29,6 +33,8 @@ pub fn confirm_summary(name: &str, v: &Value) -> Option<String> {
     kurashi::confirm_summary(name, v).or_else(|| reviewinsight::confirm_summary(name, v))
         .or_else(|| pcapps::confirm_summary(name, v))
         .or_else(|| basho::confirm_summary(name, v))
+        .or_else(|| notoha::confirm_summary(name, v))
+        .or_else(|| extra::confirm_summary(name, v))
 }
 
 /// 道具を動かす（確認は呼ぶ側で済ませる）。この組の道具でなければ None
@@ -45,7 +51,10 @@ pub async fn run(app: &Shared, name: &str, v: &Value) -> Option<Value> {
     if let Some(r) = basho::run(app, name, v).await {
         return Some(r);
     }
-    None
+    if let Some(r) = notoha::run(app, name, v).await {
+        return Some(r);
+    }
+    extra::run(app, name, v).await
 }
 
 /// 日本時間の今日から `back` 日前までの日付か確かめる（省くと今日）
@@ -66,6 +75,26 @@ pub fn recent_date(v: &Value, now_ms: i64, back: i64) -> Result<String, String> 
         return Err(format!("記録できるのは {back} 日前までです"));
     }
     Ok(date)
+}
+
+/// その名前の exe が起動しているか（Windows の tasklist で見る。分からなければ起動中とみなす）
+pub fn exe_running(exe: &str) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let exe = exe.to_ascii_lowercase();
+        std::process::Command::new("tasklist")
+            .args(["/FI", &format!("IMAGENAME eq {exe}"), "/NH"])
+            .creation_flags(0x0800_0000)
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_ascii_lowercase().contains(&exe))
+            .unwrap_or(true)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = exe;
+        false
+    }
 }
 
 /// YYYY-MM-DD の形か

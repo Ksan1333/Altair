@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 pub const MEDIASHELF: &str = "mediashelf_status";
 pub const INSTAVAULT: &str = "instavault_sync";
 pub const KILN: &str = "kiln_fire";
+pub const KILN_RESULTS: &str = "kiln_results";
 /// 一度に予約できる枚数の上限
 const KILN_MAX: i64 = 20;
 
@@ -55,6 +56,18 @@ pub fn specs() -> Vec<(&'static str, &'static str, bool, Value)> {
                 }, "required": ["prompt"] }
             } }),
         ),
+        (
+            KILN_RESULTS,
+            "Kiln の焼き上がり（最近の焼成・枚数・評価）を見る",
+            false,
+            json!({ "type": "function", "function": {
+                "name": KILN_RESULTS,
+                "description": "持ち主の Kiln の焼き上がりを見る。最近の焼成（プロンプト・目標の枚数・焼けた枚数・状態）、決めた日数の中の出来の内訳（fired＝合格・bisque＝素焼き・cracked＝割れ）、評価の高い画像のプロンプト、待っている予約の数が返る。kiln_fire で足したあとの「どうなった？」に使う。",
+                "parameters": { "type": "object", "properties": {
+                    "days": { "type": "integer", "description": "何日前から見るか（1〜30。省くと 1）" }
+                } }
+            } }),
+        ),
     ]
 }
 
@@ -71,7 +84,7 @@ pub fn confirm_summary(name: &str, v: &Value) -> Option<String> {
 }
 
 pub async fn run(app: &Shared, name: &str, v: &Value) -> Option<Value> {
-    if ![MEDIASHELF, INSTAVAULT, KILN].contains(&name) {
+    if ![MEDIASHELF, INSTAVAULT, KILN, KILN_RESULTS].contains(&name) {
         return None;
     }
     let Some(home) = app.home() else {
@@ -83,6 +96,7 @@ pub async fn run(app: &Shared, name: &str, v: &Value) -> Option<Value> {
     let out = tokio::task::spawn_blocking(move || match name.as_str() {
         MEDIASHELF => mediashelf(&ksan.join("MediaShelf").join("collect.db"), crate::now_ms()),
         INSTAVAULT => instavault(&home, &ksan.join("InstaVault").join("archive.sqlite3")),
+        KILN_RESULTS => kiln_results(&ksan.join("Kiln").join("kiln.db"), v["days"].as_i64().unwrap_or(1), crate::now_ms()),
         _ => kiln(&ksan.join("Kiln").join("kiln.db"), &v, crate::now_ms()),
     })
     .await
@@ -254,6 +268,45 @@ fn try_kiln(path: &Path, v: &Value, now_ms: i64) -> Result<Value, String> {
         "note": "Kiln が開いていれば 10 分以内に始まります。閉じていれば次に開いたときに始まります" }))
 }
 
+/// Kiln の焼き上がり（読み取り専用。時刻は秒）
+pub fn kiln_results(path: &Path, days: i64, now_ms: i64) -> Value {
+    let db = match open_ro(path, "Kiln") {
+        Ok(d) => d,
+        Err(e) => return e,
+    };
+    let days = days.clamp(1, 30);
+    let since = now_ms / 1000 - days * 86_400;
+    let at = |s: i64| jst(s * 1000);
+    let read = || -> rusqlite::Result<Value> {
+        let mut verdicts = serde_json::Map::new();
+        let mut st = db.prepare("SELECT verdict, COUNT(*) FROM images WHERE created_at >= ?1 GROUP BY verdict")?;
+        for r in st.query_map([since], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+            let (k, n) = r?;
+            verdicts.insert(k, json!(n));
+        }
+        let mut st = db.prepare("SELECT prompt, target, fired, status, created_at, finished_at FROM runs ORDER BY id DESC LIMIT 5")?;
+        let runs: Vec<Value> = st
+            .query_map([], |r| {
+                Ok(json!({
+                    "prompt": r.get::<_, String>(0)?.chars().take(160).collect::<String>(),
+                    "target": r.get::<_, i64>(1)?,
+                    "fired": r.get::<_, i64>(2)?,
+                    "status": r.get::<_, String>(3)?,
+                    "started": at(r.get::<_, i64>(4)?),
+                    "finished": r.get::<_, Option<i64>>(5)?.map(at),
+                }))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut st = db.prepare("SELECT positive, rating FROM images WHERE created_at >= ?1 AND rating > 0 ORDER BY rating DESC, id DESC LIMIT 5")?;
+        let best: Vec<Value> = st
+            .query_map([since], |r| Ok(json!({ "prompt": r.get::<_, String>(0)?.chars().take(160).collect::<String>(), "rating": r.get::<_, i64>(1)? })))?
+            .collect::<rusqlite::Result<_>>()?;
+        let waiting: i64 = db.query_row("SELECT COUNT(*) FROM queue WHERE status = 'pending'", [], |r| r.get(0)).unwrap_or(0);
+        Ok(json!({ "days": days, "verdicts": verdicts, "recentRuns": runs, "bestRated": best, "waitingInQueue": waiting }))
+    };
+    read().unwrap_or_else(|e| json!({ "error": format!("Kiln を読めません（{e}）") }))
+}
+
 type LastImage = (Option<String>, Option<i64>, Option<f64>, Option<String>, Option<String>, Option<i64>, Option<i64>, Option<String>, Option<String>);
 
 /// Kiln の焼成の頼み（Kiln の `RunRequest` の形。`rerun.rs` の `request_from_image` に合わせる）
@@ -332,6 +385,30 @@ mod tests {
         assert_eq!(r["doneToday"], false);
         assert_eq!(r["unreviewed"], 1);
         assert_eq!(r["newestUnreviewed"][0]["title"], "架空の動画");
+    }
+
+    #[test]
+    fn kiln_results_は最近の焼成と出来の内訳を返す() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("kiln.db");
+        let db = Connection::open(&p).unwrap();
+        db.execute_batch(
+            "CREATE TABLE runs(id INTEGER PRIMARY KEY, prompt TEXT NOT NULL, target INTEGER NOT NULL, max_attempts INTEGER NOT NULL, status TEXT NOT NULL,
+               fired INTEGER NOT NULL DEFAULT 0, cracked INTEGER NOT NULL DEFAULT 0, bisque INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, finished_at INTEGER);
+             CREATE TABLE images(id INTEGER PRIMARY KEY, run_id INTEGER, path TEXT, verdict TEXT NOT NULL, positive TEXT NOT NULL DEFAULT '', rating INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+             CREATE TABLE queue(id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT 'pending');
+             INSERT INTO runs VALUES (1, 'scenery, lake', 4, 12, 'done', 3, 1, 0, 1000, 2000);
+             INSERT INTO images VALUES (1, 1, 'a.png', 'fired', 'scenery, lake', 5, 1500), (2, 1, 'b.png', 'cracked', 'scenery, lake', 0, 1600), (3, 1, 'old.png', 'fired', 'x', 4, 10);
+             INSERT INTO queue(status) VALUES ('pending'), ('done');",
+        )
+        .unwrap();
+        let r = kiln_results(&p, 1, (86_400 + 1_000) * 1000);
+        assert_eq!(r["verdicts"]["fired"], 1, "{r}");
+        assert_eq!(r["verdicts"]["cracked"], 1);
+        assert_eq!(r["recentRuns"][0]["fired"], 3);
+        assert_eq!(r["bestRated"][0]["rating"], 5);
+        assert_eq!(r["bestRated"].as_array().unwrap().len(), 1);
+        assert_eq!(r["waitingInQueue"], 1);
     }
 
     #[test]

@@ -104,20 +104,7 @@ pub fn db_path(ksan_home: &Path) -> PathBuf {
 
 /// ReviewInsight の PC 版が起動しているか（Windows の tasklist で見る）
 fn running() -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new("tasklist")
-            .args(["/FI", &format!("IMAGENAME eq {EXE}"), "/NH"])
-            .creation_flags(0x0800_0000)
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).to_ascii_lowercase().contains(EXE))
-            .unwrap_or(true)
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
+    super::exe_running(EXE)
 }
 
 /// ReviewInsight の時刻の形（ローカル時刻の `YYYY-MM-DD HH:MM:SS`。日本時間として作る）
