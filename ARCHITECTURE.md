@@ -15,6 +15,7 @@
 | 起動の流れを追う | `src-tauri/src/lib.rs`（窓・トレイ・内蔵サーバーと中継の起動） |
 | API を足す・探す | `crates/altair-core/src/server/mod.rs` の `router`（約 100 の道）→ 同じフォルダーの話題ごとのファイル |
 | 作業（計画→実行→確認→取り込み） | `crates/altair-core/src/work.rs`（頼む・`system_text`）→ `work/flow.rs`（段階）→ `work/merge.rs`（rebase と push） |
+| 画面から作業を頼む | `web/src/screens/Work.tsx` の `requestNewWork`（下書きを置いて会話を開く。`lib/workDraft.ts`）→ `web/src/components/WorkComposer.tsx`（会話の送る欄の「作業を頼む」形。頼む先と頼むことだけ決め、有料なら確かめ、`/api/tasks` などで頼んで `/api/conversations/note` で会話に残す）。PC に作業の一覧の画面はない（サイドバーの一覧から開く） |
 | 作業に渡す指示・状況 | `work.rs` の `system_text` と `codemap.rs`（日付・最近のコミット・ARCHITECTURE.md・地図） |
 | OpenCode の起こし方・権限 | `crates/altair-core/src/opencode/`（`config.rs` が規則、`env.rs` が環境変数、`check.rs` が確認のコマンド） |
 | モデルへの中継・お金 | `crates/altair-core/src/relay/mod.rs`（鍵を付けて送り、数えて止める）、`pricing.rs`、`wallet.rs` |
