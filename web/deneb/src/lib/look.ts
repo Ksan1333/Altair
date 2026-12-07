@@ -1,4 +1,4 @@
-// 見た目（明るさ・会話の見た目・アイコン）。<html> の data-theme・data-layout・data-icon に置き、theme.css の変数を切り替える。
+// 見た目（明るさ・会話の見た目・アイコン）。<html> の data-theme・data-palette・data-layout・data-icon に置き、theme.css の変数を切り替える。
 // 正は DB の設定。起動してすぐの画面（ロック画面など、設定を読む前）も同じ見た目で出せるよう、localStorage にも写しておく。
 import { useSyncExternalStore } from "react";
 import type { AppIcon, Layout, Settings, Theme } from "./api";
@@ -12,7 +12,7 @@ export interface Look {
 const KEY = "deneb.look";
 export const DEFAULT_LOOK: Look = { theme: "system", layout: "sky", icon: "b" };
 
-const THEMES: Theme[] = ["system", "dark", "light"];
+const THEMES: Theme[] = ["system", "dark", "light", "chart", "blueprint"];
 const LAYOUTS: Layout[] = ["sky", "simple"];
 const ICONS: AppIcon[] = ["b", "a", "c"];
 
@@ -48,7 +48,9 @@ export function systemDark(): boolean {
 export function applyLook(next: Look = current) {
   current = next;
   const root = document.documentElement;
-  root.dataset.theme = next.theme === "dark" || (next.theme === "system" && systemDark()) ? "dark" : "light";
+  root.dataset.theme = next.theme === "dark" || next.theme === "blueprint" || (next.theme === "system" && systemDark()) ? "dark" : "light";
+  // 色の組（theme.css の data-palette）。昼の星図は明るい、青焼きは暗い表示の決まりに乗せる
+  root.dataset.palette = next.theme === "chart" || next.theme === "blueprint" ? next.theme : "sky";
   root.dataset.layout = next.layout;
   root.dataset.icon = next.icon;
   try {

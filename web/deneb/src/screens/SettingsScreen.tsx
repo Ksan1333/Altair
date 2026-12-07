@@ -247,12 +247,14 @@ function LookSection({ settings, commit }: { settings: Settings; commit: (patch:
     { value: "system", label: `Windows に合わせる（今は${systemDark() ? "暗い" : "明るい"}）` },
     { value: "dark", label: "暗い" },
     { value: "light", label: "明るい" },
+    { value: "chart", label: "昼の星図（白に近い地。星図の帯も明るい）" },
+    { value: "blueprint", label: "青焼きの星図（青焼きの地に白い線と黄色）" },
   ];
   return (
     <Section title="見た目">
       <div className="look-grid">
-        <div className="look-block" role="radiogroup" aria-label="明るさ">
-          <h3 className="look-title">明るさ</h3>
+        <div className="look-block" role="radiogroup" aria-label="色">
+          <h3 className="look-title">色</h3>
           {brightness.map((o) => (
             <label key={o.value} className="radio-row">
               <input type="radio" name="deneb-theme" checked={settings.theme === o.value} onChange={() => commit({ theme: o.value })} />

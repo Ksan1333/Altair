@@ -3865,3 +3865,29 @@ details.more li + li {
   border-radius: var(--radius-surface);
   background: var(--surface);
 }
+
+/* ---------- 色の組：昼の星図・青焼きの星図（2026-12-07。tokens.css の data-palette） ----------
+   背景の宇宙は出さず、地を 1 色で塗る。青焼きだけ、地に 32px の方眼を引く */
+[data-palette="chart"] .cosmos,
+[data-palette="blueprint"] .cosmos {
+  display: none;
+}
+[data-palette="blueprint"] body {
+  background-image: linear-gradient(var(--grid-line) 1px, transparent 1px), linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+/* 昼の星図では、昼の空のための文字の面（影の広がり）を消す */
+[data-palette="chart"] .page-head,
+[data-palette="chart"] .group-title,
+[data-palette="chart"] .tabs-inline,
+[data-palette="chart"] .section,
+[data-palette="chart"] .chat-list,
+[data-palette="chart"] .thread-scroll,
+[data-palette="chart"] .artifact-strip,
+[data-palette="chart"] .repo-dock,
+[data-palette="chart"] .legend,
+[data-palette="chart"] .voice-line,
+[data-palette="chart"] .crumbs,
+[data-palette="chart"] .more-waiting {
+  box-shadow: none;
+}

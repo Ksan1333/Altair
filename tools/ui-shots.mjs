@@ -172,6 +172,14 @@ shots.push({ name: "pc-settings-look-end", vega: false, size: PC, look: { home: 
 shots.push({ name: "pc-settings-agent-end", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/settings/agent", end: true });
 // 設定の画面のブラックホールを押して、向こうの宇宙を開いたところ（明るい表示でも暗い宇宙）
 shots.push({ name: "pc-settings-look-light", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/settings/look" });
+// 色の組：昼の星図（chart）と青焼きの星図（blueprint）。2026-12-07 に足した
+for (const theme of ["chart", "blueprint"]) {
+  for (const [s, hash] of [["home", "#/"], ["chat", "#/chat-detail"], ["work", "#/work-detail"], ["approvals", "#/approvals"], ["look", "#/settings/look"], ["deneb", "deneb/"]]) {
+    // Deneb の色は Deneb の設定（別に持つ）なので、撮るときは属性を直に当てる
+    const eval_ = s === "deneb" ? `document.documentElement.dataset.theme = "${theme === "chart" ? "light" : "dark"}"; document.documentElement.dataset.palette = "${theme}";` : undefined;
+    shots.push({ name: `pc-${theme}-${s}`, vega: false, size: PC, look: { home: "sky", icon: "B", theme }, hash, wait: 1200, eval: eval_ });
+  }
+}
 // サイドバーを閉じた形（56px のアイコンの列）・持ち主のメニュー（2026-12-07。Claude の Windows 版の形）
 shots.push({ name: "pc-side-collapsed", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/", eval: "document.querySelector('.side-head .side-icon')?.click()", wait: 500 });
 // サイドバーの上のお知らせのベル（読んでいないものがあれば点）と、下の Deneb の行・設定の歯車（2026-12-07）

@@ -27,7 +27,8 @@ pub enum AppIcon {
     C,
 }
 
-/// 明るさ。system は「Windows に合わせる」（Vega は「端末に合わせる」）
+/// 明るさと色の組。system は「Windows に合わせる」（Vega は「端末に合わせる」）。
+/// Chart（昼の星図。明るい）と Blueprint（青焼きの星図。暗い）は 2026-12-07 に足した（tokens.css の data-palette）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Theme {
@@ -35,6 +36,19 @@ pub enum Theme {
     System,
     Dark,
     Light,
+    Chart,
+    Blueprint,
+}
+
+impl Theme {
+    /// 明るさを決めている色なら、暗いか（System は Windows に従うので None）
+    pub fn fixed_dark(self) -> Option<bool> {
+        match self {
+            Theme::System => None,
+            Theme::Dark | Theme::Blueprint => Some(true),
+            Theme::Light | Theme::Chart => Some(false),
+        }
+    }
 }
 
 /// 見た目の設定。PC と Vega で 1 つ（どちらで変えても両方に効く）

@@ -1,22 +1,18 @@
 //! 窓の明るさとタイトルバーの色を、見た目の設定に合わせる（仕様書 10 章。Windows 11 の DWMWA_CAPTION_COLOR。
 //! Windows 10 では効かず、既定の色のまま）。色の値は altair_core::look（tokens.css と突き合わせてある）。
 
-use altair_core::look::caption_colors;
-use altair_core::settings::{Look, Theme};
+use altair_core::look::window_colors;
+use altair_core::settings::Look;
 
 pub fn apply(w: &tauri::WebviewWindow, look: &Look) {
     // 「Windows に合わせる」は窓の明るさを決めない（画面の prefers-color-scheme も Windows に従う）
-    let _ = w.set_theme(match look.theme {
-        Theme::Dark => Some(tauri::Theme::Dark),
-        Theme::Light => Some(tauri::Theme::Light),
-        Theme::System => None,
+    let _ = w.set_theme(match look.theme.fixed_dark() {
+        Some(true) => Some(tauri::Theme::Dark),
+        Some(false) => Some(tauri::Theme::Light),
+        None => None,
     });
-    let dark = match look.theme {
-        Theme::Dark => true,
-        Theme::Light => false,
-        Theme::System => w.theme().map_or(true, |t| t == tauri::Theme::Dark),
-    };
-    let (caption, text) = caption_colors(dark, look.home);
+    let system_dark = w.theme().map_or(true, |t| t == tauri::Theme::Dark);
+    let (caption, text) = window_colors(look.theme, system_dark, look.home);
     set_caption_colors(w, caption, text);
 }
 

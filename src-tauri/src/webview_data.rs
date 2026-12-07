@@ -2,7 +2,7 @@
 //! 窓は内蔵サーバーの画面を開き、ポートは設定で変わるので、tauri.conf.json には書かずに MediaRelay と同じくコードで作る。
 
 use altair_core::pc_window;
-use altair_core::settings::{Look, Theme};
+use altair_core::settings::Look;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
@@ -24,8 +24,8 @@ pub fn create_main(
     let url: tauri::Url = format!("{}/", pc_window::origin(port))
         .parse()
         .expect("正しい URL");
-    let dark = !matches!(look.theme, Theme::Light);
-    let (bg, _) = altair_core::look::caption_colors(dark, look.home);
+    // 「合わせる」のときは、起動の一瞬だけ暗い地で出す（今まで通り）
+    let (bg, _) = altair_core::look::window_colors(look.theme, true, look.home);
     WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(url))
         .title("Altair")
         .inner_size(1280.0, 800.0)

@@ -4,7 +4,8 @@ import { listen } from "@tauri-apps/api/event";
 
 export type EngineKind = "ollama" | "llamacpp";
 /** 明るさ。system は Windows の設定に合わせる */
-export type Theme = "light" | "dark" | "system";
+/** 明るさと色の組。chart（昼の星図）と blueprint（青焼きの星図）は 2026-12-07 に足した */
+export type Theme = "light" | "dark" | "system" | "chart" | "blueprint";
 /** 会話の見た目。sky は会話の星図（既定）、simple は会話の一覧と本文だけ */
 export type Layout = "sky" | "simple";
 /** アプリのアイコン。差し色もアイコンの星の色になる */

@@ -3,7 +3,8 @@
 
 export type HomeLook = "sky" | "simple";
 export type AppIcon = "B" | "A" | "C";
-export type ThemeSetting = "system" | "dark" | "light";
+/** 明るさと色の組。chart（昼の星図）と blueprint（青焼きの星図）は 2026-12-07 に足した */
+export type ThemeSetting = "system" | "dark" | "light" | "chart" | "blueprint";
 
 export interface Look {
   home: HomeLook;

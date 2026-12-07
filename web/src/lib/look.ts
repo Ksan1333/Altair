@@ -3,6 +3,7 @@
 //   data-theme   = "dark" | "light"（設定が「Windows／端末に合わせる」なら prefers-color-scheme から決める）
 //   data-surface = "altair"（2026-12-07 に Vega をやめたので、いつも PC の窓）
 //   data-icon    = "B" | "A" | "C"
+//   data-palette = "sky"（今の夜空・昼の空） | "chart"（昼の星図。明るい） | "blueprint"（青焼きの星図。暗い）
 // 正は設定。次に開いたときに最初から同じ見た目で出せるよう、localStorage にも写す。
 import type { AppIcon, HomeLook, Look, ThemeSetting } from "./api";
 
@@ -10,7 +11,7 @@ export const DEFAULT_LOOK: Look = { home: "sky", icon: "B", theme: "dark", motio
 const KEY = "altair.look";
 const HOMES: HomeLook[] = ["sky", "simple"];
 const ICONS: AppIcon[] = ["B", "A", "C"];
-const THEMES: ThemeSetting[] = ["system", "dark", "light"];
+const THEMES: ThemeSetting[] = ["system", "dark", "light", "chart", "blueprint"];
 
 /** 写しが壊れていても、知らない値は既定に戻して読む */
 export function parseLook(raw: unknown): Look {
@@ -27,7 +28,14 @@ export function parseLook(raw: unknown): Look {
 
 export function resolveTheme(theme: ThemeSetting, systemDark: boolean): "dark" | "light" {
   if (theme === "system") return systemDark ? "dark" : "light";
+  if (theme === "chart") return "light";
+  if (theme === "blueprint") return "dark";
   return theme;
+}
+
+/** 色の組（tokens.css の data-palette）。「暗い」「明るい」「合わせる」は今の夜空・昼の空 */
+export function resolvePalette(theme: ThemeSetting): "sky" | "chart" | "blueprint" {
+  return theme === "chart" || theme === "blueprint" ? theme : "sky";
 }
 
 export function lookAttributes(look: Look, systemDark: boolean): Record<string, string> {
@@ -36,6 +44,7 @@ export function lookAttributes(look: Look, systemDark: boolean): Record<string, 
     "data-theme": resolveTheme(look.theme, systemDark),
     "data-surface": "altair",
     "data-icon": look.icon,
+    "data-palette": resolvePalette(look.theme),
   };
 }
 

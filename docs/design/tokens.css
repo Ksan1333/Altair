@@ -2,11 +2,12 @@
  * Altair・Vega の色と形の決まり（CSS 変数）。値は design-system.md と同じ。
  * 画面ではこの変数だけを使い、色コードを直接書かない。web/src に写して使う。
  *
- * <html> に 4 つの属性を付けて切り替える：
+ * <html> に 5 つの属性を付けて切り替える：
  *   data-style   = "sky"（早見盤・既定） | "simple"（シンプル）
  *   data-theme   = "dark" | "light"（設定が「Windows／端末に合わせる」なら prefers-color-scheme から決める）
  *   data-surface = "altair"（PC の窓） | "vega"（スマホ）
  *   data-icon    = "B"（既定） | "A" | "C"
+ *   data-palette = "sky"（今の夜空・昼の空。既定） | "chart"（昼の星図） | "blueprint"（青焼きの星図）
  */
 
 :root {
@@ -199,6 +200,77 @@
 }
 /* 早見盤の円盤の上（いつも暗い）で使う差し色 */
 [data-style="sky"] { --accent-disc: var(--accent-on-dark); }
+
+/* ---------- 色の組（2026-12-07 ユーザーの希望「今のと②③を切り替えられるように」） ----------
+   data-palette = "sky"（今の夜空・昼の空。上の値のまま） | "chart"（② 昼の星図） | "blueprint"（③ 青焼きの星図）。
+   chart は data-theme="light"、blueprint は data-theme="dark" と一緒に付く（明るさで分けた決まりはそのまま効く）。
+   どちらも背景の宇宙（.cosmos）は出さず、地を 1 色で塗る。早見盤の円盤も地に合わせ、いつも暗い円盤にはしない */
+[data-palette="chart"][data-theme] {
+  --bg: #F5F7FB;
+  --surface: #FFFFFF;
+  --line: #DCE1EA;
+  --border: #848EA2;
+  --text: #141B2D;
+  --sub: #4D5669;
+  --good: #1E7A4B;
+  --bad: #B3261E;
+  --on-accent: #FFFFFF;
+  --code-bg: #F5F7FB;
+  --diff-add: #E3F3E8;
+  --diff-del: #FBE6E4;
+  --menu-border: #D5DBE5;
+  --shadow-float: 0 8px 24px rgba(13, 19, 34, 0.16);
+  --disc: #FFFFFF;
+  --disc-text: #141B2D;
+  --disc-sub: #4D5669;
+  --disc-line: #DCE1EA;
+  --disc-star: #C3CAD8;
+  --busy: #848EA2;
+  --on-disc-accent: #FFFFFF;
+  --dial-ring: #EBEFF5;
+  --dial-disc: #FFFFFF;
+  --dial-line: #848EA2;
+  --dial-zenith: #FFFFFF;
+  --dial-horizon: #FFFFFF;
+  --accent-disc: var(--accent-on-light);
+  /* 昼の空のための文字の面は、地と同じ色にして見えなくする */
+  --sky-panel: #F5F7FB;
+}
+/* 青焼き：天体写真の青焼き（シアノタイプ）の地に白い線。差し色はアイコンによらず、自作アプリ共通の黄色 */
+[data-palette="blueprint"][data-theme] {
+  --bg: #1D4A86;
+  --surface: #24569A;
+  --line: #3C6CAE;
+  --border: #8FB0DA;
+  --text: #F4F8FD;
+  --sub: #C9D8EE;
+  --good: #9BE3B5;
+  --bad: #FFC7BF;
+  --on-accent: #1D2A44;
+  --code-bg: #183E72;
+  --diff-add: #1E5B63;
+  --diff-del: #5A3A6A;
+  --menu-border: #8FB0DA;
+  --shadow-float: none;
+  --disc: #183E72;
+  --disc-text: #F4F8FD;
+  --disc-sub: #C9D8EE;
+  --disc-line: #3C6CAE;
+  --disc-star: #5A86C2;
+  --busy: #8FB0DA;
+  --on-disc-accent: #1D2A44;
+  --dial-ring: #24569A;
+  --dial-disc: #183E72;
+  --dial-line: #8FB0DA;
+  --dial-zenith: #183E72;
+  --dial-horizon: #183E72;
+  --accent: #FAC775;
+  --accent-disc: #FAC775;
+  --accent-inverse: #1D4A86;
+  --star-altair: #FAC775;
+  /* 方眼の線（地に 7% の白） */
+  --grid-line: rgba(244, 248, 253, 0.07);
+}
 
 /* 短い知らせ（下に出るもの）は、文字の色を地に、地の色を文字にする */
 [data-theme] { --toast-bg: var(--text); --toast-text: var(--bg); }

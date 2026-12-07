@@ -17,6 +17,10 @@ pub enum Theme {
     Dark,
     #[default]
     System,
+    /// 昼の星図（明るい。2026-12-07 に Altair と一緒に足した）
+    Chart,
+    /// 青焼きの星図（暗い。2026-12-07）
+    Blueprint,
 }
 
 /// 会話の見た目（設定の「見た目」）。星図は会話の分岐を左の帯に星で描く。シンプルは会話の一覧と本文だけ
@@ -92,6 +96,8 @@ mod tests {
         let old = r#"{"engineKind":"ollama","engineUrl":"http://127.0.0.1:11434","theme":"dark","lastModel":"qwen3:8b"}"#;
         let s: Settings = serde_json::from_str(old).unwrap();
         assert_eq!((s.theme, s.layout, s.icon), (Theme::Dark, Layout::Sky, AppIcon::B));
+        let blue: Settings = serde_json::from_str(r#"{"theme":"blueprint"}"#).unwrap();
+        assert_eq!(blue.theme, Theme::Blueprint);
         assert_eq!(s.last_model, "qwen3:8b");
     }
 

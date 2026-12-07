@@ -185,10 +185,13 @@ function LookSettings() {
     { v: "A", label: "A　七夕の二つ星", note: "天の川をはさんで、金の彦星と青の織姫" },
     { v: "C", label: "C　星図", note: "明るい地に朱の星と星座の線" },
   ];
-  const themes: { v: ThemeSetting; label: string }[] = [
-    { v: "system", label: `${"Windows"}に合わせる（今は${dark ? "暗い" : "明るい"}）` },
-    { v: "dark", label: "暗い" },
-    { v: "light", label: "明るい" },
+  // 色：今の夜空・昼の空（明るさで切り替え）に、昼の星図と青焼きの星図を足した（2026-12-07 ユーザーの希望）
+  const themes: { v: ThemeSetting; label: string; note?: string }[] = [
+    { v: "system", label: `${"Windows"}に合わせる（今は${dark ? "夜空" : "昼の空"}）` },
+    { v: "dark", label: "夜空", note: "紺の地に背景の宇宙。夜に開いてもまぶしくない" },
+    { v: "light", label: "昼の空", note: "天球の中にいる昼の空と月" },
+    { v: "chart", label: "昼の星図", note: "白に近い地に紺の文字。背景の宇宙は出さない" },
+    { v: "blueprint", label: "青焼きの星図", note: "青焼きの地に白い線と方眼。差し色は自作アプリ共通の黄色" },
   ];
   return (
     <>
@@ -232,12 +235,15 @@ function LookSettings() {
         </div>
       </section>
       <section className="section" aria-labelledby="h-theme">
-        <h3 id="h-theme">明るさ</h3>
+        <h3 id="h-theme">色</h3>
         <div className="radios" role="radiogroup" aria-labelledby="h-theme">
           {themes.map((t) => (
             <label key={t.v} className="radio">
               <input type="radio" name="theme" checked={look.theme === t.v} onChange={() => save({ ...look, theme: t.v })} />
-              {t.label}
+              <span>
+                {t.label}
+                {t.note && <span className="sub">　{t.note}</span>}
+              </span>
             </label>
           ))}
         </div>

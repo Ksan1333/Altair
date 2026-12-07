@@ -108,6 +108,55 @@
   --main-bg: #ffffff;
 }
 
+/*
+ * 色の組（2026-12-07。Altair の tokens.css の data-palette と同じ値）。
+ * chart（昼の星図）は data-theme="light"、blueprint（青焼きの星図）は data-theme="dark" と一緒に付く。
+ * 昼の星図は星図の帯も明るくする。青焼きは差し色をアイコンによらず自作アプリ共通の黄色にする。
+ */
+:root[data-palette="chart"][data-theme] {
+  --bg: #f5f7fb;
+  --surface: #ffffff;
+  --line: #dce1ea;
+  --border: #848ea2;
+  --text: #141b2d;
+  --sub: #4d5669;
+  --code-bg: #eef1f6;
+  --sky: #ffffff;
+  --sky-text: #141b2d;
+  --sky-sub: #4d5669;
+  --sky-line: #848ea2;
+  --sky-accent: var(--accent);
+  --frame: #f5f7fb;
+  --main-bg: #ffffff;
+}
+:root[data-palette="blueprint"][data-theme][data-icon] {
+  --bg: #1d4a86;
+  --surface: #24569a;
+  --line: #3c6cae;
+  --border: #8fb0da;
+  --text: #f4f8fd;
+  --sub: #c9d8ee;
+  --good: #9be3b5;
+  --bad: #ffc7bf;
+  --warn: #fac775;
+  --accent: #fac775;
+  --on-accent: #1d2a44;
+  --code-bg: #183e72;
+  --menu-border: #8fb0da;
+  --shadow: none;
+  --sky: #183e72;
+  --sky-text: #f4f8fd;
+  --sky-sub: #c9d8ee;
+  --sky-line: #8fb0da;
+  --sky-accent: #fac775;
+  --hl-string: #9be3b5;
+  --hl-comment: #c9d8ee;
+  --hl-number: #ffc2a8;
+  --hl-title: #bfe0ff;
+  --frame: #1d4a86;
+  --main-bg: #1d4a86;
+}
+
 * {
   box-sizing: border-box;
   scrollbar-width: thin;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_LOOK, lookAttributes, parseLook, resolveTheme } from "./look";
+import { DEFAULT_LOOK, lookAttributes, parseLook, resolvePalette, resolveTheme } from "./look";
 
 describe("見た目", () => {
   it("知らない値は既定に戻して読む", () => {
@@ -16,12 +16,23 @@ describe("見た目", () => {
     expect(resolveTheme("dark", false)).toBe("dark");
   });
 
-  it("tokens.css の 4 つの属性にする", () => {
+  it("昼の星図は明るい、青焼きは暗い表示の決まりに乗せ、色の組を別に付ける", () => {
+    expect(resolveTheme("chart", true)).toBe("light");
+    expect(resolveTheme("blueprint", false)).toBe("dark");
+    expect(resolvePalette("chart")).toBe("chart");
+    expect(resolvePalette("blueprint")).toBe("blueprint");
+    expect(resolvePalette("system")).toBe("sky");
+    expect(parseLook({ theme: "blueprint" }).theme).toBe("blueprint");
+    expect(lookAttributes({ ...DEFAULT_LOOK, theme: "blueprint" }, false)).toMatchObject({ "data-theme": "dark", "data-palette": "blueprint" });
+  });
+
+  it("tokens.css の 5 つの属性にする", () => {
     expect(lookAttributes({ ...DEFAULT_LOOK, home: "simple", icon: "C", theme: "system" }, false)).toEqual({
       "data-style": "simple",
       "data-theme": "light",
       "data-surface": "altair",
       "data-icon": "C",
+      "data-palette": "sky",
     });
   });
 });
