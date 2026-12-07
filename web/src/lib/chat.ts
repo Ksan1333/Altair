@@ -10,6 +10,9 @@ export interface Conversation {
   updatedMs: number;
   /** ピン止めした時刻（外していれば null） */
   pinnedMs: number | null;
+  /** この会話で使ったトークンの合計と金額（円）。一覧の API だけが付ける */
+  tokens?: number;
+  yen?: number;
   last?: { role: string; text: string; createdMs: number } | null;
 }
 

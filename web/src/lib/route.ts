@@ -6,7 +6,6 @@ export type Route =
   | { name: "chat"; id?: string }
   | { name: "work" }
   | { name: "work-detail"; id: string }
-  | { name: "spend" }
   | { name: "apps" }
   | { name: "memory" }
   | { name: "kurashi"; at?: string }
@@ -30,7 +29,9 @@ export function parseRoute(hash: string): Route {
   switch (parts[0]) {
     case "chat":
       return parts[1] ? { name: "chat", id: parts[1] } : { name: "chat" };
+    // 支出の画面は 2026-12-07 にやめ、カレンダーの枠で開く（前の道はカレンダーへ）
     case "spend":
+      return { name: "calendar" };
     case "apps":
     case "memory":
     case "calendar":
@@ -83,7 +84,7 @@ export function routeHash(r: Route): string {
 /** その画面で、ナビのどれを選んだ形にするか（作業の詳しい画面は「作業」。Vega ではタスク・記憶・設定は「その他」） */
 export function navKey(r: Route): NavKey {
   // Kurashi と支出は 2026-12-07 にカレンダーから開く形にした
-  const key: NavKey = r.name === "work-detail" || r.name === "approvals" ? "work" : r.name === "kurashi" || r.name === "spend" ? "calendar" : r.name;
+  const key: NavKey = r.name === "work-detail" || r.name === "approvals" ? "work" : r.name === "kurashi" ? "calendar" : r.name;
   return key;
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseRoute, routeHash, navKey } from "../lib/route";
+import { parseRoute, routeHash } from "../lib/route";
 import { dayOf, hasRecord, monthCells, preview, weightPoints } from "./Calendar";
 import { frameHash } from "./Kurashi";
 
@@ -21,7 +21,7 @@ describe("カレンダー", () => {
     expect(frameHash("<x>")).toBe("");
     expect(parseRoute("#/kurashi/guide")).toEqual({ name: "kurashi", at: "guide" });
     expect(routeHash({ name: "kurashi", at: "2026-12-05" })).toBe("#/kurashi/2026-12-05");
-    expect(navKey({ name: "spend" })).toBe("calendar");
+    expect(parseRoute("#/spend")).toEqual({ name: "calendar" });
     expect(parseRoute("#/settings/tools")).toEqual({ name: "tools" });
   });
 });

@@ -24,11 +24,15 @@ pub(super) fn message_view(st: &AppState, m: &Message) -> Value {
 }
 
 pub async fn list(_caller: Caller, State(st): State<Shared>) -> ApiResult<Json<Value>> {
+    let rate = st.settings().yen_per_usd;
     let mut out = Vec::new();
     for c in st.store.conversations(100)? {
         let last = st.store.last_message(&c.id)?;
         let mut v = serde_json::to_value(&c).unwrap_or(Value::Null);
         v["last"] = json!(last.map(|m| json!({ "role": m.role, "text": m.text.chars().take(80).collect::<String>(), "createdMs": m.created_ms })));
+        let (tokens, usd) = st.store.conversation_usage(&c.id)?;
+        v["tokens"] = json!(tokens);
+        v["yen"] = json!((usd * rate * 10_000.0).round() / 10_000.0);
         out.push(v);
     }
     Ok(Json(json!({ "conversations": out })))

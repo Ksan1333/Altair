@@ -648,6 +648,27 @@ fn fill_sample(s: &Store, rate: f64) -> Result<(), Box<dyn std::error::Error>> {
         Some(0.2 / rate),
         "ok",
     )?;
+    // この会話で使った量（カレンダーの会話の列に「トークン・円」で出す）
+    s.record_usage(&UsageRecord {
+        at_ms: now - 3 * min,
+        provider: "deepseek".into(),
+        model: "deepseek-flash".into(),
+        task_id: None,
+        conversation_id: Some(conv.id.clone()),
+        oc_session: None,
+        usage: Usage {
+            prompt: 3_200,
+            hit: 2_800,
+            miss: 400,
+            cache_write: 0,
+            output: 260,
+            reasoning: 0,
+        },
+        peak: false,
+        usd: 0.4 / rate,
+        status: "ok",
+        ..Default::default()
+    })?;
     // 記憶（架空。M4）
     use altair_core::db::NewMemory;
     let m1 = s.add_memory(NewMemory {

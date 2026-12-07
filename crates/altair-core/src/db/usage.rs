@@ -167,6 +167,15 @@ impl Store {
         Ok(rows)
     }
 
+    /// 会話ごとの使った量（トークンの合計・ドル）。カレンダーの会話の列に出す（2026-12-07）
+    pub fn conversation_usage(&self, conversation_id: &str) -> Result<(i64, f64)> {
+        Ok(self.conn().query_row(
+            "SELECT COALESCE(SUM(input_hit + input_miss + output + cache_write), 0), COALESCE(SUM(usd), 0) FROM usage WHERE conversation_id = ?1",
+            params![conversation_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    }
+
     /// 期間 [from, to) の API の金額（ドル）
     pub fn api_usd_between(&self, from_ms: i64, to_ms: i64) -> Result<f64> {
         Ok(self.conn().query_row(
@@ -295,6 +304,22 @@ mod tests {
             status,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn 会話ごとの使った量を足し合わせる() {
+        let s = Store::open_in_memory().unwrap();
+        let mut a = rec(1, "deepseek-flash", None, 0.01, "ok");
+        a.conversation_id = Some("c1".into());
+        let mut b = rec(2, "deepseek-flash", None, 0.02, "ok");
+        b.conversation_id = Some("c1".into());
+        s.record_usage(&a).unwrap();
+        s.record_usage(&b).unwrap();
+        s.record_usage(&rec(3, "deepseek-flash", None, 0.5, "ok")).unwrap();
+        let (tokens, usd) = s.conversation_usage("c1").unwrap();
+        assert!(tokens > 0);
+        assert!((usd - 0.03).abs() < 1e-9);
+        assert_eq!(s.conversation_usage("none").unwrap(), (0, 0.0));
     }
 
     #[test]

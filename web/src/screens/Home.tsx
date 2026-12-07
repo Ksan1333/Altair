@@ -106,7 +106,7 @@ function SimpleHome() {
           <section className="section">
             <div className="section-head">
               <h2>今月の支出</h2>
-              <a href={routeHash({ name: "spend" })}>{"支出"}</a>
+              <a href={routeHash({ name: "calendar" })}>{"支出"}</a>
             </div>
             {spend.data ? <SpendSummary s={spend.data} compact /> : <p className="sub">{spend.error?.message ?? "読み込んでいます"}</p>}
           </section>

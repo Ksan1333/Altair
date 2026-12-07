@@ -7,7 +7,7 @@ import type { Conversation } from "../lib/chat";
 import { go } from "../lib/route";
 import type { Spend as SpendData } from "../lib/types";
 import { useData } from "../lib/useData";
-import { SpendSummary } from "./Spend";
+import { Spend, SpendSummary } from "./Spend";
 
 interface KurashiDay {
   weight?: number | null;
@@ -93,6 +93,8 @@ export function CalendarScreen() {
   const [sel, setSel] = useState(today);
   // 「Kurashi で書く」はその場の枠で開く（2026-12-07 ユーザーの希望「モーダルに」）。閉じたら記録を読み直す
   const [writing, setWriting] = useState<string | null>(null);
+  // 支出の詳しい画面は、カレンダーの上の枠で開く（2026-12-07 支出の画面をやめた）
+  const [spendOpen, setSpendOpen] = useState(false);
   const [month, setMonth] = useState(() => ({ y: Number(today.slice(0, 4)), m: Number(today.slice(5, 7)) - 1 }));
   const kurashi = useData<KurashiState>("/api/kurashi/state", 60_000);
   const convs = useData<{ conversations: Conversation[] }>("/api/conversations", 60_000);
@@ -191,6 +193,7 @@ export function CalendarScreen() {
                     {c.title || "（題名なし）"}
                   </button>
                   {c.last && <span className="sub">{preview(c.last.text)}</span>}
+                  {(c.tokens ?? 0) > 0 && <span className="sub cal-usage">{usageLabel(c.tokens ?? 0, c.yen ?? 0)}</span>}
                 </li>
               ))}
             </ul>
@@ -212,12 +215,19 @@ export function CalendarScreen() {
           <h2>今月の支出</h2>
           {spend.data ? <SpendSummary s={spend.data} compact /> : <p className="sub">読み込んでいます…</p>}
           <p className="cal-actions">
-            <button type="button" className="btn" onClick={() => go({ name: "spend" })}>
+            <button type="button" className="btn" onClick={() => setSpendOpen(true)}>
               支出を詳しく見る
             </button>
           </p>
         </div>
       </section>
+      {spendOpen && (
+        <Modal title="支出" wide onClose={() => setSpendOpen(false)}>
+          <div className="spend-modal">
+            <Spend />
+          </div>
+        </Modal>
+      )}
       {writing && (
         <Modal
           title={`Kurashi（${Number(writing.slice(5, 7))} 月 ${Number(writing.slice(8))} 日）`}
@@ -232,6 +242,12 @@ export function CalendarScreen() {
       )}
     </div>
   );
+}
+
+/** 会話で使った量：「1,234 トークン・1 円未満」 */
+export function usageLabel(tokens: number, yen: number): string {
+  const y = yen < 1 ? "1 円未満" : `${Math.round(yen).toLocaleString("ja-JP")} 円`;
+  return `${tokens.toLocaleString("ja-JP")} トークン・${y}`;
 }
 
 /** 体重の推移（選んだ日までの 30 日。1 本の線なので凡例は付けず、題で示す。点に乗せると日付と値） */

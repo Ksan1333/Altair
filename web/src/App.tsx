@@ -21,7 +21,6 @@ import { ToolsScreen } from "./screens/Tools";
 import { KnowledgeScreen } from "./screens/Knowledge";
 import { NoticesScreen } from "./screens/Notices";
 import { Settings } from "./screens/Settings";
-import { Spend } from "./screens/Spend";
 import { Work } from "./screens/Work";
 
 type Boot = { kind: "loading" } | { kind: "ready"; me: Me; look: Look } | { kind: "error"; message: string };
@@ -83,7 +82,7 @@ const SCREEN_NAMES: Record<Route["name"], string> = {
   work: "作業",
   "work-detail": "作業",
   apps: "アプリ",
-  spend: "支出",
+
   memory: "記憶",
   kurashi: "Kurashi",
   calendar: "カレンダー",
@@ -135,8 +134,6 @@ function Shell() {
         return <Work id={route.id} />;
       case "apps":
         return <Apps />;
-      case "spend":
-        return <Spend />;
       case "settings":
         return <Settings section={route.section} />;
       case "notices":

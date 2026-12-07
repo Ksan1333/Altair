@@ -4393,3 +4393,16 @@ details.more li + li {
 .btn.icon.send {
   border-radius: 50%;
 }
+
+/* カレンダーから開く支出（2026-12-07 支出の画面をやめて枠で開く）。枠の高さに収め、中の段ごとに動かす */
+.app.pc .spend-modal .spend-page {
+  height: min(72vh, 760px);
+  padding: 0;
+}
+.spend-modal .spend-page > .page-head {
+  display: none;
+}
+.cal-usage {
+  display: block;
+  font-size: 13px;
+}

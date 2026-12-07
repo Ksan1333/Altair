@@ -9,7 +9,6 @@ describe("画面の道", () => {
       { name: "chat", id: "c-1" },
       { name: "work" },
       { name: "work-detail", id: "01a2-b3" },
-      { name: "spend" },
       { name: "memory" },
       { name: "settings" },
       { name: "settings", section: "repos" },
