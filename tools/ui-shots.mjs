@@ -81,6 +81,8 @@ const setLook = (look) =>
 // ---- 撮るもの ----
 const PC = { w: 1280, h: 800 };
 const NARROW = { w: 960, h: 700 };
+/** 画面の半分（2026-12-08 持ち主「ウィンドウを半分にすると会話画面がつぶれる」） */
+const HALF = { w: 640, h: 800 };
 const PHONE = { w: 390, h: 844 };
 // 広い画面で最大化したとき（2026-12-01：端まで広がらなかった）
 const WIDE = { w: 2560, h: 1440 };
@@ -279,6 +281,8 @@ shots.push({ name: "pc-narrow-calendar", vega: false, size: { w: 960, h: 800 }, 
 shots.push({ name: "pc-apps-catalog", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/apps", eval: "document.querySelector('.app-row-main')?.click()" });
 shots.push({ name: "pc-knowledge-tech-chat", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/knowledge/tech", eval: "setTimeout(() => [...document.querySelectorAll('.toc-sub')].find((a) => a.textContent === '会話')?.click(), 800)", wait: 1800 });
 shots.push({ name: "pc-tools-browser", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/tools", eval: "setTimeout(() => document.querySelector('.browser-mode')?.scrollIntoView({ block: 'center' }), 1200)", wait: 2000 });
+shots.push({ name: "pc-half-chat", vega: false, size: HALF, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-detail" });
+shots.push({ name: "pc-half-chat-wide", vega: false, size: HALF, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-detail", eval: "setTimeout(() => document.querySelector('.float-head .btn')?.click(), 1500)", wait: 2500 });
 shots.push({ name: "pc-routines", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/routines" });
 shots.push({ name: "pc-knowledge-guide", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/knowledge/guide", wait: 800 });
 shots.push({ name: "pc-knowledge-tech", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/knowledge/tech" });

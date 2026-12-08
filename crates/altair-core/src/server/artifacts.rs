@@ -56,7 +56,12 @@ pub async fn view(
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
     let (a, body) = body_of(&st, &id, version)?;
-    let mut doc = view_document(Kind::parse(&a.kind), &body);
+    let kind = Kind::parse(&a.kind);
+    let mut doc = view_document(kind, &body);
+    // HTML には Altair の見た目を下敷きに入れる（アプリが書いた CSS が勝つ。2026-12-08）
+    if matches!(kind, Kind::Html) {
+        doc = crate::miniapp::in_head(&doc, crate::miniapp::BASE_STYLE);
+    }
     // アプリとして開くときは、データを読み書きする取り次ぎ（window.altair）を入れる（2026-12-08）
     if q.get("app").is_some_and(|v| v == "1") {
         doc = crate::miniapp::with_bridge(&doc);

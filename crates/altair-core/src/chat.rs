@@ -674,7 +674,9 @@ async fn reply_full(
     } else {
         format!("{}{footer}", text.trim_end())
     };
-    let msg = add_reply(app, conversation_id, &text, &model, usd, "ok")?;
+    // 代わりのモデルが答えたとき（DeepSeek の残高切れなど）は、そのモデルを残す（2026-12-08。表示が DeepSeek のままだった）
+    let shown = app.store.answered_by(conversation_id, started).ok().flatten().unwrap_or_else(|| model.clone());
+    let msg = add_reply(app, conversation_id, &text, &shown, usd, "ok")?;
     if !used.is_empty() {
         let ids: Vec<i64> = used.iter().map(|m| m.id).collect();
         let _ = app.store.link_used_memories(msg.id, &ids);

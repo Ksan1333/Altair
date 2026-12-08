@@ -70,12 +70,21 @@ pub fn remove_data(dir: &Path, id: &str) {
 /// アプリとして開くときに入れる取り次ぎ（window.altair.load/save → 画面へ postMessage）
 pub const BRIDGE: &str = "<script>(()=>{let n=0;const w=new Map();addEventListener('message',e=>{const d=e.data;if(e.source!==parent||!d||d.altairReply==null)return;const r=w.get(d.altairReply);if(!r)return;w.delete(d.altairReply);d.error?r[1](new Error(d.error)):r[0](d.data);});const ask=(op,data)=>new Promise((ok,ng)=>{const id=++n;w.set(id,[ok,ng]);parent.postMessage({altair:op,id,data},'*');});window.altair={load:()=>ask('load'),save:(obj)=>ask('save',obj)};})();</script>";
 
+/// HTML のアーティファクトとアプリに入れる Altair の見た目（2026-12-08 持ち主「アプリはデザイン含めて設定してほしい」）。
+/// 色・書体・角の丸みは docs/design/tokens.css の暗い色と同じ値。:where() で強さを 0 にし、アプリが自分で書いた CSS が勝つ
+pub const BASE_STYLE: &str = r#"<style>:root{color-scheme:dark;--bg:#0D1322;--surface:#151D30;--line:#26304A;--border:#5F6B88;--text:#E9EDF5;--sub:#A2ABBD;--accent:#46D3EA;--on-accent:#0B1220;--good:#5BD39A;--bad:#FF8A80;--font-ui:"BIZ UDPGothic",sans-serif;--font-code:"Cascadia Mono",monospace;--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-6:24px;--radius-control:4px;--radius-surface:8px}:where(html){background:var(--bg);color:var(--text);font:14px/1.6 var(--font-ui)}:where(body){margin:0;padding:var(--space-6)}:where(h1){font-size:24px;margin:0 0 var(--space-4)}:where(h2){font-size:16px;margin:var(--space-6) 0 var(--space-2)}:where(p){margin:0 0 var(--space-3)}:where(a){color:var(--accent)}:where(code,pre){font-family:var(--font-code)}:where(button){font:inherit;min-height:32px;padding:0 var(--space-4);border:1px solid var(--border);border-radius:var(--radius-control);background:transparent;color:var(--text);cursor:pointer}:where(button:hover){background:color-mix(in srgb,var(--text) 10%,transparent)}:where(button:disabled){opacity:.5;cursor:default}:where(button.primary,button[type=submit]){background:var(--accent);color:var(--on-accent);border-color:transparent}:where(input,select,textarea){font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-control);padding:6px var(--space-3)}:where(input:focus,select:focus,textarea:focus,button:focus-visible){outline:2px solid var(--accent);outline-offset:1px}:where(.card){background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-surface);padding:var(--space-4)}:where(table){border-collapse:collapse;width:100%}:where(th,td){text-align:left;padding:var(--space-2) var(--space-3);border-bottom:1px solid var(--line)}:where(th){color:var(--sub);font-weight:normal}:where(.sub,.muted){color:var(--sub);font-size:13px}:where(.big){font-size:48px;font-weight:bold;line-height:1.2}:where(.row){display:flex;gap:var(--space-2);align-items:center;flex-wrap:wrap}</style>"#;
+
 /// 文書に取り次ぎを入れる（<head> のすぐ後ろ。なければ先頭）
 pub fn with_bridge(doc: &str) -> String {
+    in_head(doc, BRIDGE)
+}
+
+/// 文書の <head> のすぐ後ろ（なければ先頭）に入れる
+pub fn in_head(doc: &str, snippet: &str) -> String {
     let lower = doc.to_ascii_lowercase();
     match lower.find("<head").and_then(|i| lower[i..].find('>').map(|j| i + j + 1)) {
-        Some(at) => format!("{}{BRIDGE}{}", &doc[..at], &doc[at..]),
-        None => format!("{BRIDGE}{doc}"),
+        Some(at) => format!("{}{snippet}{}", &doc[..at], &doc[at..]),
+        None => format!("{snippet}{doc}"),
     }
 }
 

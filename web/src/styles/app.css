@@ -493,6 +493,14 @@ a.sb-item:hover {
   gap: var(--space-4);
   margin-bottom: var(--space-5);
 }
+/* 狭い窓では右のボタンを次の行に回し、題名を縦につぶさない（2026-12-08） */
+.page-head {
+  flex-wrap: wrap;
+}
+.page-head > div:first-child {
+  flex: 1 1 240px;
+  min-width: 0;
+}
 .page-head h1 + .sub,
 .page-head h1 + p {
   margin-top: var(--space-1);
@@ -4932,4 +4940,44 @@ details.more li + li {
   height: min(70vh, 640px);
   border: 0;
   display: block;
+}
+
+/* 狭い窓（画面の半分など）では、浮いた枠を会話の上に置き、広げたときは上下に分ける（2026-12-08 持ち主「ウィンドウを半分にすると会話画面がつぶれる」） */
+.app.pc .main {
+  container-type: inline-size;
+  container-name: main;
+}
+@container main (max-width: 760px) {
+  .float-host.floating .float-main {
+    padding-right: 0;
+  }
+  .float-host.floating .float-panel {
+    position: static;
+    width: auto;
+    max-height: 30%;
+    order: -1;
+    margin-bottom: var(--space-3);
+  }
+  .float-host.wide {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .chat-page .page-head {
+    margin-bottom: var(--space-3);
+  }
+  .chat-page .page-head .sub {
+    display: none;
+  }
+  .chat-page .page-head h1 {
+    font-size: var(--text-section);
+  }
+  .chat-page .composer select {
+    max-width: 100%;
+    min-width: 0;
+  }
+  .chat-page .composer-right {
+    flex: 1 1 auto;
+    min-width: 0;
+    justify-content: flex-end;
+  }
 }

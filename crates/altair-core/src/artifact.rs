@@ -65,7 +65,8 @@ pub const SYSTEM: &str = "- 画面の案・操作できる試作品・アイコ�
 - 「直しました」「変えておきました」と言うのは、その返事の中でアーティファクトを書いたときだけです。書かずに直したことにしてはいけません。\n\
 - 返事の文は短くし、アーティファクトの中身を文で繰り返しません。小さなコードの例や、ファイルに入れるコードはアーティファクトにしません。\n\
 - おすすめのランキング・比べた結果・まとめなど、見出し・箇条書き・表で足りるものはアーティファクトにせず、返事の中に Markdown で書きます。アーティファクトにするのは、操作できるもの・図・長い文書（目安 3000 字より長い）だけです。\n\
-- 持ち主がずっと使う小さなアプリ（記録をためる・設定を覚えるもの）は、保存に localStorage を使わず、window.altair があるときだけ await window.altair.load()（保存した 1 つのオブジェクトを返す）と await window.altair.save(obj) を使います。window.altair がないとき（会話の中の試し）は、変数の中だけで動かします。持ち主は「アプリとして保存」でアプリの画面に並べられます。";
+- 持ち主がずっと使う小さなアプリ（記録をためる・設定を覚えるもの）は、保存に localStorage を使わず、window.altair があるときだけ await window.altair.load()（保存した 1 つのオブジェクトを返す）と await window.altair.save(obj) を使います。window.altair がないとき（会話の中の試し）は、変数の中だけで動かします。持ち主は「アプリとして保存」でアプリの画面に並べられます。\n\
+- HTML には Altair の見た目（暗い地・BIZ UDPゴシック・差し色）が下敷きで入っています。色・書体は自分で決めず、CSS 変数（--bg・--surface・--line・--border・--text・--sub・--accent・--on-accent・--good・--bad、余白 --space-1〜6、角 --radius-control・--radius-surface）と、素の button・input・select・table と class（card・primary・sub・big・row）を使います。色コード・グラデーション・影・別の書体は書きません。";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {

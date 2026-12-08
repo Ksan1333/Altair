@@ -176,6 +176,20 @@ impl Store {
         )?)
     }
 
+    /// この会話で since 以降に実際に答えたモデル（"提供元/モデル"。残高切れなどで代わりのモデルが答えたときに、表示を本当のものにする。2026-12-08）
+    pub fn answered_by(&self, conversation_id: &str, since_ms: i64) -> Result<Option<String>> {
+        let r = self.conn().query_row(
+            "SELECT provider || '/' || model FROM usage WHERE conversation_id = ?1 AND at_ms >= ?2 AND status = 'ok' ORDER BY id DESC LIMIT 1",
+            params![conversation_id, since_ms],
+            |r| r.get::<_, String>(0),
+        );
+        match r {
+            Ok(s) => Ok(Some(s)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     /// 期間 [from, to) の API の金額（ドル）
     pub fn api_usd_between(&self, from_ms: i64, to_ms: i64) -> Result<f64> {
         Ok(self.conn().query_row(
