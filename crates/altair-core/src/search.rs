@@ -21,6 +21,10 @@ const CONTENT_CHARS: usize = 600;
 pub const IMAGE_MARK: &str = "画像: ";
 /// 1 つの返事に付ける画像の数
 const MAX_IMAGES: usize = 4;
+/// モデルに選ばせる画像の数（そのうち答えに合うものだけを出す。2026-12-08）
+const PICK_IMAGES: usize = 8;
+/// 答えの中で画像を選ぶ印（[写真:3]）。残す前に取り除く
+pub const IMAGE_PICK: &str = "[写真:";
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Hit {
@@ -35,6 +39,8 @@ pub struct Found {
     pub hits: Vec<Hit>,
     /// 検索で見つかった画像の URL（https だけ）
     pub images: Vec<String>,
+    /// 画像の説明（images と同じ並び。Tavily の include_image_descriptions。ないときは空）
+    pub image_notes: Vec<String>,
 }
 
 /// モデルに見せる道具の説明（OpenAI 互換の tools）
@@ -71,7 +77,7 @@ pub async fn search(base: &str, key: &str, query: &str, deep: bool) -> Result<Fo
         .timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())?;
-    let body = json!({ "query": query, "search_depth": if deep { "advanced" } else { "basic" }, "max_results": if deep { RESEARCH_RESULTS } else { MAX_RESULTS }, "include_answer": true, "include_images": true });
+    let body = json!({ "query": query, "search_depth": if deep { "advanced" } else { "basic" }, "max_results": if deep { RESEARCH_RESULTS } else { MAX_RESULTS }, "include_answer": true, "include_images": true, "include_image_descriptions": true });
     let resp = client
         .post(format!("{}/search", base.trim_end_matches('/')))
         .bearer_auth(key)
@@ -128,38 +134,79 @@ pub fn parse(v: &Value) -> Found {
         })
         .unwrap_or_default();
     // 画像は文字の URL か { url } の形で来る。https だけを使う（写しは本体が中継する）
-    let images = v["images"]
+    let pairs: Vec<(String, String)> = v["images"]
         .as_array()
         .map(|a| {
             a.iter()
-                .filter_map(|i| i.as_str().or_else(|| i["url"].as_str()))
-                .map(str::trim)
-                .filter(|u| {
+                .filter_map(|i| {
+                    let u = i.as_str().or_else(|| i["url"].as_str())?.trim();
+                    let note = i["description"].as_str().unwrap_or("").chars().take(120).collect::<String>();
+                    Some((u.to_string(), note))
+                })
+                .filter(|(u, _)| {
                     u.starts_with("https://")
                         && !u.contains(char::is_whitespace)
                         && u.len() <= 1_000
                 })
-                .map(String::from)
-                .take(MAX_IMAGES)
+                .take(PICK_IMAGES)
                 .collect()
         })
         .unwrap_or_default();
+    let (images, image_notes) = pairs.into_iter().unzip();
     Found {
         answer,
         hits,
         images,
+        image_notes,
     }
 }
 
-/// モデルに返す道具の結果
-pub fn tool_result(found: &Found) -> String {
+/// モデルに返す道具の結果。画像は通し番号（first から）と説明を見せ、答えに合うものだけを選ばせる
+pub fn tool_result(found: &Found, first: usize) -> String {
+    let images: Vec<Value> = found
+        .images
+        .iter()
+        .enumerate()
+        .map(|(i, _)| json!({ "no": first + i, "about": found.image_notes.get(i).cloned().unwrap_or_default() }))
+        .collect();
     json!({
         "answer": found.answer,
         "results": found.hits.iter().map(|h| json!({ "title": h.title, "url": h.url, "content": h.content })).collect::<Vec<_>>(),
-        "images": found.images.len(),
-        "note": "検索の結果です。ここに書かれていることだけを根拠に答え、分からないところは分からないと言ってください。URL は答えに書かなくてよい（画面に出典を出します）。images は見つかった画像の数で、画像は画面に写真として出します（画像の URL は答えに書かない）。"
+        "images": images,
+        "note": "検索の結果です。ここに書かれていることだけを根拠に答え、分からないところは分からないと言ってください。URL は答えに書かなくてよい（画面に出典を出します）。images は見つかった画像の番号と説明です。答えで挙げた物そのもの（例：おすすめした製品）が写っていると説明から分かる画像だけ、その物を書いた行の終わりに [写真:番号] と書いてください（画面がその写真を出します）。合うか分からない画像・関係のない画像は書きません。画像の URL は書きません。"
     })
     .to_string()
+}
+
+/// 答えから [写真:番号] を取り除き、選ばれた番号（出てきた順・重なりなし）を返す
+pub fn take_image_picks(text: &str) -> (String, Vec<usize>) {
+    let mut out = String::with_capacity(text.len());
+    let mut picks = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find(IMAGE_PICK) {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + IMAGE_PICK.len()..];
+        match after.find(']') {
+            Some(j) if j <= 6 => {
+                for n in after[..j].split([',', '、']).filter_map(|x| x.trim().parse::<usize>().ok()) {
+                    if !picks.contains(&n) {
+                        picks.push(n);
+                    }
+                }
+                rest = &after[j + 1..];
+                // 印の前の空白は残さない
+                while out.ends_with(' ') {
+                    out.pop();
+                }
+            }
+            _ => {
+                out.push_str(IMAGE_PICK);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    (out, picks)
 }
 
 /// リサーチの検索の結果（モデルに渡す文）。出典に通し番号（`number` が URL から決める）を付け、本文で [番号] と書けるようにする
@@ -248,7 +295,14 @@ mod tests {
         assert_eq!(f.hits.len(), 2);
         assert_eq!(f.hits[1].title, "https://example.com/b");
         assert_eq!(f.hits[1].content.chars().count(), 600);
-        assert!(tool_result(&f).contains("晴れ 最高 12 度"));
+        assert!(tool_result(&f, 1).contains("晴れ 最高 12 度"));
+    }
+
+    #[test]
+    fn 答えの写真の印を取り除き_番号を返す() {
+        let (t, p) = take_image_picks("1 位：製品 A [写真:2]\n2 位：製品 B [写真:5、2]\n価格は [写真:x] 不明");
+        assert_eq!(t, "1 位：製品 A\n2 位：製品 B\n価格は 不明");
+        assert_eq!(p, vec![2, 5]);
     }
 
     #[test]

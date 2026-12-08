@@ -561,6 +561,8 @@ async fn reply_full(
                     {
                         Ok(found) => {
                             hits.extend(found.hits.iter().cloned());
+                            // 画像の通し番号は 1 から（この返事の中の検索をまたいで）
+                            let first = images.len() + 1;
                             images.extend(found.images.iter().cloned());
                             if research {
                                 // 出典の番号は、見つけた順（同じ URL は同じ番号）。返事の下の出典の並びと同じ
@@ -574,7 +576,7 @@ async fn reply_full(
                                     order.iter().position(|x| *x == u).map_or(0, |i| i + 1)
                                 })
                             } else {
-                                crate::search::tool_result(&found)
+                                crate::search::tool_result(&found, first)
                             }
                         }
                         Err(e) => json!({ "error": e }).to_string(),
@@ -618,6 +620,10 @@ async fn reply_full(
     }
     let (usd, calls) = app.store.conversation_usd_since(conversation_id, started)?;
     let usd = (calls > 0).then_some(usd);
+    // 写真は、答えの中で [写真:番号] と選ばれたものだけ（2026-12-08。関係のない写真を出さない）
+    let (picked_text, picks) = crate::search::take_image_picks(&text);
+    text = picked_text;
+    let images: Vec<String> = picks.iter().filter_map(|n| images.get(n.wrapping_sub(1)).cloned()).collect();
     let footer = if research {
         crate::search::sources_footer_with(&hits, &images, crate::search::RESEARCH_SOURCES, true)
     } else {
