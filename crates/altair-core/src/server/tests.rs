@@ -1765,7 +1765,7 @@ async fn deneb_のページと落としたファイルの名前() {
 }
 
 #[tokio::test]
-async fn kurashi_は持ち主だけが読み書きでき_記録と写真をこのpcに書く() {
+async fn kurashi_は持ち主だけが読み書きでき_記録をこのpcに書く() {
     let dir = tempfile::tempdir().unwrap();
     let st = AppState::new(Store::open_in_memory().unwrap(), Settings::default(), Some(dir.path().join("settings.json")), Some(OWNER.into()));
     // 鍵のない要求は記録を断る
@@ -1783,20 +1783,11 @@ async fn kurashi_は持ち主だけが読み書きでき_記録と写真をこ�
     assert_eq!(s, StatusCode::OK);
     let (s, _, _) = send(&st, LOOPBACK, put("/api/kurashi/days/2026-12-07"), Body::from(r#"{"weight":"重い"}"#)).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
-    // 写真（JPEG の頭だけ確かめる）
-    use base64::Engine as _;
-    let mut jpg = vec![0xff, 0xd8];
-    jpg.extend(std::iter::repeat_n(0u8, 200));
-    let body = json!({ "data": base64::engine::general_purpose::STANDARD.encode(&jpg) }).to_string();
-    let (s, _, j) = send(&st, LOOPBACK, put("/api/kurashi/photo/2026-12-07/lunch"), Body::from(body)).await;
-    assert_eq!(s, StatusCode::OK);
-    assert!(j["key"].as_str().unwrap().starts_with("photos/2026-12-07/lunch-"));
+    // 写真の API は 2026-12-08 にやめた
+    let (s, _, _) = send(&st, LOOPBACK, put("/api/kurashi/photo/2026-12-07/lunch"), Body::from("{}")).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
     let (_, _, j) = send(&st, LOOPBACK, get("/api/kurashi/state").header(header::COOKIE, owner_cookie()), Body::empty()).await;
     assert_eq!(j["days"]["2026-12-07"]["weight"], 84.5);
     assert_eq!(j["days"]["2026-12-07"]["meals"]["lunch"], "定食");
-    assert!(j["days"]["2026-12-07"]["photos"]["lunch"].is_string());
-    let (s, _, got) = send_raw(&st, LOOPBACK, get("/api/kurashi/photo/2026-12-07/lunch").header(header::COOKIE, owner_cookie()), Body::empty()).await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(got, jpg);
     assert!(dir.path().join("kurashi").join("data.json").exists());
 }

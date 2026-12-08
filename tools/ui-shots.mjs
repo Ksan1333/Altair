@@ -147,6 +147,8 @@ shots.push({ name: "pc-tech-flow", vega: false, size: PC, look: { home: "sky", i
 shots.push({ name: "pc-chat-image", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-image", end: true });
 shots.push({ name: "pc-chat-image-zoom", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-image", eval: "document.querySelector(\".msg-image\")?.click()", wait: 600 });
 // 作業の途中でモデルを替える選び口（2026-12-06）
+shots.push({ name: "pc-chat-float-wide", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-detail", eval: "setTimeout(() => document.querySelector('.float-head .btn')?.click(), 1500)", wait: 2500 });
+shots.push({ name: "pc-work-float-wide", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/work-detail", eval: "document.querySelector('.float-head .btn')?.click()", wait: 800 });
 shots.push({ name: "pc-work-detail-model", vega: false, size: PC, look: { home: "simple", icon: "B", theme: "dark" }, hash: "#/work-detail", eval: "document.querySelector(\".model-switch\")?.scrollIntoView({ block: \"center\" })", wait: 600 });
 // エージェントの聞き返し（2026-12-06）：質問で止まっている作業の詳しい画面と、会話の作業のカード
 const OPEN_QUESTION = "[...document.querySelectorAll('button,a')].find((e) => e.textContent.trim().startsWith('一覧に絞り込みを足す'))?.click()";

@@ -654,26 +654,9 @@ pub fn router(state: Shared) -> Router {
         .route("/api/voice/proposals/{id}", post(voice::answer_proposal))
         // Kurashi（2026-12-07 に統合。2026-12-08 に Kurashi の画面をやめ、記録はカレンダー・ガイドは知識で Altair の画面が描く）
         .route("/api/kurashi/state", get(kurashi::state))
-        .route("/api/kurashi/sync", get(kurashi::sync))
-        .route("/api/kurashi/ping", get(kurashi::ping))
         .route("/api/kurashi/status", get(kurashi::status))
         .route("/api/kurashi/import", post(kurashi::import))
         .route("/api/kurashi/days/{date}", put(kurashi::put_day))
-        .route("/api/kurashi/settings", put(kurashi::put_settings))
-        .route("/api/kurashi/guide", put(kurashi::put_guide))
-        .route("/api/kurashi/apikey", put(kurashi::apikey).delete(kurashi::apikey))
-        .route("/api/kurashi/review/{date}", post(kurashi::review))
-        .route("/api/kurashi/weekly/{week}", post(kurashi::weekly))
-        .route("/api/kurashi/chat", post(kurashi::chat).delete(kurashi::clear_chat))
-        // 写真は 3MB まで（base64 で 4MB ほど）
-        .route(
-            "/api/kurashi/photo/{date}/{meal}",
-            put(kurashi::put_photo)
-                .get(kurashi::get_photo)
-                .delete(kurashi::delete_photo)
-                .layer(axum::extract::DefaultBodyLimit::max(6 * 1024 * 1024)),
-        )
-        .route("/api/kurashi/push/{*rest}", any(kurashi::push_gone))
         .route("/api/kurashi/backup", post(kurashi::backup))
         .route("/api/{*rest}", any(api::not_found))
         .fallback(web::static_handler)

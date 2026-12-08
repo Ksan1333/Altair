@@ -85,8 +85,11 @@ pub async fn detail(
         .iter()
         .map(|t| super::tasks::view(&st, t))
         .collect();
+    // この会話で使った量（右上の枠に出す。2026-12-08）
+    let (tokens, usd) = st.store.conversation_usage(&id)?;
+    let usage = json!({ "tokens": tokens, "yen": (usd * st.settings().yen_per_usd * 10_000.0).round() / 10_000.0 });
     Ok(Json(
-        json!({ "conversation": c, "messages": messages, "proposal": proposal, "memories": { "used": used, "learned": learned }, "artifacts": artifacts, "tasks": tasks }),
+        json!({ "conversation": c, "messages": messages, "proposal": proposal, "memories": { "used": used, "learned": learned }, "artifacts": artifacts, "tasks": tasks, "usage": usage }),
     ))
 }
 

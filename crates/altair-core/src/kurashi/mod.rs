@@ -7,7 +7,6 @@
 //! - スマホへのリマインド（Web Push）は、Altair の声かけ（`notify/apps.rs`）に置き換えた
 //! - AWS の Kurashi のデータは「AWS の Kurashi から写す」（`import`）で一度だけ取り込む
 
-pub mod ai;
 pub mod remind;
 
 use serde_json::{Map, Value, json};

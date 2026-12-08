@@ -4572,3 +4572,126 @@ details.more li + li {
   padding-left: 0;
   padding-right: 0;
 }
+
+/* ---------- 会話と作業の右上の浮いた枠（2026-12-08） ----------
+   畳んでいるときは右上の小さな枠（会話はその分だけ右を空ける）、広げると右の列にして会話を左に寄せる */
+.float-host {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+.float-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.float-host.floating .float-main {
+  padding-right: 296px;
+}
+.float-host.wide {
+  display: grid;
+  grid-template-columns: minmax(320px, 2fr) minmax(0, 3fr);
+  gap: var(--space-6);
+}
+.float-panel {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.float-host.floating .float-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 280px;
+  max-height: 60%;
+  z-index: 2;
+}
+.float-panel.wide {
+  height: 100%;
+}
+.float-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+.float-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-3) var(--space-4);
+}
+.float-panel.wide .float-body > .artifact-panel {
+  height: 100%;
+}
+.float-label {
+  margin: 0 0 var(--space-1);
+  font-size: 13px;
+  color: var(--sub);
+}
+.float-list {
+  list-style: none;
+  margin: 0 0 var(--space-3);
+  padding: 0;
+}
+.float-item {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.float-item:hover,
+.float-item[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+.float-item-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.float-info {
+  margin: 0;
+}
+.float-wide-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+.float-wide-body h2 {
+  margin: 0 0 var(--space-2);
+}
+
+/* 作業の詳しい画面（会話の形。2026-12-08）：窓の高さに収め、会話の列と右上の枠をそれぞれ動かす */
+.app.pc .detail.work-chat {
+  display: flex;
+  flex-direction: column;
+  height: calc(100% - 2 * var(--film-gap));
+}
+.work-thread {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding-right: var(--space-2);
+}

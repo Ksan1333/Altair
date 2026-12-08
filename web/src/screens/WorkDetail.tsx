@@ -1,4 +1,5 @@
 // 作業の詳しい画面（design-system.md「作業の詳しい画面」）。段階・承認待ち・概要（頼んだことと、お金と時間・この作業）・やりとり・変えたファイルと差分。
+import { FloatHost, FloatPanel } from "../components/FloatPanel";
 import { useEffect, useState } from "react";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
@@ -19,13 +20,13 @@ import type { ChangedFile, TaskDetail } from "../lib/types";
 import { useData } from "../lib/useData";
 import { taskMenu } from "./Work";
 
-type Tab = "request" | "talk" | "files";
 
 export function WorkDetail({ id, embedded = false }: { id: string; embedded?: boolean }) {
   const live = useLive();
   const toast = useToast();
   const d = useData<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}`, 4000, "tasks");
-  const [tab, setTab] = useState<Tab>("request");
+  // 右上の枠を広げているか（変えたファイルを見るときなど）
+  const [wide, setWide] = useState(false);
   const { menu, setMenu } = useMenu();
   const t = d.data;
   const homeName = live.look.home === "sky" ? "今日の空" : "ホーム";
@@ -72,7 +73,7 @@ export function WorkDetail({ id, embedded = false }: { id: string; embedded?: bo
   const times = stageTimes(t, started);
 
   return (
-    <div className={`${embedded ? "detail" : "page detail"}${tab === "talk" ? " talk-open" : ""}`}>
+    <div className={`${embedded ? "detail" : "page detail"} work-chat`}>
       <header className="page-head">
         <div>
           {!embedded && (
@@ -119,110 +120,119 @@ export function WorkDetail({ id, embedded = false }: { id: string; embedded?: bo
         </div>
       </header>
 
-      <section className="section stage-box" aria-label="段階">
-        <Stage status={t.status} why={t.stuckWhy} big showLabel={false} />
-        <StageNames status={t.status} why={t.stuckWhy} times={times} />
-        <p className={`stage-now${isWaiting(t.status) ? " wait" : t.status === "failed" ? " bad" : t.status === "done" ? " good" : ""}`}>
-          {statusLabel(t.status)}
-          {t.result && t.status !== "stuck" && t.status !== "review" && t.status !== "queued" && <span className="sub">　{t.result}</span>}
-        </p>
-      </section>
-
-      {t.status === "plan" && <PlanCard task={t} onDone={reload} />}
-      {t.status === "stuck" && <StuckCard task={t} onDone={reload} />}
-      {t.status === "queued" && <QueuedCard task={t} onDone={reload} />}
-      {t.status === "review" && <MergeCard task={t} onDone={reload} onFiles={() => setTab("files")} />}
-      {t.folder && t.status !== "review" && <FolderCard task={t} onDone={reload} />}
-      {t.group && <GroupCard task={t} />}
-
-      <div className={`detail-grid${tab === "request" ? "" : " single"}`}>
-        <div className="detail-main">
-          <div className="tabs-inline" role="tablist">
-            <button type="button" role="tab" aria-selected={tab === "request"} className={tab === "request" ? "on" : ""} onClick={() => setTab("request")}>
-              概要
-            </button>
-            <button type="button" role="tab" aria-selected={tab === "talk"} className={tab === "talk" ? "on" : ""} onClick={() => setTab("talk")}>
-              やりとり
-            </button>
-            <button type="button" role="tab" aria-selected={tab === "files"} className={tab === "files" ? "on" : ""} onClick={() => setTab("files")}>
-              変えたファイル{t.files ? `（${t.files.length}）` : ""}
-            </button>
+      <FloatHost
+        show
+        wide={wide}
+        main={
+          <div className="work-thread">
+            <Request task={t} />
+            {t.status === "plan" && <PlanCard task={t} onDone={reload} />}
+            {t.status === "stuck" && <StuckCard task={t} onDone={reload} />}
+            {t.status === "queued" && <QueuedCard task={t} onDone={reload} />}
+            {t.status === "review" && <MergeCard task={t} onDone={reload} onFiles={() => setWide(true)} />}
+            {t.folder && t.status !== "review" && <FolderCard task={t} onDone={reload} />}
+            {t.group && <GroupCard task={t} />}
+      
+      
+            <p className="sub">
+              {t.conversationId ? <a href={`#/chat/${encodeURIComponent(t.conversationId)}`}>元の会話を開く</a> : "この作業は会話から頼んでいません。"}
+            </p>
+            <TaskTalk task={t} live={running || t.status === "failed"} onSaid={reload} />
           </div>
-          <div className={tab === "request" ? "tab-panel request-panel" : tab === "talk" ? "tab-panel talk-panel" : "tab-panel"}>
-            {tab === "request" && <Request task={t} />}
-            {tab === "talk" && (
+        }
+        panel={
+          <FloatPanel
+            title="この作業"
+            wide={wide}
+            onToggle={() => setWide(!wide)}
+            compact={
               <>
-                <p className="sub">
-                  {t.conversationId ? (
-                    <a href={`#/chat/${encodeURIComponent(t.conversationId)}`}>元の会話を開く</a>
-                  ) : (
-                    "この作業は会話から頼んでいません。"
-                  )}
+                <p className={`stage-now${isWaiting(t.status) ? " wait" : t.status === "failed" ? " bad" : t.status === "done" ? " good" : ""}`}>{statusLabel(t.status)}</p>
+                <p className="sub float-info">
+                  {yen(t.yen)}{t.limitYen != null ? ` / ${yen(t.limitYen)}` : ""}・{duration(started, end)} / {t.limitMin} 分
                 </p>
-                <TaskTalk task={t} live={running || t.status === "failed"} onSaid={reload} />
+                <p className="sub float-info">{t.repoName ?? "—"}{t.model ? `・${t.model}` : ""}</p>
+                {t.files && t.files.length > 0 && (
+                  <button type="button" className="link" onClick={() => setWide(true)}>
+                    変えたファイル {t.files.length} 個を見る
+                  </button>
+                )}
               </>
-            )}
-            {tab === "files" && <Files task={t} />}
-          </div>
-        </div>
-        {tab === "request" && (
-          <aside className="side">
-            <section className="section">
-              <h2>お金と時間</h2>
-              <Meter label="金額" value={`${yen(t.yen)}${t.limitYen != null ? ` / ${yen(t.limitYen)}` : ""}`} ratio={t.limitYen ? t.yen / t.limitYen : null} />
-              <Meter label="時間" value={`${duration(started, end)} / ${t.limitMin} 分`} ratio={running ? (end - started) / (t.limitMin * 60000) : null} />
+            }
+          >
+            <div className="float-wide-body">
+            <section className="section stage-box" aria-label="段階">
+              <Stage status={t.status} why={t.stuckWhy} big showLabel={false} />
+              <StageNames status={t.status} why={t.stuckWhy} times={times} />
+              <p className={`stage-now${isWaiting(t.status) ? " wait" : t.status === "failed" ? " bad" : t.status === "done" ? " good" : ""}`}>
+                {statusLabel(t.status)}
+                {t.result && t.status !== "stuck" && t.status !== "review" && t.status !== "queued" && <span className="sub">　{t.result}</span>}
+              </p>
             </section>
-            <section className="section">
-              <h2>この作業</h2>
-              <dl className="facts">
-                <dt>リポジトリ</dt>
-                <dd>{t.repoName ?? "—"}</dd>
-                <dt>ブランチ</dt>
-                <dd>{t.branch ? <code>{t.branch}</code> : "—"}</dd>
-                {t.conversationId && (
-                  <>
-                    <dt>元の会話</dt>
+      
+      
+                <section className="section">
+                  <h2>お金と時間</h2>
+                  <Meter label="金額" value={`${yen(t.yen)}${t.limitYen != null ? ` / ${yen(t.limitYen)}` : ""}`} ratio={t.limitYen ? t.yen / t.limitYen : null} />
+                  <Meter label="時間" value={`${duration(started, end)} / ${t.limitMin} 分`} ratio={running ? (end - started) / (t.limitMin * 60000) : null} />
+                </section>
+                <section className="section">
+                  <h2>この作業</h2>
+                  <dl className="facts">
+                    <dt>リポジトリ</dt>
+                    <dd>{t.repoName ?? "—"}</dd>
+                    <dt>ブランチ</dt>
+                    <dd>{t.branch ? <code>{t.branch}</code> : "—"}</dd>
+                    {t.conversationId && (
+                      <>
+                        <dt>元の会話</dt>
+                        <dd>
+                          <a href={`#/chat/${encodeURIComponent(t.conversationId)}`}>この作業を頼んだ会話を開く</a>
+                        </dd>
+                      </>
+                    )}
+                    <dt>モデル</dt>
                     <dd>
-                      <a href={`#/chat/${encodeURIComponent(t.conversationId)}`}>この作業を頼んだ会話を開く</a>
+                      {t.model || "—"}
+                      {t.assignee === "altair" && MODEL_SWITCHABLE.includes(t.status) && (
+                        <span className="model-switch">
+                          <ModelPicker
+                            label="モデルを替える"
+                            value={t.model}
+                            destination={t.repoDestination ?? "open"}
+                            disabled={switching}
+                            onChange={(m) => void changeModel(m)}
+                          />
+                          <span className="sub">途中で替えると、動いている返事を止めて新しいモデルで続けます。</span>
+                        </span>
+                      )}
                     </dd>
-                  </>
-                )}
-                <dt>モデル</dt>
-                <dd>
-                  {t.model || "—"}
-                  {t.assignee === "altair" && MODEL_SWITCHABLE.includes(t.status) && (
-                    <span className="model-switch">
-                      <ModelPicker
-                        label="モデルを替える"
-                        value={t.model}
-                        destination={t.repoDestination ?? "open"}
-                        disabled={switching}
-                        onChange={(m) => void changeModel(m)}
-                      />
-                      <span className="sub">途中で替えると、動いている返事を止めて新しいモデルで続けます。</span>
-                    </span>
-                  )}
-                </dd>
-                <dt>呼び出し</dt>
-                <dd>{t.usage.calls} 回</dd>
-                <dt>入力</dt>
-                <dd>
-                  {(t.usage.hit + t.usage.miss).toLocaleString("ja-JP")} トークン
-                  {t.hitRate != null && <span className="sub">（キャッシュ {percent(t.hitRate)}）</span>}
-                </dd>
-                <dt>出力</dt>
-                <dd>{t.usage.output.toLocaleString("ja-JP")} トークン</dd>
-                {(
-                  <>
-                    <dt>worktree</dt>
-                    <dd className="path">{t.worktree ?? "（消しました）"}</dd>
-                  </>
-                )}
-              </dl>
-            </section>
-          </aside>
-        )}
-      </div>
+                    <dt>呼び出し</dt>
+                    <dd>{t.usage.calls} 回</dd>
+                    <dt>入力</dt>
+                    <dd>
+                      {(t.usage.hit + t.usage.miss).toLocaleString("ja-JP")} トークン
+                      {t.hitRate != null && <span className="sub">（キャッシュ {percent(t.hitRate)}）</span>}
+                    </dd>
+                    <dt>出力</dt>
+                    <dd>{t.usage.output.toLocaleString("ja-JP")} トークン</dd>
+                    {(
+                      <>
+                        <dt>worktree</dt>
+                        <dd className="path">{t.worktree ?? "（消しました）"}</dd>
+                      </>
+                    )}
+                  </dl>
+                </section>
+    
+              <section>
+                <h2>変えたファイル{t.files ? `（${t.files.length}）` : ""}</h2>
+                <Files task={t} />
+              </section>
+            </div>
+          </FloatPanel>
+        }
+      />
       <Menu menu={menu} onClose={() => setMenu(null)} />
     </div>
   );

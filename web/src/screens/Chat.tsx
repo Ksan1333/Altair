@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type Keyboard
 import { Modal } from "../components/Modal";
 import { ArtifactCard, ArtifactDraft, ArtifactPanel } from "../components/ArtifactPanel";
 import { ChatTasks } from "../components/ChatTasks";
+import { FloatHost, FloatPanel } from "../components/FloatPanel";
 import { Icon } from "../components/Icon";
 import { Menu, useMenu } from "../components/Menu";
 import { TalkButton, useVoiceStatus } from "../components/TalkButton";
@@ -15,7 +16,7 @@ import { conversationsChanged } from "../components/SideList";
 import { api } from "../lib/api";
 import { kindLabel, lastMark, segments, stripRuby, type Artifact } from "../lib/artifact";
 import { binaryKind, FILE_MAX, fileParts, FILES_MAX, IMAGE_MAX, imageParts, isTextFile, PDF_MAX, say, toBase64, splitSources, toMarkdown, type Attached, type ChatMessage, type Conversation } from "../lib/chat";
-import { clock, yen } from "../lib/format";
+import { clock, statusLabel, yen } from "../lib/format";
 import { go } from "../lib/route";
 import type { ModelInfo, Repo, Task } from "../lib/types";
 import { useData } from "../lib/useData";
@@ -122,21 +123,8 @@ export function Chat({ id }: { id?: string }) {
   );
 }
 
-/** 窓がその幅以上か（変わったら描き直す） */
-function useWide(query: string): boolean {
-  const [wide, setWide] = useState(() => window.matchMedia?.(query).matches ?? true);
-  useEffect(() => {
-    const mq = window.matchMedia?.(query);
-    if (!mq) return;
-    const on = () => setWide(mq.matches);
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
-  }, [query]);
-  return wide;
-}
-
 function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted: (c: Conversation) => void; onChanged: () => void; onPanel?: (open: boolean) => void }) {
-  const detail = useData<{ conversation: Conversation; messages: ChatMessage[]; proposal: VoiceProposal | null; memories?: MemoryNotes; artifacts?: Artifact[]; tasks?: Task[] }>(id ? `/api/conversations/${id}` : null, 0, "tasks");
+  const detail = useData<{ conversation: Conversation; messages: ChatMessage[]; proposal: VoiceProposal | null; memories?: MemoryNotes; artifacts?: Artifact[]; tasks?: Task[]; usage?: { tokens: number; yen: number } }>(id ? `/api/conversations/${id}` : null, 0, "tasks");
   const artifacts = detail.data?.artifacts ?? [];
   // 開いているアーティファクト（新しい会話で作ったものは、会話の道に移ってから開く）
   const [opened, setOpened] = useState<{ id: string; version: number } | null>(() => {
@@ -145,7 +133,9 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
     return o;
   });
   const openArtifact = artifacts.find((a) => a.id === opened?.id);
-  const panelOpen = !!openArtifact;
+  // 右上の枠を広げているか。アーティファクトを開いたら広げる
+  const [wideFloat, setWideFloat] = useState(false);
+  const panelOpen = !!openArtifact || wideFloat;
   useEffect(() => {
     onPanel?.(panelOpen);
   }, [panelOpen]);
@@ -229,7 +219,6 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
   const localModels = (modelList.data?.models ?? []).filter((m) => m.caps.location === "local" && m.chat.ok);
   const [error, setError] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
-  const wideChat = useWide("(min-width: 1180px)");
   // 会話の中身だけを流す欄（右のつまみが動かす。2026-12-07）
   const scrollRef = useRef<HTMLDivElement>(null);
   const busy = streaming !== null;
@@ -426,7 +415,6 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
 
   // この会話から頼んだ作業を右の列に出すか（PC の広い窓で、作業があり、アーティファクトを開いていないとき。ユーザーの希望「作業を行った場合は右側に関連情報を」）
   const tasks = detail.data?.tasks ?? [];
-  const sideTasks = wideChat && tasks.length > 0;
   const chatTasks = (
     <ChatTasks
       tasks={tasks}
@@ -439,27 +427,6 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
 
   const thread = (
     <div className="thread">
-      {/* この会話で作ったファイル（アーティファクト）。会話が長くなっても埋もれないよう上に並べる（2026-12-02） */}
-      {artifacts.length > 0 && (
-        <nav className="artifact-strip" aria-label="この会話で作ったファイル">
-          <span className="sub">ファイル {artifacts.length}</span>
-          <ul>
-            {artifacts.map((a) => {
-              const last = a.versions[a.versions.length - 1]?.version ?? 1;
-              const on = opened?.id === a.id;
-              return (
-                <li key={a.id}>
-                  <button type="button" className="chip" aria-pressed={on} onClick={() => (on ? setOpened(null) : setOpened({ id: a.id, version: last }))} title={`${a.title}（${kindLabel(a.kind)}・版 ${last}）`}>
-                    <Icon name="artifact" size={14} />
-                    <span>{a.title}</span>
-                    <span className="sub">{kindLabel(a.kind)}{last > 1 ? `・v${last}` : ""}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </nav>
-      )}
       {/* 送る欄は下に止めておき、会話の中身だけを流す。右につまみ（2026-12-07 ユーザーの希望「ChatGPT や Grok みたいに」） */}
       <div className="thread-scroll-wrap">
       <div className="thread-scroll" ref={scrollRef}>
@@ -576,7 +543,6 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
         ))}
       </ol>
       {/* この会話から頼んだ作業：PC の広い窓は会話の右の列に出す（2026-12-07）。Vega と狭い窓は会話の下 */}
-      {id && !sideTasks && chatTasks}
       <div ref={endRef} className="thread-end" />
       {id && !detail.data && !detail.error && <p className="sub">読み込んでいます…</p>}
       {detail.error && (
@@ -739,23 +705,95 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
       {voiceOn && <p className="credit sub">声：{creditOf(voiceStatus.data)}</p>}
     </div>
   );
-  if (!openArtifact || !opened) {
-    if (!sideTasks) return thread;
-    return (
-      <div className="thread-with-side">
-        {thread}
-        <aside className="chat-side" aria-label="この会話の作業">
-          {chatTasks}
-        </aside>
-      </div>
-    );
-  }
-  return (
-    <div className="thread-with-artifact">
-      {thread}
-      <ArtifactPanel artifact={openArtifact} version={opened.version} onVersion={(v) => setOpened({ id: openArtifact.id, version: v })} onClose={closePanel} />
-    </div>
+  const usage = detail.data?.usage;
+  const show = !!id && (artifacts.length > 0 || tasks.length > 0 || messages.length > 0);
+  const pick = (a: Artifact) => {
+    const last = a.versions[a.versions.length - 1]?.version ?? 1;
+    setOpened({ id: a.id, version: last });
+  };
+  const artifactList = (
+    <ul className="float-list">
+      {artifacts.map((a) => {
+        const last = a.versions[a.versions.length - 1]?.version ?? 1;
+        return (
+          <li key={a.id}>
+            <button type="button" className="float-item" aria-pressed={opened?.id === a.id} onClick={() => pick(a)}>
+              <Icon name="artifact" size={14} />
+              <span className="float-item-title">{a.title}</span>
+              <span className="sub">{kindLabel(a.kind)}{last > 1 ? `・v${last}` : ""}</span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
+  const infoLine = (
+    <p className="sub float-info">
+      ひとこと {messages.length} 件{usage && usage.tokens > 0 ? `・${usage.tokens.toLocaleString("ja-JP")} トークン・${usage.yen < 1 ? "1 円未満" : yen(usage.yen)}` : ""}
+    </p>
+  );
+  const panel = (
+    <FloatPanel
+      title="この会話"
+      wide={panelOpen}
+      onToggle={() => {
+        if (panelOpen) {
+          setOpened(null);
+          setWideFloat(false);
+        } else setWideFloat(true);
+      }}
+      compact={
+        <>
+          {artifacts.length > 0 && (
+            <>
+              <p className="float-label">作ったもの</p>
+              {artifactList}
+            </>
+          )}
+          {tasks.length > 0 && (
+            <>
+              <p className="float-label">作業</p>
+              <ul className="float-list">
+                {tasks.map((t) => (
+                  <li key={t.id}>
+                    <button type="button" className="float-item" onClick={() => setWideFloat(true)}>
+                      <span className="float-item-title">{t.title}</span>
+                      <span className="sub">{statusLabel(t.status)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {infoLine}
+        </>
+      }
+    >
+      {openArtifact && opened ? (
+        <ArtifactPanel artifact={openArtifact} version={opened.version} onVersion={(v) => setOpened({ id: openArtifact.id, version: v })} onClose={closePanel} />
+      ) : (
+        <div className="float-wide-body">
+          {artifacts.length > 0 && (
+            <section>
+              <h2>作ったもの</h2>
+              {artifactList}
+            </section>
+          )}
+          {chatTasks}
+          <section>
+            <h2>会話の情報</h2>
+            {infoLine}
+            {detail.data?.conversation && (
+              <p className="sub">
+                始めた時刻 {new Date(detail.data.conversation.createdMs).toLocaleString("ja-JP")}
+              </p>
+            )}
+          </section>
+        </div>
+      )}
+    </FloatPanel>
+  );
+  return <FloatHost main={thread} panel={panel} wide={panelOpen} show={show || !!openArtifact} />;
 }
 
 /** 返事の文：文の切れはし・アーティファクトのカード・書いている途中のカード */

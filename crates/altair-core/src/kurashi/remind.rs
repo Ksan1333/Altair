@@ -156,17 +156,11 @@ pub fn due(st: &Value, days: &Value, from: i64, now: i64) -> Vec<Remind> {
             let body = h["h"].as_str().filter(|s| !s.is_empty()).unwrap_or("Kurashi で記録しましょう");
             push(h["t"].as_str().unwrap_or_default().into(), body.into(), format!("h-{}", h["k"].as_str().unwrap_or_default()));
         }
-        if is_due(&notify["review"]) && dd["review"].is_null() {
-            push("今日の振り返り".into(), "食べたものを書いて、AIレビューをもらいましょう".into(), "review".into());
-        }
         if notify["cheatEve"].as_bool() == Some(true) && is_due(&json!("20:00")) {
             let tomorrow = ymd_of(day + 1);
             if is_cheat(&tomorrow, st, &days[tomorrow.as_str()]) && !is_cheat(&date, st, dd) {
                 push("明日はチートデイ".into(), "あと1日。今日のルールを守ればごほうびです".into(), "cheat".into());
             }
-        }
-        if notify["weekly"].as_bool() == Some(true) && weekday(day) == 0 && is_due(&json!("21:00")) {
-            push("今週のまとめ".into(), "Kurashi の記録タブで1週間をAIにまとめてもらいましょう".into(), "weekly".into());
         }
     }
     out.truncate(5);
