@@ -275,8 +275,11 @@ shots.push({ name: "pc-calendar", vega: false, size: PC, look: { home: "sky", ic
 shots.push({ name: "pc-calendar-light", vega: false, size: PC, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/calendar" });
 shots.push({ name: "pc-narrow-calendar", vega: false, size: { w: 960, h: 800 }, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/calendar" });
 shots.push({ name: "pc-apps-catalog", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/apps", eval: "document.querySelector('.app-row-main')?.click()" });
-shots.push({ name: "pc-knowledge-guide", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/knowledge/guide", wait: 1500 });
-shots.push({ name: "pc-calendar-spend", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/calendar", eval: "[...document.querySelectorAll('.cal-col .btn')].find(b=>b.textContent.includes('支出'))?.click()", wait: 1500 });
+shots.push({ name: "pc-knowledge-guide", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/knowledge/guide", wait: 800 });
+shots.push({ name: "pc-knowledge-tech", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/knowledge/tech" });
+shots.push({ name: "pc-ai", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/ai" });
+shots.push({ name: "pc-settings-folders", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/settings/repos" });
+shots.push({ name: "pc-calendar-spend", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/calendar", eval: "[...document.querySelectorAll('.cal-col .btn')].find(b=>b.textContent.includes('支出'))?.click()", wait: 4000 });
 shots.push({ name: "pc-calendar-write", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/calendar", eval: "document.querySelector('.cal-actions .btn.primary')?.click()", wait: 1500 });
 shots.push({ name: "pc-tools", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/tools" });
 shots.push({ name: "pc-kurashi", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/kurashi/guide", wait: 1500 });

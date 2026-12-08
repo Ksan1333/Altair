@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { parseRoute, routeHash } from "../lib/route";
+import { parseRoute } from "../lib/route";
 import { dayOf, hasRecord, monthCells, preview, weightPoints } from "./Calendar";
-import { frameHash } from "./Kurashi";
+import { buildDay } from "./KurashiForm";
 
 describe("カレンダー", () => {
   it("2026 年 12 月は火曜はじまりの 31 日で、マスは 7 の倍数", () => {
@@ -16,11 +16,8 @@ describe("カレンダー", () => {
     expect(hasRecord({ weight: 70.1 })).toBe(true);
   });
   it("Kurashi の画面は日付とタブで開き、知らないものは今日", () => {
-    expect(frameHash("2026-12-05")).toBe("#today/2026-12-05");
-    expect(frameHash("guide")).toBe("#guide");
-    expect(frameHash("<x>")).toBe("");
-    expect(parseRoute("#/kurashi/guide")).toEqual({ name: "kurashi", at: "guide" });
-    expect(routeHash({ name: "kurashi", at: "2026-12-05" })).toBe("#/kurashi/2026-12-05");
+    expect(parseRoute("#/kurashi/guide")).toEqual({ name: "knowledge", tab: "guide" });
+    expect(parseRoute("#/kurashi/2026-12-05")).toEqual({ name: "calendar" });
     expect(parseRoute("#/spend")).toEqual({ name: "calendar" });
     expect(parseRoute("#/settings/tools")).toEqual({ name: "tools" });
   });
@@ -39,5 +36,15 @@ describe("体重の推移", () => {
       { day: "2026-11-08", w: 70.8 },
       { day: "2026-12-07", w: 70.2 },
     ]);
+  });
+});
+
+describe("Kurashi で書く", () => {
+  it("空の欄は持たず、写真と TODO は残す", () => {
+    const base = { photos: { lunch: "p.jpg" }, todos: [{ text: "架空の用事", done: false }], meals: { breakfast: "前の朝食" } };
+    const d = buildDay(base, { weight: "70.46", meals: { breakfast: "", lunch: "架空の定食" }, checks: { lunch: true, gym: false }, nums: { steps: "7200", x: "" }, ex: [{ name: "スクワット", sets: 3 }, { name: " " }], memo: " 架空のメモ ", cheat: false });
+    expect(d).toMatchObject({ weight: 70.5, meals: { lunch: "架空の定食" }, checks: { lunch: true }, nums: { steps: 7200 }, ex: [{ name: "スクワット", sets: 3 }], memo: "架空のメモ", photos: { lunch: "p.jpg" } });
+    expect(d.todos).toHaveLength(1);
+    expect(buildDay(undefined, { weight: "", meals: {}, checks: {}, nums: {}, ex: [], memo: "", cheat: false }).weight).toBeNull();
   });
 });

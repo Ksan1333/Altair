@@ -1,6 +1,5 @@
 //! Kurashi（2026-12-07 に Altair へ統合）の画面と API。どれも PC の窓からだけ（`Owner`）。
 //!
-//! - `GET /kurashi/`：Kurashi の画面（`assets/kurashi/app.html`）。Altair の画面の iframe で開く
 //! - `/api/kurashi/…`：前の Kurashi の `/api/…` と同じ形（state・sync・days・settings・guide・review・weekly・chat・photo・backup）
 //! - `GET /api/kurashi/status`・`POST /api/kurashi/import`：AWS の Kurashi から一度だけ写す（Altair の画面の帯から）
 
@@ -8,19 +7,15 @@ use super::auth::Owner;
 use super::{ApiError, ApiResult, Shared};
 use crate::kurashi::{self as k, ai};
 use axum::Json;
-use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-const PAGE: &str = include_str!("../../assets/kurashi/app.html");
-const ICON: &str = include_str!("../../assets/kurashi/icon.svg");
 /// Kurashi の画面は 1 つの HTML の中にスクリプトがあるので、この画面だけ inline を許す（外へは通信しない）
-const CSP: &str = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'";
 /// 写真の大きさの上限（前の Kurashi と同じ）
 const PHOTO_MAX: usize = 3 * 1024 * 1024;
 
@@ -34,20 +29,6 @@ fn now_iso() -> String {
 
 fn bad(code: &'static str) -> ApiError {
     ApiError::new(StatusCode::BAD_REQUEST, code, code)
-}
-
-pub async fn page(_: Owner) -> Response {
-    let mut res = Response::new(Body::from(PAGE));
-    let h = res.headers_mut();
-    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
-    h.insert("x-frame-options", HeaderValue::from_static("SAMEORIGIN"));
-    res
-}
-
-pub async fn icon(_: Owner) -> Response {
-    ([(header::CONTENT_TYPE, "image/svg+xml")], ICON).into_response()
 }
 
 /// AI の様子（鍵は Altair の鍵の置き場の Claude。画面には「サーバーで設定済み」と見せる）

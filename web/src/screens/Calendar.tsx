@@ -2,14 +2,14 @@
 // Kurashi の記録は全部ここで見られる（書くときは「Kurashi で書く」でその日の Kurashi の画面を開く）。支出は日を選んでも変えずに今月を出す。
 import { Fragment, useMemo, useState } from "react";
 import { Modal } from "../components/Modal";
-import { frameHash } from "./Kurashi";
+import { KurashiForm, KurashiImport } from "./KurashiForm";
 import type { Conversation } from "../lib/chat";
 import { go } from "../lib/route";
 import type { Spend as SpendData } from "../lib/types";
 import { useData } from "../lib/useData";
 import { Spend, SpendSummary } from "./Spend";
 
-interface KurashiDay {
+export interface KurashiDay {
   weight?: number | null;
   meals?: Record<string, string>;
   checks?: Record<string, boolean>;
@@ -21,7 +21,7 @@ interface KurashiDay {
   photos?: Record<string, string>;
   review?: { text: string; at: string } | null;
 }
-interface Habit {
+export interface Habit {
   k: string;
   t: string;
   type?: string;
@@ -34,7 +34,7 @@ interface KurashiState {
 }
 
 /** Kurashi の既定の習慣（Kurashi の画面の DEFAULT_HABITS と同じ。設定で変えていればそちらを使う） */
-const DEFAULT_HABITS: Habit[] = [
+export const DEFAULT_HABITS: Habit[] = [
   { k: "steps", t: "歩数", type: "num", unit: "歩" },
   { k: "breakfast", t: "朝食" },
   { k: "lunch", t: "昼食" },
@@ -44,7 +44,7 @@ const DEFAULT_HABITS: Habit[] = [
   { k: "nosugar", t: "今日は甘い飲み物ゼロだった" },
   { k: "dinner", t: "夕食は寝る3時間前までに済んだ" },
 ];
-const MEALS: [string, string][] = [
+export const MEALS: [string, string][] = [
   ["breakfast", "朝"],
   ["lunch", "昼"],
   ["supper", "夜"],
@@ -202,6 +202,7 @@ export function CalendarScreen() {
 
         <div className="cal-col">
           <h2>Kurashi の記録</h2>
+          <KurashiImport onDone={kurashi.reload} />
           <KurashiDayView day={kday} habits={habits} />
           <p className="cal-actions">
             <button type="button" className="btn primary" disabled={sel > today} onClick={() => setWriting(sel)}>
@@ -237,7 +238,15 @@ export function CalendarScreen() {
             kurashi.reload();
           }}
         >
-          <iframe className="kurashi-frame kurashi-modal-frame" src={`/kurashi/${frameHash(writing)}`} title="Kurashi" />
+          <KurashiForm
+            date={writing}
+            day={kurashi.data?.days?.[writing]}
+            habits={habits}
+            onSaved={() => {
+              setWriting(null);
+              kurashi.reload();
+            }}
+          />
         </Modal>
       )}
     </div>

@@ -3245,7 +3245,7 @@ details.more li + li {
 }
 .arch {
   display: grid;
-  grid-template-columns: 1fr 1.6fr 1fr;
+  grid-template-columns: 1.6fr 1fr;
   gap: var(--space-3);
   align-items: start;
 }
@@ -3835,14 +3835,6 @@ details.more li + li {
 }
 
 /* ---------- Kurashi（2026-12-07 に統合。前の Kurashi の画面を iframe で開く） ---------- */
-.kurashi-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  height: calc(100vh - 32px - 28px);
-  padding: var(--space-4);
-  min-height: 0;
-}
 .kurashi-import {
   display: flex;
   align-items: center;
@@ -3854,14 +3846,6 @@ details.more li + li {
   background: var(--surface);
   color: var(--text);
   font-size: 13px;
-}
-.kurashi-frame {
-  flex: 1;
-  width: 100%;
-  min-height: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-surface);
-  background: var(--surface);
 }
 
 /* ---------- 色の組：昼の星図・青焼きの星図（2026-12-07。tokens.css の data-palette） ----------
@@ -4169,18 +4153,7 @@ details.more li + li {
 .cal-chart-tip {
   margin: var(--space-1) 0 0;
 }
-.kurashi-modal-frame {
-  width: 100%;
-  height: min(72vh, 760px);
-}
 /* 知識（技術と Kurashi のガイド） */
-.knowledge-tabs {
-  padding: var(--space-4) var(--space-8) 0;
-  margin-bottom: 0;
-}
-.knowledge-guide {
-  height: calc(100vh - 32px - 28px - 56px);
-}
 
 /* アプリ（KsanHub と同じ見せ方：組の見出し・行・開いたカード） */
 .app-group {
@@ -4457,4 +4430,145 @@ details.more li + li {
   display: flex;
   gap: var(--space-2);
   z-index: 2;
+}
+
+/* 知識（2026-12-08）：設定と同じ内側のサイドバー。選んだほうの項目を下に並べる */
+.settings-toc .toc-group {
+  display: flex;
+  flex-direction: column;
+}
+.app.pc .settings-toc .toc-sub {
+  padding-left: var(--space-5);
+  font-size: 13px;
+  color: var(--sub);
+}
+.app.pc .settings-toc .toc-sub:hover {
+  color: var(--text);
+}
+.tech-page.embedded .section,
+.kurashi-guide .section {
+  margin-bottom: var(--space-6);
+}
+.tech-page.embedded {
+  line-height: 1.8;
+}
+.kurashi-guide h2 {
+  margin: 0 0 var(--space-2);
+}
+.kurashi-guide ul {
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-5);
+  line-height: 1.8;
+}
+.guide-p {
+  white-space: pre-wrap;
+  line-height: 1.8;
+  margin: 0 0 var(--space-3);
+}
+.guide-table {
+  border-collapse: collapse;
+  margin: 0 0 var(--space-3);
+  font-size: 14px;
+}
+.guide-table th,
+.guide-table td {
+  text-align: left;
+  padding: var(--space-1) var(--space-4) var(--space-1) 0;
+  border-bottom: 1px solid var(--line);
+}
+.guide-table th {
+  color: var(--sub);
+  font-weight: 700;
+}
+
+/* Kurashi で書く（入力項目だけ。2026-12-08） */
+.kurashi-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-height: min(70vh, 720px);
+  overflow-y: auto;
+  padding-right: var(--space-2);
+}
+.kf-row {
+  display: grid;
+  grid-template-columns: 6em 1fr;
+  align-items: center;
+  gap: var(--space-3);
+}
+.kf-label {
+  color: var(--sub);
+}
+.kf-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.kf-inline input {
+  width: 6em;
+}
+.kf-group {
+  border: 0;
+  margin: 0;
+  padding: var(--space-2) 0 0;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.kf-group legend {
+  font-weight: 700;
+  padding: 0 0 var(--space-1);
+}
+.kf-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--space-1) var(--space-4);
+}
+.kf-ex {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.kf-ex > input {
+  flex: 1;
+  min-width: 10em;
+}
+.kf-ex .kf-inline input {
+  width: 4.5em;
+}
+.kf-memo {
+  align-items: start;
+}
+.kf-actions {
+  margin: 0;
+  display: flex;
+  justify-content: flex-end;
+}
+.kurashi-import {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  font-size: 13px;
+}
+
+/* 支出の枠（2026-12-08）：内訳はタブで切り替え、枠の地のまま（面の色を重ねない） */
+.spend-view .spend-tabs {
+  margin: var(--space-4) 0 var(--space-3);
+}
+.spend-pane {
+  height: min(46vh, 460px);
+  overflow-y: auto;
+}
+.spend-modal .section,
+.spend-modal .table,
+.spend-modal .wallet {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding-left: 0;
+  padding-right: 0;
 }

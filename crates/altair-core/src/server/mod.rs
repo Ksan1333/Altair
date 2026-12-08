@@ -652,10 +652,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/voice/stop", post(voice::stop))
         .route("/api/voice/warm", post(voice::warm))
         .route("/api/voice/proposals/{id}", post(voice::answer_proposal))
-        // Kurashi（2026-12-07 に統合。画面は iframe で /kurashi/ を開く）
-        .route("/kurashi", get(kurashi::page))
-        .route("/kurashi/", get(kurashi::page))
-        .route("/kurashi/icon.svg", get(kurashi::icon))
+        // Kurashi（2026-12-07 に統合。2026-12-08 に Kurashi の画面をやめ、記録はカレンダー・ガイドは知識で Altair の画面が描く）
         .route("/api/kurashi/state", get(kurashi::state))
         .route("/api/kurashi/sync", get(kurashi::sync))
         .route("/api/kurashi/ping", get(kurashi::ping))

@@ -2,7 +2,7 @@
 //! （ユーザーの希望「Altair の最終目的は身の回りの世話をできる AI にすることだから統合でいい。AI レビューと食事の写真は使ってる」）。
 //!
 //! - データは Altair のデータの場所の `kurashi/data.json`（記録・設定・週まとめ・ガイド・相談の履歴）と `kurashi/photos/`（食事の写真）
-//! - 画面は Kurashi の `app.html` をほぼそのまま使い（`assets/kurashi/`）、Altair の画面の中の iframe で `/kurashi/` を開く
+//! - 画面は Altair が描く（2026-12-08 から。記録はカレンダー、ガイドは知識の画面）
 //! - API は前の Kurashi と同じ形で `/api/kurashi/…`（`server/kurashi.rs`）。AI は Altair の中継の Claude（`/anthropic/messages`）を使い、Claude 財布で数える
 //! - スマホへのリマインド（Web Push）は、Altair の声かけ（`notify/apps.rs`）に置き換えた
 //! - AWS の Kurashi のデータは「AWS の Kurashi から写す」（`import`）で一度だけ取り込む

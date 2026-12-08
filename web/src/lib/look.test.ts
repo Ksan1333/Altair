@@ -24,8 +24,10 @@ describe("見た目", () => {
     expect(resolvePalette("chart")).toBe("chart");
     expect(resolvePalette("blueprint")).toBe("blueprint");
     expect(resolvePalette("system")).toBe("sky");
+    expect(resolvePalette("light")).toBe("chart");
+    expect(resolvePalette("system", false)).toBe("chart");
     expect(parseLook({ theme: "blueprint" }).theme).toBe("blueprint");
-    expect(lookAttributes({ ...DEFAULT_LOOK, theme: "blueprint" }, false)).toMatchObject({ "data-theme": "dark", "data-palette": "blueprint", "data-accent": "auto" });
+    expect(lookAttributes({ ...DEFAULT_LOOK, theme: "blueprint" }, false)).toMatchObject({ "data-theme": "dark", "data-palette": "blueprint", "data-accent": "ice" });
     expect(lookAttributes({ ...DEFAULT_LOOK, theme: "chart", accent: "gold" }, true)).toMatchObject({ "data-theme": "light", "data-accent": "gold" });
   });
 
@@ -35,8 +37,8 @@ describe("見た目", () => {
       "data-theme": "light",
       "data-surface": "altair",
       "data-icon": "C",
-      "data-palette": "sky",
-      "data-accent": "auto",
+      "data-palette": "chart",
+      "data-accent": "ice",
     });
   });
 });

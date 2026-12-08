@@ -1765,19 +1765,12 @@ async fn deneb_のページと落としたファイルの名前() {
 }
 
 #[tokio::test]
-async fn kurashi_は持ち主だけが開け_記録と写真をこのpcに書く() {
+async fn kurashi_は持ち主だけが読み書きでき_記録と写真をこのpcに書く() {
     let dir = tempfile::tempdir().unwrap();
     let st = AppState::new(Store::open_in_memory().unwrap(), Settings::default(), Some(dir.path().join("settings.json")), Some(OWNER.into()));
-    // 鍵のない要求は画面も記録も断る
-    let (s, _, _) = send(&st, LOOPBACK, get("/kurashi/"), Body::empty()).await;
+    // 鍵のない要求は記録を断る
+    let (s, _, _) = send(&st, LOOPBACK, get("/api/kurashi/state"), Body::empty()).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
-    // 画面は inline のスクリプトを許す CSP と、同じ場所の iframe だけを許すヘッダーで返す
-    let (s, h, page) = send_raw(&st, LOOPBACK, get("/kurashi/").header(header::COOKIE, owner_cookie()), Body::empty()).await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(h["x-frame-options"], "SAMEORIGIN");
-    assert!(h[header::CONTENT_SECURITY_POLICY].to_str().unwrap().contains("'unsafe-inline'"));
-    let page = String::from_utf8(page).unwrap();
-    assert!(page.contains("/api/kurashi/") && !page.contains("fonts.googleapis"));
     let put = |uri: &str| {
         Request::builder()
             .method("PUT")

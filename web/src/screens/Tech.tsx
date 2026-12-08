@@ -1,5 +1,5 @@
 // 技術（2026-12-03 ユーザーの希望「会話・アーティファクト・音声認識・音声書き出しなど全ての技術の詳細を確認できる画面」）。
-// ナビのお知らせの上（Vega は「その他」から）。中身は仕様書 docs/APP_SPECIFICATION.md の要約で、仕組みを変えたらここも直す。
+// ナビのお知らせの上。中身は仕様書 docs/APP_SPECIFICATION.md の要約で、仕組みを変えたらここも直す。
 // 声の部品の様子と選んでいる声だけは、本体から読んで今の値を出す。
 import { useVoiceStatus } from "../components/TalkButton";
 import { creditOf } from "../lib/voice";
@@ -97,7 +97,7 @@ const FLOWS: Record<string, { name: string; steps: Step[] }[]> = {
     {
       name: "頼んでから取り込むまで",
       steps: [
-        { t: "作業を頼む", s: "PC・Vega・声。大きな頼みは分けて順に" },
+        { t: "作業を頼む", s: "会話・声。大きな頼みは分けて順に" },
         { t: "worktree", s: "元の clone には触れない" },
         { t: "計画", s: "ふだんのモデル。解釈を 1 行で見せる", out: true },
         { t: "OpenCode が直す", s: "安いモデル。危ない操作は承認を聞く", out: true },
@@ -126,7 +126,6 @@ const FLOWS: Record<string, { name: string; steps: Step[] }[]> = {
         { t: "見張る", s: "作業・支出・リポジトリ" },
         { t: "間引く", s: "同じ知らせは 24 時間に 1 回・夜は控える" },
         { t: "PC の通知", s: "Windows のトースト・声" },
-        { t: "Vega", s: "Web Push", out: true },
       ],
     },
   ],
@@ -136,11 +135,10 @@ const PARTS: Part[] = [
   {
     id: "base",
     title: "全体の作り",
-    lead: "PC の Altair が全部の中心です。スマホの Vega は、PC の Altair を Tailscale 越しに開いた画面です。",
+    lead: "この PC の Altair が全部の中心です。画面は PC の窓だけで、外からは受けません（スマホの Vega は 2026-12-07 にやめました）。",
     rows: [
       { name: "PC の窓", body: "Tauri 2（Rust）。画面は WebView2 に React・Vite・TypeScript で描きます。窓・トレイ・ホットキー・録音・PC の通知は src-tauri、それ以外の本体は Tauri に依存しない altair-core（Rust）にあります。" },
       { name: "内蔵サーバー", body: "axum（Rust）。127.0.0.1 でだけ待ち、画面（web/dist を exe に埋め込んだもの）と API を配ります。返事は Server-Sent Events で 1 文字ずつ流します。" },
-      { name: "Vega", body: "スマホの Chrome の PWA。外からの入り口は tailscale serve（HTTPS の 8443）の 1 か所だけで、LAN の IP では待ちません。端末はペアリングの番号で紐づけ、鍵は Cookie に入れます。" },
       { name: "データ", body: "SQLite（rusqlite）1 つ：%USERPROFILE%\\.ksanhub\\Altair\\altair.db。会話・アーティファクト・記憶・作業・支出・お知らせが入ります。設定は settings.json。" },
       { name: "API の鍵", body: "Windows の資格情報マネージャー（altair.<名前>）だけに置き、DB・設定・git には入れません。" },
     ],
@@ -204,7 +202,7 @@ const PARTS: Part[] = [
     rows: [
       { name: "動かし方", body: "作業ごとに git worktree（%USERPROFILE%\\.altair-work）を作り、OpenCode のサーバーを 127.0.0.1 で起動して頼みます。自分が開いている clone には触りません。" },
       { name: "決まり", body: "OpenCode に git push・git tag・gh release・gh workflow をさせません。確認のコマンド（npm run check など）が通ったあと、Altair が push します。" },
-      { name: "承認", body: "コマンドの許可・計画・取り込みは承認待ちにして、PC と Vega から答えられます。作業ごとに金額の上限があります。" },
+      { name: "承認", body: "コマンドの許可・計画・取り込みは承認待ちにして、PC の窓から答えられます。作業ごとに金額の上限があります。" },
       { name: "やりとりと話しかけ", body: "OpenCode のセッションの発言を読み、モデルの文・考えたこと・道具の使い方を会話の形で流します（作業ごとに DB に写すので、worktree を消したあとも読めます）。下の欄から作業に一言送れ、止まった・失敗した作業もその一言で続けられます。ふだんの会話からも、作業の様子を聞いたり一言伝えたりできます（ローカルだけのリポジトリの作業は、ローカルだけの会話からしか見えません）。" },
       { name: "添える記憶", body: "作業には、固定した記憶・リポジトリの名前が出る記憶・決めたことと好みだけを添えます。ありふれた言葉で別の話まで外のモデルに送らないためです。" },
       { name: "Claude に回す", body: "止めた作業は、その worktree で claude remote-control を新しいコンソールに開きます。Claude の契約のログインには Altair は触れません。" },
@@ -222,9 +220,9 @@ const PARTS: Part[] = [
   {
     id: "notice",
     title: "お知らせ",
-    lead: "PC の通知と、スマホの Web Push で届けます。",
+    lead: "PC の通知と声で届けます。",
     rows: [
-      { name: "届け方", body: "PC は Windows の通知（tauri-plugin-notification）。Vega は Web Push（VAPID。web-push-native）で、閉じていても届きます。" },
+      { name: "届け方", body: "Windows の通知（tauri-plugin-notification）と、声を入れていれば声で呼びかけます。" },
       { name: "うるさくしない", body: "同じお知らせは 24 時間に 1 回、夜は急ぎだけ、1 日の数の上限、朝のまとめ。種類ごとに止められます。" },
     ],
   },
@@ -239,7 +237,7 @@ const PARTS: Part[] = [
   },
 ];
 
-/** 全体の配置：スマホ・PC の中・外のサービス */
+/** 全体の配置：PC の中・外のサービス */
 function Arch() {
   const box = (t: string, s: string) => (
     <li className="flow-step">
@@ -257,11 +255,6 @@ function Arch() {
     <figure className="flow-fig">
       <figcaption>どこで何が動いているか</figcaption>
       <div className="arch">
-        <section className="arch-col" aria-label="スマホ">
-          <h3>スマホ</h3>
-          <ul>{out("Vega", "Chrome の PWA。PC の画面を開くだけ")}</ul>
-          <p className="arch-link sub">Tailscale（HTTPS の 8443）だけでつながる</p>
-        </section>
         <section className="arch-col arch-pc" aria-label="この PC">
           <h3>この PC（Altair）</h3>
           <ul>
@@ -289,28 +282,32 @@ function Arch() {
   );
 }
 
-export function TechScreen() {
+/** 内側のサイドバーに出す項目（知識の画面） */
+export const TECH_PARTS = PARTS.map((p) => ({ id: p.id, title: p.title }));
+
+/** embedded：知識の画面の中に置くとき（見出しと項目のチップは出さない。項目は内側のサイドバー） */
+export function TechScreen({ embedded = false }: { embedded?: boolean }) {
   const voice = useVoiceStatus();
   const v = voice.data;
   return (
-    <div className="page tech-page">
-      <header className="page-head">
+    <div className={embedded ? "tech-page embedded" : "page tech-page"}>
+      {!embedded && <header className="page-head">
         <div>
           <h1>技術</h1>
           <p className="sub">Altair がどんな仕組みで動いているかです。くわしい決まりは仕様書（docs/APP_SPECIFICATION.md）にあります。</p>
         </div>
-      </header>
+      </header>}
       <p className="flow-legend sub">
         <span className="flow-step">この PC の中</span>
-        <span className="flow-step out">PC の外へ出る（モデル・検索・GitHub・スマホ）</span>
+        <span className="flow-step out">PC の外へ出る（モデル・検索・GitHub）</span>
       </p>
-      <nav className="tech-index" aria-label="技術の項目">
+      {!embedded && <nav className="tech-index" aria-label="技術の項目">
         {PARTS.map((p) => (
           <a key={p.id} href={`#tech-${p.id}`} className="chip" onClick={(e) => (e.preventDefault(), document.getElementById(`tech-${p.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }))}>
             {p.title}
           </a>
         ))}
-      </nav>
+      </nav>}
       {v && (
         <section className="section tech-now" aria-label="いまの声">
           <h2>いまの声</h2>

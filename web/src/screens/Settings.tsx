@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, type ComponentType, type FormEvent } from "react";
 import { KeysSettings } from "../components/BlackHole";
 import { Icon } from "../components/Icon";
-import { lookAttributes } from "../lib/look";
+import { lookAttributes, resolveAccent } from "../lib/look";
 import { useToast } from "../components/Toast";
 import { api, type AccentSetting, type AppIcon, type HomeLook, type Look, type ThemeSetting } from "../lib/api";
 import { useLive } from "../lib/live";
@@ -165,15 +165,13 @@ function LookSettings() {
   ];
   // 色：今の夜空・昼の空（明るさで切り替え）に、昼の星図と青焼きの星図を足した（2026-12-07 ユーザーの希望）
   const themes: { v: ThemeSetting; label: string; note?: string }[] = [
-    { v: "system", label: `${"Windows"}に合わせる（今は${dark ? "夜空" : "昼の空"}）` },
+    { v: "system", label: `${"Windows"}に合わせる（今は${dark ? "夜空" : "昼の星図"}）` },
     { v: "dark", label: "夜空", note: "紺の地に背景の宇宙。夜に開いてもまぶしくない" },
-    { v: "light", label: "昼の空", note: "天球の中にいる昼の空と月" },
     { v: "chart", label: "昼の星図", note: "白に近い地に紺の文字。背景の宇宙は出さない" },
     { v: "blueprint", label: "青焼きの星図", note: "青焼きの地に白い線と方眼。差し色は自作アプリ共通の黄色" },
   ];
   // 主なボタンの色（2026-12-07 ユーザーの希望「どのテーマでも選べるように」。見本はデザインの比べ方と同じ形）
   const accents: { v: AccentSetting; label: string; note: string }[] = [
-    { v: "auto", label: "色に合わせる", note: "夜空と昼はアイコンの星の色、青焼きは黄色" },
     { v: "white", label: "星明かり", note: "文字と同じ色。暗い地では白、明るい地では紺で静か" },
     { v: "gold", label: "星図の金", note: "紺の地に金の、昔の星図の配色" },
     { v: "ice", label: "氷の青", note: "落ち着いた青" },
@@ -223,9 +221,9 @@ function LookSettings() {
         <h3 id="h-theme">色</h3>
         <div className="choices palette-choices" role="radiogroup" aria-labelledby="h-theme">
           {themes.map((t) => (
-            <label key={t.v} className={`choice col palette-choice${look.theme === t.v ? " on" : ""}`}>
+            <label key={t.v} className={`choice col palette-choice${(look.theme === "light" ? "chart" : look.theme) === t.v ? " on" : ""}`}>
               <span className="choice-top">
-                <input type="radio" name="theme" checked={look.theme === t.v} onChange={() => save({ ...look, theme: t.v })} />
+                <input type="radio" name="theme" checked={(look.theme === "light" ? "chart" : look.theme) === t.v} onChange={() => save({ ...look, theme: t.v })} />
                 <span>
                   <span className="strong">{t.label}</span>
                   {t.note && <span className="sub"> {t.note}</span>}
@@ -248,12 +246,12 @@ function LookSettings() {
         <p className="sub">どの色でも選べます。見本は今の色の地で描いています。承認待ち・今の段階・フォーカスの輪も同じ色になります。</p>
         <div className="choices accent-choices" role="radiogroup" aria-labelledby="h-accent">
           {accents.map((a) => (
-            <label key={a.v} className={`choice col accent-sample${(look.accent === "cyan" ? "auto" : look.accent) === a.v ? " on" : ""}`} data-accent={a.v}>
+            <label key={a.v} className={`choice col accent-sample${resolveAccent(look.accent) === a.v ? " on" : ""}`} data-accent={a.v}>
               <span className="choice-top">
-                <input type="radio" name="accent" checked={(look.accent === "cyan" ? "auto" : look.accent) === a.v} onChange={() => save({ ...look, accent: a.v })} />
+                <input type="radio" name="accent" checked={resolveAccent(look.accent) === a.v} onChange={() => save({ ...look, accent: a.v })} />
                 <span className="strong">
                   {a.label}
-                  {a.v === "auto" && <span className="sub"> 既定</span>}
+                  
                 </span>
               </span>
               <span className="accent-preview" aria-hidden="true">
@@ -354,7 +352,6 @@ function FolderSettings() {
   const under = (folder: string) => (repos.data?.repos ?? []).filter((r) => r.path.toLowerCase().startsWith(folder.toLowerCase()));
   return (
     <section className="section">
-      <h3>フォルダー</h3>
       <p className="sub">
         登録したフォルダーの中の git のリポジトリ（そのフォルダー自身か、すぐ下のフォルダー）を、Altair が見つけて作業の頼み先にします。push は「見てから」で、送り先はフォルダーごとに決めます。
       </p>

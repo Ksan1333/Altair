@@ -8,7 +8,6 @@ export type Route =
   | { name: "work-detail"; id: string }
   | { name: "apps" }
   | { name: "memory" }
-  | { name: "kurashi"; at?: string }
   | { name: "calendar" }
   | { name: "tools" }
   | { name: "settings"; section?: SettingsSection }
@@ -47,8 +46,9 @@ export function parseRoute(hash: string): Route {
       return { name: "ai" };
     case "knowledge":
       return parts[1] === "guide" || parts[1] === "tech" ? { name: "knowledge", tab: parts[1] } : { name: "knowledge" };
+    // Kurashi の画面は 2026-12-08 にやめた（記録はカレンダー、ガイドは知識）
     case "kurashi":
-      return parts[1] ? { name: "kurashi", at: parts[1] } : { name: "kurashi" };
+      return parts[1] === "guide" ? { name: "knowledge", tab: "guide" } : { name: "calendar" };
     case "work":
       return parts[1] ? { name: "work-detail", id: parts[1] } : { name: "work" };
     case "settings": {
@@ -77,8 +77,6 @@ export function routeHash(r: Route): string {
       return r.id ? `#/chat/${encodeURIComponent(r.id)}` : "#/chat";
     case "knowledge":
       return r.tab ? `#/knowledge/${r.tab}` : "#/knowledge";
-    case "kurashi":
-      return r.at ? `#/kurashi/${encodeURIComponent(r.at)}` : "#/kurashi";
     case "settings":
       return r.section ? `#/settings/${r.section}` : "#/settings";
     default:
@@ -89,7 +87,7 @@ export function routeHash(r: Route): string {
 /** その画面で、ナビのどれを選んだ形にするか（作業の詳しい画面は「作業」。Vega ではタスク・記憶・設定は「その他」） */
 export function navKey(r: Route): NavKey {
   // Kurashi と支出は 2026-12-07 にカレンダーから開く形にした
-  const key: NavKey = r.name === "work-detail" || r.name === "approvals" ? "work" : r.name === "kurashi" ? "calendar" : r.name;
+  const key: NavKey = r.name === "work-detail" || r.name === "approvals" ? "work" : r.name;
   return key;
 }
 

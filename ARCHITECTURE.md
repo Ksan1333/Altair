@@ -26,7 +26,7 @@
 | 先回りの知らせ | `notify.rs`（決める）・`notify/ahead.rs`（見張り）・`notify/daily.rs`（昼・夜・バックアップの声かけ） |
 | DB の表・版上げ | `crates/altair-core/src/db/mod.rs`（`PRAGMA user_version` で順に上げる） |
 | 画面 | `web/src/App.tsx` → `web/src/screens/`・`web/src/components/`、API の呼び方は `web/src/lib/api.ts` |
-| Kurashi | 本体 `crates/altair-core/src/kurashi`（`data.json` の読み書き・AI・リマインド）、道は `server/kurashi.rs`（画面 `/kurashi/` は `assets/kurashi/app.html` を写して直したもの。この画面だけ inline のスクリプトを許す CSP）、Altair の画面は `web/src/screens/Kurashi.tsx`（iframe）。2026-12-07 に AWS から統合 |
+| Kurashi | 本体 `crates/altair-core/src/kurashi`（`data.json` の読み書き・AI・リマインド）、道は `server/kurashi.rs`（API だけ）。画面は Altair が描く：記録はカレンダー（`web/src/screens/Calendar.tsx`・書く枠は `KurashiForm.tsx`）、ガイドは知識（`KurashiGuide.tsx`）。2026-12-07 に AWS から統合し、2026-12-08 に Kurashi の画面（app.html）をやめた |
 | Deneb | 本体 `crates/deneb-core`、コマンドの写し `crates/deneb-host`、画面 `web/deneb`、道は `server/deneb.rs` |
 
 ## 3. データの流れ

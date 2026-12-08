@@ -1,30 +1,53 @@
-// 知識（2026-12-07 ユーザーの希望「設定画面の技術とガイドを同じ画面にし、知識をサイドバーに」）：
-// Altair の仕組み（技術）と、Kurashi のガイド（食事・運動の決まり。Kurashi の画面のガイドのタブを開く）をタブで切り替える。
+// 知識（2026-12-07 ユーザーの希望「設定画面の技術とガイドを同じ画面にし、知識をサイドバーに」）。
+// 2026-12-08：設定と同じく内側にサイドバーを置き、技術と Kurashi のガイドに分ける。ガイドは Altair の画面で描く
 import { go, type KnowledgeTab } from "../lib/route";
-import { TechScreen } from "./Tech";
+import { KurashiGuide, useGuideSections } from "./KurashiGuide";
+import { TECH_PARTS, TechScreen } from "./Tech";
 
-const TABS: { key: KnowledgeTab; label: string }[] = [
-  { key: "tech", label: "技術" },
-  { key: "guide", label: "Kurashi のガイド" },
-];
+const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
 
 export function KnowledgeScreen({ tab = "tech" }: { tab?: KnowledgeTab }) {
+  const guide = useGuideSections();
+  const sub = tab === "tech" ? TECH_PARTS.map((p) => ({ id: `tech-${p.id}`, title: p.title })) : guide.map((g) => ({ id: `guide-${g.id}`, title: g.title }));
   return (
-    <div className="knowledge-page">
-      <div className="tabs-inline knowledge-tabs" role="tablist" aria-label="知識">
-        {TABS.map((t) => (
-          <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={tab === t.key ? "on" : ""} onClick={() => go({ name: "knowledge", tab: t.key })}>
-            {t.label}
-          </button>
-        ))}
-      </div>
-      {tab === "guide" ? (
-        <div className="kurashi-page knowledge-guide">
-          <iframe className="kurashi-frame" src="/kurashi/#guide" title="Kurashi のガイド" />
-        </div>
-      ) : (
-        <TechScreen />
-      )}
+    <div className="page settings-page knowledge-page">
+      <header className="page-head">
+        <h1>{tab === "tech" ? "技術" : "Kurashi のガイド"}</h1>
+      </header>
+      <aside className="settings-side">
+        <nav className="tabs-inline settings-toc" aria-label="知識の項目">
+          {(["tech", "guide"] as const).map((k) => (
+            <div key={k} className="toc-group">
+              <a
+                href={k === "tech" ? "#/knowledge/tech" : "#/knowledge/guide"}
+                className={tab === k ? "on" : undefined}
+                aria-current={tab === k ? "page" : undefined}
+                onClick={(e) => {
+                  e.preventDefault();
+                  go({ name: "knowledge", tab: k });
+                }}
+              >
+                {k === "tech" ? "技術" : "Kurashi のガイド"}
+              </a>
+              {tab === k &&
+                sub.map((s) => (
+                  <a
+                    key={s.id}
+                    href={`#${s.id}`}
+                    className="toc-sub"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      jump(s.id);
+                    }}
+                  >
+                    {s.title}
+                  </a>
+                ))}
+            </div>
+          ))}
+        </nav>
+      </aside>
+      <div className="settings-body">{tab === "tech" ? <TechScreen embedded /> : <KurashiGuide />}</div>
     </div>
   );
 }

@@ -37,8 +37,16 @@ export function resolveTheme(theme: ThemeSetting, systemDark: boolean): "dark" |
 }
 
 /** 色の組（tokens.css の data-palette）。「暗い」「明るい」「合わせる」は今の夜空・昼の空 */
-export function resolvePalette(theme: ThemeSetting): "sky" | "chart" | "blueprint" {
-  return theme === "chart" || theme === "blueprint" ? theme : "sky";
+// 昼の空は 2026-12-08 にやめ（ユーザーの希望）、明るいときは昼の星図にする
+export function resolvePalette(theme: ThemeSetting, systemDark = true): "sky" | "chart" | "blueprint" {
+  if (theme === "chart" || theme === "blueprint") return theme;
+  if (theme === "light" || (theme === "system" && !systemDark)) return "chart";
+  return "sky";
+}
+
+/** 主なボタンの色：「色に合わせる」と水色は 2026-12-08 にやめ、氷の青にする */
+export function resolveAccent(accent: AccentSetting): AccentSetting {
+  return accent === "auto" || accent === "cyan" ? "ice" : accent;
 }
 
 export function lookAttributes(look: Look, systemDark: boolean): Record<string, string> {
@@ -47,8 +55,8 @@ export function lookAttributes(look: Look, systemDark: boolean): Record<string, 
     "data-theme": resolveTheme(look.theme, systemDark),
     "data-surface": "altair",
     "data-icon": look.icon,
-    "data-palette": resolvePalette(look.theme),
-    "data-accent": look.accent,
+    "data-palette": resolvePalette(look.theme, systemDark),
+    "data-accent": resolveAccent(look.accent),
   };
 }
 

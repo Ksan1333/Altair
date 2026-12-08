@@ -1,5 +1,5 @@
 // 支出：今月の金額（文の中の金額だけ太く）、予算の棒（80% に印）、モデル別・作業別・日別、月額の契約。
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
 import { deepseekBand, percent, whenLabel, yen } from "../lib/format";
@@ -37,17 +37,19 @@ export function SpendSummary({ s, compact = false }: { s: SpendData; compact?: b
   );
 }
 
+type SpendTab = "task" | "model" | "day" | "sub" | "wallet";
+
+/** 支出の内訳（2026-12-08 から、カレンダーの「支出を詳しく見る」の枠の中身） */
 export function Spend() {
   const toast = useToast();
+  const [tab, setTab] = useState<SpendTab>("task");
   const d = useData<SpendData>("/api/spend", 15000);
   const s = d.data;
   if (d.error && !s)
     return (
-      <div className="page">
-        <p className="error">{d.error.message}</p>
-      </div>
+      <p className="error">{d.error.message}</p>
     );
-  if (!s) return <div className="page sub">読み込んでいます</div>;
+  if (!s) return <p className="sub">読み込んでいます</p>;
 
   const removeSub = (id: number, name: string) =>
     api(`/api/subscriptions/${id}`, { method: "DELETE" })
@@ -55,30 +57,31 @@ export function Spend() {
       .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
       .finally(d.reload);
 
-  const days = [...s.byDay].reverse().slice(0, 14);
-  return (
-    <div className="page spend-page">
-      <header className="page-head">
-        <div>
-          <h1>支出</h1>
-          <p className="sub">モデルの料金は Altair の料金表で、呼び出しごとに数えています（DeepSeek の混む時間帯は 2 倍）。</p>
-        </div>
-      </header>
-      <section className="section">
-        <SpendSummary s={s} />
-        <p className="sub">
-          呼び出し {s.calls.toLocaleString("ja-JP")} 回
-          {s.hitRate != null && `、キャッシュの命中率 ${percent(s.hitRate)}`}
-          {s.refused > 0 && `、上限で断った ${s.refused} 回`}
-          {s.uncounted > 0 && `、数えられなかった ${s.uncounted} 回`}。
-        </p>
-      </section>
-
-      {s.claudeWallet && <WalletSection w={s.claudeWallet} effects={s.claudeEffects ?? []} />}
-
-      <div className="two-col">
-        <section className="section">
-          <h2>モデル別</h2>
+  const days = [...s.byDay].reverse().slice(0, 31);
+  const panes: { key: SpendTab; label: string; body: ReactNode }[] = [
+    { key: "task", label: "作業別", body: (
+        <>
+          {s.byTask.length ? (
+            <table className="table">
+              <tbody>
+                {s.byTask.map((t) => (
+                  <tr key={t.taskId}>
+                    <td>
+                      <a href={routeHash({ name: "work-detail", id: t.taskId })}>{t.title}</a>
+                    </td>
+                    <td className="num sub">{t.calls} 回</td>
+                    <td className="num">{yen(t.yen)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p className="sub">作業に結びついた支出はまだありません。</p>
+          )}
+        </>
+      ) },
+    { key: "model", label: "モデル別", body: (
+        <>
           {s.byModel.length ? (
             <table className="table">
               <tbody>
@@ -97,32 +100,10 @@ export function Spend() {
           ) : (
             <p className="sub">今月はまだ使っていません。</p>
           )}
-        </section>
-        <section className="section">
-          <h2>作業別</h2>
-          {s.byTask.length ? (
-            <table className="table">
-              <tbody>
-                {s.byTask.map((t) => (
-                  <tr key={t.taskId}>
-                    <td>
-                      <a href={routeHash({ name: "work-detail", id: t.taskId })}>{t.title}</a>
-                    </td>
-                    <td className="num sub">{t.calls} 回</td>
-                    <td className="num">{yen(t.yen)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <p className="sub">作業に結びついた支出はまだありません。</p>
-          )}
-        </section>
-      </div>
-
-      <div className="two-col">
-        <section className="section">
-          <h2>日別（新しい順・14 日まで）</h2>
+        </>
+      ) },
+    { key: "day", label: "日別", body: (
+        <>
           {days.length ? (
             <table className="table">
               <tbody>
@@ -137,9 +118,10 @@ export function Spend() {
           ) : (
             <p className="sub">まだありません。</p>
           )}
-        </section>
-        <section className="section">
-          <h2>月額の契約</h2>
+        </>
+      ) },
+    { key: "sub", label: "月額の契約", body: (
+        <>
           <p className="sub">API とは別に払っているもの（予算の上限には入れません）。</p>
           {s.subscriptions.length > 0 && (
             <table className="table">
@@ -159,7 +141,29 @@ export function Spend() {
             </table>
           )}
           <AddSubscription onAdded={d.reload} />
-        </section>
+        </>
+      ) },
+  ];
+  if (s.claudeWallet) panes.push({ key: "wallet", label: "Claude 財布", body: <WalletSection w={s.claudeWallet} effects={s.claudeEffects ?? []} /> });
+  const current = panes.find((p) => p.key === tab) ?? panes[0];
+  return (
+    <div className="spend-view">
+      <SpendSummary s={s} />
+      <p className="sub">
+        呼び出し {s.calls.toLocaleString("ja-JP")} 回
+        {s.hitRate != null && `、キャッシュの命中率 ${percent(s.hitRate)}`}
+        {s.refused > 0 && `、上限で断った ${s.refused} 回`}
+        {s.uncounted > 0 && `、数えられなかった ${s.uncounted} 回`}。モデルの料金は Altair の料金表で数えています（DeepSeek の混む時間帯は 2 倍）。
+      </p>
+      <div className="tabs-inline spend-tabs" role="tablist" aria-label="支出の内訳">
+        {panes.map((p) => (
+          <button key={p.key} type="button" role="tab" aria-selected={current.key === p.key} className={current.key === p.key ? "on" : ""} onClick={() => setTab(p.key)}>
+            {p.label}
+          </button>
+        ))}
+      </div>
+      <div className="spend-pane" role="tabpanel">
+        {current.body}
       </div>
     </div>
   );
