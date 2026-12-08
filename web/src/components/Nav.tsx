@@ -42,11 +42,13 @@ export function SideNav({ current, home, waiting, route, collapsed, setCollapsed
     { key: "apps", label: "アプリ", icon: "apps", route: { name: "apps" } },
   ];
   // たまに開く画面（歯車の隣の「…」）
+  // 並びは持ち主の指定（2026-12-08）。Kurashi のガイドは知識（技術）から分けた
   const more: Item[] = [
-    { key: "memory", label: "記憶", icon: "memory", route: { name: "memory" } },
     { key: "tools", label: "ツール", icon: "tools", route: { name: "tools" } },
-    { key: "knowledge", label: "知識", icon: "knowledge", route: { name: "knowledge" } },
     { key: "ai", label: "モデルとエージェント", icon: "chip", route: { name: "ai" } },
+    { key: "knowledge", label: "Kurashi のガイド", icon: "knowledge", route: { name: "knowledge", tab: "guide" } },
+    { key: "memory", label: "記憶", icon: "memory", route: { name: "memory" } },
+    { key: "knowledge", label: "知識", icon: "knowledge", route: { name: "knowledge", tab: "tech" } },
     { key: "work", label: `承認${waiting > 0 ? `（${waiting} 件）` : ""}`, icon: "work", route: { name: "approvals" } },
   ];
   const moreOn = more.some((it) => (it.key === "work" ? route.name === "approvals" : current === it.key));
@@ -89,7 +91,7 @@ export function SideNav({ current, home, waiting, route, collapsed, setCollapsed
             <button
               type="button"
               className={`side-icon side-more-pages${moreOn ? " on" : ""}`}
-              aria-label="ほかの画面（記憶・ツール・知識・モデルとエージェント・承認）"
+              aria-label="ほかの画面（ツール・モデルとエージェント・Kurashi のガイド・記憶・知識・承認）"
               title="ほかの画面"
               onClick={(ev) => {
                 const r = ev.currentTarget.getBoundingClientRect();

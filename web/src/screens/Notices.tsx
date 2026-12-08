@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
+import { dayGroups } from "../lib/chat";
 import { ago } from "../lib/format";
 import { useData } from "../lib/useData";
 import { requestNewWork } from "./Work";
@@ -98,9 +99,15 @@ function NoticeRows({ items, list, onChanged }: { items: NoticeItem[]; list: Not
   const mute = useMuteKind(list, onChanged);
   const answer = useAnswerNotice(onChanged);
   const can = (kind: string) => list.kinds.some((k) => k.kind === kind) && !list.settings.muted.includes(kind);
+  // 日にちで分ける（今日・昨日・この 7 日…。2026-12-08 持ち主の希望）
+  const groups = dayGroups(items.map((n) => ({ ...n, updatedMs: n.atMs })));
   return (
+    <>
+      {groups.map((g) => (
+        <section key={g.label} className="notice-day" aria-label={g.label}>
+          <h3 className="notice-day-head">{g.label}</h3>
     <ul className="rows notices">
-      {items.map((n) => (
+      {g.items.map((n) => (
         <li key={n.id} className={n.readMs == null ? "unread" : undefined}>
           <a className="row-link" href={n.link || "#/notices"}>
             <span className="row-main">
@@ -132,6 +139,9 @@ function NoticeRows({ items, list, onChanged }: { items: NoticeItem[]; list: Not
         </li>
       ))}
     </ul>
+        </section>
+      ))}
+    </>
   );
 }
 

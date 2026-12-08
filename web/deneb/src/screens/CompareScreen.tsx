@@ -199,12 +199,12 @@ export function CompareScreen({ models, presets }: { models: ModelInfo[]; preset
         <textarea
           className="composer-input"
           rows={3}
-          placeholder="両方のモデルへ送るメッセージ（Ctrl+Enter で送信）"
+          placeholder="両方のモデルへ送るメッセージ（Enter で送る・Shift+Enter で改行）"
           aria-label="両方のモデルへ送るメッセージ"
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && e.ctrlKey && !e.nativeEvent.isComposing) {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               start();
             }

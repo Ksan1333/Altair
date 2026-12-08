@@ -1,7 +1,7 @@
 // 技術（2026-12-03 ユーザーの希望「会話・アーティファクト・音声認識・音声書き出しなど全ての技術の詳細を確認できる画面」）。
 // ナビのお知らせの上。中身は仕様書 docs/APP_SPECIFICATION.md の要約で、仕組みを変えたらここも直す。
 // 声の部品の様子と選んでいる声だけは、本体から読んで今の値を出す。
-import { SwimFlow } from "../components/SwimFlow";
+import { SeqFlow } from "../components/SeqFlow";
 import { useVoiceStatus } from "../components/TalkButton";
 import { creditOf } from "../lib/voice";
 import { MODELS } from "./Work";
@@ -227,15 +227,6 @@ const PARTS: Part[] = [
       { name: "うるさくしない", body: "同じお知らせは 24 時間に 1 回、夜は急ぎだけ、1 日の数の上限、朝のまとめ。種類ごとに止められます。" },
     ],
   },
-  {
-    id: "look",
-    title: "見た目",
-    lead: "",
-    rows: [
-      { name: "背景", body: "canvas に描く宇宙（星のまたたき・星図の線・声を聞く間のきらめき）。ホームは星座早見盤（設定でシンプルな一覧にも）。" },
-      { name: "書体と色", body: "BIZ UDPゴシック（コードは Cascadia Mono）。色は tokens.css の CSS 変数だけで使い、文字の後ろには薄い膜を張ります。" },
-    ],
-  },
 ];
 
 /** 全体の配置：PC の中・外のサービス */
@@ -328,7 +319,7 @@ export function TechScreen({ embedded = false, part }: { embedded?: boolean; par
           {p.lead && <p className="sub">{p.lead}</p>}
           {p.id === "base" && <Arch />}
           {(FLOWS[p.id] ?? []).map((f) => (
-            <SwimFlow key={f.name} name={f.name} steps={f.steps} />
+            <SeqFlow key={f.name} name={f.name} steps={f.steps} />
           ))}
           {/* 細かい説明はふだん畳んでおく */}
           <details className="more">

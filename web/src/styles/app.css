@@ -4722,102 +4722,124 @@ details.more li + li {
   transform: rotate(90deg);
 }
 
-/* ---------- 技術の流れの図（3 つの列。2026-12-08） ---------- */
-.swim {
+/* ---------- 技術のシーケンス図（2026-12-08） ---------- */
+.seq {
   margin: var(--space-5) 0 var(--space-6);
 }
-.swim figcaption {
+.seq figcaption {
   font-weight: 700;
   margin-bottom: var(--space-3);
 }
-.swim-lanes {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  margin-bottom: var(--space-2);
-}
-.swim-lane {
-  padding: var(--space-1) var(--space-2);
-  font-size: 13px;
-  color: var(--sub);
-  border-bottom: 1px solid var(--line);
-}
-.swim-lane.out {
-  color: var(--accent);
-}
-.swim-body {
+.seq-body {
   position: relative;
-  background-image: linear-gradient(to right, transparent calc(33.333% - 0.5px), var(--line) calc(33.333% - 0.5px), var(--line) calc(33.333% + 0.5px), transparent calc(33.333% + 0.5px), transparent calc(66.666% - 0.5px), var(--line) calc(66.666% - 0.5px), var(--line) calc(66.666% + 0.5px), transparent calc(66.666% + 0.5px));
 }
-.swim-arrows {
+.seq-lines {
   position: absolute;
   inset: 0;
   overflow: visible;
 }
-.swim-line {
+.seq-life {
+  stroke: var(--line);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+.seq-msg {
   stroke: var(--sub);
   stroke-width: 1.5;
 }
-.swim-head {
+.seq-msg.out {
+  stroke: var(--accent);
+}
+.seq-head {
   fill: var(--sub);
 }
-.swim-steps {
+.seq-actors,
+.seq-labels {
   list-style: none;
   margin: 0;
   padding: 0;
 }
-.swim-box {
+.seq-actor {
   position: absolute;
-  width: calc(33.333% - 16px);
+  top: 0;
+  height: 48px;
   box-sizing: border-box;
   display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
   border: 1px solid var(--line);
   border-radius: var(--radius-surface);
   background: var(--surface);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  line-height: 1.3;
   overflow: hidden;
 }
-.swim-box.lane-2 {
+.seq-actor.out {
   border-color: var(--accent);
 }
-.swim-no {
+.seq-icon {
   flex: none;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--bg);
-  background: var(--sub);
-}
-.swim-box.lane-2 .swim-no {
-  background: var(--accent);
-}
-.swim-icon {
-  flex: none;
-  margin-top: 1px;
   fill: none;
   stroke: var(--text);
   stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.swim-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  font-size: 14px;
-  line-height: 1.4;
+.seq-icon.brand {
+  fill: var(--text);
+  stroke: none;
 }
-.swim-sub {
+.seq-label {
+  position: absolute;
+  box-sizing: border-box;
+  display: block;
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.seq-no {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-right: var(--space-1);
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--bg);
+  background: var(--sub);
+}
+.seq-sub {
+  color: var(--sub);
+}
+
+/* お知らせの日の見出し（2026-12-08） */
+.notice-day-head {
+  margin: var(--space-4) 0 var(--space-2);
   font-size: 13px;
   color: var(--sub);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+}
+
+
+/* 会話の送る欄を枠で囲む（2026-12-08 持ち主「範囲がわかりにくいので、やっぱ枠で囲んで」） */
+.chat-page .composer {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+  padding: var(--space-2) var(--space-3);
+  margin-top: var(--space-3);
+}
+.chat-page .composer:focus-within {
+  border-color: var(--accent);
+}
+/* 立ち絵が出ている間は送る欄の右を空ける（立ち絵の幅 200px と右の余白） */
+.with-character .chat-page .composer {
+  margin-right: calc(200px + var(--space-6));
 }

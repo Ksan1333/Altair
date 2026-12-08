@@ -1,4 +1,5 @@
 // エージェントの聞き返し（2026-12-06）。承認と同じく目立たせ、選択肢か答えの文で答える。答えたら作業は続く
+import { isSendKey } from "../lib/sendKey";
 import { useState } from "react";
 import { api } from "../lib/api";
 import { ago, clock } from "../lib/format";
@@ -63,7 +64,12 @@ export function QuestionCard({
       )}
       <label className="approval-reason">
         <span className="sub">{options.length > 0 ? "ほかの答え" : "答え"}</span>
-        <textarea value={text} rows={2} maxLength={5000} disabled={busy} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && send(text)} aria-label="質問への答え" />
+        <textarea value={text} rows={2} maxLength={5000} disabled={busy} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => {
+          if (isSendKey(e)) {
+            e.preventDefault();
+            send(text);
+          }
+        }} aria-label="質問への答え" />
       </label>
       <div className="approval-actions">
         <button type="button" className="btn primary" disabled={busy || !text.trim()} onClick={() => send(text)}>

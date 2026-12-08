@@ -102,6 +102,13 @@ export function Character() {
     return () => window.removeEventListener("altair:voice", on);
   }, []);
 
+  // 立ち絵が出ている間は、送る欄の右を立ち絵の幅だけ空ける（話すボタンにかぶらないよう。2026-12-08）
+  const shown = visible && speaker != null && !!CROPS[speaker] && !!images;
+  useEffect(() => {
+    document.documentElement.classList.toggle("with-character", shown);
+    return () => document.documentElement.classList.remove("with-character");
+  }, [shown]);
+
   // やりとりが始まったら出す
   useEffect(() => {
     if (active) setVisible(true);

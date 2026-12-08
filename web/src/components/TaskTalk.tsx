@@ -1,5 +1,6 @@
 // 作業のやりとり（2026-12-02 ユーザーの希望「作業も会話みたいにログが流れるように。話しかけられるように」）。
 // モデルの文・考えたこと・道具の使い方・持ち主の一言を、会話の画面と同じ行の形で流し、下の欄から作業に話しかける。
+import { isSendKey, SEND_HINT } from "../lib/sendKey";
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { clock } from "../lib/format";
@@ -238,7 +239,10 @@ export function TaskTalk({ task, live, onSaid }: { task: TaskDetail; live: boole
     }
   };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void send();
+    if (isSendKey(e)) {
+      e.preventDefault();
+      void send();
+    }
   };
 
   return (
@@ -290,7 +294,7 @@ export function TaskTalk({ task, live, onSaid }: { task: TaskDetail; live: boole
         <form className="composer" onSubmit={(e) => void send(e)} aria-label="作業に話しかける">
           <textarea value={text} rows={2} maxLength={5000} placeholder={hint.placeholder} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} aria-label="作業に話しかける" />
           <div className="composer-row">
-            <span className="sub">Ctrl+Enter で送る</span>
+            <span className="sub">{SEND_HINT}</span>
             <button type="submit" className="btn primary" disabled={busy || !text.trim()}>
               {busy ? "送っています" : hint.button}
             </button>

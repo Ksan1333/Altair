@@ -15,11 +15,11 @@ export function KnowledgeScreen({ tab = "tech" }: { tab?: KnowledgeTab }) {
   return (
     <div className="page settings-page knowledge-page">
       <header className="page-head">
-        <h1>{tab === "tech" ? `技術${partTitle ? `：${partTitle}` : ""}` : "Kurashi のガイド"}</h1>
+        <h1>{tab === "tech" ? `知識${partTitle ? `：${partTitle}` : ""}` : "Kurashi のガイド"}</h1>
       </header>
       <aside className="settings-side">
         <nav className="tabs-inline settings-toc" aria-label="知識の項目">
-          {(["tech", "guide"] as const).map((k) => (
+          {([tab] as const).map((k) => (
             <div key={k} className="toc-group">
               <a
                 href={k === "tech" ? "#/knowledge/tech" : "#/knowledge/guide"}
@@ -30,7 +30,7 @@ export function KnowledgeScreen({ tab = "tech" }: { tab?: KnowledgeTab }) {
                   go({ name: "knowledge", tab: k });
                 }}
               >
-                {k === "tech" ? "技術" : "Kurashi のガイド"}
+                {k === "tech" ? "知識" : "Kurashi のガイド"}
               </a>
               {tab === k &&
                 sub.map((s) => (

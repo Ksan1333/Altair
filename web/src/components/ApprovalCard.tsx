@@ -103,7 +103,7 @@ export function ApprovalCard({
       {rejecting && (
         <label className="approval-reason">
           <span className="sub">断る理由（書かなくてもかまいません。書くとエージェントに伝わります）</span>
-          <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => e.key === "Enter" && answer("reject")} autoFocus />
+          <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && answer("reject")} autoFocus />
         </label>
       )}
       <div className="approval-actions">

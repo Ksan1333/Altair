@@ -632,7 +632,6 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
               void attach(pasted);
             }
           }}
-          disabled={busy}
         />
         <div className="composer-row">
           <span className="composer-left">
