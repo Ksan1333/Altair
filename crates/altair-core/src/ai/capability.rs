@@ -396,7 +396,10 @@ pub fn builtin() -> Vec<ModelCaps> {
     };
     // 無料枠のクラウド（T2。会話・付き物の予備。窓の長さだけを入れる。道具は試すまで「分からない」＝道具は渡さない）。
     // 窓は公式の文書の値（Gemini の Flash 系 1,048,576・gpt-oss-120b 131,072）。名前と枠は変わりやすいので、設定の freeCloud で直す
+    // 0 円のクラウド（Gemini の OpenAI 互換・Groq の gpt-oss）は、どちらも文書で道具（function calling）を受ける。
+    // 書いていなかったので、道具を使う会話の予備から黙って外れていた（2026-12-08）
     let free = |id: &str, ctx: u32| ModelCaps {
+        tool_calling: docs(true),
         streaming: docs(true),
         context_tokens: docs(ctx),
         ..ModelCaps::new(id)
@@ -514,6 +517,15 @@ pub fn from_ollama_show(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 無料枠のクラウドは道具を使う会話の予備になれる() {
+        let n = Needs { tools: true, ..Default::default() };
+        for id in ["gemini/gemini-3.8-flash", "groq/openai/gpt-oss-120b"] {
+            let m = builtin().into_iter().find(|m| m.id == id).unwrap();
+            assert!(judge(&m, &n).is_empty(), "{id}: {:?}", judge(&m, &n));
+        }
+    }
     use serde_json::json;
 
     fn local(id: &str) -> ModelCaps {
