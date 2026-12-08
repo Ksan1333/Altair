@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Altair 部屋（試作品）</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/dotgothic16@5/index.css">
+<!--
+  Altair の「部屋」（生活の記録）の触れる試作品。PC の窓だけ。設計は docs/room/DESIGN.md。
+  中身は保存しない（再読み込みで見本に戻る）。コードは写さない（答え合わせ用）。
+-->
+<style>
+  :root {
+    --nav-bg: #0D1322; --nav-text: #E9EDF5; --nav-sub: #A2ABBD; --nav-line: #26304A;
+    --dot: "DotGothic16", "BIZ UDPGothic", sans-serif;
+    --ui: "BIZ UDPGothic", "Yu Gothic UI", "Meiryo", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { font-family: var(--ui); background: #1b2133; color: #2B2E3A; font-size: 14px; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+
+  /* 窓の枠（Altair の夜空の見た目のまま） */
+  .win { width: 100%; min-width: 1120px; height: 100vh; min-height: 720px; display: grid; grid-template-rows: 32px 1fr; }
+  .titlebar { background: var(--nav-bg); color: var(--nav-text); display: flex; align-items: center; padding-left: 12px; gap: 8px; font-size: 12px; border-bottom: 1px solid var(--nav-line); }
+  .titlebar .dotmark { width: 10px; height: 10px; background: #F2C46D; border-radius: 50%; }
+  .titlebar .sp { flex: 1; }
+  .titlebar .wbtn { width: 46px; height: 32px; display: grid; place-items: center; color: var(--nav-sub); }
+  .body { display: grid; grid-template-columns: 200px 1fr; min-height: 0; }
+  nav { background: var(--nav-bg); color: var(--nav-text); padding: 12px 8px; display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--nav-line); }
+  nav button { background: none; border: 0; text-align: left; padding: 8px 12px; border-radius: 4px; color: var(--nav-sub); cursor: pointer; position: relative; }
+  nav button:hover { background: #151D30; color: var(--nav-text); }
+  nav button.on { background: #151D30; color: var(--nav-text); }
+  nav button.on::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: #F2C46D; }
+  nav .sep { height: 1px; background: var(--nav-line); margin: 8px 4px; }
+  nav .foot { margin-top: auto; font-size: 11px; color: var(--nav-sub); padding: 8px 12px; line-height: 1.6; }
+
+  /* 部屋（ここから下は data-style="room" の中だけの値） */
+  .room-app { --bg: #D9DCE6; --surface: #ECEDF2; --line: #9A9DAE; --shadow: #A9ACBC; --text: #2B2E3A; --sub: #6B6F80; --accent: #5B6B9A; --font-h: var(--dot);
+    background: var(--bg); color: var(--text); overflow: auto; padding: 20px 24px; display: grid; grid-template-columns: minmax(520px, 1fr) minmax(420px, 520px); gap: 24px; align-items: start; }
+  .col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+  .space { background: var(--bg); color: var(--text); }
+  .card { background: var(--surface); border: 2px solid var(--line); box-shadow: 4px 4px 0 var(--shadow); border-radius: 2px; padding: 16px 18px; }
+  h1, h2, h3, .h { font-family: var(--font-h); font-weight: 400; margin: 0; }
+  h2 { font-size: 20px; }
+  h3 { font-size: 15px; }
+  .sub { color: var(--sub); }
+  .small { font-size: 12px; }
+  .num { font-family: var(--font-h); }
+
+  .status-head { display: flex; align-items: baseline; gap: 10px; }
+  .status-head .name { font-family: var(--font-h); font-size: 22px; }
+  .status-head .state { font-size: 13px; color: var(--sub); display: inline-flex; align-items: center; gap: 6px; }
+  .status-head .state::before { content: ""; width: 8px; height: 8px; background: var(--accent); }
+  .status-date { font-family: var(--font-h); color: var(--sub); margin: 4px 0 12px; }
+  .rows { display: grid; grid-template-columns: 120px 1fr; gap: 8px 14px; align-items: center; }
+  .label { background: #D4D6DF; border: 2px solid var(--line); padding: 4px 8px; text-align: center; font-size: 13px; }
+  .rows .val { font-family: var(--font-h); font-size: 15px; }
+  .rows .val .sub { font-family: var(--ui); font-size: 12px; margin-left: 8px; }
+
+  .roombox { position: relative; padding: 10px; }
+  .roombox svg { display: block; width: 100%; height: auto; image-rendering: pixelated; shape-rendering: crispEdges; background: #c9ccd8; }
+  .roombox .clock { position: absolute; right: 26px; bottom: 58px; background: var(--surface); border: 2px solid var(--line); padding: 4px 10px; text-align: right; box-shadow: 3px 3px 0 var(--shadow); }
+  .roombox .clock .t { font-family: var(--font-h); font-size: 22px; line-height: 1.1; }
+  .roombox .clock .t small { font-size: 11px; margin-right: 4px; }
+  .roombox .clock .d { font-family: var(--font-h); font-size: 12px; color: var(--sub); }
+  .roombox .clock .d b { background: var(--accent); color: #fff; font-weight: 400; padding: 0 4px; margin-left: 4px; }
+  .roombox .tag { display: inline-block; margin-top: 10px; background: #55586a; color: #fff; padding: 6px 16px; font-family: var(--font-h); }
+  .bubble { position: absolute; left: 50%; top: 18px; transform: translateX(-10%); background: #fff; border: 2px solid var(--line); padding: 6px 10px; font-size: 13px; max-width: 260px; box-shadow: 3px 3px 0 var(--shadow); display: none; }
+  .bubble.on { display: block; }
+  .avatar-hit { cursor: pointer; }
+
+  .say .who { font-size: 12px; color: var(--sub); margin-bottom: 4px; }
+  .say .line { font-size: 16px; line-height: 1.7; }
+  .say hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
+  .upcoming { display: grid; grid-template-columns: 88px 1fr; gap: 4px 12px; font-size: 13px; }
+  .upcoming .k { font-weight: 700; }
+
+  .menu { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .tile { text-align: left; cursor: pointer; display: flex; gap: 12px; align-items: flex-start; padding: 14px 14px; }
+  .tile:hover { transform: translate(-1px, -1px); box-shadow: 5px 5px 0 var(--shadow); }
+  .tile:active { transform: translate(2px, 2px); box-shadow: 2px 2px 0 var(--shadow); }
+  .tile svg { flex: none; }
+  .tile .t { font-family: var(--font-h); font-size: 17px; }
+  .tile .d { font-size: 12px; color: var(--sub); margin-top: 2px; }
+  .tile .badge { font-family: var(--font-h); font-size: 12px; color: var(--accent); margin-top: 6px; }
+  .sec-title { font-family: var(--font-h); font-size: 16px; margin: 4px 0 -6px; }
+  .subnav { display: flex; justify-content: space-around; border-top: 2px solid var(--line); padding-top: 12px; }
+  .subnav button { background: none; border: 0; cursor: pointer; font-family: var(--font-h); color: var(--text); padding: 4px 8px; border-bottom: 2px solid var(--text); }
+
+  /* 部品 */
+  .btn { background: var(--surface); border: 2px solid var(--line); box-shadow: 2px 2px 0 var(--shadow); padding: 6px 12px; cursor: pointer; min-height: 32px; }
+  .btn:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 var(--shadow); }
+  .btn.primary { background: #55586a; color: #fff; border-color: #3e4150; }
+  .btn.accent { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn.ghost { background: none; box-shadow: none; border-color: transparent; color: var(--sub); }
+  .btn.sm { padding: 2px 8px; min-height: 26px; font-size: 12px; }
+  input[type=text], input[type=number], input[type=date], input[type=time], select, textarea { background: #fff; border: 2px solid var(--line); padding: 5px 8px; min-height: 32px; border-radius: 0; }
+  textarea { width: 100%; min-height: 120px; resize: vertical; line-height: 1.7; }
+  input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .row.end { justify-content: flex-end; }
+  .grow { flex: 1; min-width: 0; }
+  .panel-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .panel-head h2 { flex: 1; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { border: 2px solid var(--line); background: var(--surface); border-radius: 999px; padding: 3px 12px; cursor: pointer; font-size: 13px; }
+  .chip.on { background: #2B2E3A; color: #fff; border-color: #2B2E3A; }
+  .list { display: flex; flex-direction: column; }
+  .item { display: flex; align-items: center; gap: 10px; padding: 9px 2px; border-bottom: 1px solid #c4c6d1; }
+  .item:last-child { border-bottom: 0; }
+  .item .grow .sub { font-size: 12px; }
+  .done-t { text-decoration: line-through; color: var(--sub); }
+  .empty { color: var(--sub); padding: 14px 0; font-size: 13px; }
+  .gap { height: 14px; }
+  .x { background: none; border: 0; color: var(--sub); cursor: pointer; padding: 2px 6px; }
+  .x:hover { color: #A33; }
+  .check { width: 18px; height: 18px; accent-color: var(--accent); }
+
+  /* 家計簿 */
+  .month { display: flex; align-items: center; justify-content: center; gap: 16px; margin-bottom: 12px; }
+  .month .h { font-size: 20px; }
+  .total { font-family: var(--font-h); font-size: 26px; }
+  .bars { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+  .bar .top { display: flex; justify-content: space-between; font-size: 13px; }
+  .bar .top b { font-family: var(--font-h); font-weight: 400; }
+  .bar .track { height: 6px; background: #d2d4dd; margin-top: 4px; }
+  .bar .fill { height: 6px; background: #A9827C; }
+  .cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 10px; }
+  .cal .w { text-align: center; font-size: 12px; color: var(--sub); }
+  .cal .w.sun { color: #A3504A; }
+  .cal button { border: 2px solid var(--line); background: var(--surface); min-height: 46px; padding: 2px; cursor: pointer; text-align: center; font-size: 11px; line-height: 1.3; }
+  .cal button .dn { font-family: var(--font-h); font-size: 14px; display: block; }
+  .cal button.sel { outline: 2px solid var(--text); outline-offset: -4px; }
+  .cal button.today .dn { text-decoration: underline; }
+
+  /* 日記 */
+  .diary-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .timeline { position: relative; padding-left: 14px; }
+  .timeline::before { content: ""; position: absolute; left: 4px; top: 6px; bottom: 6px; width: 2px; background: var(--line); }
+  .tl { position: relative; padding: 4px 0 8px; }
+  .tl::before { content: ""; position: absolute; left: -14px; top: 9px; width: 8px; height: 8px; background: var(--text); }
+  .tl .tm { font-family: var(--font-h); font-size: 12px; color: var(--sub); }
+  .moods { display: flex; gap: 4px; }
+  .mood { border: 2px solid var(--line); background: var(--surface); padding: 3px 8px; cursor: pointer; font-size: 12px; }
+  .mood.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+  /* リスト */
+  .tabs { display: flex; gap: 0; border-bottom: 2px solid var(--line); margin-bottom: 10px; flex-wrap: wrap; }
+  .tabs button { background: none; border: 2px solid transparent; border-bottom: 0; padding: 6px 12px; cursor: pointer; margin-bottom: -2px; }
+  .tabs button.on { background: var(--surface); border-color: var(--line); font-weight: 700; }
+  .miss { font-family: var(--font-h); font-size: 12px; color: #A3504A; min-width: 54px; text-align: right; }
+
+  /* 作品 */
+  .stars { display: inline-flex; gap: 2px; }
+  .stars button { background: none; border: 0; padding: 0 1px; cursor: pointer; font-size: 16px; color: #b8bac6; }
+  .stars button.on, .stars span.on { color: #C9962C; }
+  .work { border-bottom: 1px solid #c4c6d1; padding: 10px 2px; }
+  .work .ttl { font-family: var(--font-h); font-size: 15px; }
+  .pill { font-size: 11px; border: 1px solid var(--line); padding: 0 6px; margin-left: 6px; color: var(--sub); }
+
+  /* 工程 */
+  .phases { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .phase { border: 2px solid var(--line); background: var(--surface); box-shadow: 2px 2px 0 var(--shadow); min-height: 54px; cursor: pointer; font-family: var(--font-h); font-size: 14px; }
+  .phase:active { transform: translate(1px,1px); box-shadow: 1px 1px 0 var(--shadow); }
+  .phase.just { background: var(--accent); color: #fff; }
+  table.sum { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.sum td { padding: 6px 4px; border-bottom: 1px solid #c4c6d1; }
+  table.sum td.n { font-family: var(--font-h); text-align: right; width: 60px; }
+  table.sum .track { height: 8px; background: #d2d4dd; }
+  table.sum .fill { height: 8px; background: var(--accent); }
+  .note { font-size: 12px; color: var(--sub); border-left: 3px solid var(--line); padding-left: 8px; margin-top: 10px; line-height: 1.6; }
+
+  /* 設定 */
+  .swatches { display: flex; gap: 8px; flex-wrap: wrap; }
+  .sw { width: 54px; height: 40px; border: 2px solid var(--line); cursor: pointer; display: grid; grid-template-rows: 1fr 10px; padding: 0; }
+  .sw.on { outline: 3px solid var(--text); outline-offset: 1px; }
+  .avatar-prev { width: 96px; height: 120px; border: 2px solid var(--line); background: #c9ccd8; display: grid; place-items: end center; overflow: hidden; }
+  .avatar-prev img { image-rendering: pixelated; max-width: 100%; max-height: 100%; }
+
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #2B2E3A; color: #fff; padding: 10px 16px; font-size: 13px; display: none; z-index: 10; }
+  .toast.on { display: block; }
+  @keyframes bob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-1px); } }
+  .bob { animation: bob 1.6s steps(2) infinite; }
+  @media (prefers-reduced-motion: reduce) { .bob { animation: none; } .tile:hover { transform: none; } }
+</style>
+</head>
+<body>
+<div class="win">
+  <div class="titlebar"><span class="dotmark"></span><span>Altair</span><span class="sp"></span><span class="wbtn">—</span><span class="wbtn">▢</span><span class="wbtn">✕</span></div>
+  <div class="body">
+    <nav id="nav">
+      <button data-nav>今日の空</button>
+      <button data-nav>会話</button>
+      <button data-nav>作業</button>
+      <button class="on" data-nav="room">部屋</button>
+      <button data-nav>カレンダー</button>
+      <button data-nav>支出（AI）</button>
+      <button data-nav>知識</button>
+      <div class="sep"></div>
+      <button data-nav>設定</button>
+      <div class="foot">試作品：部屋だけ動きます。<br>中身は保存しません。</div>
+    </nav>
+    <main class="room-app" id="app">
+      <div class="col" id="left"></div>
+      <div class="col" id="right"></div>
+    </main>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  // ---------- 日付の道具 ----------
+  const pad = (n) => String(n).padStart(2, "0");
+  const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const parse = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+  const add = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return ymd(d); };
+  const WD = ["日", "月", "火", "水", "木", "金", "土"];
+  const md = (s) => { const d = parse(s); return `${d.getMonth() + 1}月${d.getDate()}日（${WD[d.getDay()]}）`; };
+  const yen = (n) => "¥" + n.toLocaleString("ja-JP");
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  let seq = 1000;
+  const id = () => "i" + (seq++);
+  const TODAY = ymd(new Date());
+  const weekStart = (s) => { const d = parse(s); const k = (d.getDay() + 6) % 7; return add(s, -k); }; // 月曜はじまり
+
+  // ---------- 見本のデータ ----------
+  const CATS = ["食費", "外食費", "交通", "交際", "日用品", "趣味", "その他"];
+  const PHASES = ["基本設計", "詳細設計", "実装", "単体試験", "結合試験", "リグレッション試験", "レビュー対応", "その他"];
+  const KINDS = ["アニメ", "映画", "本", "ゲーム", "音楽", "その他"];
+  const STATUSES = ["見たい", "途中", "見た"];
+  const S = {
+    name: "アバター", state: "お手伝い中", outfit: "いつもの", avatar: null,
+    view: "menu", bubble: "",
+    events: [
+      { id: id(), date: TODAY, time: "", title: "整理券を取る", done: false },
+      { id: id(), date: TODAY, time: "19:00", title: "週報を出す", done: false },
+      { id: id(), date: add(TODAY, 1), time: "10:30", title: "病院", done: false },
+      { id: id(), date: add(TODAY, 3), time: "", title: "美容院を予約する", done: false },
+      { id: id(), date: add(TODAY, 5), time: "15:00", title: "ライブ", done: false },
+    ],
+    expenses: [],
+    diary: {},
+    lists: [
+      { id: "l1", name: "TODO", kind: "plain", items: [
+        { id: id(), text: "部屋の設計を見直す", done: false, misses: 0 },
+        { id: id(), text: "支払いの確認", done: false, misses: 0 },
+      ] },
+      { id: "l2", name: "買い物", kind: "plain", items: [
+        { id: id(), text: "洗剤", done: false, misses: 0 },
+        { id: id(), text: "コーヒー豆", done: true, misses: 0 },
+      ] },
+      { id: "l3", name: "PR 前チェック", kind: "repeat", items: [
+        { id: id(), text: "null のときの表示を確かめた", done: false, misses: 3 },
+        { id: id(), text: "文言をリソースに出した", done: false, misses: 2 },
+        { id: id(), text: "横向きで崩れない", done: false, misses: 1 },
+        { id: id(), text: "不要なログを消した", done: false, misses: 0 },
+      ] },
+      { id: "l4", name: "結合試験前チェック", kind: "repeat", items: [
+        { id: id(), text: "試験データを最新にした", done: false, misses: 1 },
+        { id: id(), text: "前回の不具合の再確認", done: false, misses: 0 },
+      ] },
+    ],
+    listId: "l1", sortByMiss: false,
+    works: [
+      { id: id(), title: "見本のアニメ A", kind: "アニメ", status: "途中", rating: 4, note: "3 話の演出がよかった", date: add(TODAY, -2) },
+      { id: id(), title: "見本の本 B", kind: "本", status: "見た", rating: 5, note: "設計の考え方が整理できた", date: add(TODAY, -9) },
+      { id: id(), title: "見本の映画 C", kind: "映画", status: "見たい", rating: 0, note: "", date: add(TODAY, -1) },
+    ],
+    workKind: "すべて", workStatus: "すべて", workQuery: "",
+    logs: [], lastProject: "見本の案件",
+    month: TODAY.slice(0, 7), selDay: TODAY, diaryDate: TODAY, week: weekStart(TODAY), justPhase: "",
+    spaces: {},
+    spaceSel: "room",
+  };
+  // 支出の見本
+  [[0, "食費", 640, "スーパー：野菜・卵"], [0, "交通", 420, "電車"], [-1, "外食費", 980, "ラーメン"], [-1, "食費", 1210, "まぐろ・たたき"],
+   [-2, "日用品", 300, "洗剤"], [-3, "交際", 900, "差し入れ"], [-4, "食費", 529, "パン・牛乳"], [-5, "その他", 2400, "本"],
+   [-6, "交通", 1680, "バス往復"], [-6, "食費", 1250, "まとめ買い"]]
+    .forEach(([o, c, a, m]) => S.expenses.push({ id: id(), date: add(TODAY, o), cat: c, amount: a, memo: m }));
+  // 日記の見本
+  S.diary[add(TODAY, -1)] = { log: [{ t: "07:30", text: "起床" }, { t: "09:00-11:00", text: "部屋の設計" }, { t: "12:30", text: "昼ご飯" }, { t: "17:00-17:30", text: "ジム" }],
+    text: "早起きできた。午前は設計をまとめて、夕方はジムに行けた。", mood: 4, weight: 65.4 };
+  S.diary[TODAY] = { log: [{ t: "08:00", text: "起床" }], text: "", mood: 3, weight: null };
+  // 工程の見本
+  [[0, "結合試験"], [-1, "結合試験"], [-1, "レビュー対応"], [-2, "実装"], [-3, "実装"], [-4, "単体試験"], [-7, "詳細設計"], [-8, "実装"]]
+    .forEach(([o, p]) => S.logs.push({ id: id(), date: add(TODAY, o), phase: p, project: "見本の案件", memo: "" }));
+
+  // 空間ごとの色（見本の組）
+  const PALETTES = [
+    { name: "灰青", bg: "#D9DCE6", surface: "#ECEDF2", accent: "#5B6B9A" },
+    { name: "夜", bg: "#C8CCDA", surface: "#E3E5EE", accent: "#33406A" },
+    { name: "桜", bg: "#E6D9DC", surface: "#F3ECEE", accent: "#A3627A" },
+    { name: "若葉", bg: "#D8E2D6", surface: "#ECF1EA", accent: "#5A7A55" },
+    { name: "砂", bg: "#E4DDD0", surface: "#F2EEE6", accent: "#8A6E45" },
+    { name: "紙", bg: "#E8E8E4", surface: "#F7F7F4", accent: "#4D5669" },
+  ];
+  const SPACES = { room: "部屋", events: "予定", money: "家計簿", diary: "日記", list: "リスト", works: "作品感想ノート", worklog: "工程記録" };
+  Object.keys(SPACES).forEach((k) => (S.spaces[k] = { p: 0, accent: null, font: "dot" }));
+  S.spaces.diary.p = 5; S.spaces.diary.font = "ui";
+  S.spaces.money.p = 4;
+
+  function spaceVars(k) {
+    const sp = S.spaces[k]; const p = PALETTES[sp.p];
+    return `--bg:${p.bg};--surface:${p.surface};--accent:${sp.accent || p.accent};--font-h:${sp.font === "dot" ? "var(--dot)" : "var(--ui)"};`;
+  }
+
+  // ---------- 部屋の絵（160×90 の画素） ----------
+  const SPRITE = [
+    ".....HHHHHH.....",
+    "....HHHHHHHH....",
+    "...HHHHHHHHHH...",
+    "...HHSSSSSSHH...",
+    "...HSSSSSSSSH...",
+    "...HSESSSSESH...",
+    "...HSSSSSSSSH...",
+    "...HHSSMMSSHH...",
+    "....HHSSSSHH....",
+    "....CCCWWCCC....",
+    "...CCCCWWCCCC...",
+    "..CCCCCCCCCCCC..",
+    "..CCCCCYCCCCCC..",
+    "..SCCCCCCCCCCS..",
+    "..SCCCCCCCCCCS..",
+    "...CCCCCCCCCC...",
+    "....PPPPPPPP....",
+    "....PPP..PPP....",
+    "....PPP..PPP....",
+    "....PPP..PPP....",
+    "....BBB..BBB....",
+    "...BBBB..BBBB...",
+  ];
+  const SC = { H: "#3A4260", S: "#F3D9C8", E: "#2B2E3A", M: "#D9A9A0", C: "var(--accent)", W: "#F4F5F8", Y: "#E8C76A", P: "#3A3F52", B: "#2B2E3A" };
+  const px = (x, y, w, h, c) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}"/>`;
+  const star = (x, y, c) => px(x + 1, y, 1, 3, c) + px(x, y + 1, 3, 1, c);
+  function sprite(x, y) {
+    let s = "";
+    SPRITE.forEach((row, j) => [...row].forEach((ch, i) => { if (SC[ch]) s += px(x + i, y + j, 1, 1, SC[ch]); }));
+    return s;
+  }
+  function roomSVG() {
+    let s = `<svg viewBox="0 0 160 90" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="部屋の絵">`;
+    // 壁と床
+    s += px(0, 0, 160, 64, "#E4E6EE");
+    for (let y = 4; y < 62; y += 9) for (let x = (y % 2 ? 6 : 1); x < 160; x += 11) s += px(x, y, 1, 1, "#C9CCDA");
+    s += `<polygon points="0,0 10,6 10,64 0,72" fill="#D3D6E2"/>`;
+    s += `<polygon points="160,0 150,6 150,64 160,72" fill="#D3D6E2"/>`;
+    s += px(10, 6, 140, 1, "#C3C6D3");
+    s += px(0, 64, 160, 26, "#C7CAD8");
+    for (let x = 0; x <= 160; x += 12) s += px(x, 64, 1, 26, "#B6B9C9");
+    for (let y = 70; y < 90; y += 7) s += px(0, y, 160, 1, "#B6B9C9");
+    s += px(10, 63, 140, 1, "#A9ACBC");
+    // 星の飾りひも
+    let pts = [];
+    for (let x = 14; x <= 146; x += 2) pts.push(`${x},${(10 + Math.round(3 * Math.sin((x - 14) / 21 * Math.PI))).toFixed(0)}`);
+    s += `<polyline points="${pts.join(" ")}" fill="none" stroke="#8C90A6" stroke-width="0.6"/>`;
+    [20, 40, 60, 80, 100, 120, 140].forEach((x, i) => s += star(x - 1, 10 + Math.round(3 * Math.sin((x - 14) / 21 * Math.PI)), i % 2 ? "#E8C76A" : "#6C7496"));
+    // 窓（夜空）
+    s += px(60, 18, 40, 30, "#8E93AC");
+    s += px(62, 20, 36, 26, "#2A3352");
+    [[66, 23], [74, 30], [90, 24], [84, 37], [69, 40], [94, 41], [79, 22]].forEach(([x, y]) => s += px(x, y, 1, 1, "#F4F5F8"));
+    s += px(88, 27, 3, 3, "#F2E2A8") + px(89, 27, 2, 1, "#2A3352") + px(90, 28, 1, 1, "#2A3352");
+    s += `<polygon points="62,46 72,38 78,42 86,35 98,46" fill="#4A5478"/>`;
+    s += px(79, 20, 2, 26, "#8E93AC") + px(62, 32, 36, 2, "#8E93AC");
+    s += px(52, 15, 6, 36, "#9AA3C8") + px(102, 15, 6, 36, "#9AA3C8");
+    s += px(52, 15, 56, 2, "#7C84A6");
+    s += px(53, 34, 4, 2, "#7C84A6") + px(103, 34, 4, 2, "#7C84A6");
+    // 星図のポスター
+    s += px(18, 16, 22, 16, "#F4F5F8") + px(19, 17, 20, 14, "#3A4260");
+    [[22, 20], [27, 23], [33, 21], [36, 27], [24, 28]].forEach(([x, y]) => s += px(x, y, 1, 1, "#E8C76A"));
+    s += `<polyline points="22.5,20.5 27.5,23.5 33.5,21.5 36.5,27.5" fill="none" stroke="#9AA3C8" stroke-width="0.4"/>`;
+    // ベッド
+    s += px(12, 46, 4, 24, "#F4F5F8") + px(12, 46, 4, 1, "#A9ACBC");
+    s += px(16, 55, 34, 9, "#F4F5F8") + px(16, 54, 34, 1, "#A9ACBC");
+    s += px(17, 51, 9, 5, "#FFFFFF") + px(17, 51, 9, 1, "#C3C6D3");
+    s += px(26, 53, 25, 9, "#8E9AC4");
+    [[30, 56], [37, 58], [44, 55], [47, 59]].forEach(([x, y]) => s += px(x, y, 1, 1, "#F4F5F8"));
+    s += px(16, 64, 2, 6, "#A9ACBC") + px(48, 64, 2, 6, "#A9ACBC");
+    // 机とモニター
+    s += px(112, 50, 26, 2, "#8E93AC") + px(113, 52, 2, 16, "#8E93AC") + px(135, 52, 2, 16, "#8E93AC");
+    s += px(116, 38, 14, 10, "#3A3F52") + px(117, 39, 12, 8, "#5B6B9A") + px(122, 48, 2, 2, "#3A3F52");
+    s += px(118, 41, 6, 1, "#E4E6EE") + px(118, 43, 9, 1, "#AEB7DA") + px(118, 45, 4, 1, "#AEB7DA");
+    s += px(131, 44, 2, 6, "#E8C76A") + px(130, 43, 4, 2, "#F2E2A8");
+    // 本棚
+    s += px(140, 22, 10, 44, "#F4F5F8") + px(140, 22, 10, 1, "#A9ACBC");
+    [30, 40, 50, 60].forEach((y) => s += px(140, y, 10, 1, "#A9ACBC"));
+    // 本：[左, 棚の線の y, 高さ, 色]（棚の線の上に立てる）
+    [[141, 30, 6, "#5B6B9A"], [143, 30, 5, "#9AA3C8"], [145, 30, 6, "#3A4260"], [147, 30, 4, "#D9A9A0"],
+     [141, 40, 5, "#8E9AC4"], [144, 40, 6, "#3A4260"], [146, 40, 4, "#E8C76A"],
+     [141, 50, 6, "#5B6B9A"], [143, 50, 5, "#9AA3C8"], [146, 50, 6, "#3A4260"],
+     [142, 60, 5, "#D9A9A0"], [145, 60, 6, "#5B6B9A"]]
+      .forEach(([x, y, h, c]) => s += px(x, y - h, 2, h, c));
+    // 望遠鏡
+    s += `<polygon points="100,44 110,37 111,39 101,46" fill="#3A4260"/>`;
+    s += px(104, 45, 1, 12, "#6C7496") + `<polygon points="104,57 100,63 101,63 104.5,58 108,63 109,63" fill="#6C7496"/>`;
+    // 敷物
+    s += `<ellipse cx="84" cy="78" rx="38" ry="7" fill="#D7DAE6" stroke="#9AA3C8" stroke-width="0.7" stroke-dasharray="1.5 1"/>`;
+    [[64, 78], [84, 80], [104, 78]].forEach(([x, y]) => s += star(x - 1, y - 1, "#9AA3C8"));
+    // アバター
+    s += `<g class="avatar-hit bob" data-act="poke">`;
+    if (S.avatar) s += `<image href="${S.avatar}" x="70" y="38" width="30" height="40" preserveAspectRatio="xMidYMax meet" style="image-rendering:pixelated"/>`;
+    else s += `<g transform="translate(73 45) scale(1.5)">${sprite(0, 0)}</g>`;
+    s += px(72, 77, 26, 1, "rgba(43,46,58,.18)") + `</g>`;
+    s += `</svg>`;
+    return s;
+  }
+
+  // ---------- 集計 ----------
+  const monthExp = (m) => S.expenses.filter((e) => e.date.startsWith(m));
+  const todayLogs = () => S.logs.filter((l) => l.date === TODAY);
+  const listLeft = () => S.lists.filter((l) => l.kind === "plain").reduce((n, l) => n + l.items.filter((i) => !i.done).length, 0);
+  const upcoming = () => S.events.filter((e) => !e.done && e.date >= TODAY).sort((a, b) => (a.date + (a.time || "99")).localeCompare(b.date + (b.time || "99")));
+  function hitokoto() {
+    const t = upcoming().filter((e) => e.date === TODAY);
+    const h = new Date().getHours();
+    if (t.length) return `今日は「${t[0].title}」があるよ。${t.length > 1 ? `ほかに ${t.length - 1} 件。` : ""}忘れずにね。`;
+    if (h < 11) return "おはよう。今日はまだ予定がないよ。ゆっくりいこう。";
+    if (h < 18) return "おつかれさま。工程の記録、押しておく？";
+    return "今日もおつかれさま。日記を 1 行だけでも書いておこう。";
+  }
+  const dayLabel = (d) => d === TODAY ? "今日" : d === add(TODAY, 1) ? "明日" : md(d).replace(/（.）/, "");
+
+  // ---------- 左の列（部屋） ----------
+  function renderLeft() {
+    const now = new Date();
+    const hh = now.getHours(), mm = pad(now.getMinutes());
+    const tl = todayLogs();
+    const up = upcoming();
+    document.getElementById("left").innerHTML = `
+      <section class="card space" style="${spaceVars("room")}">
+        <div class="status-head"><span class="name">${esc(S.name)}</span><span class="state">${esc(S.state)}</span></div>
+        <div class="status-date">${md(TODAY)}　${hh < 12 ? "AM" : "PM"} ${hh % 12 || 12}:${mm}</div>
+        <div class="rows">
+          <span class="label">今日の工程</span><span class="val">${tl.length ? esc([...new Set(tl.map((l) => l.phase))].join("・")) : "まだ"}<span class="sub">${tl.length ? esc(tl[tl.length - 1].project || "") : "工程記録から押せます"}</span></span>
+          <span class="label">今月の家計簿</span><span class="val">${yen(monthExp(TODAY.slice(0, 7)).reduce((a, e) => a + e.amount, 0))}<span class="sub">${monthExp(TODAY.slice(0, 7)).length} 件</span></span>
+          <span class="label">リストの残り</span><span class="val">${listLeft()} 件</span>
+          <span class="label">今の衣装</span><span class="val">${esc(S.outfit)}</span>
+        </div>
+      </section>
+      <section class="card space roombox" style="${spaceVars("room")}">
+        <div class="bubble ${S.bubble ? "on" : ""}">${esc(S.bubble)}</div>
+        ${roomSVG()}
+        <div class="clock"><div class="t"><small>${hh < 12 ? "AM" : "PM"}</small>${hh % 12 || 12}:${mm}</div><div class="d">${now.getMonth() + 1}月${now.getDate()}日<b>${WD[now.getDay()]}</b></div></div>
+        <div class="tag">${esc(S.name)}</div>
+      </section>
+      <section class="card space say" style="${spaceVars("room")}">
+        <div class="who">${esc(S.name)}</div>
+        <div class="line">${esc(hitokoto())}</div>
+        <hr>
+        <div class="upcoming">
+          <span class="k">近日の予定</span>
+          <span>${up.slice(0, 3).map((e) => `${dayLabel(e.date)}　${e.time ? esc(e.time) + "　" : ""}${esc(e.title)}`).join("<br>") || '<span class="sub">ありません</span>'}
+          ${up.length > 3 ? `<br><button class="btn ghost sm" data-act="open" data-v="events">ほか ${up.length - 3} 件</button>` : ""}</span>
+        </div>
+      </section>`;
+  }
+
+  // ---------- 右の列 ----------
+  const ICON = {
+    events: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="16"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
+    money: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7h16v12H3z"/><path d="M3 7l2-3h12l2 3M15 13h4"/></svg>',
+    diary: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="3" width="14" height="18"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>',
+    list: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M11 6h9M11 12h9M11 18h9"/></svg>',
+    works: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="3" width="14" height="18"/><path d="M18 6h2v15H7M8 8h6M8 12h6"/></svg>',
+    worklog: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  };
+  function renderMenu() {
+    const t = [
+      ["events", "予定", "今日と近日の予定", `${upcoming().length} 件`],
+      ["money", "家計簿", "お金の記録へ", yen(monthExp(TODAY.slice(0, 7)).reduce((a, e) => a + e.amount, 0))],
+      ["diary", "日記", "やったことの記録へ", S.diary[TODAY]?.text ? "今日は書いた" : "今日はまだ"],
+      ["list", "リスト", "TODO・買い物・チェックリスト", `残り ${listLeft()} 件`],
+      ["works", "作品感想ノート", "作品の感想を書くノートへ", `${S.works.length} 作品`],
+      ["worklog", "工程記録", "どの工程をやったか", todayLogs().length ? "今日は記録済み" : "今日はまだ"],
+    ];
+    return `
+      <div class="sec-title">ひらく</div>
+      <div class="menu">${t.map(([k, n, d, b]) => `
+        <button class="card tile space" style="${spaceVars(k)}" data-act="open" data-v="${k}">${ICON[k]}<span><div class="t">${n}</div><div class="d">${d}</div><div class="badge">${esc(b)}</div></span></button>`).join("")}
+      </div>
+      <div class="subnav"><button data-act="open" data-v="settings" data-tab="avatar">着替え・アバター</button><button data-act="open" data-v="settings" data-tab="color">空間の色</button></div>`;
+  }
+  function head(title, k) {
+    return `<div class="panel-head"><button class="btn sm" data-act="open" data-v="menu">‹ 戻る</button><h2>${title}</h2>${k ? `<button class="btn ghost sm" data-act="color-of" data-v="${k}" title="この空間の色">色</button>` : ""}</div>`;
+  }
+
+  function renderEvents() {
+    const groups = {};
+    S.events.slice().sort((a, b) => (a.date + (a.time || "99")).localeCompare(b.date + (b.time || "99")))
+      .filter((e) => e.date >= add(TODAY, -1)).forEach((e) => (groups[e.date] ||= []).push(e));
+    return `<section class="card space" style="${spaceVars("events")}">${head("予定", "events")}
+      <form class="row" data-form="event">
+        <input type="date" name="date" value="${TODAY}" required><input type="time" name="time"><input type="text" name="title" class="grow" placeholder="予定（例：明日病院）" required>
+        <button class="btn primary">足す</button>
+      </form>
+      <div class="gap"></div>
+      ${Object.keys(groups).map((d) => `<h3 style="margin-top:8px">${dayLabel(d)}　<span class="sub small">${md(d)}</span></h3>
+        <div class="list">${groups[d].map((e) => `<div class="item"><input type="checkbox" class="check" data-act="ev-done" data-id="${e.id}" ${e.done ? "checked" : ""} aria-label="済み">
+          <span class="num sub" style="width:44px">${esc(e.time || "—")}</span><span class="grow ${e.done ? "done-t" : ""}">${esc(e.title)}</span>
+          <button class="x" data-act="ev-del" data-id="${e.id}" aria-label="消す">✕</button></div>`).join("")}</div>`).join("") || '<div class="empty">予定はありません</div>'}
+      <div class="note">会話で「明日病院」と言っても足せる（確認のあと）。足した予定はホームのひとことと、カレンダーの画面にも出る。</div>
+    </section>`;
+  }
+
+  function renderMoney() {
+    const m = S.month; const list = monthExp(m);
+    const total = list.reduce((a, e) => a + e.amount, 0);
+    const byCat = CATS.map((c) => { const xs = list.filter((e) => e.cat === c); return [c, xs.length, xs.reduce((a, e) => a + e.amount, 0)]; }).filter((x) => x[1]).sort((a, b) => b[2] - a[2]);
+    const max = Math.max(1, ...byCat.map((x) => x[2]));
+    const [y, mo] = m.split("-").map(Number);
+    const first = new Date(y, mo - 1, 1), days = new Date(y, mo, 0).getDate();
+    const perDay = {}; list.forEach((e) => (perDay[e.date] = (perDay[e.date] || 0) + e.amount));
+    const dmax = Math.max(1, ...Object.values(perDay));
+    const used = Object.keys(perDay).length;
+    let cal = WD.map((w, i) => `<div class="w ${i === 0 ? "sun" : ""}">${w}</div>`).join("");
+    for (let i = 0; i < first.getDay(); i++) cal += "<span></span>";
+    for (let d = 1; d <= days; d++) {
+      const k = `${m}-${pad(d)}`; const v = perDay[k] || 0; const a = v ? 0.15 + 0.55 * v / dmax : 0;
+      cal += `<button data-act="sel-day" data-v="${k}" class="${k === S.selDay ? "sel" : ""} ${k === TODAY ? "today" : ""}" style="${v ? `background:rgba(169,130,124,${a.toFixed(2)})` : ""}"><span class="dn">${d}</span>${v ? yen(v) : "-"}</button>`;
+    }
+    const dayItems = S.expenses.filter((e) => e.date === S.selDay);
+    return `<section class="card space" style="${spaceVars("money")}">${head("家計簿", "money")}
+      <div class="month"><button class="btn sm" data-act="month" data-v="-1">‹</button><span class="h">${y}年${mo}月</span><button class="btn sm" data-act="month" data-v="1">›</button></div>
+      <div class="row"><span class="sub">今月の合計</span><span class="total">${yen(total)}</span><span class="grow"></span><span class="sub small">支出があった日 ${used} 日・1 日平均 ${yen(used ? Math.round(total / used) : 0)}</span></div>
+      <div class="bars">${byCat.map(([c, n, v]) => `<div class="bar"><div class="top"><span>${c} <span class="sub small">${n}件</span></span><b>${yen(v)}</b></div><div class="track"><div class="fill" style="width:${(v / max * 100).toFixed(1)}%"></div></div></div>`).join("") || '<div class="empty">この月の記録はありません</div>'}</div>
+    </section>
+    <section class="card space" style="${spaceVars("money")}">
+      <h3>日ごとの支出</h3><div class="sub small" style="margin-top:4px">色が濃い日ほど多い。日付を押すとその日の内訳。</div>
+      <div class="cal">${cal}</div>
+    </section>
+    <section class="card space" style="${spaceVars("money")}">
+      <h3>${md(S.selDay)} の内訳</h3>
+      <div class="list">${dayItems.map((e) => `<div class="item"><span class="pill" style="margin:0">${e.cat}</span><span class="grow">${esc(e.memo || "（内容なし）")}</span><span class="num">${yen(e.amount)}</span><button class="x" data-act="exp-del" data-id="${e.id}" aria-label="消す">✕</button></div>`).join("") || '<div class="empty">記録はありません</div>'}</div>
+      <div class="gap"></div>
+      <form class="row" data-form="expense">
+        <input type="date" name="date" value="${S.selDay}" required>
+        <select name="cat">${CATS.map((c) => `<option>${c}</option>`).join("")}</select>
+        <input type="number" name="amount" placeholder="金額" min="1" style="width:100px" required>
+        <input type="text" name="memo" class="grow" placeholder="内容（例：スーパー：野菜・卵）">
+        <button class="btn primary">＋ 記録する</button>
+      </form>
+    </section>`;
+  }
+
+  function renderDiary() {
+    const d = S.diaryDate; const e = S.diary[d] || { log: [], text: "", mood: 3, weight: null };
+    const MOODS = ["わるい", "いまいち", "ふつう", "よい", "とてもよい"];
+    const written = Object.keys(S.diary).filter((k) => S.diary[k].text).sort().reverse();
+    return `<section class="card space" style="${spaceVars("diary")}">${head("日記", "diary")}
+      <div class="month"><button class="btn sm" data-act="diary-day" data-v="-1">‹</button><span class="h">${md(d)}</span><button class="btn sm" data-act="diary-day" data-v="1">›</button>
+        ${d !== TODAY ? `<button class="btn ghost sm" data-act="diary-today">今日へ</button>` : ""}</div>
+      <div class="diary-grid">
+        <div>
+          <h3>記録 <span class="sub small">${e.log.length} 件</span></h3>
+          <div class="timeline" style="margin-top:8px">${e.log.map((l, i) => `<div class="tl"><div class="tm">${esc(l.t)}</div><div class="row"><span class="grow">${esc(l.text)}</span><button class="x" data-act="log-del" data-i="${i}" aria-label="消す">✕</button></div></div>`).join("") || '<div class="empty">まだありません</div>'}</div>
+          <form class="row" data-form="dlog" style="margin-top:6px"><input type="text" name="t" placeholder="13:00-14:30" style="width:104px" required><input type="text" name="text" class="grow" placeholder="やったこと" required><button class="btn sm">足す</button></form>
+        </div>
+        <div>
+          <h3>日記</h3>
+          <div class="row" style="margin:8px 0"><span class="sub small">気分</span><div class="moods">${MOODS.map((m, i) => `<button class="mood ${e.mood === i + 1 ? "on" : ""}" data-act="mood" data-v="${i + 1}">${m}</button>`).join("")}</div></div>
+          <textarea data-act="diary-text" placeholder="今日のこと">${esc(e.text)}</textarea>
+          <div class="row" style="margin-top:8px"><span class="sub small">体重</span><input type="number" step="0.1" data-act="weight" value="${e.weight ?? ""}" style="width:90px" aria-label="体重"> kg<span class="sub small">（Kurashi と同じ記録）</span></div>
+        </div>
+      </div>
+    </section>
+    <section class="card space" style="${spaceVars("diary")}"><h3>日記一覧 <span class="sub small">${written.length}</span></h3>
+      <div class="list">${written.map((k) => `<button class="item" style="background:none;border:0;border-bottom:1px solid #c4c6d1;text-align:left;cursor:pointer" data-act="diary-go" data-v="${k}"><span class="num" style="width:120px">${md(k)}</span><span class="grow sub">${esc(S.diary[k].text.slice(0, 40))}</span></button>`).join("") || '<div class="empty">まだありません</div>'}</div>
+    </section>`;
+  }
+
+  function renderList() {
+    const L = S.lists.find((l) => l.id === S.listId) || S.lists[0];
+    let items = L.items.slice();
+    if (L.kind === "repeat" && S.sortByMiss) items.sort((a, b) => b.misses - a.misses);
+    const doneN = L.items.filter((i) => i.done).length;
+    return `<section class="card space" style="${spaceVars("list")}">${head("リスト", "list")}
+      <div class="tabs">${S.lists.map((l) => `<button class="${l.id === L.id ? "on" : ""}" data-act="list-tab" data-v="${l.id}">${esc(l.name)}${l.kind === "repeat" ? " ↻" : ""}</button>`).join("")}<button data-act="list-new" title="リストを作る">＋</button></div>
+      <div class="row" style="margin-bottom:6px"><span class="sub small grow">${L.kind === "repeat" ? "くり返し：毎回チェックし直す。レビューで指摘されたことはここに足し、引っかかった回数を数える。" : "ふつう：済んだら片づける。"}</span>
+        ${L.kind === "repeat" ? `<button class="btn sm ${S.sortByMiss ? "accent" : ""}" data-act="sort-miss">引っかかった順</button><button class="btn sm" data-act="list-reset">全部外す</button>` : `<button class="btn sm" data-act="list-clear" ${doneN ? "" : "disabled"}>済みを片づける（${doneN}）</button>`}</div>
+      <div class="list">${items.map((i) => `<div class="item"><input type="checkbox" class="check" data-act="item-done" data-id="${i.id}" ${i.done ? "checked" : ""} aria-label="済み">
+        <span class="grow ${i.done && L.kind === "plain" ? "done-t" : ""}">${esc(i.text)}</span>
+        ${L.kind === "repeat" ? `<span class="miss">${i.misses ? `引っかかり ${i.misses}` : ""}</span><button class="btn sm" data-act="miss" data-id="${i.id}" title="指摘された・忘れていた">＋1</button>` : ""}
+        <button class="x" data-act="item-del" data-id="${i.id}" aria-label="消す">✕</button></div>`).join("") || '<div class="empty">項目はありません</div>'}</div>
+      <form class="row" data-form="item" style="margin-top:10px"><input type="text" name="text" class="grow" placeholder="${L.kind === "repeat" ? "確かめること（例：null のときの表示）" : "やること"}" required><button class="btn primary">足す</button></form>
+      ${L.kind === "repeat" && L.items.length && L.items.every((i) => i.done) ? '<div class="note">全部チェックできた。この工程に進んで大丈夫。</div>' : ""}
+    </section>
+    ${S.newList ? `<section class="card space" style="${spaceVars("list")}"><h3>リストを作る</h3>
+      <form class="row" data-form="list" style="margin-top:8px"><input type="text" name="name" class="grow" placeholder="名前（例：リリース前チェック）" required>
+      <select name="kind"><option value="plain">ふつう</option><option value="repeat">くり返し</option></select><button class="btn primary">作る</button><button type="button" class="btn ghost" data-act="list-cancel">やめる</button></form></section>` : ""}`;
+  }
+
+  function renderWorks() {
+    const q = S.workQuery.trim();
+    const xs = S.works.filter((w) => (S.workKind === "すべて" || w.kind === S.workKind) && (S.workStatus === "すべて" || w.status === S.workStatus) && (!q || (w.title + w.note).includes(q)))
+      .sort((a, b) => b.date.localeCompare(a.date));
+    const starsView = (n) => `<span class="stars">${[1, 2, 3, 4, 5].map((i) => `<span class="${i <= n ? "on" : ""}">★</span>`).join("")}</span>`;
+    return `<section class="card space" style="${spaceVars("works")}">${head("作品感想ノート", "works")}
+      <div class="chips">${["すべて", ...KINDS].map((k) => `<button class="chip ${S.workKind === k ? "on" : ""}" data-act="wk" data-v="${k}">${k}</button>`).join("")}</div>
+      <div class="row" style="margin-top:8px"><div class="chips">${["すべて", ...STATUSES].map((k) => `<button class="chip ${S.workStatus === k ? "on" : ""}" data-act="ws" data-v="${k}">${k}</button>`).join("")}</div>
+        <input type="text" class="grow" data-act="wq" placeholder="探す" value="${esc(S.workQuery)}"></div>
+      <div class="list" style="margin-top:6px">${xs.map((w) => `<div class="work"><div class="row"><span class="ttl grow">${esc(w.title)}<span class="pill">${w.kind}</span><span class="pill">${w.status}</span></span>${starsView(w.rating)}<button class="x" data-act="work-del" data-id="${w.id}" aria-label="消す">✕</button></div>
+        ${w.note ? `<div style="margin-top:4px;line-height:1.6">${esc(w.note)}</div>` : ""}<div class="sub small">${md(w.date)}</div></div>`).join("") || '<div class="empty">見つかりません</div>'}</div>
+    </section>
+    <section class="card space" style="${spaceVars("works")}"><h3>感想を書く</h3>
+      <form data-form="work" style="margin-top:8px;display:flex;flex-direction:column;gap:8px">
+        <div class="row"><input type="text" name="title" class="grow" placeholder="題名" required><select name="kind">${KINDS.map((k) => `<option>${k}</option>`).join("")}</select><select name="status">${STATUSES.map((k) => `<option ${k === "見た" ? "selected" : ""}>${k}</option>`).join("")}</select></div>
+        <div class="row"><span class="sub small">評価</span><span class="stars">${[1, 2, 3, 4, 5].map((i) => `<button type="button" class="${i <= (S.newRating || 0) ? "on" : ""}" data-act="rate" data-v="${i}" aria-label="${i}">★</button>`).join("")}</span></div>
+        <textarea name="note" placeholder="感想" style="min-height:80px"></textarea>
+        <div class="row end"><button class="btn primary">残す</button></div>
+      </form>
+    </section>`;
+  }
+
+  function renderWorklog() {
+    const ws = S.week, we = add(ws, 6);
+    const inWeek = S.logs.filter((l) => l.date >= ws && l.date <= we);
+    const days = {}; inWeek.forEach((l) => ((days[l.phase] ||= new Set()).add(l.date)));
+    const rows = PHASES.map((p) => [p, days[p] ? days[p].size : 0]).filter((x) => x[1]);
+    const max = Math.max(1, ...rows.map((x) => x[1]));
+    const tl = todayLogs();
+    const repeatFor = (p) => S.lists.find((l) => l.kind === "repeat" && l.name.startsWith(p));
+    const jl = S.justPhase && repeatFor(S.justPhase);
+    return `<section class="card space" style="${spaceVars("worklog")}">${head("工程記録", "worklog")}
+      <div class="sub small" style="margin-bottom:10px">押すだけで今日に 1 件。案件とひとことは任意。</div>
+      <div class="phases">${PHASES.map((p) => `<button class="phase ${S.justPhase === p ? "just" : ""}" data-act="phase" data-v="${p}">${p}</button>`).join("")}</div>
+      <div class="row" style="margin-top:10px"><span class="sub small">案件（任意）</span><input type="text" data-act="project" class="grow" value="${esc(S.lastProject)}" placeholder="なし"></div>
+      ${jl ? `<div class="note">「${esc(S.justPhase)}」を記録した。<button class="btn sm" data-act="go-list" data-v="${jl.id}">${esc(jl.name)}を開く</button></div>` : ""}
+      <h3 style="margin-top:16px">今日 <span class="sub small">${md(TODAY)}</span></h3>
+      <div class="list">${tl.map((l) => `<div class="item"><span class="num grow">${esc(l.phase)}</span><span class="sub small">${esc(l.project || "")}</span>
+        <input type="text" data-act="log-memo" data-id="${l.id}" value="${esc(l.memo)}" placeholder="ひとこと" style="width:150px"><button class="x" data-act="wl-del" data-id="${l.id}" aria-label="消す">✕</button></div>`).join("") || '<div class="empty">まだ記録がありません</div>'}</div>
+    </section>
+    <section class="card space" style="${spaceVars("worklog")}">
+      <div class="month"><button class="btn sm" data-act="week" data-v="-7">‹</button><span class="h">${md(ws).replace(/（.）/, "")}〜${md(we).replace(/（.）/, "")}</span><button class="btn sm" data-act="week" data-v="7">›</button></div>
+      <h3>週の工程ごとの日数 <span class="sub small">週報用</span></h3>
+      <table class="sum" style="margin-top:8px">${rows.map(([p, n]) => `<tr><td style="width:150px">${p}</td><td><div class="track"><div class="fill" style="width:${(n / max * 100).toFixed(0)}%"></div></div></td><td class="n">${n} 日</td></tr>`).join("") || '<tr><td class="sub">この週の記録はありません</td></tr>'}</table>
+      <div class="note">仕事の記録なので外部の AI には送らない（ローカルだけ）。設計書などの資料は入れない。ReviewInsight の実績（日付と工程）はここへ写す。</div>
+    </section>`;
+  }
+
+  function renderSettings() {
+    const tab = S.setTab || "avatar";
+    const k = S.spaceSel; const sp = S.spaces[k];
+    return `<section class="card space" style="${spaceVars("room")}">${head("着替え・空間の色")}
+      <div class="tabs"><button class="${tab === "avatar" ? "on" : ""}" data-act="set-tab" data-v="avatar">アバター</button><button class="${tab === "color" ? "on" : ""}" data-act="set-tab" data-v="color">空間の色</button></div>
+      ${tab === "avatar" ? `
+        <div class="row" style="align-items:flex-start;gap:16px">
+          <div class="avatar-prev">${S.avatar ? `<img src="${S.avatar}" alt="取り込んだアバター">` : `<svg viewBox="0 0 16 22" width="64" height="88" style="shape-rendering:crispEdges">${sprite(0, 0)}</svg>`}</div>
+          <div class="grow" style="display:flex;flex-direction:column;gap:10px">
+            <label class="row"><span class="sub small" style="width:60px">名前</span><input type="text" data-act="name" value="${esc(S.name)}" class="grow"></label>
+            <label class="row"><span class="sub small" style="width:60px">衣装</span><input type="text" data-act="outfit" value="${esc(S.outfit)}" class="grow"></label>
+            <div class="row"><label class="btn primary" style="display:inline-flex;align-items:center">絵を取り込む（PNG・GIF）<input type="file" accept="image/png,image/gif" data-act="avatar-file" hidden></label>
+              ${S.avatar ? '<button class="btn" data-act="avatar-reset">見本に戻す</button>' : ""}</div>
+          </div>
+        </div>
+        <div class="note">ドット絵は拡大してもぼかさない（最近傍）。足元を部屋の床に合わせて立たせる。<br>あとで足す：状態ごとの絵（待機・話す・考え中・寝る）・衣装のセット・ふつうの絵のドット化・Kiln での生成。<br>絵は持ち主の PC のデータの場所に置き、Altair には同梱しない。</div>` : `
+        <div class="chips">${Object.entries(SPACES).map(([kk, n]) => `<button class="chip ${kk === k ? "on" : ""}" data-act="space-sel" data-v="${kk}">${n}</button>`).join("")}</div>
+        <h3 style="margin:14px 0 8px">${SPACES[k]}の色</h3>
+        <div class="swatches">${PALETTES.map((p, i) => `<button class="sw ${sp.p === i && !sp.accent ? "on" : ""}" data-act="pal" data-v="${i}" title="${p.name}" style="background:${p.bg}"><span style="background:${p.surface}"></span><span style="background:${p.accent}"></span></button>`).join("")}</div>
+        <div class="row" style="margin-top:10px"><span class="sub small">差し色を自由に</span><input type="color" data-act="accent" value="${sp.accent || PALETTES[sp.p].accent}"><button class="btn sm" data-act="accent-reset">組の色に戻す</button></div>
+        <div class="row" style="margin-top:10px"><span class="sub small">書体</span><button class="chip ${sp.font === "dot" ? "on" : ""}" data-act="font" data-v="dot" style="font-family:var(--dot)">ドット</button><button class="chip ${sp.font === "ui" ? "on" : ""}" data-act="font" data-v="ui">ふつう</button></div>
+        <div class="card space" style="${spaceVars(k)};margin-top:14px;box-shadow:3px 3px 0 var(--shadow)"><div class="h" style="font-size:17px">${SPACES[k]}の見本</div><div class="sub small" style="margin-top:4px">地と面と差し色がこう見える</div><div class="row" style="margin-top:8px"><button class="btn accent sm">差し色のボタン</button><button class="btn sm">ふつうのボタン</button></div></div>`}
+    </section>`;
+  }
+
+  function renderRight() {
+    const v = S.view;
+    const html = v === "menu" ? renderMenu() : v === "events" ? renderEvents() : v === "money" ? renderMoney() : v === "diary" ? renderDiary()
+      : v === "list" ? renderList() : v === "works" ? renderWorks() : v === "worklog" ? renderWorklog() : renderSettings();
+    document.getElementById("right").innerHTML = html;
+  }
+  function render() {
+    const app = document.getElementById("app");
+    app.setAttribute("style", spaceVars("room"));
+    renderLeft(); renderRight();
+  }
+  const toast = (t) => { const el = document.getElementById("toast"); el.textContent = t; el.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove("on"), 2200); };
+
+  // ---------- 操作 ----------
+  const POKES = ["なにかする？", "工程、押しておこうか", "家計簿つけた？", "今日もえらい", "予定を見ておくね"];
+  document.addEventListener("click", (ev) => {
+    const nav = ev.target.closest("[data-nav]");
+    if (nav) { if (nav.dataset.nav !== "room") toast("試作品では「部屋」だけ動きます"); return; }
+    const t = ev.target.closest("[data-act]"); if (!t) return;
+    const a = t.dataset.act, v = t.dataset.v, iid = t.dataset.id;
+    const L = () => S.lists.find((l) => l.id === S.listId);
+    const findItem = () => { for (const l of S.lists) { const i = l.items.find((x) => x.id === iid); if (i) return [l, i]; } return []; };
+    switch (a) {
+      case "open": S.view = v; if (t.dataset.tab) S.setTab = t.dataset.tab; window.scrollTo(0, 0); break;
+      case "color-of": S.view = "settings"; S.setTab = "color"; S.spaceSel = v; break;
+      case "poke": S.bubble = POKES[Math.floor(Math.random() * POKES.length)]; clearTimeout(S.bh); S.bh = setTimeout(() => { S.bubble = ""; renderLeft(); }, 2600); renderLeft(); return;
+      case "ev-done": { const e = S.events.find((x) => x.id === iid); e.done = t.checked; break; }
+      case "ev-del": S.events = S.events.filter((x) => x.id !== iid); break;
+      case "month": { const [y, m] = S.month.split("-").map(Number); const d = new Date(y, m - 1 + Number(v), 1); S.month = ymd(d).slice(0, 7); S.selDay = S.month + "-01"; break; }
+      case "sel-day": S.selDay = v; break;
+      case "exp-del": S.expenses = S.expenses.filter((x) => x.id !== iid); break;
+      case "diary-day": S.diaryDate = add(S.diaryDate, Number(v)); break;
+      case "diary-today": S.diaryDate = TODAY; break;
+      case "diary-go": S.diaryDate = v; break;
+      case "mood": (S.diary[S.diaryDate] ||= { log: [], text: "", mood: 3, weight: null }).mood = Number(v); break;
+      case "log-del": S.diary[S.diaryDate].log.splice(Number(t.dataset.i), 1); break;
+      case "list-tab": S.listId = v; S.newList = false; break;
+      case "list-new": S.newList = true; break;
+      case "list-cancel": S.newList = false; break;
+      case "sort-miss": S.sortByMiss = !S.sortByMiss; break;
+      case "list-reset": L().items.forEach((i) => (i.done = false)); break;
+      case "list-clear": { const l = L(); l.items = l.items.filter((i) => !i.done); toast("済みを片づけました"); break; }
+      case "item-done": { const [, i] = findItem(); i.done = t.checked; break; }
+      case "item-del": { const [l] = findItem(); l.items = l.items.filter((x) => x.id !== iid); break; }
+      case "miss": { const [, i] = findItem(); i.misses++; toast(`「${i.text}」引っかかり ${i.misses} 回`); break; }
+      case "wk": S.workKind = v; break;
+      case "ws": S.workStatus = v; break;
+      case "rate": S.newRating = S.newRating === Number(v) ? 0 : Number(v); break;
+      case "work-del": S.works = S.works.filter((x) => x.id !== iid); break;
+      case "phase": S.logs.push({ id: id(), date: TODAY, phase: v, project: S.lastProject.trim(), memo: "" }); S.justPhase = v; toast(`今日の「${v}」を記録しました`); break;
+      case "wl-del": S.logs = S.logs.filter((x) => x.id !== iid); break;
+      case "week": S.week = add(S.week, Number(v)); break;
+      case "go-list": S.view = "list"; S.listId = v; break;
+      case "set-tab": S.setTab = v; break;
+      case "space-sel": S.spaceSel = v; break;
+      case "pal": S.spaces[S.spaceSel].p = Number(v); S.spaces[S.spaceSel].accent = null; break;
+      case "accent-reset": S.spaces[S.spaceSel].accent = null; break;
+      case "font": S.spaces[S.spaceSel].font = v; break;
+      case "avatar-reset": S.avatar = null; break;
+      default: return;
+    }
+    render();
+  });
+  document.addEventListener("input", (ev) => {
+    const t = ev.target; const a = t.dataset.act; if (!a) return;
+    const day = () => (S.diary[S.diaryDate] ||= { log: [], text: "", mood: 3, weight: null });
+    if (a === "diary-text") { day().text = t.value; renderLeft(); }
+    else if (a === "weight") day().weight = t.value ? Number(t.value) : null;
+    else if (a === "project") S.lastProject = t.value;
+    else if (a === "log-memo") S.logs.find((x) => x.id === t.dataset.id).memo = t.value;
+    else if (a === "name") { S.name = t.value || "アバター"; renderLeft(); }
+    else if (a === "outfit") { S.outfit = t.value; renderLeft(); }
+    else if (a === "accent") { S.spaces[S.spaceSel].accent = t.value; render(); }
+    else if (a === "wq") { S.workQuery = t.value; const pos = t.selectionStart; renderRight(); const n = document.querySelector('[data-act="wq"]'); n.focus(); n.setSelectionRange(pos, pos); }
+  });
+  document.addEventListener("change", (ev) => {
+    const t = ev.target;
+    if (t.dataset.act === "avatar-file" && t.files[0]) {
+      const r = new FileReader(); r.onload = () => { S.avatar = r.result; render(); toast("アバターを取り込みました"); }; r.readAsDataURL(t.files[0]);
+    }
+  });
+  document.addEventListener("submit", (ev) => {
+    const f = ev.target; const k = f.dataset.form; if (!k) return; ev.preventDefault();
+    const d = Object.fromEntries(new FormData(f));
+    if (k === "event") { S.events.push({ id: id(), date: d.date, time: d.time, title: d.title.trim(), done: false }); toast("予定を足しました"); }
+    else if (k === "expense") { S.expenses.push({ id: id(), date: d.date, cat: d.cat, amount: Math.round(Number(d.amount)), memo: d.memo.trim() }); S.selDay = d.date; S.month = d.date.slice(0, 7); toast(`${d.cat} ${yen(Math.round(Number(d.amount)))} を記録しました`); }
+    else if (k === "dlog") { const e = (S.diary[S.diaryDate] ||= { log: [], text: "", mood: 3, weight: null }); e.log.push({ t: d.t.trim(), text: d.text.trim() }); e.log.sort((a, b) => a.t.localeCompare(b.t)); }
+    else if (k === "item") { S.lists.find((l) => l.id === S.listId).items.push({ id: id(), text: d.text.trim(), done: false, misses: 0 }); }
+    else if (k === "list") { const nl = { id: id(), name: d.name.trim(), kind: d.kind, items: [] }; S.lists.push(nl); S.listId = nl.id; S.newList = false; }
+    else if (k === "work") { S.works.push({ id: id(), title: d.title.trim(), kind: d.kind, status: d.status, rating: S.newRating || 0, note: d.note.trim(), date: TODAY }); S.newRating = 0; toast("感想を残しました"); }
+    render();
+    const again = document.querySelector(`[data-form="${k}"] input[type=text]`); if (again) again.focus();
+  });
+  setInterval(renderLeft, 30_000);
+  render();
+})();
+</script>
+</body>
+</html>

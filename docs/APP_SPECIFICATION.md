@@ -1061,6 +1061,10 @@ ead\<作業 ID>\<名前>`。`--detach`）を渡す。OpenCode には external_di
 - 画面：vitest と tsc。描いた結果は headless Edge で画像にして確かめる（窓は出さない）
 - 実機：Galaxy から Tailscale を通した操作・Web Push・マイクは手で確かめ、していないものは「実機では未確認」と書く
 
+### 部屋（生活の記録。2026-12-08 設計のみ）
+
+ホームの見た目に 3 つ目の「部屋」を足し、持ち主が用意したドット絵のアバターがいる部屋に、今日の予定・家計簿・日記・リスト・作品感想ノート・工程記録（ReviewInsight の後継）をまとめる。PC の窓だけ。詳しい設計と作る順番（R1〜R7）は [room/DESIGN.md](room/DESIGN.md)、触れる試作品は [design/prototype/Room.html](design/prototype/Room.html)。まだ作っていない。
+
 ## 16. リスクと未決事項
 
 いちばん大きなリスクは、安いモデルでは Claude ほど作業が進まず、手直しの手間で得をしないことだ。M0 で自分のリポジトリの実際の課題を使って比べ、続けるかを決める。
