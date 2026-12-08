@@ -6,6 +6,7 @@ import { dayGroups } from "../lib/chat";
 import { ago } from "../lib/format";
 import { useData } from "../lib/useData";
 import { requestNewWork } from "./Work";
+import { KurashiEntry, todayJst } from "./KurashiForm";
 
 export interface NoticeItem {
   id: number;
@@ -96,6 +97,8 @@ function useAnswerNotice(onChanged: () => void) {
 }
 
 function NoticeRows({ items, list, onChanged }: { items: NoticeItem[]; list: NoticeList; onChanged: () => void }) {
+  // Kurashi の知らせからその場で入力する（その日の分）
+  const [entry, setEntry] = useState<string | null>(null);
   const mute = useMuteKind(list, onChanged);
   const answer = useAnswerNotice(onChanged);
   const can = (kind: string) => list.kinds.some((k) => k.kind === kind) && !list.settings.muted.includes(kind);
@@ -131,6 +134,13 @@ function NoticeRows({ items, list, onChanged }: { items: NoticeItem[]; list: Not
               ))}
             </div>
           )}
+          {n.kind === "kurashi" && (
+            <div className="notice-choices">
+              <button type="button" className="btn primary" onClick={() => setEntry(todayJst(n.atMs))}>
+                ここで入力
+              </button>
+            </div>
+          )}
           {can(n.kind) && (
             <button type="button" className="link mute" onClick={() => mute(n.kind)}>
               もう知らせない
@@ -141,6 +151,15 @@ function NoticeRows({ items, list, onChanged }: { items: NoticeItem[]; list: Not
     </ul>
         </section>
       ))}
+      {entry && (
+        <KurashiEntry
+          date={entry}
+          onClose={() => {
+            setEntry(null);
+            onChanged();
+          }}
+        />
+      )}
     </>
   );
 }

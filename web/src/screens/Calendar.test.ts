@@ -48,3 +48,11 @@ describe("Kurashi で書く", () => {
     expect(buildDay(undefined, { weight: "", meals: {}, checks: {}, nums: {}, ex: [], memo: "", cheat: false }).weight).toBeNull();
   });
 });
+
+import { todayJst } from "./KurashiForm";
+describe("知らせから入力する日", () => {
+  it("日本時間の日付にする", () => {
+    expect(todayJst(Date.UTC(2026, 11, 7, 15, 30))).toBe("2026-12-08");
+    expect(todayJst(Date.UTC(2026, 11, 7, 14, 59))).toBe("2026-12-07");
+  });
+});

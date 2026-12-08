@@ -1,9 +1,27 @@
 // Kurashi で書く：その日の入力項目だけを並べる枠（2026-12-08。前は Kurashi の画面をそのまま開いていた）。
 // 保存は PUT /api/kurashi/days/{日付} で、その日の記録を丸ごと置き換える（写真・AI レビュー・TODO はそのまま残す）
 import { useState, type FormEvent } from "react";
+import { Modal } from "../components/Modal";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
-import { MEALS, type Habit, type KurashiDay } from "./Calendar";
+import { useData } from "../lib/useData";
+import { DEFAULT_HABITS, MEALS, type Habit, type KurashiDay } from "./Calendar";
+
+/** 今日の日付（日本時間の YYYY-MM-DD） */
+export function todayJst(now = Date.now()): string {
+  return new Date(now + 9 * 3600_000).toISOString().slice(0, 10);
+}
+
+/** 知らせから開く入力の枠（2026-12-08 持ち主「入力の通知が来たら、通知から入力できると嬉しい」）。その日の記録と習慣を読んでから出す */
+export function KurashiEntry({ date, onClose }: { date: string; onClose: () => void }) {
+  const state = useData<{ days?: Record<string, KurashiDay>; settings?: { habits?: Habit[] } | null }>("/api/kurashi/state");
+  const habits = (state.data?.settings?.habits ?? DEFAULT_HABITS).filter((h) => !h.off);
+  return (
+    <Modal title={`Kurashi（${Number(date.slice(5, 7))} 月 ${Number(date.slice(8))} 日）`} wide onClose={onClose}>
+      {state.data ? <KurashiForm date={date} day={state.data.days?.[date]} habits={habits} onSaved={onClose} /> : <p className="sub">読んでいます…</p>}
+    </Modal>
+  );
+}
 
 type Ex = NonNullable<KurashiDay["ex"]>[number];
 
