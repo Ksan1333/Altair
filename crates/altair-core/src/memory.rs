@@ -490,8 +490,33 @@ const EXTRACT_SYSTEM: &str = "あなたは会話から、持ち主について�
 - decision：決めたこと（例：Basho のデータは東京に置く）\n\
 - fact：持ち主についての事実（例：平日は SES の現場で働いている）\n\
 - project：プロジェクトの事情（例：Altair は Iori と同じ構成にする）\n\
-書かないもの：その場かぎりの頼みや質問、天気やニュースなど一般の情報、すでに覚えていること、鍵・パスワード・トークン、ほかの人の個人情報。\n\
+覚えてよいのは、1 か月後も変わらず役に立つことだけです。迷ったら書きません。\n\
+書かないもの：\n\
+- その日かぎりの記録や出来事（例：今日の体重は 85kg、記録を保存した、天気を聞いた）\n\
+- 作業の進み具合や済んだこと（例：〇〇を取り込み済み、〇〇を設定する、〇〇を直した）\n\
+- その場かぎりの頼みや質問、Altair がしたこと・言ったこと\n\
+- 天気やニュースなど一般の情報、鍵・パスワード・URL・トークン、ほかの人の個人情報\n\
+- すでに覚えていることと同じ意味のもの（言い換えも書かない）\n\
 答えは JSON だけにします：{\"memories\":[{\"kind\":\"preference\",\"text\":\"…\"}]}。なければ {\"memories\":[]}。多くても 3 件です。";
+
+/// 言い換えただけの同じ記憶か（空白・記号を除いた文字の 2 つ組が 6 割以上重なる）。2026-12-08
+pub fn similar(a: &str, b: &str) -> bool {
+    fn grams(s: &str) -> std::collections::HashSet<(char, char)> {
+        let c: Vec<char> = s
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect();
+        c.windows(2).map(|w| (w[0], w[1])).collect()
+    }
+    let (x, y) = (grams(a), grams(b));
+    if x.is_empty() || y.is_empty() {
+        return a == b;
+    }
+    let both = x.intersection(&y).count() as f64;
+    // 短いほうに対しての重なり（短い言い換えが長いほうに含まれるときも同じとみる）
+    both / x.len().min(y.len()) as f64 >= 0.6
+}
 
 /// モデルの答えから候補を取り出す（種類が違う・空・長すぎるものは捨てる）
 pub fn parse_candidates(answer: &str) -> Vec<(String, String)> {
@@ -627,14 +652,17 @@ pub async fn extract(app: &AppState, conversation_id: &str) -> Result<usize, Str
         .find(|m| m.role == "assistant" && m.status == "ok")
         .map(|m| m.id);
     let existing = app.store.memories().unwrap_or_default();
+    let mut taken: Vec<String> = Vec::new();
     let mut n = 0;
     for (kind, text) in parse_candidates(answer) {
         if is_secret(&text)
             || app.store.memory_rejected(&text).unwrap_or(false)
-            || existing.iter().any(|m| m.text == text)
+            || existing.iter().any(|m| similar(&m.text, &text))
+            || taken.iter().any(|t| similar(t, &text))
         {
             continue;
         }
+        taken.push(text.clone());
         let added = app.store.add_memory(NewMemory {
             kind: &kind,
             text: &text,

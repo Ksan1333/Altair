@@ -645,3 +645,12 @@ async fn モデルが道具で探した記憶も使った記憶として残す()
     assert_eq!(used.len(), 1);
     assert_eq!(used[0].1.id, tea.id);
 }
+
+#[test]
+fn 言い換えただけの記憶は同じとみる() {
+    use crate::memory::similar;
+    assert!(similar("体重は Kurashi で記録する", "体重の記録は Kurashi アプリで行う"));
+    assert!(similar("天気の説明は実際の気温に基づいて正確に", "天気の説明は実際の気温に即して正確にしてほしい"));
+    assert!(!similar("体重は Kurashi で記録する", "返事は短いほうがいい"));
+    assert!(!similar("Basho のデータは東京に置く", "Kurashi のデータはこの PC に置く"));
+}
