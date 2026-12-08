@@ -202,9 +202,10 @@ impl Default for FreeCloud {
         Self {
             enabled: true,
             models: vec![
-                "gemini/gemini-3.8-flash".into(),
-                // Cerebras（2026-12-08 足した）は上限が大きく速いので Gemini の次。Groq は 1 分あたりの量が小さく、すぐ断られるので最後
+                // Cerebras（2026-12-08 足した）は上限が大きく速いので先頭。Gemini は混雑（503）・黙ったままが続いたので 2 番目
+                // （2026-12-08 持ち主「Gemini はなんか安定しないね」）。Groq は 1 分あたりの量が小さく、すぐ断られるので最後
                 "cerebras/gpt-oss-120b".into(),
+                "gemini/gemini-3.8-flash".into(),
                 "openrouter/deepseek/deepseek-chat-v3.1:free".into(),
                 // Groq は 12-14 から 1 日 100 回と伝えられているので、短い会話の予備だけ（付き物には使わない）
                 "groq/openai/gpt-oss-120b".into(),
@@ -215,14 +216,23 @@ impl Default for FreeCloud {
 }
 
 impl FreeCloud {
-    /// 前の既定の並び（Cerebras がない）のままなら、今の既定に替える。持ち主が並びを変えていれば触らない
+    /// 前の既定の並びのままなら、今の既定に替える。持ち主が並びを変えていれば触らない
     pub fn upgraded(mut self) -> Self {
-        let old = [
-            "gemini/gemini-3.8-flash",
-            "openrouter/deepseek/deepseek-chat-v3.1:free",
-            "groq/openai/gpt-oss-120b",
+        // 12-06（Cerebras なし）と 12-08 の昼（Gemini が先頭）の既定
+        let olds: [&[&str]; 2] = [
+            &[
+                "gemini/gemini-3.8-flash",
+                "openrouter/deepseek/deepseek-chat-v3.1:free",
+                "groq/openai/gpt-oss-120b",
+            ],
+            &[
+                "gemini/gemini-3.8-flash",
+                "cerebras/gpt-oss-120b",
+                "openrouter/deepseek/deepseek-chat-v3.1:free",
+                "groq/openai/gpt-oss-120b",
+            ],
         ];
-        if self.models.iter().map(String::as_str).eq(old) {
+        if olds.iter().any(|old| self.models.iter().map(String::as_str).eq(old.iter().copied())) {
             self.models = Self::default().models;
         }
         self

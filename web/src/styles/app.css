@@ -5031,3 +5031,44 @@ details.more li + li {
   margin-top: var(--space-1);
   font-size: 13px;
 }
+
+/* 会話の返事の Markdown（2026-12-08） */
+.chat-md {
+  margin-top: var(--space-1);
+  overflow-wrap: anywhere;
+}
+.chat-md h1,
+.chat-md h2,
+.chat-md h3,
+.chat-md h4 {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--text-section);
+}
+.chat-md pre {
+  overflow-x: auto;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  font-family: var(--font-code);
+}
+.chat-md :not(pre) > code {
+  font-family: var(--font-code);
+}
+.chat-md-table {
+  overflow-x: auto;
+  margin: var(--space-2) 0;
+}
+.chat-md table {
+  border-collapse: collapse;
+}
+.chat-md th,
+.chat-md td {
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.chat-md th {
+  color: var(--sub);
+  font-weight: normal;
+}

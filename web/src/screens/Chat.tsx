@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Modal } from "../components/Modal";
 import { ArtifactInline, ArtifactDraft, ArtifactPanel } from "../components/ArtifactPanel";
+import { ChatMarkdown } from "../components/ChatMarkdown";
 import { ChatTasks } from "../components/ChatTasks";
 import { FloatHost, FloatPanel } from "../components/FloatPanel";
 import { Icon } from "../components/Icon";
@@ -455,7 +456,7 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
                 {m.status === "stopped" ? (m.text.endsWith(STOP_MARK) || m.text === STOP_EMPTY ? "・止めました" : "・途中で切れました") : ""}
               </span>
             </div>
-            <MessageBody text={m.text} artifacts={artifacts} opened={opened} onOpen={setOpened} />
+            <MessageBody text={m.text} md={m.role === "assistant" && m.status !== "error"} artifacts={artifacts} opened={opened} onOpen={setOpened} />
             {m.role === "assistant" && <MemoryLine used={detail.data?.memories?.used[m.id]} learned={detail.data?.memories?.learned[m.id]} onUndo={forgetLearned} />}
             {m.role === "user" && (
               <div className="msg-actions">
@@ -490,7 +491,7 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
               <span className="sub">{STATE_LABEL[v.state]}</span>
             </div>
             {/* 声の返事も、アーティファクトは書いている途中から中身を出さずにカードにする（2026-12-03。中身の文字がばーっと流れていた） */}
-            <MessageBody text={v.partial} artifacts={artifacts} opened={opened} onOpen={setOpened} />
+            <MessageBody text={v.partial} md artifacts={artifacts} opened={opened} onOpen={setOpened} />
           </li>
         )}
         {busy && (
@@ -500,7 +501,7 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
               <span className="sub">{searching ? `「${searching}」を Web で調べています…` : thinking && !streaming ? "考えています…" : "返事を書いています…"}</span>
             </div>
             {slow && !streaming && <p className="msg-text msg-slow">{SLOW_LINE}</p>}
-            <MessageBody text={streaming ?? ""} artifacts={artifacts} opened={opened} onOpen={setOpened} />
+            <MessageBody text={streaming ?? ""} md artifacts={artifacts} opened={opened} onOpen={setOpened} />
           </li>
         )}
         {asks.map((a) => (
@@ -868,7 +869,7 @@ function FoundImages({ images }: { images: { src: string; href?: string; name?: 
   );
 }
 
-function MessageBody(props: { text: string; artifacts: Artifact[]; opened: { id: string; version: number } | null; onOpen: (o: { id: string; version: number }) => void }) {
+function MessageBody(props: { text: string; md?: boolean; artifacts: Artifact[]; opened: { id: string; version: number } | null; onOpen: (o: { id: string; version: number }) => void }) {
   // 付けた画像（印）は、文の下に写真として並べる（2026-12-03）
   const sent = imageParts(props.text);
   if (sent.images.length > 0) {
@@ -929,12 +930,13 @@ function MessageBody(props: { text: string; artifacts: Artifact[]; opened: { id:
   );
 }
 
-function TextBody({ text, artifacts, opened, onOpen }: { text: string; artifacts: Artifact[]; opened: { id: string; version: number } | null; onOpen: (o: { id: string; version: number }) => void }) {
+function TextBody({ text, md, artifacts, opened, onOpen }: { text: string; md?: boolean; artifacts: Artifact[]; opened: { id: string; version: number } | null; onOpen: (o: { id: string; version: number }) => void }) {
   return (
     <>
       {segments(text).map((s, i) => {
         if (s.type === "text") {
           const t = stripRuby(s.text).replace(/^\n+|\n+$/g, "");
+          if (t && md) return <ChatMarkdown key={i} text={t} />;
           return t ? (
             <p key={i} className="msg-text">
               {t}

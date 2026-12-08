@@ -2208,7 +2208,7 @@ fn 前の既定の無料の並びは_cerebras_を足した並びに替え_変え
         ],
         ..Default::default()
     };
-    assert_eq!(old.upgraded().models[1], "cerebras/gpt-oss-120b");
+    assert_eq!(old.upgraded().models[0], "cerebras/gpt-oss-120b");
     let mine = crate::settings::FreeCloud { models: vec!["groq/openai/gpt-oss-120b".into()], ..Default::default() };
     assert_eq!(mine.clone().upgraded().models, mine.models);
     assert!(crate::pricing::free_by_rule("cerebras/gpt-oss-120b"));
