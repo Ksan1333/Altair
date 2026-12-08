@@ -1100,6 +1100,8 @@ async fn 外へ出さない作業がローカルのモデルを持たなけれ�
 #[tokio::test]
 async fn 作業は窓の足りないローカルを能力で外して外の0円モデルに切り替える() {
     let mut settings = Settings::default();
+    // 0 円のクラウドの一覧は、この試験では使わない（予備の順だけを見る）
+    settings.free_cloud.enabled = false;
     settings.fallback.chain = vec![
         "local/free-local".into(),
         "openrouter/free-open:free".into(),
@@ -2169,4 +2171,15 @@ async fn claude_の呼び出しは使い道を残し_財布の_1_回の上限で
     assert_eq!(res.status(), StatusCode::PAYMENT_REQUIRED);
     let rows = env.wait_rows(4).await;
     assert_eq!(rows[3].note.as_deref(), Some("wallet_off"));
+}
+
+#[test]
+fn 予備はクラウドを先に_ローカルを最後に試す() {
+    let chain = vec!["openrouter/a:free".to_string(), "local/qwen3:8b".to_string()];
+    let free = vec!["gemini/g".to_string(), "openrouter/a:free".to_string(), "groq/x".to_string()];
+    assert_eq!(
+        super::fallback_order(&chain, &free),
+        vec!["openrouter/a:free", "gemini/g", "groq/x", "local/qwen3:8b"]
+    );
+    assert_eq!(super::fallback_order(&chain, &[]), chain);
 }

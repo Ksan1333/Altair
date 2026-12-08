@@ -16,6 +16,19 @@
 //! - OpenCode 1.19.6 は、402 でも本文に `500` などの数字の並びや `rate limit` などの語があるとやり直す。
 //!   なので中継が作る断りの文には、数字と英字を入れない（テストで確かめる）
 
+/// 予備を試す順：予備の順のうちクラウドのもの → 0 円のクラウドの一覧（重なりは除く）→ 予備の順のうちローカルのもの
+pub fn fallback_order(chain: &[String], free_cloud: &[String]) -> Vec<String> {
+    let is_local = |m: &String| m.starts_with("local/");
+    let mut out: Vec<String> = chain.iter().filter(|m| !is_local(m)).cloned().collect();
+    for m in free_cloud {
+        if !is_local(m) && !out.contains(m) {
+            out.push(m.clone());
+        }
+    }
+    out.extend(chain.iter().filter(|m| is_local(m)).cloned());
+    out
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -588,7 +601,11 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
     }
     // Claude の道は Messages API の形なので、OpenAI 互換の 0 円のモデルへは切り替えない
     if !anthropic && settings.fallback.enabled && settings.fallback.max_attempts > 0 {
-        let max = usize::from(settings.fallback.max_attempts.min(5));
+        // 試す順：予備の順のうちクラウドのもの → 0 円のクラウド（Gemini など。予備の順になくても）→ ローカル（2026-12-08 持ち主
+        // 「色んなモデルを使う対応を入れたんだから、ローカルではなく先にそっちが使われるのでは？」。DeepSeek の残高切れで、Gemini を試さずに qwen3 8B が答えていた）
+        let ordered = fallback_order(&settings.fallback.chain, if settings.free_cloud.enabled { &settings.free_cloud.models[..] } else { &[] });
+        let extra = ordered.len().saturating_sub(settings.fallback.chain.len());
+        let max = (usize::from(settings.fallback.max_attempts.min(5)) + extra).min(8);
         let mut needs = needs_of(&json, body.len());
         needs.no_training = personal;
         // 作業（OpenCode）のやりとりは長くなっていくので、この 1 回が小さくても、作業に要る道具と窓（32k）を求める
@@ -600,7 +617,7 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
             needs.context_tokens = t.context_tokens;
         }
         let mut added = 0;
-        for entry in &settings.fallback.chain {
+        for entry in &ordered {
             if added >= max {
                 break;
             }

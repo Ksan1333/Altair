@@ -4981,3 +4981,27 @@ details.more li + li {
     justify-content: flex-end;
   }
 }
+
+/* 送る欄の下の段は 1 行のまま（左の＋・リサーチ／右のモデル・話す・送る）。狭いときはモデルの選び口だけを縮める（2026-12-08 持ち主「テキストボックスのレイアウトが崩れる」） */
+.chat-page .composer-row {
+  flex-wrap: nowrap;
+}
+.chat-page .composer-left {
+  flex: none;
+  flex-wrap: nowrap;
+}
+.chat-page .composer-right {
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+}
+.chat-page .composer-right select {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 220px;
+  text-overflow: ellipsis;
+}
+.chat-page .composer-right > :not(select) {
+  flex: none;
+}
