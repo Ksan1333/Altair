@@ -8,6 +8,7 @@ pub mod auth;
 pub(crate) mod chat;
 pub(crate) mod deneb;
 mod kurashi;
+mod routines;
 mod error;
 mod keys;
 mod ksanhub;
@@ -93,6 +94,8 @@ pub struct AppState {
     quit_hook: RwLock<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// 記憶の候補作りを進めているか（1 つの Altair で 1 つだけ。試験ではそれぞれ別に持つ）
     pub(crate) memory_tick_busy: AtomicBool,
+    /// 定期タスクを動かしている間（2026-12-08）
+    pub(crate) routine_busy: AtomicBool,
     /// GitHub から取ったコミットの差分（worktree を消したあとの作業。コミットは変わらないので覚えておく）
     github_compares:
         std::sync::Mutex<std::collections::HashMap<String, Vec<crate::github::GhFile>>>,
@@ -137,6 +140,7 @@ impl AppState {
             release: std::sync::Mutex::default(),
             quit_hook: RwLock::new(None),
             memory_tick_busy: AtomicBool::new(false),
+            routine_busy: AtomicBool::new(false),
             github_compares: std::sync::Mutex::default(),
             deneb: std::sync::OnceLock::new(),
         })
@@ -588,6 +592,10 @@ pub fn router(state: Shared) -> Router {
         .route("/api/repos", get(repos::list).post(repos::add))
         .route("/api/repos/folders", get(repos::folders).put(repos::put_folders))
         .route("/api/repos/pick-folder", post(repos::pick_folder))
+        // 定期タスク（2026-12-08）
+        .route("/api/routines", get(routines::list).post(routines::add))
+        .route("/api/routines/{id}", put(routines::update).delete(routines::remove))
+        .route("/api/routines/{id}/run", post(routines::run_now))
         .route("/api/repos/inspect", post(repos::inspect))
         .route("/api/repos/github", get(repos::github))
         .route("/api/repos/clone", post(repos::clone))

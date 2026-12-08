@@ -278,6 +278,7 @@ shots.push({ name: "pc-calendar-light", vega: false, size: PC, look: { home: "sk
 shots.push({ name: "pc-narrow-calendar", vega: false, size: { w: 960, h: 800 }, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/calendar" });
 shots.push({ name: "pc-apps-catalog", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/apps", eval: "document.querySelector('.app-row-main')?.click()" });
 shots.push({ name: "pc-knowledge-tech-chat", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/knowledge/tech", eval: "setTimeout(() => [...document.querySelectorAll('.toc-sub')].find((a) => a.textContent === '会話')?.click(), 800)", wait: 1800 });
+shots.push({ name: "pc-routines", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/routines" });
 shots.push({ name: "pc-knowledge-guide", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "light" }, hash: "#/knowledge/guide", wait: 800 });
 shots.push({ name: "pc-knowledge-tech", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/knowledge/tech" });
 shots.push({ name: "pc-ai", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/ai" });

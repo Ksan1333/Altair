@@ -45,6 +45,7 @@ export function SideNav({ current, home, waiting, route, collapsed, setCollapsed
   // 並びは持ち主の指定（2026-12-08）。Kurashi のガイドは知識（技術）から分けた
   const more: Item[] = [
     { key: "tools", label: "ツール", icon: "tools", route: { name: "tools" } },
+    { key: "routines", label: "定期タスク", icon: "calendar", route: { name: "routines" } },
     { key: "ai", label: "モデルとエージェント", icon: "chip", route: { name: "ai" } },
     { key: "knowledge", label: "Kurashi のガイド", icon: "knowledge", route: { name: "knowledge", tab: "guide" } },
     { key: "memory", label: "記憶", icon: "memory", route: { name: "memory" } },
@@ -91,7 +92,7 @@ export function SideNav({ current, home, waiting, route, collapsed, setCollapsed
             <button
               type="button"
               className={`side-icon side-more-pages${moreOn ? " on" : ""}`}
-              aria-label="ほかの画面（ツール・モデルとエージェント・Kurashi のガイド・記憶・知識・承認）"
+              aria-label="ほかの画面（ツール・定期タスク・モデルとエージェント・Kurashi のガイド・記憶・知識・承認）"
               title="ほかの画面"
               onClick={(ev) => {
                 const r = ev.currentTarget.getBoundingClientRect();

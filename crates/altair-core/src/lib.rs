@@ -38,6 +38,7 @@ pub mod kurashi;
 pub mod log;
 pub mod look;
 pub mod memory;
+pub mod routine;
 #[cfg(test)]
 mod memory_tests;
 pub mod notify;

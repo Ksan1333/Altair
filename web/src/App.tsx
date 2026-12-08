@@ -17,6 +17,7 @@ import { Home } from "./screens/Home";
 import { MemoryScreen } from "./screens/Memory";
 import { CalendarScreen } from "./screens/Calendar";
 import { ToolsScreen } from "./screens/Tools";
+import { RoutinesScreen } from "./screens/Routines";
 import { KnowledgeScreen } from "./screens/Knowledge";
 import { AiScreen } from "./screens/Ai";
 import { NoticesScreen } from "./screens/Notices";
@@ -86,6 +87,7 @@ const SCREEN_NAMES: Record<Route["name"], string> = {
   memory: "記憶",
   calendar: "カレンダー",
   tools: "ツール",
+  routines: "定期タスク",
   notices: "お知らせ",
   knowledge: "知識",
   ai: "モデルとエージェント",
@@ -152,6 +154,8 @@ function Shell() {
         return <CalendarScreen />;
       case "tools":
         return <ToolsScreen />;
+      case "routines":
+        return <RoutinesScreen />;
     }
   })();
 

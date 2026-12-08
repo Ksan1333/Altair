@@ -40,6 +40,7 @@ pub const KINDS: &[(&str, &str)] = &[
     ("reviewinsight", "ReviewInsight の実績の入れ忘れ"),
     ("kurashi", "Kurashi の記録の入れ忘れ"),
     ("basho", "Basho の旅行の前日"),
+    ("schedule", "定期タスクの結果"),
 ];
 
 /// 出したい知らせ

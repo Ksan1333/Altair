@@ -665,6 +665,7 @@ pub async fn watch(app: Weak<AppState>, awake: crate::power::KeepAwake) {
         crate::notify::scan(&st, now).await;
         super::sched::tick(&st, now).await;
         crate::memory::tick(&st, now).await;
+        crate::routine::tick(&st, now).await;
         // ローカルのモデル（Ollama）の一覧と能力を 6 時間に 1 回読み直す（動いていなければ何もしない）
         crate::ai::ollama::tick(&st, now).await;
         awake.set_busy(busy);
