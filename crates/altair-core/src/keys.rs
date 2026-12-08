@@ -47,6 +47,12 @@ pub const KEY_SLOTS: &[KeySlot] = &[
         url: "https://openrouter.ai/settings/keys",
     },
     KeySlot {
+        name: "cerebras",
+        label: "Cerebras の API の鍵",
+        hint: "会話の無料枠と予備に使う（gpt-oss-120b。1 日 100 万トークンほどまで無料・とても速い）。無料枠の入力は改善に使われ得るので、個人の話には使わない",
+        url: "https://cloud.cerebras.ai/platform",
+    },
+    KeySlot {
         name: "groq",
         label: "Groq の API の鍵",
         hint: "短い会話の予備に使う。無料枠は少ない（1 日 100 回ほど）",

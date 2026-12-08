@@ -155,7 +155,7 @@ pub fn anthropic_usage_from_sse(buf: &[u8]) -> Option<Value> {
 
 /// 無料枠の鍵で使うクラウドのプロバイダー（T2。2026-12-06）。中継の `altair.gemini`・`altair.groq` は無料枠の鍵として扱い、
 /// 0 円で数える（請求を有効にした鍵を入れたときは、設定の料金表に値を書けばそちらが使われる）
-pub const FREE_TIER_PROVIDERS: [&str; 2] = ["gemini", "groq"];
+pub const FREE_TIER_PROVIDERS: [&str; 3] = ["gemini", "cerebras", "groq"];
 
 /// 料金表を見なくても 0 円と決まるモデル：ローカル・OpenRouter の `:free`・無料枠のプロバイダー
 pub fn free_by_rule(id: &str) -> bool {

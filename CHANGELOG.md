@@ -4,6 +4,8 @@
 
 ### Added
 
+- 無料枠のクラウドに Cerebras（gpt-oss-120b）を足した：鍵の置き場の「Cerebras の API の鍵」（altair.cerebras）。無料の並びは Gemini → Cerebras → OpenRouter → Groq（前の既定の並びのままなら読み込むときに替える）
+
 - 会話の中のアーティファクトは、中身の高さが窓の半分までなら、カードにせずその場に出す（大きいものは今までどおりカードで、押すと右に開く）
 
 ### Fixed

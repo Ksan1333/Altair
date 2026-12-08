@@ -191,6 +191,11 @@ pub fn fallback_routes() -> Vec<Route> {
             credential: "altair.gemini".into(),
         },
         Route {
+            provider: "cerebras".into(),
+            upstream: "https://api.cerebras.ai/v1".into(),
+            credential: "altair.cerebras".into(),
+        },
+        Route {
             provider: "groq".into(),
             upstream: "https://api.groq.com/openai/v1".into(),
             credential: "altair.groq".into(),

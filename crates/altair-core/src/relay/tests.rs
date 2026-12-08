@@ -2197,3 +2197,19 @@ fn うまくいった予備を先にし_gemini_には確かめない印を付け
     assert_eq!(b["messages"][1]["tool_calls"][0]["extra_content"]["google"]["thought_signature"], "skip_thought_signature_validator");
     assert_eq!(b["messages"][1]["tool_calls"][1]["extra_content"]["google"]["thought_signature"], "keep");
 }
+
+#[test]
+fn 前の既定の無料の並びは_cerebras_を足した並びに替え_変えた並びは触らない() {
+    let old = crate::settings::FreeCloud {
+        models: vec![
+            "gemini/gemini-3.8-flash".into(),
+            "openrouter/deepseek/deepseek-chat-v3.1:free".into(),
+            "groq/openai/gpt-oss-120b".into(),
+        ],
+        ..Default::default()
+    };
+    assert_eq!(old.upgraded().models[1], "cerebras/gpt-oss-120b");
+    let mine = crate::settings::FreeCloud { models: vec!["groq/openai/gpt-oss-120b".into()], ..Default::default() };
+    assert_eq!(mine.clone().upgraded().models, mine.models);
+    assert!(crate::pricing::free_by_rule("cerebras/gpt-oss-120b"));
+}

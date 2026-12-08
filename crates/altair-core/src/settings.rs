@@ -203,12 +203,29 @@ impl Default for FreeCloud {
             enabled: true,
             models: vec![
                 "gemini/gemini-3.8-flash".into(),
+                // Cerebras（2026-12-08 足した）は上限が大きく速いので Gemini の次。Groq は 1 分あたりの量が小さく、すぐ断られるので最後
+                "cerebras/gpt-oss-120b".into(),
                 "openrouter/deepseek/deepseek-chat-v3.1:free".into(),
                 // Groq は 12-14 から 1 日 100 回と伝えられているので、短い会話の予備だけ（付き物には使わない）
                 "groq/openai/gpt-oss-120b".into(),
             ],
             daily: BTreeMap::from([("openrouter".into(), 50), ("groq".into(), 100)]),
         }
+    }
+}
+
+impl FreeCloud {
+    /// 前の既定の並び（Cerebras がない）のままなら、今の既定に替える。持ち主が並びを変えていれば触らない
+    pub fn upgraded(mut self) -> Self {
+        let old = [
+            "gemini/gemini-3.8-flash",
+            "openrouter/deepseek/deepseek-chat-v3.1:free",
+            "groq/openai/gpt-oss-120b",
+        ];
+        if self.models.iter().map(String::as_str).eq(old) {
+            self.models = Self::default().models;
+        }
+        self
     }
 }
 
@@ -595,6 +612,7 @@ impl Settings {
                 // 選べなくなった声（前の既定のずんだもんなど）は、読んだときに既定の声にする
                 s.voice = s.voice.clamped();
                 s.fallback = s.fallback.clamped();
+                s.free_cloud = s.free_cloud.upgraded();
                 s.tools = s.tools.clamped();
                 s.steps = s.steps.clamped();
                 Ok(s)

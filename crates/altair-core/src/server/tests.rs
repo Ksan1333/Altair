@@ -1036,6 +1036,7 @@ async fn 鍵は持ち主だけが入れて消せ_中身は返さない() {
             "anthropic",
             "gemini",
             "openrouter",
+            "cerebras",
             "groq",
             "tavily",
             "calendar-ics",

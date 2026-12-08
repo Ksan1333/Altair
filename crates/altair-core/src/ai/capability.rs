@@ -169,7 +169,7 @@ pub struct ModelCaps {
 /// OpenRouter の `:free` は提供元しだい、Groq は確かめていないので、どれも安全側で「使われる」とする
 pub fn trains_rule(id: &str) -> bool {
     let p = provider_of(id);
-    p == "gemini" || p == "groq" || id.ends_with(":free")
+    p == "gemini" || p == "cerebras" || p == "groq" || id.ends_with(":free")
 }
 
 impl ModelCaps {
@@ -424,6 +424,8 @@ pub fn builtin() -> Vec<ModelCaps> {
         deepseek("deepseek/deepseek-v4-pro", false),
         kimi,
         free("gemini/gemini-3.8-flash", 1_048_576),
+        // Cerebras の無料枠は窓を 65,536 に絞っている（2026-12-08 足した）
+        free("cerebras/gpt-oss-120b", 65_536),
         free("groq/openai/gpt-oss-120b", 131_072),
     ]
 }
