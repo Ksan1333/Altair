@@ -16,6 +16,33 @@
 //! - OpenCode 1.19.6 は、402 でも本文に `500` などの数字の並びや `rate limit` などの語があるとやり直す。
 //!   なので中継が作る断りの文には、数字と英字を入れない（テストで確かめる）
 
+/// 予備のモデルを続けて使う長さ（15 分）
+const STICKY_MS: i64 = 15 * 60_000;
+
+/// id を先頭に動かす（並びになければ足さない）
+pub fn sticky_first(mut order: Vec<String>, id: &str) -> Vec<String> {
+    if let Some(i) = order.iter().position(|m| m == id) {
+        let m = order.remove(i);
+        order.insert(0, m);
+    }
+    order
+}
+
+/// Gemini（3 系）は、会話の中の道具の呼び出しに thought_signature がないと 400 で断る。ほかのモデルが呼んだものや、
+/// Altair が残さなかったものには、Google の文書にある「確かめない」印を付ける（2026-12-08）
+pub fn gemini_signatures(body: &mut Value) {
+    const SKIP: &str = "skip_thought_signature_validator";
+    let Some(msgs) = body["messages"].as_array_mut() else { return };
+    for m in msgs.iter_mut().filter(|m| m["role"] == "assistant") {
+        let Some(calls) = m["tool_calls"].as_array_mut() else { continue };
+        for c in calls {
+            if c["extra_content"]["google"]["thought_signature"].as_str().is_none() {
+                c["extra_content"] = json!({ "google": { "thought_signature": SKIP } });
+            }
+        }
+    }
+}
+
 /// 予備を試す順：予備の順のうちクラウドのもの → 0 円のクラウドの一覧（重なりは除く）→ 予備の順のうちローカルのもの
 pub fn fallback_order(chain: &[String], free_cloud: &[String]) -> Vec<String> {
     let is_local = |m: &String| m.starts_with("local/");
@@ -603,7 +630,15 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
     if !anthropic && settings.fallback.enabled && settings.fallback.max_attempts > 0 {
         // 試す順：予備の順のうちクラウドのもの → 0 円のクラウド（Gemini など。予備の順になくても）→ ローカル（2026-12-08 持ち主
         // 「色んなモデルを使う対応を入れたんだから、ローカルではなく先にそっちが使われるのでは？」。DeepSeek の残高切れで、Gemini を試さずに qwen3 8B が答えていた）
-        let ordered = fallback_order(&settings.fallback.chain, if settings.free_cloud.enabled { &settings.free_cloud.models[..] } else { &[] });
+        let mut ordered = fallback_order(&settings.fallback.chain, if settings.free_cloud.enabled { &settings.free_cloud.models[..] } else { &[] });
+        // この会話で 15 分以内にうまくいった予備のモデルを先に試す（頼みのたびに Gemini・Groq・ローカルと入れ替わっていた。2026-12-08）
+        if let Some(c) = conversation.as_deref() {
+            let now = crate::now_ms();
+            let last = ctx.app.relay_sticky.lock().ok().and_then(|m| m.get(c).filter(|(_, t)| now - t < STICKY_MS).map(|(id, _)| id.clone()));
+            if let Some(id) = last {
+                ordered = sticky_first(ordered, &id);
+            }
+        }
         let extra = ordered.len().saturating_sub(settings.fallback.chain.len());
         let max = (usize::from(settings.fallback.max_attempts.min(5)) + extra).min(8);
         let mut needs = needs_of(&json, body.len());
@@ -747,6 +782,9 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
         };
         let mut body_json = json.clone();
         body_json["model"] = Value::String(cand.model.clone());
+        if cand.route.provider == "gemini" {
+            gemini_signatures(&mut body_json);
+        }
         let body = serde_json::to_vec(&body_json)
             .map(Bytes::from)
             .unwrap_or_else(|_| body.clone());
@@ -866,6 +904,9 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
         }
         // 予備のモデルが答えた（いつものモデルは使えなかった）
         if !is_primary {
+            if let (Some(c), Ok(mut m)) = (conversation.as_deref(), ctx.app.relay_sticky.lock()) {
+                m.insert(c.to_string(), (cand_id.clone(), crate::now_ms()));
+            }
             task_event(
                 crate::ai::events::FALLBACK,
                 crate::ai::events::fallback_body(

@@ -99,6 +99,8 @@ pub struct AppState {
     pub(crate) routine_busy: AtomicBool,
     /// Altair 専用のブラウザは同じプロファイルを 1 つずつ（2026-12-08）
     pub(crate) browser_lock: tokio::sync::Mutex<()>,
+    /// 会話ごとに、いちばん最近うまくいった予備のモデル（"提供元/モデル", 時刻）。同じ返事の中でモデルが入れ替わらないよう先に試す（2026-12-08）
+    pub(crate) relay_sticky: std::sync::Mutex<std::collections::HashMap<String, (String, i64)>>,
     /// GitHub から取ったコミットの差分（worktree を消したあとの作業。コミットは変わらないので覚えておく）
     github_compares:
         std::sync::Mutex<std::collections::HashMap<String, Vec<crate::github::GhFile>>>,
@@ -145,6 +147,7 @@ impl AppState {
             memory_tick_busy: AtomicBool::new(false),
             routine_busy: AtomicBool::new(false),
             browser_lock: tokio::sync::Mutex::new(()),
+            relay_sticky: std::sync::Mutex::new(std::collections::HashMap::new()),
             github_compares: std::sync::Mutex::default(),
             deneb: std::sync::OnceLock::new(),
         })

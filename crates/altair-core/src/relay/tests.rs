@@ -2183,3 +2183,17 @@ fn 予備はクラウドを先に_ローカルを最後に試す() {
     );
     assert_eq!(super::fallback_order(&chain, &[]), chain);
 }
+
+#[test]
+fn うまくいった予備を先にし_gemini_には確かめない印を付ける() {
+    let o = vec!["gemini/g".to_string(), "groq/x".to_string(), "local/q".to_string()];
+    assert_eq!(super::sticky_first(o.clone(), "groq/x"), vec!["groq/x", "gemini/g", "local/q"]);
+    assert_eq!(super::sticky_first(o.clone(), "none/x"), o);
+    let mut b = serde_json::json!({ "messages": [
+        { "role": "user", "content": "a" },
+        { "role": "assistant", "tool_calls": [{ "id": "1" }, { "id": "2", "extra_content": { "google": { "thought_signature": "keep" } } }] }
+    ]});
+    super::gemini_signatures(&mut b);
+    assert_eq!(b["messages"][1]["tool_calls"][0]["extra_content"]["google"]["thought_signature"], "skip_thought_signature_validator");
+    assert_eq!(b["messages"][1]["tool_calls"][1]["extra_content"]["google"]["thought_signature"], "keep");
+}
