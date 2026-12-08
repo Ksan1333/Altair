@@ -7,7 +7,6 @@ import { trashDaysLeft } from "../lib/text";
 import { Icon } from "./Icon";
 import { MenuButton, MenuPopup, type MenuAnchor, type MenuEntry } from "./Menu";
 import { useUi } from "./Modal";
-import { Segmented } from "./Page";
 
 type View = "active" | "archived" | "trash";
 
@@ -16,6 +15,8 @@ const CONTAIN_FROM = 60;
 
 export interface SidebarHandle {
   refresh: () => void;
+  /** 出す会話を替える（左の「…」のアーカイブ・ゴミ箱） */
+  setView: (v: View) => void;
 }
 
 interface Props {
@@ -51,7 +52,7 @@ export const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar({ hidde
   useEffect(refresh, [refresh]);
   useEffect(() => onConvUpdated(refresh), [refresh]);
 
-  useImperativeHandle(ref, () => ({ refresh }), [refresh]);
+  useImperativeHandle(ref, () => ({ refresh, setView }), [refresh]);
 
 
   async function update(c: Conversation, patch: ConvPatch) {
@@ -197,18 +198,13 @@ export const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar({ hidde
           新しい会話
         </button>
       </div>
-      {(
-        <Segmented
-          tabs
-          label="表示する会話"
-          value={view}
-          onChange={setView}
-          options={[
-            { value: "active", label: "会話" },
-            { value: "archived", label: "アーカイブ" },
-            { value: "trash", label: "ゴミ箱" },
-          ]}
-        />
+      {view !== "active" && (
+        <div className="side-view-head">
+          <span className="strong">{view === "archived" ? "アーカイブ" : "ゴミ箱"}</span>
+          <button type="button" className="link" onClick={() => setView("active")}>
+            会話に戻る
+          </button>
+        </div>
       )}
       {view !== "trash" && tags.length > 0 && (
         <div className="tag-row" role="group" aria-label="タグで絞り込む">

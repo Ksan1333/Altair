@@ -3,6 +3,7 @@
 // いちばん下に「Altair に戻る」の行と設定の歯車（2026-12-07 に Altair の Deneb の行と設定の歯車に合わせた）。閉じると幅 56px のアイコンの列になる（一覧は隠す）。
 import { useEffect, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./Icon";
+import { MenuButton, type MenuEntry } from "./Menu";
 import type { ScreenId } from "./NavRail";
 
 const KEY = "deneb.side.collapsed";
@@ -14,14 +15,20 @@ interface Item {
   title: string;
 }
 
+// よく開く画面だけを行にし、ほかは上の「…」にまとめる（Altair の左と同じ形。2026-12-08）
 const MAIN: Item[] = [
   { id: "chat", label: "チャット", icon: "chat", title: "チャット" },
-  { id: "compare", label: "比較", icon: "compare", title: "比較：同じ入力を 2 つのモデルへ送って並べる" },
   { id: "memory", label: "メモリ", icon: "memory", title: "メモリ：AI が覚えていること" },
   { id: "models", label: "モデル", icon: "models", title: "モデル：導入済みの一覧と取得" },
+];
+const MORE: Item[] = [
+  { id: "compare", label: "比較", icon: "compare", title: "比較：同じ入力を 2 つのモデルへ送って並べる" },
   { id: "presets", label: "プリセット", icon: "presets", title: "プリセット：システムプロンプトと生成の設定" },
   { id: "bench", label: "ベンチ", icon: "bench", title: "ベンチマーク：問題セットで点数と速さを比べる" },
 ];
+
+/** 一覧に出す会話（ふだん・アーカイブ・ゴミ箱） */
+export type ConvView = "active" | "archived" | "trash";
 
 export function useCollapsed(): [boolean, (v: boolean) => void] {
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(KEY) === "1");
@@ -35,6 +42,7 @@ export function SideNav({
   screen,
   onScreen,
   onNew,
+  onView,
   collapsed,
   setCollapsed,
   children,
@@ -42,6 +50,8 @@ export function SideNav({
   screen: ScreenId;
   onScreen: (s: ScreenId) => void;
   onNew: () => void;
+  /** 「…」からアーカイブ・ゴミ箱を開く */
+  onView: (v: ConvView) => void;
   collapsed: boolean;
   setCollapsed: (v: boolean) => void;
   children: ReactNode;
@@ -52,6 +62,12 @@ export function SideNav({
       <span className="ds-label">{it.label}</span>
     </button>
   );
+  const more: MenuEntry[] = [
+    ...MORE.map((it) => ({ key: it.id, label: it.label, icon: it.icon, checked: screen === it.id, onSelect: () => onScreen(it.id) })),
+    "separator",
+    { key: "archived", label: "アーカイブ", icon: "archive", onSelect: () => onView("archived") },
+    { key: "trash", label: "ゴミ箱", icon: "trash", onSelect: () => onView("trash") },
+  ];
   return (
     <nav className={`dside${collapsed ? " collapsed" : ""}`} aria-label="画面と会話">
       <div className="ds-head">
@@ -60,6 +76,14 @@ export function SideNav({
             <path d="M3 4h14v12H3zM8 4v12" />
           </svg>
         </button>
+        {!collapsed && (
+          <span className="ds-head-right">
+            <MenuButton label="ほかの画面" entries={more} className="ds-icon" title="ほかの画面（比較・プリセット・ベンチ・アーカイブ・ゴミ箱）" align="start" />
+            <button type="button" className={`ds-icon${screen === "settings" ? " on" : ""}`} aria-current={screen === "settings" ? "page" : undefined} aria-label="設定" title="設定" onClick={() => onScreen("settings")}>
+              <Icon name="settings" />
+            </button>
+          </span>
+        )}
       </div>
       <button type="button" className="ds-act" onClick={onNew} title="新しい会話（Ctrl+N）">
         <span className="ds-plus" aria-hidden="true">
@@ -74,9 +98,12 @@ export function SideNav({
           <img src="/icons/altair-b.svg" width={32} height={32} alt="" className="ds-altair" />
           <span className="ds-label">Altair に戻る</span>
         </button>
-        <button type="button" className={`ds-icon${screen === "settings" ? " on" : ""}`} aria-current={screen === "settings" ? "page" : undefined} aria-label="設定" title="設定" onClick={() => onScreen("settings")}>
-          <Icon name="settings" />
-        </button>
+        {/* 閉じているときは上の段の設定が隠れるので、ここに出す */}
+        {collapsed && (
+          <button type="button" className={`ds-icon${screen === "settings" ? " on" : ""}`} aria-label="設定" title="設定" onClick={() => onScreen("settings")}>
+            <Icon name="settings" />
+          </button>
+        )}
       </div>
     </nav>
   );

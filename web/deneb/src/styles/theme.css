@@ -3427,3 +3427,16 @@ summary.step-head {
   border-right: 0;
   background: transparent;
 }
+
+/* 上の段の右：「…」と設定（Altair の左と同じ並び。2026-12-08） */
+.ds-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1, 4px);
+}
+.side-view-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-2, 8px) var(--space-2, 8px) 0;
+}

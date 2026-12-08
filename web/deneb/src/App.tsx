@@ -276,6 +276,10 @@ function Shell({ status, reloadStatus }: { status: AppStatus; reloadStatus: () =
         screen={screen}
         onScreen={setScreen}
         onNew={newConversation}
+        onView={(v) => {
+          setScreen("chat");
+          sidebar.current?.setView(v);
+        }}
         collapsed={collapsed}
         setCollapsed={setCollapsed}
       >
