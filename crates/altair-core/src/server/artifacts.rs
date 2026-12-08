@@ -65,7 +65,10 @@ pub async fn view(
     // アプリとして開くときは、データを読み書きする取り次ぎ（window.altair）を入れる（2026-12-08）
     if q.get("app").is_some_and(|v| v == "1") {
         doc = crate::miniapp::with_bridge(&doc);
+    } else {
+        doc = crate::miniapp::in_head(&doc, crate::miniapp::PREVIEW);
     }
+    doc = crate::miniapp::in_head(&doc, crate::miniapp::HEIGHT);
     let mut res = doc.into_response();
     let h = res.headers_mut();
     h.insert(

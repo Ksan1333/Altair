@@ -5005,3 +5005,29 @@ details.more li + li {
 .chat-page .composer-right > :not(select) {
   flex: none;
 }
+
+/* 会話の中に出したアーティファクト（窓の半分に収まるもの。2026-12-08） */
+.artifact-inline {
+  margin-top: var(--space-2);
+  max-width: 720px;
+}
+.artifact-inline iframe {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-surface);
+  background: var(--bg);
+}
+.artifact-inline.measuring iframe {
+  position: absolute;
+  width: 640px;
+  visibility: hidden;
+  pointer-events: none;
+}
+.artifact-inline-open {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+  font-size: 13px;
+}

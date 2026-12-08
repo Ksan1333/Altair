@@ -3,13 +3,54 @@
 // 中身のスクリプトは Altair の画面・Cookie・API に触れられず、外へも通信できない。
 // PC は会話の右に並べ、Vega は画面いっぱいに重ねる。
 import { saveAsApp } from "./MiniApps";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { fileName, kindLabel, type Artifact } from "../lib/artifact";
 import { Icon } from "./Icon";
 import { useToast } from "./Toast";
 
 /** 返事の中のカード（押すと開く） */
+/** 会話の中に出してよい高さ（窓の高さの半分。2026-12-08 持ち主「画面の半分程度だったらチャットに載せる」） */
+export function fitsInline(height: number, viewport: number): boolean {
+  return height > 0 && height <= viewport * 0.5;
+}
+
+/** 会話の中のアーティファクト：中身が窓の半分に収まればその場に出し、大きければカードにする（押すと右に開く） */
+export function ArtifactInline({ artifact, version, open, onOpen }: { artifact?: Artifact; version: number; open: boolean; onOpen: () => void }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [height, setHeight] = useState(0);
+  const [big, setBig] = useState(false);
+  const v = artifact?.versions.find((x) => x.version === version);
+  const usable = !!artifact && !!v?.complete;
+  useEffect(() => {
+    if (!usable) return;
+    const on = (e: MessageEvent) => {
+      if (e.source !== frame.current?.contentWindow) return;
+      const h = Number((e.data as { altairHeight?: unknown } | null)?.altairHeight);
+      if (!Number.isFinite(h)) return;
+      if (fitsInline(h, window.innerHeight)) {
+        setHeight(h);
+        setBig(false);
+      } else setBig(true);
+    };
+    window.addEventListener("message", on);
+    return () => window.removeEventListener("message", on);
+  }, [usable]);
+  if (!usable || big || open) return <ArtifactCard artifact={artifact} version={version} open={open} onOpen={onOpen} />;
+  const base = `/api/artifacts/${encodeURIComponent(artifact.id)}/${version}`;
+  return (
+    <div className={`artifact-inline${height ? "" : " measuring"}`}>
+      <iframe ref={frame} src={`${base}/view`} sandbox="allow-scripts" title={artifact.title} referrerPolicy="no-referrer" style={{ height: height || 1 }} />
+      {height > 0 && (
+        <button type="button" className="link artifact-inline-open" onClick={onOpen}>
+          <Icon name="artifact" size={14} /> {artifact.title}（右に開く）
+        </button>
+      )}
+      {!height && <ArtifactCard artifact={artifact} version={version} open={open} onOpen={onOpen} />}
+    </div>
+  );
+}
+
 export function ArtifactCard({ artifact, version, open, onOpen }: { artifact?: Artifact; version: number; open: boolean; onOpen: () => void }) {
   const v = artifact?.versions.find((x) => x.version === version);
   const latest = artifact ? Math.max(...artifact.versions.map((x) => x.version)) : version;

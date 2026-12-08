@@ -2,7 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- 会話の中のアーティファクトは、中身の高さが窓の半分までなら、カードにせずその場に出す（大きいものは今までどおりカードで、押すと右に開く）
+
 ### Fixed
+
+- 作ったアプリを右の枠で試すと何も動かなかった：sandbox の iframe では localStorage に触ると例外で止まる。見るだけのときは window.altair と localStorage をその場だけのものに替える
 
 - 予備に切り替えると、1 つの返事の中でも頼みのたびに Gemini・Groq・ローカルと入れ替わっていた：会話ごとに 15 分のあいだ、うまくいった予備のモデルを先に試す
 - Gemini が「Function call is missing a thought_signature」（400）で断っていた：会話の中の道具の呼び出しに印がないものには、Google の文書の「確かめない」印（skip_thought_signature_validator）を付けて送る

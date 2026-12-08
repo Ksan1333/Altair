@@ -250,10 +250,11 @@ shots.push({ name: "pc-notices", vega: false, size: PC, look: { home: "sky", ico
 // 知らせの設定の「うるさくしない」（声の呼びかけのチェック。2026-12-07）
 shots.push({ name: "pc-notices-quiet", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/notices", eval: "document.getElementById('h-quiet')?.scrollIntoView({ block: 'start' })", wait: 300 });
 // アーティファクトとピン止め（2026-12-02）
-const OPEN_CARD = "document.querySelector('.artifact-card').click()";
-const OPEN_CODE = "document.querySelector('.artifact-card').click(); setTimeout(() => document.querySelectorAll('.artifact-tabs button')[1].click(), 400)";
+const OPEN_CARD = "(document.querySelector('.artifact-card') || document.querySelector('.artifact-inline-open')).click()";
+const OPEN_CODE = "(document.querySelector('.artifact-card') || document.querySelector('.artifact-inline-open')).click(); setTimeout(() => document.querySelectorAll('.artifact-tabs button')[1].click(), 400)";
 shots.push({ name: "pc-chat-artifact-list", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-artifact" });
 shots.push({ name: "pc-chat-artifact", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-artifact", eval: OPEN_CARD, wait: 1200 });
+shots.push({ name: "pc-chat-artifact-inline", vega: false, size: PC, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-artifact", wait: 2500 });
 shots.push({ name: "pc-wide-chat-artifact", vega: false, size: WIDE, look: { home: "sky", icon: "B", theme: "dark" }, hash: "#/chat-artifact", eval: OPEN_CARD, wait: 1200 });
 shots.push({ name: "pc-narrow-chat-artifact", vega: false, size: NARROW, look: { home: "simple", icon: "B", theme: "light" }, hash: "#/chat-artifact", eval: OPEN_CARD, wait: 1200 });
 shots.push({ name: "pc-chat-artifact-code", vega: false, size: PC, look: { home: "sky", icon: "A", theme: "light" }, hash: "#/chat-artifact", eval: OPEN_CODE, wait: 1500 });

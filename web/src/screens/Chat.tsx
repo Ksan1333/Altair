@@ -5,7 +5,7 @@
 // アーティファクト（2026-12-02）：返事の中の印をカードにし、押すと会話の右に中身を開く。返事で作ったら自動で開く。
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Modal } from "../components/Modal";
-import { ArtifactCard, ArtifactDraft, ArtifactPanel } from "../components/ArtifactPanel";
+import { ArtifactInline, ArtifactDraft, ArtifactPanel } from "../components/ArtifactPanel";
 import { ChatTasks } from "../components/ChatTasks";
 import { FloatHost, FloatPanel } from "../components/FloatPanel";
 import { Icon } from "../components/Icon";
@@ -925,7 +925,7 @@ function TextBody({ text, artifacts, opened, onOpen }: { text: string; artifacts
         }
         if (s.type === "draft") return <ArtifactDraft key={i} title={s.title} lines={s.lines} closed={s.closed} edit={s.edit} />;
         return (
-          <ArtifactCard
+          <ArtifactInline
             key={i}
             artifact={artifacts.find((a) => a.id === s.id)}
             version={s.version}

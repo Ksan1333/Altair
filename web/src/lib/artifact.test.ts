@@ -62,3 +62,12 @@ describe("英語の名前の読み", () => {
     expect(stripRuby("日本語《にほんご》")).toBe("日本語《にほんご》");
   });
 });
+
+import { fitsInline } from "../components/ArtifactPanel";
+describe("会話の中に出す大きさ", () => {
+  it("窓の半分までならその場に出す", () => {
+    expect(fitsInline(400, 800)).toBe(true);
+    expect(fitsInline(401, 800)).toBe(false);
+    expect(fitsInline(0, 800)).toBe(false);
+  });
+});
