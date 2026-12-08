@@ -357,8 +357,8 @@ export function TechScreen({ embedded = false, part }: { embedded?: boolean; par
           {(FLOWS[p.id] ?? []).map((f) => (
             <SeqFlow key={f.name} name={f.name} steps={f.steps} />
           ))}
-          {/* 細かい説明はふだん畳んでおく */}
-          <details className="more">
+          {/* 細かい説明は最初から開いておく（2026-12-08 持ち主「くわしくを閉じてない状態にして」）。畳むこともできる */}
+          <details className="more" open>
             <summary>くわしく（{p.rows.length} 項目）</summary>
             <dl className="tech-rows">
               {p.rows.map((r) => (
