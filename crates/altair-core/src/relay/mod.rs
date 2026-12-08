@@ -16,6 +16,9 @@
 //! - OpenCode 1.19.6 は、402 でも本文に `500` などの数字の並びや `rate limit` などの語があるとやり直す。
 //!   なので中継が作る断りの文には、数字と英字を入れない（テストで確かめる）
 
+/// 0 円のモデルが答え始めるまで待つ長さ（次の候補があるときだけ）
+const FREE_HEAD_WAIT: std::time::Duration = std::time::Duration::from_secs(40);
+
 /// 予備のモデルを続けて使う長さ（15 分）
 const STICKY_MS: i64 = 15 * 60_000;
 
@@ -830,7 +833,25 @@ async fn chat(ctx: &Arc<Ctx>, route: &Route, headers: &HeaderMap, body: Bytes) -
             started,
             done: false,
         };
-        let resp = match req.send().await {
+        // 0 円のモデルは、次の候補があれば答え始め（応答の頭）を待つ長さを切る。Gemini が 5 分黙ったまま、
+        // 会話が「中継につながりませんでした」で終わっていた（2026-12-08）
+        let sent = if more && cand.price.miss == 0.0 && cand.price.output == 0.0 {
+            match tokio::time::timeout(FREE_HEAD_WAIT, req.send()).await {
+                Ok(r) => r,
+                Err(_) => {
+                    tracing::warn!("中継: {} が {} 秒答え始めないので次を試します", cand.route.provider, FREE_HEAD_WAIT.as_secs());
+                    call.fail("timeout");
+                    note_fail("timeout");
+                    if first_fail.is_none() {
+                        first_fail = Some(Fail::Refuse(StatusCode::GATEWAY_TIMEOUT, "altair_network", MSG_NETWORK));
+                    }
+                    continue;
+                }
+            }
+        } else {
+            req.send().await
+        };
+        let resp = match sent {
             Ok(r) => r,
             Err(e) => {
                 tracing::warn!("中継: {} につながりません: {e}", cand.route.provider);
