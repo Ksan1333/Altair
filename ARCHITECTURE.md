@@ -26,6 +26,7 @@
 | 先回りの知らせ | `notify.rs`（決める）・`notify/ahead.rs`（見張り）・`notify/daily.rs`（昼・夜・バックアップの声かけ） |
 | 定期タスク | `routine.rs`（登録は routines.json。見張りが時刻の来たものを 1 つずつ会話のモデルで動かし、お知らせに出す） |
 | Altair 専用のブラウザ | `browser.rs`（Edge を専用のプロファイルで画面なしに起こし、DevTools の口（127.0.0.1）で読む・操作する。操作は設定 tools.browserWrite でさせない・確認・許す） |
+| 自分で作る小さなアプリ | `miniapp.rs`（アーティファクトを miniapps.json に登録。データは miniapps/<id>.json。画面の `components/MiniApps.tsx` が window.altair を取り次ぐ） |
 | DB の表・版上げ | `crates/altair-core/src/db/mod.rs`（`PRAGMA user_version` で順に上げる） |
 | 画面 | `web/src/App.tsx` → `web/src/screens/`・`web/src/components/`、API の呼び方は `web/src/lib/api.ts` |
 | Kurashi | 本体 `crates/altair-core/src/kurashi`（`data.json` の読み書き・AI・リマインド）、道は `server/kurashi.rs`（API だけ）。画面は Altair が描く：記録はカレンダー（`web/src/screens/Calendar.tsx`・書く枠は `KurashiForm.tsx`）、ガイドは知識（`KurashiGuide.tsx`）。2026-12-07 に AWS から統合し、2026-12-08 に Kurashi の画面（app.html）をやめた |

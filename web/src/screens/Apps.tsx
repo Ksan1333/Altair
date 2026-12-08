@@ -1,6 +1,7 @@
 // アプリ（2026-12-07 に KsanHub と同じ見せ方にした）：KsanHub の catalog.json の一覧を、組ごとの行で出す。
 // 行を押すとその場でカードに開き、説明・特徴・技術・使うのに必要なもの・詳しいことを出す（KsanHub の PC 版・Web 版の「アプリ」と同じ作り）。
 // PC の窓は「開く」でアプリを起動・公開ページを開く。入れる・消す・更新は KsanHub で行う（会話の app_install でも頼める）。
+import { MiniAppList } from "../components/MiniApps";
 import { useState } from "react";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
@@ -117,6 +118,7 @@ export function Apps() {
           {error.message}
         </p>
       )}
+      <MiniAppList />
       {data?.reason && <p className="sub">{data.reason}</p>}
       {groups.map((g) => {
         const shut = closed.has(g.id);

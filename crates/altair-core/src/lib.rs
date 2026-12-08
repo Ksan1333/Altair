@@ -39,6 +39,7 @@ pub mod log;
 pub mod look;
 pub mod browser;
 pub mod memory;
+pub mod miniapp;
 pub mod routine;
 #[cfg(test)]
 mod memory_tests;

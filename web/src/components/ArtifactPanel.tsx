@@ -2,6 +2,7 @@
 // 中身は iframe（sandbox="allow-scripts"）で /api/artifacts/{id}/{版}/view を開く。サーバーも CSP の sandbox を付けるので、
 // 中身のスクリプトは Altair の画面・Cookie・API に触れられず、外へも通信できない。
 // PC は会話の右に並べ、Vega は画面いっぱいに重ねる。
+import { saveAsApp } from "./MiniApps";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { fileName, kindLabel, type Artifact } from "../lib/artifact";
@@ -51,6 +52,15 @@ export function ArtifactPanel({ artifact, version, onVersion, onClose }: { artif
   useEffect(() => {
     setCode(null);
   }, [artifact.id, version]);
+
+  const asApp = async () => {
+    try {
+      const r = await saveAsApp(artifact.id, artifact.title);
+      toast({ text: r.already ? "もうアプリとして保存してあります" : "アプリの画面の「自分で作ったアプリ」に並べました" });
+    } catch (e) {
+      toast({ text: e instanceof Error ? e.message : String(e) });
+    }
+  };
 
   const body = async (): Promise<string> => {
     if (code != null) return code;
@@ -133,6 +143,11 @@ export function ArtifactPanel({ artifact, version, onVersion, onClose }: { artif
           <button type="button" className="btn" onClick={() => void save()}>
             保存
           </button>
+          {artifact.kind === "html" && (
+            <button type="button" className="btn" onClick={() => void asApp()} title="アプリの画面に並べて、いつでも開けるようにする">
+              アプリとして保存
+            </button>
+          )}
         </div>
       </div>
       <div className="artifact-body">

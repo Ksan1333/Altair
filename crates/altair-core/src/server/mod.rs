@@ -8,6 +8,7 @@ pub mod auth;
 pub(crate) mod chat;
 pub(crate) mod deneb;
 mod kurashi;
+mod miniapps;
 mod routines;
 mod error;
 mod keys;
@@ -591,6 +592,10 @@ pub fn router(state: Shared) -> Router {
         .route("/api/tools-config", put(tools::put_config))
         .route("/api/browser/open", post(tools::browser_open))
         .route("/api/browser/mode", put(tools::browser_mode))
+        // 自分で作る小さなアプリ（2026-12-08）
+        .route("/api/miniapps", get(miniapps::list).post(miniapps::add))
+        .route("/api/miniapps/{id}", axum::routing::delete(miniapps::remove))
+        .route("/api/miniapps/{id}/data", get(miniapps::get_data).put(miniapps::put_data))
         .route("/api/artifacts/{id}", get(artifacts::detail))
         .route("/api/artifacts/{id}/{version}", get(artifacts::version))
         .route("/api/artifacts/{id}/{version}/view", get(artifacts::view))

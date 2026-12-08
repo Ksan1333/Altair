@@ -7,7 +7,7 @@ use super::auth::Caller;
 use super::{ApiError, ApiResult, Shared};
 use crate::artifact::{Kind, view_csp, view_document};
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
@@ -53,9 +53,14 @@ pub async fn view(
     State(st): State<Shared>,
     headers: HeaderMap,
     Path((id, version)): Path<(String, i64)>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
     let (a, body) = body_of(&st, &id, version)?;
-    let doc = view_document(Kind::parse(&a.kind), &body);
+    let mut doc = view_document(Kind::parse(&a.kind), &body);
+    // アプリとして開くときは、データを読み書きする取り次ぎ（window.altair）を入れる（2026-12-08）
+    if q.get("app").is_some_and(|v| v == "1") {
+        doc = crate::miniapp::with_bridge(&doc);
+    }
     let mut res = doc.into_response();
     let h = res.headers_mut();
     h.insert(
