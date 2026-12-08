@@ -2,6 +2,8 @@
 // 2026-12-07 から Claude の Windows 版の形：題名を 1 行ずつ、見出しは「ピン止め」「動いている作業」と、ほかは最後に動いた日で「今日」「昨日」「この 7 日」「この 30 日」、それより前は月ごと
 // （同じ日のユーザーの希望「日で分けたい」。分け方は Vega の会話の一覧・作業の一覧と同じ lib/chat の dayGroups）。作業は右に短い段階の字（色だけで分けない）。
 // 乗せたとき・選んだときだけ右に … のボタン（右クリックと同じメニュー。会話は「開く・ピン止め・消す」、作業は作業の画面と同じもの）。
+// 2026-12-08：動いている作業の欄はやめ、作業は頼んだ会話の行に短い段階の字を付ける（作業の中身は会話の右上の枠で見る）。
+// 会話は「今日」「昨日」だけ開いておき、それより前の組は件数つきで畳む（押すと開く）。会話から頼んでいない作業は上の帯の「動いている作業」から
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { dayGroups, type Conversation, type SearchResult } from "../lib/chat";
@@ -53,6 +55,8 @@ export function SideList({ route, searching, onSearch, onSearchEnd }: { route: R
   const list = useData<{ conversations: Conversation[] }>("/api/conversations", 15000);
   const { menu, setMenu, bind } = useMenu();
   const [query, setQuery] = useState("");
+  // 開いた古い組（今日・昨日より前）
+  const [opened, setOpened] = useState<Set<string>>(() => new Set());
   const q = query.trim();
   const found = useData<{ results: SearchResult[] }>(q ? `/api/conversations/search?q=${encodeURIComponent(q)}` : null);
   const reload = list.reload;
@@ -102,7 +106,7 @@ export function SideList({ route, searching, onSearch, onSearchEnd }: { route: R
             { label: "消す", danger: true, onSelect: () => void remove(e.conv) },
           ]
         : taskMenu(e.task, live.reload, toast);
-    const st = e.kind === "work" ? shortStatus(e.task) : null;
+    const st = e.kind === "work" ? shortStatus(e.task) : chatStatus(e.id);
     const long = e.kind === "work" ? statusLabel(e.task.status) : e.pinned ? "ピン止めした会話" : "会話";
     return (
       <li key={`${e.kind}:${e.id}`} className="side-item">
@@ -130,9 +134,13 @@ export function SideList({ route, searching, onSearch, onSearchEnd }: { route: R
     );
   };
 
-  const { top, rest } = mergeEntries(list.data?.conversations ?? [], live.tasks);
+  // 会話から頼んだ作業のうち、いちばん気にするもの（待ち＞失敗＞実行中）
+  const chatStatus = (id: string) => {
+    const mine = live.tasks.filter((t) => t.conversationId === id).map(shortStatus).filter((x): x is { text: string; tone: string } => !!x);
+    return mine.find((x) => x.tone === "wait") ?? mine.find((x) => x.tone === "bad") ?? mine[0] ?? null;
+  };
+  const { top, rest } = mergeEntries(list.data?.conversations ?? [], []);
   const pinned = top.filter((e) => e.kind === "chat");
-  const running = top.filter((e) => e.kind === "work");
   const ql = q.toLowerCase();
   const foundWorks = q ? live.tasks.filter((t) => t.assignee === "altair" && t.title.toLowerCase().includes(ql)) : [];
 
@@ -160,18 +168,32 @@ export function SideList({ route, searching, onSearch, onSearchEnd }: { route: R
                 <ul>{pinned.map(row)}</ul>
               </>
             )}
-            {running.length > 0 && (
-              <>
-                <h3 className="side-group">動いている作業</h3>
-                <ul>{running.map(row)}</ul>
-              </>
-            )}
-            {dayGroups(rest).map((g) => (
-              <section key={g.label} aria-label={g.label}>
-                <h3 className="side-group">{g.label}</h3>
-                <ul>{g.items.map(row)}</ul>
-              </section>
-            ))}
+            {dayGroups(rest).map((g) => {
+              const shown = g.label === "今日" || g.label === "昨日" || opened.has(g.label);
+              return (
+                <section key={g.label} aria-label={g.label}>
+                  {g.label === "今日" || g.label === "昨日" ? (
+                    <h3 className="side-group">{g.label}</h3>
+                  ) : (
+                    <button
+                      type="button"
+                      className="side-group side-fold"
+                      aria-expanded={shown}
+                      onClick={() => setOpened((o) => {
+                        const n = new Set(o);
+                        if (n.has(g.label)) n.delete(g.label);
+                        else n.add(g.label);
+                        return n;
+                      })}
+                    >
+                      <span className={shown ? "fold-mark open" : "fold-mark"} aria-hidden="true"><Icon name="forward" size={12} /></span>
+                      {g.label}（{g.items.length}）
+                    </button>
+                  )}
+                  {shown && <ul>{g.items.map(row)}</ul>}
+                </section>
+              );
+            })}
           </>
         )}
       </div>

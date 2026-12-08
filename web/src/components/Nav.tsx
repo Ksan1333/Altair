@@ -5,6 +5,7 @@ import { go, routeHash, type NavKey, type Route } from "../lib/route";
 import { useData } from "../lib/useData";
 import { BlackHole } from "./BlackHole";
 import { Icon, type IconName } from "./Icon";
+import { Menu, useMenu } from "./Menu";
 import { SideList } from "./SideList";
 
 interface Item {
@@ -21,7 +22,9 @@ function homeItem(home: HomeLook): Item {
 // 2026-12-07：Claude の Windows 版の形にした（ユーザーの希望「サイドバーを Claude の画面にしてほしい」）。
 // 上から、サイドバーを閉じる・探す、「＋ 新しい会話」「＋ 新しい作業」、道具の行、会話と作業の題名の一覧（ピン止め・動いている作業・最近）、
 // いちばん下に Deneb のブラックホールの行と設定の歯車。閉じると幅 56px のアイコンの列になる。
-// 同じ日：持ち主の行はやめて設定の歯車にし、お知らせは左上のベル（読んでいないものがあれば差し色の点）、技術は設定の中へ（ユーザーの希望）。
+// 2026-12-08：リンクは毎日使う 3 つ（今日の空・アプリ・カレンダー）だけにし、記憶・ツール・知識・モデルとエージェントは歯車の隣の「…」のメニューへ。
+// 承認は上の帯の「承認待ち」から開く（持ち主の希望「サイドバーがごちゃついてきた」）。
+// 2026-12-07：持ち主の行はやめて設定の歯車にし、お知らせは左上のベル（読んでいないものがあれば差し色の点）、技術は設定の中へ（ユーザーの希望）。
 const SIDE_KEY = "altair.side.collapsed";
 
 export function useSideCollapsed(): [boolean, (v: boolean) => void] {
@@ -35,14 +38,19 @@ export function useSideCollapsed(): [boolean, (v: boolean) => void] {
 export function SideNav({ current, home, waiting, route, collapsed, setCollapsed }: { current: NavKey; home: HomeLook; waiting: number; route: Route; collapsed: boolean; setCollapsed: (v: boolean) => void }) {
   const items: Item[] = [
     homeItem(home),
-    { key: "work", label: "承認", icon: "work", route: { name: "approvals" } },
-    { key: "apps", label: "アプリ", icon: "apps", route: { name: "apps" } },
     { key: "calendar", label: "カレンダー", icon: "calendar", route: { name: "calendar" } },
+    { key: "apps", label: "アプリ", icon: "apps", route: { name: "apps" } },
+  ];
+  // たまに開く画面（歯車の隣の「…」）
+  const more: Item[] = [
     { key: "memory", label: "記憶", icon: "memory", route: { name: "memory" } },
     { key: "tools", label: "ツール", icon: "tools", route: { name: "tools" } },
     { key: "knowledge", label: "知識", icon: "knowledge", route: { name: "knowledge" } },
     { key: "ai", label: "モデルとエージェント", icon: "chip", route: { name: "ai" } },
+    { key: "work", label: `承認${waiting > 0 ? `（${waiting} 件）` : ""}`, icon: "work", route: { name: "approvals" } },
   ];
+  const moreOn = more.some((it) => (it.key === "work" ? route.name === "approvals" : current === it.key));
+  const { menu, setMenu } = useMenu();
   const [searching, setSearching] = useState(false);
   // 読んでいないお知らせの数（お知らせの画面を開くと既読になるので、画面が変わるたびに読み直す）
   const notices = useData<{ unread: number }>("/api/notices", 60_000);
@@ -97,11 +105,24 @@ export function SideNav({ current, home, waiting, route, collapsed, setCollapsed
       <div className="side-foot">
         {/* いちばん下のブラックホールの行から Deneb（完全ローカルの会話）へ（2026-12-07。行のどこを押しても開く）。右に設定の歯車 */}
         <BlackHole />
+        <button
+          type="button"
+          className={`side-icon side-more-pages${moreOn ? " on" : ""}`}
+          aria-label="ほかの画面（記憶・ツール・知識・モデルとエージェント・承認）"
+          title="ほかの画面"
+          onClick={(ev) => {
+            const r = ev.currentTarget.getBoundingClientRect();
+            setMenu({ x: r.left, y: r.top, title: "ほかの画面", items: more.map((it) => ({ label: it.label, onSelect: () => go(it.route) })) });
+          }}
+        >
+          <Icon name="more" />
+        </button>
         <a href={routeHash({ name: "settings" })} className={`side-icon side-settings${setOn ? " on" : ""}`} aria-current={setOn ? "page" : undefined} aria-label="設定" title="設定">
           {/* Deneb の歯車と同じ形（Windows の Segoe Fluent Icons の文字。2026-12-07） */}
           <span className="glyph-icon" aria-hidden="true"></span>
         </a>
       </div>
+      <Menu menu={menu} onClose={() => setMenu(null)} />
     </nav>
   );
 }
