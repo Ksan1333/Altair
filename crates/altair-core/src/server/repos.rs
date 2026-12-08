@@ -470,6 +470,19 @@ pub fn check_candidates(top: &FsPath) -> Vec<String> {
     out
 }
 
+/// フォルダーを選ぶ窓を出す（設定の「フォルダー」の記号を持ち主が押したときだけ。PC の画面に出る。2026-12-08）
+pub async fn pick_folder(_owner: Owner) -> ApiResult<Json<Value>> {
+    if cfg!(test) {
+        return Ok(Json(json!({ "path": null })));
+    }
+    let path = rfd::AsyncFileDialog::new()
+        .set_title("登録するフォルダーを選ぶ")
+        .pick_folder()
+        .await
+        .map(|h| h.path().display().to_string());
+    Ok(Json(json!({ "path": path })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -519,3 +532,4 @@ mod tests {
         );
     }
 }
+

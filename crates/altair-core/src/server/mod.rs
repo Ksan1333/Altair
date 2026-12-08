@@ -587,6 +587,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/artifacts/{id}/{version}/view", get(artifacts::view))
         .route("/api/repos", get(repos::list).post(repos::add))
         .route("/api/repos/folders", get(repos::folders).put(repos::put_folders))
+        .route("/api/repos/pick-folder", post(repos::pick_folder))
         .route("/api/repos/inspect", post(repos::inspect))
         .route("/api/repos/github", get(repos::github))
         .route("/api/repos/clone", post(repos::clone))

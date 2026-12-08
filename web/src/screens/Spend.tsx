@@ -42,7 +42,7 @@ type SpendTab = "task" | "model" | "day" | "sub" | "wallet";
 /** 支出の内訳（2026-12-08 から、カレンダーの「支出を詳しく見る」の枠の中身） */
 export function Spend() {
   const toast = useToast();
-  const [tab, setTab] = useState<SpendTab>("task");
+  const [tab, setTab] = useState<SpendTab>("wallet");
   const d = useData<SpendData>("/api/spend", 15000);
   const s = d.data;
   if (d.error && !s)
@@ -144,7 +144,7 @@ export function Spend() {
         </>
       ) },
   ];
-  if (s.claudeWallet) panes.push({ key: "wallet", label: "Claude 財布", body: <WalletSection w={s.claudeWallet} effects={s.claudeEffects ?? []} /> });
+  if (s.claudeWallet) panes.unshift({ key: "wallet", label: "Claude 財布", body: <WalletSection w={s.claudeWallet} effects={s.claudeEffects ?? []} /> });
   const current = panes.find((p) => p.key === tab) ?? panes[0];
   return (
     <div className="spend-view">

@@ -286,7 +286,9 @@ function Arch() {
 export const TECH_PARTS = PARTS.map((p) => ({ id: p.id, title: p.title }));
 
 /** embedded：知識の画面の中に置くとき（見出しと項目のチップは出さない。項目は内側のサイドバー） */
-export function TechScreen({ embedded = false }: { embedded?: boolean }) {
+export function TechScreen({ embedded = false, part }: { embedded?: boolean; part?: string }) {
+  // 知識の画面からは 1 項目ずつ出す（どこからどこまでが同じ話か分かるように。2026-12-08）
+  const parts = part ? PARTS.filter((p) => p.id === part) : PARTS;
   const voice = useVoiceStatus();
   const v = voice.data;
   return (
@@ -308,7 +310,7 @@ export function TechScreen({ embedded = false }: { embedded?: boolean }) {
           </a>
         ))}
       </nav>}
-      {v && (
+      {v && (!part || part === "base") && (
         <section className="section tech-now" aria-label="いまの声">
           <h2>いまの声</h2>
           <dl className="tech-rows">
@@ -323,9 +325,9 @@ export function TechScreen({ embedded = false }: { embedded?: boolean }) {
           </dl>
         </section>
       )}
-      {PARTS.map((p) => (
+      {parts.map((p) => (
         <section key={p.id} id={`tech-${p.id}`} className="section">
-          <h2>{p.title}</h2>
+          {!part && <h2>{p.title}</h2>}
           {p.lead && <p className="sub">{p.lead}</p>}
           {p.id === "base" && <Arch />}
           {(FLOWS[p.id] ?? []).map((f) => (

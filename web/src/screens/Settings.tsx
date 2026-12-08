@@ -349,6 +349,15 @@ function FolderSettings() {
     e.preventDefault();
     if (path.trim() && (await save([...list, { path: path.trim(), destination: dest }]))) setPath("");
   };
+  // フォルダーを選ぶ窓（PC の画面に出る）。選んだら入力欄に入れる
+  const pick = async () => {
+    try {
+      const r = await api<{ path: string | null }>("/api/repos/pick-folder", { method: "POST", body: {} });
+      if (r.path) setPath(r.path);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
   const under = (folder: string) => (repos.data?.repos ?? []).filter((r) => r.path.toLowerCase().startsWith(folder.toLowerCase()));
   return (
     <section className="section">
@@ -386,6 +395,9 @@ function FolderSettings() {
         </ul>
       )}
       <form className="folder-add" onSubmit={add}>
+        <button type="button" className="btn icon" aria-label="フォルダーを選ぶ" title="フォルダーを選ぶ" onClick={() => void pick()}>
+          <Icon name="folder" size={18} />
+        </button>
         <input aria-label="足すフォルダー" placeholder="C:\Users\[名前]\Documents\Claude" value={path} onChange={(e) => setPath(e.target.value)} />
         <select aria-label="送り先" value={dest} onChange={(e) => setDest(e.target.value as Repo["destination"])}>
           {DESTINATIONS.map((d) => (
