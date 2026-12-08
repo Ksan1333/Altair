@@ -1,5 +1,6 @@
 // ツール（2026-12-07 ユーザーの希望）：会話で使える道具を、アプリ（キット）ごとのフォルダーにまとめて見せる。入れる・外すもここで。
 // 会話に渡すのは「基本」と、話した内容から推測したフォルダーの道具だけ（toolkit.rs）。
+import { BrowserPanel } from "../components/BrowserPanel";
 import { ToolList, ToolSettingsPanel } from "./Settings";
 
 export function ToolsScreen() {
@@ -15,6 +16,7 @@ export function ToolsScreen() {
       </header>
       <ToolList />
       <ToolSettingsPanel />
+      <BrowserPanel />
     </div>
   );
 }

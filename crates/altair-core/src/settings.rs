@@ -480,6 +480,8 @@ pub struct Tools {
     pub weather_place: String,
     pub weather_lat: Option<f64>,
     pub weather_lon: Option<f64>,
+    /// Altair 専用のブラウザの操作（押す・入れる・送る）："deny"（既定）・"confirm"・"allow"（2026-12-08）
+    pub browser_write: String,
 }
 
 impl Tools {

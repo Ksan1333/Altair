@@ -96,6 +96,8 @@ pub struct AppState {
     pub(crate) memory_tick_busy: AtomicBool,
     /// 定期タスクを動かしている間（2026-12-08）
     pub(crate) routine_busy: AtomicBool,
+    /// Altair 専用のブラウザは同じプロファイルを 1 つずつ（2026-12-08）
+    pub(crate) browser_lock: tokio::sync::Mutex<()>,
     /// GitHub から取ったコミットの差分（worktree を消したあとの作業。コミットは変わらないので覚えておく）
     github_compares:
         std::sync::Mutex<std::collections::HashMap<String, Vec<crate::github::GhFile>>>,
@@ -141,6 +143,7 @@ impl AppState {
             quit_hook: RwLock::new(None),
             memory_tick_busy: AtomicBool::new(false),
             routine_busy: AtomicBool::new(false),
+            browser_lock: tokio::sync::Mutex::new(()),
             github_compares: std::sync::Mutex::default(),
             deneb: std::sync::OnceLock::new(),
         })
@@ -586,6 +589,8 @@ pub fn router(state: Shared) -> Router {
         .route("/api/tools", get(tools::list))
         .route("/api/tools/{name}", put(tools::put))
         .route("/api/tools-config", put(tools::put_config))
+        .route("/api/browser/open", post(tools::browser_open))
+        .route("/api/browser/mode", put(tools::browser_mode))
         .route("/api/artifacts/{id}", get(artifacts::detail))
         .route("/api/artifacts/{id}/{version}", get(artifacts::version))
         .route("/api/artifacts/{id}/{version}/view", get(artifacts::view))

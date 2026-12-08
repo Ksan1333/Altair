@@ -14,6 +14,7 @@ pub async fn list(_caller: Caller, State(st): State<Shared>) -> ApiResult<Json<V
 
 fn view(st: &Shared) -> Value {
     let t = st.settings().tools;
+    let browser_write = crate::browser::MODES.into_iter().find(|m| *m == t.browser_write).unwrap_or("deny");
     let disabled = t.disabled.clone();
     let tools: Vec<Value> = crate::tools::catalog()
         .into_iter()
@@ -37,6 +38,7 @@ fn view(st: &Shared) -> Value {
         "weatherPlace": t.weather_place,
         "weatherLat": t.weather_lat,
         "weatherLon": t.weather_lon,
+        "browserWrite": browser_write,
     } })
 }
 
@@ -120,5 +122,30 @@ pub async fn put(
         }
         s.tools = s.tools.clone().clamped();
     })?;
+    Ok(Json(view(&st)))
+}
+
+#[derive(Deserialize)]
+pub struct BrowserOpen {
+    url: String,
+}
+
+/// ログイン用に Altair 専用のブラウザの窓を開く（持ち主だけ。2026-12-08）
+pub async fn browser_open(_owner: Owner, State(st): State<Shared>, Json(b): Json<BrowserOpen>) -> ApiResult<Json<Value>> {
+    crate::browser::open_login(&st, b.url.trim()).map_err(ApiError::bad_request)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct BrowserMode {
+    write: String,
+}
+
+/// ブラウザの操作の許可を変える（させない・毎回確認・いつでも許す）
+pub async fn browser_mode(_owner: Owner, State(st): State<Shared>, Json(b): Json<BrowserMode>) -> ApiResult<Json<Value>> {
+    if !crate::browser::MODES.contains(&b.write.as_str()) {
+        return Err(ApiError::bad_request("許可の値が正しくありません"));
+    }
+    st.update_settings(|s| s.tools.browser_write = b.write.clone())?;
     Ok(Json(view(&st)))
 }

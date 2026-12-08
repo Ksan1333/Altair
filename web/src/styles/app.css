@@ -4888,3 +4888,25 @@ details.more li + li {
 .routine-when input[type="number"] {
   width: 5em;
 }
+
+/* Altair 専用のブラウザ（2026-12-08） */
+.browser-open {
+  display: flex;
+  gap: var(--space-2);
+  max-width: 720px;
+  margin: var(--space-2) 0 var(--space-3);
+}
+.browser-open input {
+  flex: 1;
+}
+.browser-mode {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.browser-mode legend {
+  margin-bottom: var(--space-2);
+}

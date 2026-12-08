@@ -168,7 +168,7 @@ pub fn catalog() -> Vec<ToolDef> {
     ];
     // PC・ファイル・GitHub・天気・予定の道具（T5）。どれも個人に触れ、結果がモデルに渡るので「外へ出る」
     // PC・ファイル・GitHub・天気・予定の道具（T5）と、ほかのアプリとやりとりする道具（links。2026-12-07）
-    for (name, summary, confirm, spec) in crate::pctools::specs().into_iter().chain(crate::links::specs()) {
+    for (name, summary, confirm, spec) in crate::pctools::specs().into_iter().chain(crate::links::specs()).chain(crate::browser::specs()) {
         out.push(ToolDef {
             name,
             summary,
@@ -465,7 +465,9 @@ pub async fn run(
             return Some(json!({ "error": why }).to_string());
         }
     }
-    if def.confirm && !confirm(app, name, arguments, tx).await {
+    // ブラウザの操作は持ち主の設定で確認する（2026-12-08）
+    let must_confirm = def.confirm || (name == crate::browser::ACT && crate::browser::write_mode(app) == "confirm");
+    if must_confirm && !confirm(app, name, arguments, tx).await {
         return Some(
             json!({ "cancelled": true, "note": "持ち主が確認しませんでした" }).to_string(),
         );
@@ -676,6 +678,12 @@ async fn execute(
         }
         _ if crate::links::specs().iter().any(|(n, ..)| *n == name) => {
             crate::links::run(app, name, &v)
+                .await
+                .unwrap_or(Value::Null)
+                .to_string()
+        }
+        _ if name == crate::browser::READ || name == crate::browser::ACT => {
+            crate::browser::run(app, name, &v)
                 .await
                 .unwrap_or(Value::Null)
                 .to_string()
