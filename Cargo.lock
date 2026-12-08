@@ -76,7 +76,7 @@ dependencies = [
 
 [[package]]
 name = "altair"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "altair-core",
  "cpal",
@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "altair-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1088,7 +1088,7 @@ dependencies = [
 
 [[package]]
 name = "deneb-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "argon2",
  "async-trait",
@@ -1109,7 +1109,7 @@ dependencies = [
 
 [[package]]
 name = "deneb-host"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64 0.22.1",
  "deneb-core",
