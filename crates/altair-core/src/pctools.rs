@@ -37,9 +37,6 @@ pub const SCRIPT_MAX: usize = 20_000;
 pub const CALENDAR_KEY: &str = "calendar-ics";
 /// Kurashi（持ち主の食事と運動の記録の Web アプリ）に体重を書く（2026-12-07）
 pub const KURASHI_WEIGHT: &str = "kurashi_weight";
-/// Kurashi の URL と合言葉の鍵（資格情報マネージャー）
-pub const KURASHI_URL_KEY: &str = "kurashi-url";
-pub const KURASHI_TOKEN_KEY: &str = "kurashi-token";
 
 pub fn specs() -> Vec<(&'static str, &'static str, bool, Value)> {
     // (名前, 設定の 1 行, 確認が要るか, 仕様)

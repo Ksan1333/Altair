@@ -676,8 +676,6 @@ pub fn router(state: Shared) -> Router {
         .route("/api/voice/proposals/{id}", post(voice::answer_proposal))
         // Kurashi（2026-12-07 に統合。2026-12-08 に Kurashi の画面をやめ、記録はカレンダー・ガイドは知識で Altair の画面が描く）
         .route("/api/kurashi/state", get(kurashi::state))
-        .route("/api/kurashi/status", get(kurashi::status))
-        .route("/api/kurashi/import", post(kurashi::import))
         .route("/api/kurashi/days/{date}", put(kurashi::put_day))
         .route("/api/kurashi/backup", post(kurashi::backup))
         .route("/api/{*rest}", any(api::not_found))

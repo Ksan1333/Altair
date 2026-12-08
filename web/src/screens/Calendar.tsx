@@ -2,7 +2,7 @@
 // Kurashi の記録は全部ここで見られる（書くときは「Kurashi で書く」でその日の Kurashi の画面を開く）。支出は日を選んでも変えずに今月を出す。
 import { Fragment, useMemo, useState } from "react";
 import { Modal } from "../components/Modal";
-import { KurashiForm, KurashiImport } from "./KurashiForm";
+import { KurashiForm } from "./KurashiForm";
 import type { Conversation } from "../lib/chat";
 import { go } from "../lib/route";
 import type { Spend as SpendData } from "../lib/types";
@@ -202,7 +202,6 @@ export function CalendarScreen() {
 
         <div className="cal-col">
           <h2>Kurashi の記録</h2>
-          <KurashiImport onDone={kurashi.reload} />
           <KurashiDayView day={kday} habits={habits} />
           <p className="cal-actions">
             <button type="button" className="btn primary" disabled={sel > today} onClick={() => setWriting(sel)}>

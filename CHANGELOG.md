@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 会話の既定のモデルを「無料（自動）」にした：0 円のモデル（無料枠のクラウド・ローカル）だけから選び、有料の DeepSeek は返事の下の「有料のモデルで答え直す」を押すか、送る欄で選んだときだけ使う
+
+### Removed
+
+- 鍵の置き場の「Kurashi の URL」「Kurashi の合言葉」と「AWS の Kurashi から写す」（写し終えたため）
+
 ### Added
 
 - 無料枠のクラウドに Cerebras（gpt-oss-120b）を足した：鍵の置き場の「Cerebras の API の鍵」（altair.cerebras）。無料の並びは Gemini → Cerebras → OpenRouter → Groq（前の既定の並びのままなら読み込むときに替える）

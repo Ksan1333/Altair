@@ -3,7 +3,6 @@
 import { useState, type FormEvent } from "react";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
-import { useData } from "../lib/useData";
 import { MEALS, type Habit, type KurashiDay } from "./Calendar";
 
 type Ex = NonNullable<KurashiDay["ex"]>[number];
@@ -147,39 +146,5 @@ export function KurashiForm({ date, day, habits, onSaved }: { date: string; day:
         </button>
       </p>
     </form>
-  );
-}
-
-interface ImportStatus {
-  days: number;
-  imported: { at: string } | null;
-  remote: boolean;
-}
-
-/** AWS の Kurashi から写す（まだ写していなくて、鍵の置き場に AWS の Kurashi の URL と合言葉があるときだけ出す） */
-export function KurashiImport({ onDone }: { onDone: () => void }) {
-  const status = useData<ImportStatus>("/api/kurashi/status");
-  const toast = useToast();
-  const [busy, setBusy] = useState(false);
-  const s = status.data;
-  if (!s || !s.remote || s.imported) return null;
-  const run = () => {
-    setBusy(true);
-    api<{ days: number; photos: number; lost: number }>("/api/kurashi/import", { method: "POST" })
-      .then((r) => {
-        toast({ text: `AWS の Kurashi から ${r.days} 日分の記録と写真 ${r.photos} 枚を写しました${r.lost ? `（写せなかった写真 ${r.lost} 枚）` : ""}` });
-        status.reload();
-        onDone();
-      })
-      .catch((e: unknown) => toast({ text: e instanceof Error ? e.message : String(e) }))
-      .finally(() => setBusy(false));
-  };
-  return (
-    <p className="kurashi-import" role="status">
-      <span>AWS の Kurashi の記録と食事の写真を、この PC に写せます（一度だけ。AWS のほうは消しません）。</span>
-      <button type="button" className="btn small" disabled={busy} onClick={run}>
-        {busy ? "写しています…" : "AWS の Kurashi から写す"}
-      </button>
-    </p>
   );
 }

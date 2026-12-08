@@ -25,7 +25,15 @@ import { ScrollGrip } from "../components/ScrollGrip";
 import { answerProposal, creditOf, focusConversation, STATE_LABEL, useVoice, type VoiceProposal } from "../lib/voice";
 import { MODELS, requestNewWork } from "./Work";
 
-const MODEL_KEY = "altair.chat.model";
+// v2：既定を「無料（自動）」にした（前に DeepSeek を選んだままの値は読まない。2026-12-08）
+const MODEL_KEY = "altair.chat.model.v2";
+/** 会話の既定：0 円のモデルだけ（有料は「有料のモデルで答え直す」かここで選んだときだけ） */
+const FREE = { id: "free", label: "無料（自動）" };
+const CHAT_MODELS = [FREE, ...MODELS];
+/** 有料のモデルで答え直すときのモデル */
+const PAID = "deepseek/deepseek-flash";
+/** 有料のモデル（これで答えた返事には「有料で答え直す」を出さない） */
+const PAID_PREFIXES = ["deepseek/", "moonshotai/", "anthropic/"];
 /** 返事の最初の言葉がこれより遅いと謝る（本体の chat::SLOW_AFTER と同じ） */
 const SLOW_MS = 6000;
 const SLOW_LINE = "ごめんね、時間がかかってるよ。";
@@ -43,7 +51,7 @@ function localLabel(id: string): string {
 
 function modelLabel(id: string | null): string {
   if (id?.startsWith("local/")) return localLabel(id);
-  return MODELS.find((m) => m.id === id)?.label ?? id ?? "";
+  return CHAT_MODELS.find((m) => m.id === id)?.label ?? id ?? "";
 }
 
 export function Chat({ id }: { id?: string }) {
@@ -213,7 +221,7 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
     }
     setFiles(next);
   };
-  const [model, setModel] = useState(() => localStorage.getItem(MODEL_KEY) ?? MODELS[0].id);
+  const [model, setModel] = useState(() => localStorage.getItem(MODEL_KEY) ?? FREE.id);
   // この PC のモデル（Ollama）。会話に使えるものだけ選べる（2026-12-04。外へは送らない）
   const modelList = useData<{ models: ModelInfo[] }>("/api/models");
   const localModels = (modelList.data?.models ?? []).filter((m) => m.caps.location === "local" && m.chat.ok);
@@ -290,7 +298,7 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
   };
 
   /** 返事を流して受ける。how は「ふつうに送る」「直して送り直す」「作り直す」 */
-  const run = async (how: { kind: "say"; text: string; files: Attached[]; editId?: number } | { kind: "regenerate" }) => {
+  const run = async (how: { kind: "say"; text: string; files: Attached[]; editId?: number } | { kind: "regenerate"; model?: string }) => {
     setError("");
     setStreaming("");
     localStorage.setItem(MODEL_KEY, model);
@@ -309,7 +317,7 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
       setMessages((ms) => ms.filter((m) => m.id < editId));
     }
     try {
-      const body = how.kind === "say" ? { conversationId: id, text: how.text, model, files: how.files.map((f) => ({ name: f.name, text: f.text, data: f.data })), editMessageId: how.editId, research: research || undefined } : { model };
+      const body = how.kind === "say" ? { conversationId: id, text: how.text, model, files: how.files.map((f) => ({ name: f.name, text: f.text, data: f.data })), editMessageId: how.editId, research: research || undefined } : { model: how.model ?? model };
       const url = how.kind === "say" ? "/api/chat" : `/api/conversations/${id}/regenerate`;
       await say(body, (ev) => {
         if (ev.type === "start") {
@@ -382,6 +390,11 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
   const regenerate = () => {
     if (!id || busy) return;
     void run({ kind: "regenerate" });
+  };
+  /** 有料のモデル（DeepSeek）で答え直す（会話の既定は無料。押したときだけ有料） */
+  const escalate = () => {
+    if (!id || busy) return;
+    void run({ kind: "regenerate", model: PAID });
   };
 
   const startEdit = (m: ChatMessage) => {
@@ -461,6 +474,11 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
                 <button type="button" className="link" onClick={regenerate} title="この返事を消して、もう一度作ります">
                   作り直す
                 </button>
+                {!PAID_PREFIXES.some((p) => (m.model ?? "").startsWith(p)) && (
+                  <button type="button" className="link" onClick={escalate} title="この返事を消して、有料の DeepSeek でもう一度答えます（1 回 1 円ほど）">
+                    有料のモデルで答え直す
+                  </button>
+                )}
               </div>
             )}
           </li>
@@ -660,7 +678,7 @@ function Thread({ id, onStarted, onChanged, onPanel }: { id?: string; onStarted:
           </span>
           <span className="composer-right">
           <select aria-label="モデル" value={model} onChange={(e) => setModel(e.target.value)} disabled={busy}>
-            {MODELS.map((m) => (
+            {CHAT_MODELS.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.label}
               </option>

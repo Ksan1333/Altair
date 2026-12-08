@@ -71,18 +71,6 @@ pub const KEY_SLOTS: &[KeySlot] = &[
         url: "https://calendar.google.com/calendar/r/settings",
     },
     KeySlot {
-        name: "kurashi-url",
-        label: "Kurashi の URL",
-        hint: "会話で体重を Kurashi に記録するのに使う。Kurashi を配置したときに出た URL（https://…on.aws/ など）を貼る",
-        url: "",
-    },
-    KeySlot {
-        name: "kurashi-token",
-        label: "Kurashi の合言葉",
-        hint: "Kurashi を配置したときに出た 32 文字の合言葉（KsanHub の配置のログにも出る）。Kurashi の記録を読み書きできるので、鍵と同じに扱う",
-        url: "",
-    },
-    KeySlot {
         name: "basho-url",
         label: "Basho の API の URL",
         hint: "会話で旅行の予定を読み書きするのに使う。Basho を配置したときに出た API の URL（https://…amazonaws.com など）を貼る。そのあと Basho の設定の「端末を足す」でコードを出し、会話で「Basho に登録して、コードは …」と頼む",

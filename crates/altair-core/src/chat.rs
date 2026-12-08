@@ -5,6 +5,9 @@
 
 use crate::db::Message;
 use crate::opencode::config::DEFAULT_MODEL;
+
+/// 画面の「無料（自動）」が送るモデルの名前
+pub const FREE_ONLY: &str = "free";
 use crate::relay::CONVERSATION_HEADER;
 use crate::server::{AppState, Shared};
 use futures_util::StreamExt;
@@ -191,6 +194,10 @@ async fn reply_full(
     // 持ち主がモデルを選ばなかった会話（声など）は Model Router が決める（外へ出さない会話ならローカルのモデル。2026-12-04）
     // 使えるモデルがないときの断り（返事の代わりに残す。外のモデルにも送らない）
     let mut refuse: Option<String> = None;
+    // 「無料（自動）」：0 円のモデル（無料枠のクラウド・ローカル）だけから選ぶ。有料は持ち主が「有料のモデルで答え直す」を押したときだけ
+    // （2026-12-08 持ち主「会話は基本は無料プランを使うようにし、エスカレーションするボタンを押したときのみ有料を使って」）
+    let free_only = model.map(str::trim) == Some(FREE_ONLY);
+    let model = model.filter(|m| m.trim() != FREE_ONLY);
     let mut model = match model.map(str::trim).filter(|m| !m.is_empty()) {
         Some(m) => m.to_string(),
         None => {
@@ -212,7 +219,15 @@ async fn reply_full(
                 crate::ai::personal_chat(app, conversation_id),
             );
             crate::ai::record(app, &d, None, Some(conversation_id));
-            match d.chosen {
+            let chosen = if free_only {
+                d.candidates
+                    .iter()
+                    .find(|c| c.ok && crate::pricing::free_by_rule(&c.model))
+                    .map(|c| c.model.clone())
+            } else {
+                d.chosen.clone()
+            };
+            match chosen {
                 Some(m) => m,
                 None => {
                     let why = d
@@ -221,7 +236,9 @@ async fn reply_full(
                         .map(|c| format!("{}：{}", c.model, c.why))
                         .collect::<Vec<_>>()
                         .join("／");
-                    refuse = Some(if local_only {
+                    refuse = Some(if free_only {
+                        format!("いま使える無料のモデルがありません。返事の下の「有料のモデルで答え直す」を押すと、DeepSeek で答えます（{why}）")
+                    } else if local_only {
                         // 外へ出さない会話で使えるローカルのモデルがなければ、外のモデルには送らずに断る
                         format!(
                             "この会話はローカルのモデルで話している（または外へ出さない設定な）ので外へは送りませんが、使えるローカルのモデルがありません。設定の「モデル」で Ollama を確かめてください（{why}）"
