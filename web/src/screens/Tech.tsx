@@ -1,6 +1,7 @@
 // 技術（2026-12-03 ユーザーの希望「会話・アーティファクト・音声認識・音声書き出しなど全ての技術の詳細を確認できる画面」）。
 // ナビのお知らせの上。中身は仕様書 docs/APP_SPECIFICATION.md の要約で、仕組みを変えたらここも直す。
 // 声の部品の様子と選んでいる声だけは、本体から読んで今の値を出す。
+import { SwimFlow } from "../components/SwimFlow";
 import { useVoiceStatus } from "../components/TalkButton";
 import { creditOf } from "../lib/voice";
 import { MODELS } from "./Work";
@@ -299,10 +300,6 @@ export function TechScreen({ embedded = false, part }: { embedded?: boolean; par
           <p className="sub">Altair がどんな仕組みで動いているかです。くわしい決まりは仕様書（docs/APP_SPECIFICATION.md）にあります。</p>
         </div>
       </header>}
-      <p className="flow-legend sub">
-        <span className="flow-step">この PC の中</span>
-        <span className="flow-step out">PC の外へ出る（モデル・検索・GitHub）</span>
-      </p>
       {!embedded && <nav className="tech-index" aria-label="技術の項目">
         {PARTS.map((p) => (
           <a key={p.id} href={`#tech-${p.id}`} className="chip" onClick={(e) => (e.preventDefault(), document.getElementById(`tech-${p.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }))}>
@@ -331,19 +328,7 @@ export function TechScreen({ embedded = false, part }: { embedded?: boolean; par
           {p.lead && <p className="sub">{p.lead}</p>}
           {p.id === "base" && <Arch />}
           {(FLOWS[p.id] ?? []).map((f) => (
-            <figure key={f.name} className="flow-fig">
-              <figcaption>{f.name}</figcaption>
-              <ol className="flow">
-                {f.steps.map((s) => (
-                  <li key={s.t}>
-                    <div className={s.out ? "flow-step out" : "flow-step"}>
-                      <span className="strong">{s.t}</span>
-                      {s.s && <span className="flow-sub">{s.s}</span>}
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            </figure>
+            <SwimFlow key={f.name} name={f.name} steps={f.steps} />
           ))}
           {/* 細かい説明はふだん畳んでおく */}
           <details className="more">

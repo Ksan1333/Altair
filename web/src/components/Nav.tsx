@@ -86,6 +86,23 @@ export function SideNav({ current, home, waiting, route, collapsed, setCollapsed
             {unread > 0 && <span className="side-dot" aria-hidden="true" />}
           </a>
           {!collapsed && (
+            <button
+              type="button"
+              className={`side-icon side-more-pages${moreOn ? " on" : ""}`}
+              aria-label="ほかの画面（記憶・ツール・知識・モデルとエージェント・承認）"
+              title="ほかの画面"
+              onClick={(ev) => {
+                const r = ev.currentTarget.getBoundingClientRect();
+                setMenu({ x: r.left, y: r.bottom, title: "ほかの画面", items: more.map((it) => ({ label: it.label, onSelect: () => go(it.route) })) });
+              }}
+            >
+              <Icon name="more" />
+            </button>
+          )}
+          <a href={routeHash({ name: "settings" })} className={`side-icon side-settings${setOn ? " on" : ""}`} aria-current={setOn ? "page" : undefined} aria-label="設定" title="設定">
+            <span className="glyph-icon" aria-hidden="true"></span>
+          </a>
+          {!collapsed && (
             <button type="button" className="side-icon" onClick={search} aria-label="会話と作業を探す（Ctrl+K）" title="会話と作業を探す（Ctrl+K）">
               <Icon name="search" />
             </button>
@@ -103,24 +120,8 @@ export function SideNav({ current, home, waiting, route, collapsed, setCollapsed
       <div className="nav-list">{items.map(link)}</div>
       {collapsed ? <div className="side-fill" /> : <SideList route={route} searching={searching} onSearchEnd={() => setSearching(false)} onSearch={search} />}
       <div className="side-foot">
-        {/* いちばん下のブラックホールの行から Deneb（完全ローカルの会話）へ（2026-12-07。行のどこを押しても開く）。右に設定の歯車 */}
+        {/* いちばん下のブラックホールの行から Deneb（完全ローカルの会話）へ（2026-12-07。行のどこを押しても開く）。2026-12-08 から「…」と歯車は上のベルの並び */}
         <BlackHole />
-        <button
-          type="button"
-          className={`side-icon side-more-pages${moreOn ? " on" : ""}`}
-          aria-label="ほかの画面（記憶・ツール・知識・モデルとエージェント・承認）"
-          title="ほかの画面"
-          onClick={(ev) => {
-            const r = ev.currentTarget.getBoundingClientRect();
-            setMenu({ x: r.left, y: r.top, title: "ほかの画面", items: more.map((it) => ({ label: it.label, onSelect: () => go(it.route) })) });
-          }}
-        >
-          <Icon name="more" />
-        </button>
-        <a href={routeHash({ name: "settings" })} className={`side-icon side-settings${setOn ? " on" : ""}`} aria-current={setOn ? "page" : undefined} aria-label="設定" title="設定">
-          {/* Deneb の歯車と同じ形（Windows の Segoe Fluent Icons の文字。2026-12-07） */}
-          <span className="glyph-icon" aria-hidden="true"></span>
-        </a>
       </div>
       <Menu menu={menu} onClose={() => setMenu(null)} />
     </nav>
