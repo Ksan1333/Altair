@@ -1063,7 +1063,7 @@ ead\<作業 ID>\<名前>`。`--detach`）を渡す。OpenCode には external_di
 
 ### 部屋（生活の記録。2026-12-08 設計のみ）
 
-ホームの見た目に 3 つ目の「部屋」を足し、持ち主が用意したドット絵のアバターがいる部屋に、今日の予定・家計簿・日記・リスト・作品感想ノート・工程記録（ReviewInsight の後継）をまとめる。PC の窓だけ。詳しい設計と作る順番（R1〜R7）は [room/DESIGN.md](room/DESIGN.md)、触れる試作品は [design/prototype/Room.html](design/prototype/Room.html)。まだ作っていない。
+ホームの見た目に 3 つ目の「部屋」を足し、持ち主が用意したドット絵のアバターがいる部屋に、今日の予定・家計簿・日記・リスト・作品感想ノート・工程記録（ReviewInsight の後継）・天気・自分だけの SNS・ガチャをまとめる。PC の窓だけ。詳しい設計と作る順番（R1〜R10）は [room/DESIGN.md](room/DESIGN.md)、触れる試作品は [design/prototype/Room.html](design/prototype/Room.html)。まだ作っていない。
 
 ## 16. リスクと未決事項
 

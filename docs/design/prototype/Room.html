@@ -273,6 +273,9 @@
     logs: [], lastProject: "見本の案件",
     month: TODAY.slice(0, 7), selDay: TODAY, diaryDate: TODAY, week: weekStart(TODAY), justPhase: "",
     spaces: {},
+    weather: { area: "[地域]", now: "雨", icon: "rain", hi: 13, lo: 9, rain: 80, at: "08:00" },
+    snsTab: "tl", posts: [], bookmarks: [], bmGenre: "すべて", snsQuery: "",
+    tickets: 2, shards: 0, owned: ["o_star"], placed: { wall: null, items: [] }, outfitId: "o_star", lastPull: null, earned: {},
     spaceSel: "room",
   };
   // 支出の見本
@@ -297,10 +300,51 @@
     { name: "砂", bg: "#E4DDD0", surface: "#F2EEE6", accent: "#8A6E45" },
     { name: "紙", bg: "#E8E8E4", surface: "#F7F7F4", accent: "#4D5669" },
   ];
-  const SPACES = { room: "部屋", events: "予定", money: "家計簿", diary: "日記", list: "リスト", works: "作品感想ノート", worklog: "工程記録" };
+  const SPACES = { room: "部屋", events: "予定", money: "家計簿", diary: "日記", list: "リスト", works: "作品感想ノート", worklog: "工程記録", sns: "ひとりごと", gacha: "ガチャ" };
+
+  // ---------- ひとりごと（自分だけの SNS）の見本 ----------
+  const GENRES = ["スポット", "レシピ", "趣味", "期間限定", "商品", "その他"];
+  const IMG = (bg, fg) => "data:image/svg+xml;utf8," + encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 30' shape-rendering='crispEdges'><rect width='40' height='30' fill='${bg}'/><rect x='6' y='18' width='28' height='8' fill='${fg}'/><rect x='12' y='8' width='8' height='8' fill='${fg}'/><rect x='26' y='6' width='3' height='3' fill='#fff'/></svg>`);
+
+  // ---------- ガチャ ----------
+  // 種類：outfit（衣装。アバターの服と髪の色）・item（部屋の小物）・wall（壁紙）。確率は ★1 70%・★2 25%・★3 5%
+  const POOL = [
+    { id: "o_star", kind: "outfit", r: 1, name: "星のパーカー", c: "#5B6B9A", h: "#3A4260" },
+    { id: "o_jersey", kind: "outfit", r: 2, name: "若葉のジャージ", c: "#5A7A55", h: "#3A4260" },
+    { id: "o_coat", kind: "outfit", r: 2, name: "夜色のコート", c: "#2E3550", h: "#1F2438" },
+    { id: "o_sakura", kind: "outfit", r: 3, name: "桜のカーディガン", c: "#C98BA0", h: "#5A3F4A" },
+    { id: "o_lab", kind: "outfit", r: 3, name: "白衣", c: "#EEF0F5", h: "#3A4260" },
+    { id: "i_plant", kind: "item", r: 1, name: "観葉植物" },
+    { id: "i_plush", kind: "item", r: 1, name: "星のぬいぐるみ" },
+    { id: "i_mobile", kind: "item", r: 2, name: "月のモビール" },
+    { id: "i_lamp", kind: "item", r: 1, name: "床のランプ" },
+    { id: "w_night", kind: "wall", r: 2, name: "夜空の壁紙", wall: "#D3D8EC", dot: "#B4BBD8" },
+    { id: "w_sakura", kind: "wall", r: 2, name: "桜の壁紙", wall: "#EEE2E6", dot: "#D9C3CB" },
+    { id: "w_mint", kind: "wall", r: 1, name: "ミントの壁紙", wall: "#DDEBE5", dot: "#C2D7CE" },
+  ];
+  const RATE = { 1: 70, 2: 25, 3: 5 };
+  const byId = (i) => POOL.find((x) => x.id === i);
+  const outfit = () => byId(S.outfitId) || POOL[0];
+  // 券の決まり：その日の初めての工程記録・日記・家計簿で 1 枚ずつ、前の日に支出がなければ「お金を使わなかった日」で 1 枚。1 日最大 4 枚
+  function earn(kind, label) {
+    const k = TODAY + ":" + kind;
+    if (S.earned[k]) return;
+    S.earned[k] = true; S.tickets++;
+    setTimeout(() => toast(`ガチャ券 +1（${label}）`), 900);
+  }
   Object.keys(SPACES).forEach((k) => (S.spaces[k] = { p: 0, accent: null, font: "dot" }));
   S.spaces.diary.p = 5; S.spaces.diary.font = "ui";
   S.spaces.money.p = 4;
+
+  // ひとりごとの見本
+  S.posts.push({ id: id(), text: "部屋の設計がだいたい決まった。#Altair", img: null, at: Date.now() - 3 * 3600e3 },
+    { id: id(), text: "帰りに寄ったパン屋がよかった #スポット", img: IMG("#E4D6C4", "#B98A5E"), at: Date.now() - 26 * 3600e3 },
+    { id: id(), text: "ライブのタイムテーブル出た。15:00 開始", img: IMG("#2F4FB0", "#8FA8F0"), at: Date.now() - 22 * 3600e3 });
+  S.bookmarks.push({ id: id(), url: "https://x.com/[アカウント]/status/0000000001", title: "ライブのタイムテーブル", genre: "趣味", memo: "", img: IMG("#2F4FB0", "#8FA8F0"), at: Date.now() - 21 * 3600e3 },
+    { id: id(), url: "https://example.com/recipe/1", title: "鶏むねの塩こうじ焼き", genre: "レシピ", memo: "", img: IMG("#EADFC9", "#C9A26B"), at: Date.now() - 50 * 3600e3 },
+    { id: id(), url: "https://example.com/spot/1", title: "駅前のパン屋", genre: "スポット", memo: "", img: null, at: Date.now() - 80 * 3600e3 });
+  if (noMoneyYesterday0()) { S.earned[TODAY + ":nomoney"] = true; S.tickets++; }
+  function noMoneyYesterday0() { return !S.expenses.some((e) => e.date === add(TODAY, -1)); }
 
   function spaceVars(k) {
     const sp = S.spaces[k]; const p = PALETTES[sp.p];
@@ -337,14 +381,16 @@
   const star = (x, y, c) => px(x + 1, y, 1, 3, c) + px(x, y + 1, 3, 1, c);
   function sprite(x, y) {
     let s = "";
+    const o = outfit(); SC.C = o.c; SC.H = o.h; SC.W = o.id === "o_lab" ? "#C9CEDA" : "#F4F5F8";
     SPRITE.forEach((row, j) => [...row].forEach((ch, i) => { if (SC[ch]) s += px(x + i, y + j, 1, 1, SC[ch]); }));
     return s;
   }
   function roomSVG() {
     let s = `<svg viewBox="0 0 160 90" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="部屋の絵">`;
     // 壁と床
-    s += px(0, 0, 160, 64, "#E4E6EE");
-    for (let y = 4; y < 62; y += 9) for (let x = (y % 2 ? 6 : 1); x < 160; x += 11) s += px(x, y, 1, 1, "#C9CCDA");
+    const wall = byId(S.placed.wall) || { wall: "#E4E6EE", dot: "#C9CCDA" };
+    s += px(0, 0, 160, 64, wall.wall);
+    for (let y = 4; y < 62; y += 9) for (let x = (y % 2 ? 6 : 1); x < 160; x += 11) s += px(x, y, 1, 1, wall.dot);
     s += `<polygon points="0,0 10,6 10,64 0,72" fill="#D3D6E2"/>`;
     s += `<polygon points="160,0 150,6 150,64 160,72" fill="#D3D6E2"/>`;
     s += px(10, 6, 140, 1, "#C3C6D3");
@@ -398,6 +444,12 @@
     // 敷物
     s += `<ellipse cx="84" cy="78" rx="38" ry="7" fill="#D7DAE6" stroke="#9AA3C8" stroke-width="0.7" stroke-dasharray="1.5 1"/>`;
     [[64, 78], [84, 80], [104, 78]].forEach(([x, y]) => s += star(x - 1, y - 1, "#9AA3C8"));
+    // ガチャの小物
+    const has = (i) => S.placed.items.includes(i);
+    if (has("i_plant")) s += px(54, 56, 7, 7, "#B9A08A") + px(55, 63, 5, 1, "#8C7563") + px(53, 49, 3, 7, "#5A7A55") + px(57, 46, 3, 10, "#6E9468") + px(60, 50, 3, 6, "#5A7A55");
+    if (has("i_plush")) s += px(30, 48, 7, 6, "#E8C76A") + px(29, 50, 9, 2, "#E8C76A") + px(32, 46, 3, 2, "#E8C76A") + px(32, 50, 1, 1, "#3A3F52") + px(34, 50, 1, 1, "#3A3F52");
+    if (has("i_mobile")) s += px(124, 7, 1, 8, "#8C90A6") + px(118, 15, 13, 1, "#8C90A6") + px(118, 16, 1, 4, "#8C90A6") + px(130, 16, 1, 3, "#8C90A6") + px(116, 20, 4, 4, "#F2E2A8") + px(117, 20, 2, 2, wall.wall) + star(129, 19, "#E8C76A");
+    if (has("i_lamp")) s += px(108, 62, 6, 1, "#6C7496") + px(110, 50, 2, 12, "#6C7496") + px(107, 46, 8, 4, "#F2E2A8") + px(106, 50, 10, 1, "#E8C76A");
     // アバター
     s += `<g class="avatar-hit bob" data-act="poke">`;
     if (S.avatar) s += `<image href="${S.avatar}" x="70" y="38" width="30" height="40" preserveAspectRatio="xMidYMax meet" style="image-rendering:pixelated"/>`;
@@ -422,6 +474,18 @@
   }
   const dayLabel = (d) => d === TODAY ? "今日" : d === add(TODAY, 1) ? "明日" : md(d).replace(/（.）/, "");
 
+  const W_ICON = {
+    sun: '<svg width="18" height="18" viewBox="0 0 12 12" style="vertical-align:-3px;shape-rendering:crispEdges"><rect x="4" y="4" width="4" height="4" fill="#E0A93A"/><rect x="5" y="1" width="2" height="2" fill="#E0A93A"/><rect x="5" y="9" width="2" height="2" fill="#E0A93A"/><rect x="1" y="5" width="2" height="2" fill="#E0A93A"/><rect x="9" y="5" width="2" height="2" fill="#E0A93A"/></svg>',
+    cloud: '<svg width="18" height="18" viewBox="0 0 12 12" style="vertical-align:-3px;shape-rendering:crispEdges"><rect x="2" y="5" width="8" height="4" fill="#8C90A6"/><rect x="4" y="3" width="4" height="2" fill="#8C90A6"/></svg>',
+    rain: '<svg width="18" height="18" viewBox="0 0 12 12" style="vertical-align:-3px;shape-rendering:crispEdges"><rect x="2" y="3" width="8" height="4" fill="#8C90A6"/><rect x="4" y="1" width="4" height="2" fill="#8C90A6"/><rect x="3" y="8" width="1" height="2" fill="#5B6B9A"/><rect x="6" y="9" width="1" height="2" fill="#5B6B9A"/><rect x="9" y="8" width="1" height="2" fill="#5B6B9A"/></svg>',
+  };
+  const wIcon = (k) => W_ICON[k] || W_ICON.cloud;
+  const noMoneyYesterday = () => !S.expenses.some((e) => e.date === add(TODAY, -1));
+  function earnHint() {
+    const got = ["worklog", "diary", "money", "nomoney"].filter((k) => S.earned[TODAY + ":" + k]).length;
+    return `今日 ${got}/4 枚${noMoneyYesterday() ? "・昨日はお金を使わなかった日" : ""}`;
+  }
+
   // ---------- 左の列（部屋） ----------
   function renderLeft() {
     const now = new Date();
@@ -433,10 +497,12 @@
         <div class="status-head"><span class="name">${esc(S.name)}</span><span class="state">${esc(S.state)}</span></div>
         <div class="status-date">${md(TODAY)}　${hh < 12 ? "AM" : "PM"} ${hh % 12 || 12}:${mm}</div>
         <div class="rows">
+          <span class="label">今日の天気</span><span class="val">${esc(S.weather.area)}　${wIcon(S.weather.icon)} ${esc(S.weather.now)}　${S.weather.hi}℃<span class="sub">${S.weather.lo}℃・降水 ${S.weather.rain}%</span></span>
           <span class="label">今日の工程</span><span class="val">${tl.length ? esc([...new Set(tl.map((l) => l.phase))].join("・")) : "まだ"}<span class="sub">${tl.length ? esc(tl[tl.length - 1].project || "") : "工程記録から押せます"}</span></span>
           <span class="label">今月の家計簿</span><span class="val">${yen(monthExp(TODAY.slice(0, 7)).reduce((a, e) => a + e.amount, 0))}<span class="sub">${monthExp(TODAY.slice(0, 7)).length} 件</span></span>
           <span class="label">リストの残り</span><span class="val">${listLeft()} 件</span>
-          <span class="label">今の衣装</span><span class="val">${esc(S.outfit)}</span>
+          <span class="label">今の衣装</span><span class="val">${esc(outfit().name)}</span>
+          <span class="label">ガチャ券</span><span class="val">${S.tickets} 枚<span class="sub">${earnHint()}</span></span>
         </div>
       </section>
       <section class="card space roombox" style="${spaceVars("room")}">
@@ -464,6 +530,7 @@
     diary: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="3" width="14" height="18"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>',
     list: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M11 6h9M11 12h9M11 18h9"/></svg>',
     works: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="3" width="14" height="18"/><path d="M18 6h2v15H7M8 8h6M8 12h6"/></svg>',
+    sns: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/></svg>',
     worklog: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
   };
   function renderMenu() {
@@ -474,13 +541,14 @@
       ["list", "リスト", "TODO・買い物・チェックリスト", `残り ${listLeft()} 件`],
       ["works", "作品感想ノート", "作品の感想を書くノートへ", `${S.works.length} 作品`],
       ["worklog", "工程記録", "どの工程をやったか", todayLogs().length ? "今日は記録済み" : "今日はまだ"],
+      ["sns", "ひとりごと", "自分だけの SNS・ブックマーク", `${S.posts.length} 投稿・${S.bookmarks.length} 件`],
     ];
     return `
       <div class="sec-title">ひらく</div>
       <div class="menu">${t.map(([k, n, d, b]) => `
         <button class="card tile space" style="${spaceVars(k)}" data-act="open" data-v="${k}">${ICON[k]}<span><div class="t">${n}</div><div class="d">${d}</div><div class="badge">${esc(b)}</div></span></button>`).join("")}
       </div>
-      <div class="subnav"><button data-act="open" data-v="settings" data-tab="avatar">着替え・アバター</button><button data-act="open" data-v="settings" data-tab="color">空間の色</button></div>`;
+      <div class="subnav"><button data-act="open" data-v="settings" data-tab="avatar">着替え</button><button data-act="open" data-v="gacha">ガチャ（${S.tickets}）</button><button data-act="open" data-v="settings" data-tab="color">空間の色</button></div>`;
   }
   function head(title, k) {
     return `<div class="panel-head"><button class="btn sm" data-act="open" data-v="menu">‹ 戻る</button><h2>${title}</h2>${k ? `<button class="btn ghost sm" data-act="color-of" data-v="${k}" title="この空間の色">色</button>` : ""}</div>`;
@@ -649,7 +717,7 @@
           <div class="avatar-prev">${S.avatar ? `<img src="${S.avatar}" alt="取り込んだアバター">` : `<svg viewBox="0 0 16 22" width="64" height="88" style="shape-rendering:crispEdges">${sprite(0, 0)}</svg>`}</div>
           <div class="grow" style="display:flex;flex-direction:column;gap:10px">
             <label class="row"><span class="sub small" style="width:60px">名前</span><input type="text" data-act="name" value="${esc(S.name)}" class="grow"></label>
-            <label class="row"><span class="sub small" style="width:60px">衣装</span><input type="text" data-act="outfit" value="${esc(S.outfit)}" class="grow"></label>
+            <div class="row"><span class="sub small" style="width:60px">衣装</span><span class="grow">${esc(outfit().name)}</span><button class="btn sm" data-act="open" data-v="gacha">持ち物から選ぶ</button></div>
             <div class="row"><label class="btn primary" style="display:inline-flex;align-items:center">絵を取り込む（PNG・GIF）<input type="file" accept="image/png,image/gif" data-act="avatar-file" hidden></label>
               ${S.avatar ? '<button class="btn" data-act="avatar-reset">見本に戻す</button>' : ""}</div>
           </div>
@@ -664,10 +732,75 @@
     </section>`;
   }
 
+  function renderSNS() {
+    const tab = S.snsTab;
+    const q = S.snsQuery.trim();
+    const tabs = `<div class="tabs"><button class="${tab === "tl" ? "on" : ""}" data-act="sns-tab" data-v="tl">タイムライン</button><button class="${tab === "img" ? "on" : ""}" data-act="sns-tab" data-v="img">画像</button><button class="${tab === "bm" ? "on" : ""}" data-act="sns-tab" data-v="bm">ブックマーク</button></div>`;
+    let body = "";
+    if (tab === "tl") {
+      const xs = S.posts.filter((p) => !q || p.text.includes(q)).sort((a, b) => b.at - a.at);
+      body = `<form data-form="post" style="display:flex;flex-direction:column;gap:8px">
+          <textarea name="text" placeholder="いまのこと・メモ（#タグ も書ける）" style="min-height:70px" required></textarea>
+          <div class="row"><label class="btn sm">画像を付ける<input type="file" accept="image/*" data-act="post-img" hidden></label><span class="sub small grow">${S.postImg ? "画像を 1 枚付けます" : ""}</span><button class="btn primary">投稿</button></div>
+        </form>
+        <div class="list" style="margin-top:8px">${xs.map((p) => `<div class="work"><div class="row"><span class="h" style="font-size:14px">${esc(S.name)}</span><span class="sub small grow">${ago(p.at)}</span><button class="x" data-act="post-del" data-id="${p.id}" aria-label="消す">✕</button></div>
+          <div style="margin-top:4px;line-height:1.7;white-space:pre-wrap">${esc(p.text).replace(/#(\S+)/g, '<span style="color:var(--accent)">#$1</span>')}</div>
+          ${p.img ? `<img src="${p.img}" alt="" style="margin-top:6px;max-width:220px;border:2px solid var(--line);image-rendering:pixelated">` : ""}</div>`).join("") || '<div class="empty">まだ投稿がありません</div>'}</div>`;
+    } else if (tab === "img") {
+      const xs = S.posts.filter((p) => p.img).sort((a, b) => b.at - a.at);
+      body = `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${xs.map((p) => `<button data-act="sns-tab" data-v="tl" style="border:2px solid var(--line);padding:0;background:none;cursor:pointer;aspect-ratio:1"><img src="${p.img}" alt="" style="width:100%;height:100%;object-fit:cover;image-rendering:pixelated"></button>`).join("") || '<div class="empty">画像の投稿はまだありません</div>'}</div>`;
+    } else {
+      const xs = S.bookmarks.filter((b) => (S.bmGenre === "すべて" || b.genre === S.bmGenre) && (!q || (b.title + b.url + b.memo).includes(q))).sort((a, b) => b.at - a.at);
+      const cnt = (g) => S.bookmarks.filter((b) => g === "すべて" || b.genre === g).length;
+      body = `<form class="row" data-form="bm"><input type="text" name="url" class="grow" placeholder="URL（X の投稿など）" required><input type="text" name="title" placeholder="題名（任意）" style="width:140px"><select name="genre">${GENRES.map((g) => `<option>${g}</option>`).join("")}</select><button class="btn primary">＋ 追加する</button></form>
+        <div class="chips" style="margin-top:10px">${["すべて", ...GENRES].filter((g) => g === "すべて" || cnt(g)).map((g) => `<button class="chip ${S.bmGenre === g ? "on" : ""}" data-act="bm-genre" data-v="${g}">${g} ${cnt(g)}</button>`).join("")}</div>
+        <div class="list" style="margin-top:8px">${xs.map((b) => `<div class="work"><div class="row" style="align-items:flex-start">
+          ${b.img ? `<img src="${b.img}" alt="" style="width:84px;height:63px;object-fit:cover;border:2px solid var(--line);image-rendering:pixelated">` : ""}
+          <div class="grow"><div class="ttl">${esc(b.title || "（題名なし）")}</div><a href="${esc(b.url)}" target="_blank" rel="noopener" class="sub small" style="word-break:break-all">${esc(b.url)}</a>
+          <div class="row" style="margin-top:4px"><span class="pill" style="margin:0">${b.genre}</span><span class="sub small">${ago(b.at)}に保存</span></div></div>
+          <button class="x" data-act="bm-del" data-id="${b.id}" aria-label="消す">✕</button></div></div>`).join("") || '<div class="empty">ブックマークはありません</div>'}</div>
+        <div class="note">題名と画像は、Altair の専用ブラウザでページを開いて読む（X はログインが要るので、専用ブラウザで一度ログインしておく）。読めないときは URL だけ残す。</div>`;
+    }
+    return `<section class="card space" style="${spaceVars("sns")}">${head("ひとりごと", "sns")}
+      <div class="row" style="margin-bottom:10px"><input type="text" class="grow" data-act="sns-q" placeholder="キーワードで検索" value="${esc(S.snsQuery)}"></div>
+      ${tabs}${body}</section>`;
+  }
+  const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 60 ? `${Math.max(m, 1)}分前` : m < 1440 ? `${Math.round(m / 60)}時間前` : `${Math.round(m / 1440)}日前`; };
+
+  function itemThumb(it) {
+    if (it.kind === "outfit") return `<svg viewBox="0 0 16 22" width="40" height="55" style="shape-rendering:crispEdges">${(() => { const keep = S.outfitId; S.outfitId = it.id; const r = sprite(0, 0); S.outfitId = keep; return r; })()}</svg>`;
+    if (it.kind === "wall") return `<span style="display:block;width:44px;height:44px;background:${it.wall};border:2px solid var(--line);background-image:radial-gradient(${it.dot} 1px,transparent 1px);background-size:8px 8px"></span>`;
+    const c = { i_plant: "#6E9468", i_plush: "#E8C76A", i_mobile: "#F2E2A8", i_lamp: "#E8C76A" }[it.id];
+    return `<span style="display:grid;place-items:center;width:44px;height:44px;border:2px solid var(--line);background:#fff"><span style="width:18px;height:18px;background:${c}"></span></span>`;
+  }
+  function renderGacha() {
+    const last = S.lastPull;
+    const kinds = { outfit: "衣装", item: "部屋の小物", wall: "壁紙" };
+    const stars = (r) => "★".repeat(r);
+    return `<section class="card space" style="${spaceVars("gacha")}">${head("ガチャ", "gacha")}
+      <div class="row"><span class="sub">ガチャ券</span><span class="total">${S.tickets} 枚</span><span class="grow"></span><span class="sub small">かけら ${S.shards}（10 で券 1 枚）</span></div>
+      <div style="display:grid;place-items:center;padding:18px 0;min-height:150px">
+        ${last ? `<div style="text-align:center">${itemThumb(byId(last.id))}<div class="h" style="font-size:18px;margin-top:8px">${esc(byId(last.id).name)}</div><div class="sub small"><span style="color:#C9962C">${stars(byId(last.id).r)}</span>　${kinds[byId(last.id).kind]}${last.dup ? "　もう持っているので、かけら +3" : "　NEW"}</div></div>` : '<div class="sub">券を 1 枚使って引く</div>'}
+      </div>
+      <div class="row end"><button class="btn" data-act="trade" ${S.shards >= 10 ? "" : "disabled"}>かけら 10 → 券 1</button><button class="btn accent" data-act="pull" ${S.tickets ? "" : "disabled"}>1 回引く</button></div>
+      <div class="note">券は記録でもらえる：その日の初めての工程記録・日記・家計簿で 1 枚ずつ、前の日にお金を使わなかったら 1 枚（1 日最大 4 枚）。お金では買えない。確率：★1 ${RATE[1]}%・★2 ${RATE[2]}%・★3 ${RATE[3]}%。</div>
+    </section>
+    <section class="card space" style="${spaceVars("gacha")}"><h3>持ち物 <span class="sub small">${S.owned.length}/${POOL.length}</span></h3>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:10px">${POOL.map((it) => {
+        const own = S.owned.includes(it.id);
+        const on = it.kind === "outfit" ? S.outfitId === it.id : it.kind === "wall" ? S.placed.wall === it.id : S.placed.items.includes(it.id);
+        return `<button class="card" style="padding:8px;display:flex;flex-direction:column;align-items:center;gap:4px;cursor:${own ? "pointer" : "default"};opacity:${own ? 1 : 0.45};box-shadow:${on ? "0 0 0 3px var(--accent)" : "2px 2px 0 var(--shadow)"}" ${own ? `data-act="use" data-v="${it.id}"` : "disabled"}>
+          ${own ? itemThumb(it) : '<span style="width:44px;height:44px;display:grid;place-items:center;border:2px dashed var(--line)">？</span>'}
+          <span style="font-size:11px;text-align:center">${own ? esc(it.name) : "？？？"}</span><span style="font-size:10px;color:#C9962C">${stars(it.r)}</span></button>`;
+      }).join("")}</div>
+      <div class="note">押すと着る・置く・外す。部屋の絵にすぐ出る。</div>
+    </section>`;
+  }
+
   function renderRight() {
     const v = S.view;
     const html = v === "menu" ? renderMenu() : v === "events" ? renderEvents() : v === "money" ? renderMoney() : v === "diary" ? renderDiary()
-      : v === "list" ? renderList() : v === "works" ? renderWorks() : v === "worklog" ? renderWorklog() : renderSettings();
+      : v === "list" ? renderList() : v === "works" ? renderWorks() : v === "worklog" ? renderWorklog() : v === "sns" ? renderSNS() : v === "gacha" ? renderGacha() : renderSettings();
     document.getElementById("right").innerHTML = html;
   }
   function render() {
@@ -713,7 +846,7 @@
       case "ws": S.workStatus = v; break;
       case "rate": S.newRating = S.newRating === Number(v) ? 0 : Number(v); break;
       case "work-del": S.works = S.works.filter((x) => x.id !== iid); break;
-      case "phase": S.logs.push({ id: id(), date: TODAY, phase: v, project: S.lastProject.trim(), memo: "" }); S.justPhase = v; toast(`今日の「${v}」を記録しました`); break;
+      case "phase": S.logs.push({ id: id(), date: TODAY, phase: v, project: S.lastProject.trim(), memo: "" }); S.justPhase = v; toast(`今日の「${v}」を記録しました`); earn("worklog", "工程記録"); break;
       case "wl-del": S.logs = S.logs.filter((x) => x.id !== iid); break;
       case "week": S.week = add(S.week, Number(v)); break;
       case "go-list": S.view = "list"; S.listId = v; break;
@@ -723,6 +856,25 @@
       case "accent-reset": S.spaces[S.spaceSel].accent = null; break;
       case "font": S.spaces[S.spaceSel].font = v; break;
       case "avatar-reset": S.avatar = null; break;
+      case "sns-tab": S.snsTab = v; break;
+      case "post-del": S.posts = S.posts.filter((x) => x.id !== iid); break;
+      case "bm-del": S.bookmarks = S.bookmarks.filter((x) => x.id !== iid); break;
+      case "bm-genre": S.bmGenre = v; break;
+      case "pull": {
+        if (!S.tickets) break; S.tickets--;
+        const roll = Math.random() * 100; const r = roll < RATE[3] ? 3 : roll < RATE[3] + RATE[2] ? 2 : 1;
+        const cand = POOL.filter((x) => x.r === r); const it = cand[Math.floor(Math.random() * cand.length)];
+        const dup = S.owned.includes(it.id); if (dup) S.shards += 3; else S.owned.push(it.id);
+        S.lastPull = { id: it.id, dup }; break;
+      }
+      case "trade": if (S.shards >= 10) { S.shards -= 10; S.tickets++; } break;
+      case "use": {
+        const it = byId(v);
+        if (it.kind === "outfit") S.outfitId = it.id;
+        else if (it.kind === "wall") S.placed.wall = S.placed.wall === it.id ? null : it.id;
+        else S.placed.items = S.placed.items.includes(it.id) ? S.placed.items.filter((x) => x !== it.id) : [...S.placed.items, it.id];
+        break;
+      }
       default: return;
     }
     render();
@@ -730,17 +882,18 @@
   document.addEventListener("input", (ev) => {
     const t = ev.target; const a = t.dataset.act; if (!a) return;
     const day = () => (S.diary[S.diaryDate] ||= { log: [], text: "", mood: 3, weight: null });
-    if (a === "diary-text") { day().text = t.value; renderLeft(); }
+    if (a === "diary-text") { day().text = t.value; if (S.diaryDate === TODAY && t.value.trim().length >= 5) earn("diary", "日記"); renderLeft(); }
+    else if (a === "sns-q") { S.snsQuery = t.value; const pos = t.selectionStart; renderRight(); const n = document.querySelector('[data-act="sns-q"]'); n.focus(); n.setSelectionRange(pos, pos); }
     else if (a === "weight") day().weight = t.value ? Number(t.value) : null;
     else if (a === "project") S.lastProject = t.value;
     else if (a === "log-memo") S.logs.find((x) => x.id === t.dataset.id).memo = t.value;
     else if (a === "name") { S.name = t.value || "アバター"; renderLeft(); }
-    else if (a === "outfit") { S.outfit = t.value; renderLeft(); }
     else if (a === "accent") { S.spaces[S.spaceSel].accent = t.value; render(); }
     else if (a === "wq") { S.workQuery = t.value; const pos = t.selectionStart; renderRight(); const n = document.querySelector('[data-act="wq"]'); n.focus(); n.setSelectionRange(pos, pos); }
   });
   document.addEventListener("change", (ev) => {
     const t = ev.target;
+    if (t.dataset.act === "post-img" && t.files[0]) { const r = new FileReader(); r.onload = () => { S.postImg = r.result; renderRight(); }; r.readAsDataURL(t.files[0]); }
     if (t.dataset.act === "avatar-file" && t.files[0]) {
       const r = new FileReader(); r.onload = () => { S.avatar = r.result; render(); toast("アバターを取り込みました"); }; r.readAsDataURL(t.files[0]);
     }
@@ -749,7 +902,9 @@
     const f = ev.target; const k = f.dataset.form; if (!k) return; ev.preventDefault();
     const d = Object.fromEntries(new FormData(f));
     if (k === "event") { S.events.push({ id: id(), date: d.date, time: d.time, title: d.title.trim(), done: false }); toast("予定を足しました"); }
-    else if (k === "expense") { S.expenses.push({ id: id(), date: d.date, cat: d.cat, amount: Math.round(Number(d.amount)), memo: d.memo.trim() }); S.selDay = d.date; S.month = d.date.slice(0, 7); toast(`${d.cat} ${yen(Math.round(Number(d.amount)))} を記録しました`); }
+    else if (k === "expense") { S.expenses.push({ id: id(), date: d.date, cat: d.cat, amount: Math.round(Number(d.amount)), memo: d.memo.trim() }); S.selDay = d.date; S.month = d.date.slice(0, 7); toast(`${d.cat} ${yen(Math.round(Number(d.amount)))} を記録しました`); if (d.date === TODAY) earn("money", "家計簿"); }
+    else if (k === "post") { S.posts.push({ id: id(), text: d.text.trim(), img: S.postImg || null, at: Date.now() }); S.postImg = null; }
+    else if (k === "bm") { S.bookmarks.push({ id: id(), url: d.url.trim(), title: d.title.trim(), genre: d.genre, memo: "", img: null, at: Date.now() }); S.bmGenre = "すべて"; toast("ブックマークに追加しました"); }
     else if (k === "dlog") { const e = (S.diary[S.diaryDate] ||= { log: [], text: "", mood: 3, weight: null }); e.log.push({ t: d.t.trim(), text: d.text.trim() }); e.log.sort((a, b) => a.t.localeCompare(b.t)); }
     else if (k === "item") { S.lists.find((l) => l.id === S.listId).items.push({ id: id(), text: d.text.trim(), done: false, misses: 0 }); }
     else if (k === "list") { const nl = { id: id(), name: d.name.trim(), kind: d.kind, items: [] }; S.lists.push(nl); S.listId = nl.id; S.newList = false; }
