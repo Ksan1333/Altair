@@ -62,8 +62,8 @@ Altair のリポジトリで、家計簿をホームとつなげてください�
 Altair のリポジトリで、工程記録とリストの DB と API を作ってください。画面は作りません。設計は docs/room/DESIGN.md の 3.4・3.6・5 章。
 1. 表 room_worklogs（id・date・phase・project（NULL 可）・memo（NULL 可）・created_at）。phase は 基本設計・詳細設計・実装・単体試験・結合試験・リグレッション試験・レビュー対応・その他 のどれか。
 2. 表 room_lists（id・name・kind（plain か repeat）・sort）と room_list_items（id・list_id・text・done・misses（0 以上）・sort）。リストを消すと項目も消える。
-3. API：工程の足す・消す・ひとこと直す、GET /api/room/worklogs/week?start=YYYY-MM-DD（その週の工程ごとの日数。同じ日に同じ工程が 2 件あっても 1 日）、最後に使った案件を返す。リストと項目の CRUD、項目の misses を 1 増やす、repeat のリストの全部の done を外す、plain のリストの済みを片づける。
-4. ReviewInsight からの写し：links/reviewinsight.rs の読み方で ReviewInsight の DB を読み取り専用で開き、作業実績の日付と工程だけを room_worklogs に写す API（POST /api/room/worklogs/import-reviewinsight）。同じ日・同じ工程はとばす（2 回押しても増えない）。工程名が上の一覧にないものは「その他」にし、件数を返す。レビュー指摘は写さない。ReviewInsight の DB には書かない。
+3. API：工程の足す・消す・ひとこと直す、GET /api/room/worklogs/week?start=YYYY-MM-DD（その週の工程ごとの日数。同じ日に同じ工程が 2 件あっても 1 日）、最後に使った案件と、今まで使った案件の名前の一覧（使った回数の多い順。候補に出す用）を返す。案件は名前の文字だけで、案件の表や登録の API は作らない。リストと項目の CRUD、項目の misses を 1 増やす、repeat のリストの全部の done を外す、plain のリストの済みを片づける。
+4. ReviewInsight からの写し：links/reviewinsight.rs の読み方で ReviewInsight の DB を読み取り専用で開き、作業実績の日付と工程と案件の名前（文字だけ）を room_worklogs に写す API（POST /api/room/worklogs/import-reviewinsight）。同じ日・同じ工程はとばす（2 回押しても増えない）。工程名が上の一覧にないものは「その他」にし、件数を返す。レビュー指摘は写さない。ReviewInsight の DB には書かない。
 5. 工程記録は仕事の記録：会話の道具からは扱わない（R7 で別に決める）。外への通信を足さない。
 6. 試験：週の日数の数え方、写しを 2 回してもとばされること（一時フォルダーの偽の ReviewInsight の DB で）、misses、repeat の全部外す。
 できたと言える条件：npm run check が通る。既存の表の中身は変わらない。
@@ -74,7 +74,7 @@ Altair のリポジトリで、工程記録とリストの DB と API を作っ�
 
 ```
 Altair のリポジトリで、「くらし」に工程記録とリストのタブを作ってください。API は R2-① で済み。先に .claude/skills/build-ui/SKILL.md・design-system.md・avoid-list.md を読む。設計は docs/room/DESIGN.md の 3.4・3.6、見本は docs/design/prototype/Room.html の工程記録とリスト（見た目は写さず、夜空の決まりで作る）。
-1. 工程記録：工程のボタン 8 つ（押すだけで今日に 1 件）、案件（任意。前の値を残す）、今日の行（ひとことを直せる・消せる）、週の切り替えと工程ごとの日数の行。工程を押したとき、同じ名前で始まる repeat のリストがあれば「○○を開く」を出す。
+1. 工程記録：工程のボタン 8 つ（押すだけで今日に 1 件）、案件（任意。前の値を残す。打つと今まで使った名前を候補に出す。案件を登録する画面は作らない）、今日の行（ひとことを直せる・消せる）、週の切り替えと工程ごとの日数の行。工程を押したとき、同じ名前で始まる repeat のリストがあれば「○○を開く」を出す。
 2. リスト：リストのタブ、項目のチェック、plain は「済みを片づける」、repeat は「＋1（引っかかった）」「引っかかった順」「全部外す」。リストを作る欄（名前・種類）。
 3. 設定の中か工程記録のタブに「ReviewInsight から写す」のボタン（写した件数を出す）。
 4. node tools/ui-shots.mjs で 2 つのタブを撮って見てから報告する。
