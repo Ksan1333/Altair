@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>今日の空 ドット版（試作品）</title>
+<meta name="claude:search" content="デスクトップアプリのホーム画面「今日の空」の見比べ用の試作品。24時間を円で表す星座早見盤を、なめらかな線の今の見た目と、画素の見えるドット絵の見た目で切り替えられる。夜空の紺の地に、作業や予定を星として置く。">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/dotgothic16@5/index.css">
+<!--
+  今日の空（星座早見盤）をドット寄りにした見た目の試作品。2026-12-09。中身は見本で、保存しない。
+  右上の「見た目」で、今（なめらか）とドットを切り替える。早見盤は 120×120 の画素で描き、4 倍に拡大する（整数倍でないとにじむため）。
+-->
+<style>
+  :root { --bg: #0D1322; --surface: #151D30; --line: #26304A; --edge: #5F6B88; --text: #E9EDF5; --sub: #A2ABBD; --gold: #F2C46D; --good: #5BD39A; --warn: #F2C46D;
+    --ui: "BIZ UDPGothic", "Yu Gothic UI", "Meiryo", sans-serif; --dot: "DotGothic16", "BIZ UDPGothic", sans-serif; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.6 var(--ui); }
+  button { font: inherit; color: inherit; }
+  .win { min-width: 1120px; height: 100vh; min-height: 720px; display: grid; grid-template-rows: 32px 1fr; }
+  .bar { display: flex; align-items: center; gap: 8px; padding-left: 12px; font-size: 12px; border-bottom: 1px solid var(--line); }
+  .bar i { width: 10px; height: 10px; border-radius: 50%; background: var(--gold); }
+  .bar .sp { flex: 1; }
+  .bar .w { width: 46px; text-align: center; color: var(--sub); }
+  .skin { background: var(--surface); border: 1px solid var(--edge); border-radius: 4px; padding: 3px 10px; cursor: pointer; margin-right: 8px; }
+  .body { display: grid; grid-template-columns: 200px 1fr; min-height: 0; }
+  nav { padding: 12px 8px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+  nav b { font-weight: 400; padding: 8px 12px; border-radius: 4px; color: var(--sub); position: relative; }
+  nav b.on { background: var(--surface); color: var(--text); }
+  nav b.on::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: var(--gold); }
+  main { display: grid; grid-template-columns: minmax(520px, 1fr) 400px; gap: 24px; padding: 20px 24px; overflow: auto; align-items: start; }
+  .dialbox { display: grid; place-items: center; position: relative; }
+  .dialbox svg { display: block; }
+  .side { display: flex; flex-direction: column; gap: 16px; }
+  h2 { font-size: 15px; font-weight: 700; margin: 0 0 8px; }
+  .approve { background: var(--surface); border: 1px solid var(--edge); border-radius: 8px; padding: 14px 16px; }
+  .approve .t { font-weight: 700; }
+  .approve .row { display: flex; gap: 8px; margin-top: 10px; }
+  .btn { border: 1px solid var(--edge); background: var(--bg); border-radius: 4px; padding: 5px 12px; cursor: pointer; }
+  .btn.p { background: var(--gold); color: var(--bg); border-color: var(--gold); }
+  .rows > div { display: grid; grid-template-columns: 64px 1fr auto; gap: 10px; padding: 9px 2px; border-bottom: 1px solid var(--line); align-items: center; }
+  .rows .tm { color: var(--sub); font-size: 12px; }
+  .rows .st { font-size: 12px; color: var(--sub); }
+  .rows .st.good { color: var(--good); }
+  .money { font-size: 13px; color: var(--sub); }
+  .money b { color: var(--text); }
+  .track { height: 6px; background: var(--line); margin-top: 6px; position: relative; }
+  .track i { position: absolute; inset: 0 auto 0 0; background: var(--text); }
+  .track u { position: absolute; left: 80%; top: -3px; bottom: -3px; width: 1px; background: var(--warn); }
+  .ava { position: absolute; right: 8px; bottom: 8px; display: none; }
+  .note { font-size: 12px; color: var(--sub); border-left: 2px solid var(--edge); padding-left: 8px; line-height: 1.6; }
+
+  /* ドットの見た目：本文は BIZ UDP のまま、見出し・数字・時刻だけドットの書体。枠は 2px・角なし・ずらした影 */
+  [data-skin="dot"] h2, [data-skin="dot"] .tm, [data-skin="dot"] .num, [data-skin="dot"] nav b { font-family: var(--dot); font-weight: 400; }
+  [data-skin="dot"] .approve { border: 2px solid var(--edge); border-radius: 0; box-shadow: 4px 4px 0 #070B16; }
+  [data-skin="dot"] .btn { border-width: 2px; border-radius: 0; box-shadow: 2px 2px 0 #070B16; }
+  [data-skin="dot"] .track { height: 8px; background: repeating-linear-gradient(90deg, var(--line) 0 6px, transparent 6px 8px); }
+  [data-skin="dot"] .track i { background: repeating-linear-gradient(90deg, var(--text) 0 6px, transparent 6px 8px); }
+  [data-skin="dot"] .rows > div { border-bottom: 2px dotted var(--line); }
+  [data-skin="dot"] nav b.on::before { border-radius: 0; width: 4px; }
+  [data-skin="dot"] .ava { display: block; }
+</style>
+</head>
+<body>
+<div class="win" id="win" data-skin="smooth">
+  <div class="bar"><i></i><span>Altair</span><span class="sp"></span><button class="skin" id="skin">見た目：今（なめらか）</button><span class="w">—</span><span class="w">▢</span><span class="w">✕</span></div>
+  <div class="body">
+    <nav><b class="on">今日の空</b><b>会話</b><b>作業</b><b>部屋</b><b>カレンダー</b><b>支出（AI）</b><b>知識</b><b>設定</b></nav>
+    <main>
+      <div class="dialbox"><svg id="dial" width="480" height="480" viewBox="0 0 120 120" role="img" aria-label="今日の 24 時間の早見盤"></svg>
+        <svg class="ava" width="64" height="88" viewBox="0 0 16 22" style="shape-rendering:crispEdges" id="ava" aria-hidden="true"></svg></div>
+      <div class="side">
+        <section class="approve"><h2>承認待ち 1 件</h2><div class="t">見本のアプリ：一覧の並べ替えを足す</div><div class="money">差分 4 ファイル・<b>¥12</b>・確認は通った</div>
+          <div class="row"><button class="btn p">取り込む</button><button class="btn">差分を見る</button><button class="btn">止める</button></div></section>
+        <section><h2>今日の作業と予定</h2><div class="rows" id="rows"></div></section>
+        <section><h2>今月の支出（AI）</h2><div class="money">予算 ¥5,000 のうち <b class="num">¥1,840</b></div><div class="track"><i style="width:37%"></i><u></u></div></section>
+        <div class="note">試作品：中身は見本。ドットでは早見盤を 120×120 の画素で描いて 4 倍にし、星は四角い点と輪で描く（きらめきの形にしない）。本文の書体は変えない。</div>
+      </div>
+    </main>
+  </div>
+</div>
+<script>
+{
+  const now = new Date();
+  const H = now.getHours() + now.getMinutes() / 60;
+  // 見本の中身：[時刻, 名前, 種類]。種類 run=動いている作業、plan=予約、due=期限、ev=予定
+  const STARS = [[H - 1.2, "一覧の並べ替え", "run"], [H + 2, "週報を出す", "ev"], [(H + 5) % 24, "夜の整理", "plan"], [(H + 9) % 24, "依存の更新", "plan"], [(H + 14) % 24, "病院", "ev"], [(H + 18) % 24, "Release 忘れ", "due"]];
+  const BUSY = [0.5, 8.5]; // 混む時間帯の見本
+  const COLOR = { run: "#5BD39A", plan: "#E9EDF5", due: "#F2C46D", ev: "#9AB8F0" };
+  const ang = (h) => (h / 24) * 2 * Math.PI - Math.PI / 2;
+  const pt = (r, h) => [60 + r * Math.cos(ang(h)), 60 + r * Math.sin(ang(h))];
+  const fmt = (h) => { h = (h + 24) % 24; return `${Math.floor(h)}:${String(Math.round((h % 1) * 60) % 60).padStart(2, "0")}`; };
+  const right = (x) => x > 60 || x < 34; // 左端に近い星は名前を右に出す（窓の外に切れないように）
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  function smooth() {
+    let s = `<circle cx="60" cy="60" r="56" fill="#111A2E" stroke="#5F6B88" stroke-width="0.4"/>`;
+    const [a, b] = BUSY; const [x1, y1] = pt(50, a), [x2, y2] = pt(50, b);
+    s += `<path d="M${x1} ${y1} A50 50 0 0 1 ${x2} ${y2}" fill="none" stroke="#3A2F2A" stroke-width="6"/>`;
+    for (let h = 0; h < 24; h++) { const [p, q] = pt(55, h), [r, t] = pt(h % 6 ? 53.5 : 52, h); s += `<line x1="${p}" y1="${q}" x2="${r}" y2="${t}" stroke="#5F6B88" stroke-width="${h % 6 ? 0.3 : 0.6}"/>`; }
+    [0, 6, 12, 18].forEach((h) => { const [x, y] = pt(46.5, h); s += `<text x="${x}" y="${y + 1.2}" font-size="3.4" fill="#A2ABBD" text-anchor="middle">${h}</text>`; });
+    const [nx, ny] = pt(50, H); s += `<line x1="60" y1="60" x2="${nx}" y2="${ny}" stroke="#F2C46D" stroke-width="0.5"/>`;
+    const pts = STARS.map(([h, n, k], i) => [...pt(36 + (i % 2) * 5, h), n, k]);
+    s += `<polyline points="${pts.map((p) => p[0] + "," + p[1]).join(" ")}" fill="none" stroke="#26304A" stroke-width="0.35"/>`;
+    pts.forEach(([x, y, n, k]) => { s += `<circle cx="${x}" cy="${y}" r="1.4" fill="${COLOR[k]}"/>${k === "run" ? `<circle cx="${x}" cy="${y}" r="2.8" fill="none" stroke="${COLOR[k]}" stroke-width="0.3"/>` : ""}<text x="${x + (right(x) ? 3 : -3)}" y="${y + 1}" font-size="2.8" fill="#E9EDF5" text-anchor="${right(x) ? "start" : "end"}">${esc(n)}</text>`; });
+    s += `<circle cx="60" cy="60" r="11" fill="#151D30" stroke="#5F6B88" stroke-width="0.4"/><text x="60" y="61.3" font-size="3.6" fill="#E9EDF5" text-anchor="middle">話しかける</text>`;
+    return s;
+  }
+
+  function dot() {
+    const R = (x, y, w, h, c) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}"/>`;
+    let s = "";
+    // 円盤：画素の円（塗りと縁）
+    for (let y = 0; y < 120; y++) for (let x = 0; x < 120; x++) {
+      const d = Math.hypot(x + 0.5 - 60, y + 0.5 - 60);
+      if (d < 55) { if (x % 1 === 0 && d >= 54) s += R(x, y, 1, 1, "#5F6B88"); }
+    }
+    s = R(0, 0, 0, 0, "") + `<circle cx="60" cy="60" r="54.5" fill="#111A2E"/>` + s;
+    // 混む時間帯：画素の帯
+    for (let h = BUSY[0]; h <= BUSY[1]; h += 0.05) for (let r = 47; r <= 52; r++) { const [x, y] = pt(r, h); s += R(Math.floor(x), Math.floor(y), 1, 1, "#3A2F2A"); }
+    // 目盛り：6 時間ごとは 2×3、ほかは 1×2 の画素
+    for (let h = 0; h < 24; h++) { const big = h % 6 === 0; for (let r = big ? 51 : 52; r <= 53; r++) { const [x, y] = pt(r, h); s += R(Math.floor(x), Math.floor(y), big ? 2 : 1, big ? 2 : 1, "#8C96B8"); } }
+    [0, 6, 12, 18].forEach((h) => { const [x, y] = pt(45.5, h); s += `<text x="${Math.round(x)}" y="${Math.round(y) + 2}" font-size="5" font-family="DotGothic16, sans-serif" fill="#A2ABBD" text-anchor="middle">${h}</text>`; });
+    // 針：画素の線
+    for (let r = 12; r <= 50; r++) { const [x, y] = pt(r, H); s += R(Math.floor(x), Math.floor(y), 1, 1, "#F2C46D"); }
+    // 星座線（点線の画素）と星（2×2 の四角と、動いている作業は四角の輪）
+    const pts = STARS.map(([h, n, k], i) => [...pt(35 + (i % 2) * 5, h), n, k]);
+    for (let i = 0; i < pts.length - 1; i++) { const [a, b] = pts[i], [c, d] = pts[i + 1]; const n = Math.ceil(Math.hypot(c - a, d - b)); for (let j = 0; j < n; j += 2) s += R(Math.floor(a + (c - a) * j / n), Math.floor(b + (d - b) * j / n), 1, 1, "#26304A"); }
+    pts.forEach(([x, y, n, k]) => {
+      const X = Math.floor(x) - 1, Y = Math.floor(y) - 1;
+      if (k === "run") s += `<rect x="${X - 2}" y="${Y - 2}" width="6" height="6" fill="none" stroke="${COLOR[k]}" stroke-width="0.6"/>`;
+      s += R(X, Y, 2, 2, COLOR[k]);
+      s += `<text x="${X + (right(x) ? 5 : -3)}" y="${Y + 2}" font-size="3.4" font-family="DotGothic16, sans-serif" fill="#E9EDF5" text-anchor="${right(x) ? "start" : "end"}">${esc(n)}</text>`;
+    });
+    // まん中：角ばった「話しかける」
+    s += R(48, 54, 24, 12, "#070B16") + R(47, 53, 24, 12, "#151D30") + `<rect x="47.3" y="53.3" width="23.4" height="11.4" fill="none" stroke="#5F6B88" stroke-width="0.6"/>`;
+    s += `<text x="59" y="60.6" font-size="4" font-family="DotGothic16, sans-serif" fill="#E9EDF5" text-anchor="middle">話しかける</text>`;
+    return s;
+  }
+
+  function ava() {
+    const M = [".....HHHHHH.....", "....HHHHHHHH....", "...HHHHHHHHHH...", "...HHSSSSSSHH...", "...HSSSSSSSSH...", "...HSESSSSESH...", "...HSSSSSSSSH...", "...HHSSMMSSHH...", "....HHSSSSHH....", "....CCCWWCCC....", "...CCCCWWCCCC...", "..CCCCCCCCCCCC..", "..CCCCCYCCCCCC..", "..SCCCCCCCCCCS..", "..SCCCCCCCCCCS..", "...CCCCCCCCCC...", "....PPPPPPPP....", "....PPP..PPP....", "....PPP..PPP....", "....PPP..PPP....", "....BBB..BBB....", "...BBBB..BBBB..."];
+    const C = { H: "#0B1020", S: "#F3D9C8", E: "#2B2E3A", M: "#D9A9A0", C: "#34427A", W: "#3A4566", Y: "#F2C46D", P: "#1E2742", B: "#070B16" };
+    let s = ""; M.forEach((row, y) => [...row].forEach((ch, x) => { if (C[ch]) s += `<rect x="${x}" y="${y}" width="1" height="1" fill="${C[ch]}"/>`; })); return s;
+  }
+
+  const rows = STARS.slice().sort((a, b) => (a[2] === "run" ? -1 : b[2] === "run" ? 1 : ((a[0] - H + 24) % 24) - ((b[0] - H + 24) % 24)))
+    .map(([h, n, k]) => `<div><span class="tm">${fmt(h)}</span><span>${esc(n)}</span><span class="st ${k === "run" ? "good" : ""}">${{ run: "動いている", plan: "予約", due: "期限", ev: "予定" }[k]}</span></div>`).join("");
+  document.getElementById("rows").innerHTML = rows;
+  document.getElementById("ava").innerHTML = ava();
+
+  let skin = "smooth";
+  function draw() {
+    const d = document.getElementById("dial");
+    d.style.shapeRendering = skin === "dot" ? "crispEdges" : "auto";
+    d.innerHTML = skin === "dot" ? dot() : smooth();
+    document.getElementById("win").dataset.skin = skin;
+    document.getElementById("skin").textContent = "見た目：" + (skin === "dot" ? "ドット" : "今（なめらか）");
+  }
+  document.getElementById("skin").addEventListener("click", () => { skin = skin === "dot" ? "smooth" : "dot"; draw(); });
+  draw();
+}
+</script>
+</body>
+</html>
