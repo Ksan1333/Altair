@@ -1,7 +1,7 @@
 # R1 の頼み方（部屋のホーム・今日の予定・ひとこと）
 
 > 設計は [DESIGN.md](DESIGN.md) の 3 章・3.1・4 章・5 章・7 章の R1。見本は [../design/prototype/Room.html](../design/prototype/Room.html)。
-> R1 は 2 つに分ける。**R1a（予定の DB と API）は Altair の AI（OpenCode）に頼む。R1b（画面）は Claude に頼む。** R1a が取り込まれてから R1b を始める。
+> R1 は 2 つに分け、どちらも Altair の AI（OpenCode）に頼む（2026-12-09 に PC には部屋を作らないと決めたため）。R1a が取り込まれてから R1b を始める。
 > 始める前に、持ち主が `%USERPROFILE%\.ksanhub\Altair\altair.db` を写しておく（版上げがあるため）。
 
 ## R1a：予定の DB と API（Altair の AI に頼む）
@@ -30,31 +30,28 @@ Altair のリポジトリで、部屋の「今日の予定」の DB と API だ�
 
 確認：取り込む前に、持ち主が差分で `db/mod.rs` の MIGRATIONS の並び（最後に 1 行足しただけか）を見る。
 
-## R1b：部屋のホームの画面（Claude に頼む）
+## R1b：予定を早見盤に出す・「くらし」の枠（Altair の AI に頼む）
 
-R1a が `main` に入ってから、Claude（Claude Code）に次を頼む。
+2026-12-09 に PC には部屋を作らないと決めたので、R1b も Altair の AI に頼む。R1a が `main` に入ってから、次を貼る。
 
 ```
-Altair のリポジトリで、ホームの見た目に 3 つ目の「部屋」を足してください（docs/room/DESIGN.md の R1。予定の API は R1a で済み）。
-先に .claude/skills/build-ui/SKILL.md・docs/design/design-system.md・avoid-list.md と、docs/room/DESIGN.md の 3 章・3.1・4 章を読む。
+Altair のリポジトリで、部屋の「今日の予定」を PC の画面に出してください。予定の API（/api/room/events）は R1a で済んでいます。
+設計は docs/room/DESIGN.md の「2026-12-09 の改め」の表です。先に .claude/skills/build-ui/SKILL.md・docs/design/design-system.md・avoid-list.md を読む。
+見た目は今の Altair の決まりのまま（夜空。新しい色・書体・角の丸みを足さない）。
 
 やること：
-1. web/src/lib/api.ts の HomeLook に "room" を足し、look.ts の HOMES と設定の「見た目」に「部屋」を足す（既定は sky のまま）。
-2. web/src/screens/Room.tsx（ホームが room のときに Home.tsx から出す）：上の札（名前・状態・日付時刻・今日の予定の数。
-   天気・工程・家計簿・ガチャ券の行は R2 以降なので、まだ出さない）・部屋の絵・時計・ひとこと・近日の予定（今日・明日・ほか N 件）・
-   予定の画面（足す・済み・消す。R1a の /api/room/events を使う）。右の列の「ひらく」は予定だけ動かし、ほかは「準備中」。
-3. 部屋の絵は docs/design/prototype/Room.html の roomSVG()・sprite() を web/src/components/RoomScene.tsx に移植してよい
-   （AGENTS.md の例外）。アバターは見本の絵のまま（取り込みは R6）。小物・壁紙・衣装の分岐（ガチャ）は R10 なので入れない。
-4. 色と書体：部屋の値（DESIGN.md 4 章）を docs/design/tokens.css と web の tokens.css に [data-style="room"] として足し、
-   design-system.md に「部屋の値」の節を足す。DotGothic16 は web に同梱する（外から読まない。OFL のライセンス文も置く）。
-4b. 見た目の切り替え：設定の「見た目」に「部屋の見た目：夜空（既定）／ドット」を足す。夜空のときは Altair の今の色・線・角丸のまま、部屋の絵の色だけを Room.html の NIGHT の表で置き換える。
-5. ひとこと：今日の予定があれば「今日は「○○」があるよ」、なければ時間帯の決まった文（notify/daily.rs の文を使えるなら使う）。
-6. node tools/ui-shots.mjs で部屋のホーム（暗い・明るい）を撮って見てから報告する。
+1. 早見盤（web/src/screens/Home.tsx の SkyHome）：今日の予定を、今の予約・期限と同じ並べ方で星として置く（時刻なしの予定は置かず、一覧にだけ出す）。
+   星の色は今ある変数から選び、design-system.md の「早見盤」の節に予定の星の行を足す。
+2. シンプルのホーム（SimpleHome）と早見盤の横の一覧に「今日の予定」の行を足す（時刻・題名。押すと「くらし」の予定のタブへ）。
+3. ナビに「くらし」を足し（カレンダーの下）、web/src/screens/Life.tsx を作る。タブは「予定」だけ動かし、家計簿・日記・リスト・作品感想ノート・工程記録・ひとりごとは「準備中」の行にする。
+   予定のタブ：日付ごとの行（今日・明日・以降）、足す（日付・時刻は任意・題名）、済み、消す。シンプルのホームと同じ「行と線」で作り、カードで区切らない。
+4. node tools/ui-shots.mjs で、早見盤・シンプル・くらし（暗い・明るい）を撮って見てから報告する。
 
-できたと言える条件：設定で部屋に切り替えられ、予定を足すとひとことと近日の予定に出る。早見盤とシンプルが今までどおり動く。npm run check が通る。
+できたと言える条件：予定を足すと早見盤の星と一覧に出る。早見盤とシンプルの今の動きが変わらない。npm run check が通る。
+してはいけないこと：ドットの書体・部屋の絵・tokens.css にない色を使わない。Vega（スマホ）を足し直さない。
 ```
 
-確認：Linux では Windows 前提の試験が 8 件ほど落ちるので、最後の `npm run check` は持ち主の PC で回す。
+確認：画面は撮った画像を自分の目で見てから取り込む。Linux では Windows 前提の試験が 8 件ほど落ちるので、最後の `npm run check` は持ち主の PC で回す。
 
 ## R1 のあと
 
