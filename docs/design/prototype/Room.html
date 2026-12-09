@@ -179,6 +179,20 @@
   .avatar-prev { width: 96px; height: 120px; border: 2px solid var(--line); background: #c9ccd8; display: grid; place-items: end center; overflow: hidden; }
   .avatar-prev img { image-rendering: pixelated; max-width: 100%; max-height: 100%; }
 
+  .skinbtn { background: #151D30; color: var(--nav-text); border: 1px solid #5F6B88; border-radius: 4px; padding: 3px 10px; margin-right: 8px; font-size: 12px; cursor: pointer; }
+  /* 夜空の見た目（Altair の世界観で描いた部屋。2026-12-09） */
+  .room-app[data-skin="night"] { --line: #3A4566; --shadow: #070B16; --text: #E9EDF5; --sub: #A2ABBD; }
+  [data-skin="night"] .card { border-width: 1px; border-radius: 8px; box-shadow: none; }
+  [data-skin="night"] .label { background: #1A2340; border: 1px solid #3A4566; border-radius: 4px; color: #A2ABBD; }
+  [data-skin="night"] .roombox svg { background: #0D1322; }
+  [data-skin="night"] input[type=text], [data-skin="night"] input[type=number], [data-skin="night"] input[type=date], [data-skin="night"] input[type=time], [data-skin="night"] select, [data-skin="night"] textarea { background: #0D1322; border: 1px solid #5F6B88; border-radius: 4px; }
+  [data-skin="night"] .btn, [data-skin="night"] .phase, [data-skin="night"] .chip, [data-skin="night"] .mood, [data-skin="night"] .cal button { border-width: 1px; box-shadow: none; border-radius: 4px; }
+  [data-skin="night"] .btn.primary { background: #F2C46D; color: #0D1322; border-color: #F2C46D; }
+  [data-skin="night"] .chip.on { background: #E9EDF5; color: #0D1322; border-color: #E9EDF5; }
+  [data-skin="night"] .roombox .tag { background: #1A2340; border: 1px solid #3A4566; border-radius: 4px; }
+  [data-skin="night"] .bubble, [data-skin="night"] .clock { background: #151D30 !important; }
+  [data-skin="night"] .item, [data-skin="night"] .work, [data-skin="night"] table.sum td { border-color: #26304A; }
+  [data-skin="night"] .bar .track, [data-skin="night"] table.sum .track { background: #26304A; }
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #2B2E3A; color: #fff; padding: 10px 16px; font-size: 13px; display: none; z-index: 10; }
   .toast.on { display: block; }
   @keyframes bob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-1px); } }
@@ -188,7 +202,7 @@
 </head>
 <body>
 <div class="win">
-  <div class="titlebar"><span class="dotmark"></span><span>Altair</span><span class="sp"></span><span class="wbtn">—</span><span class="wbtn">▢</span><span class="wbtn">✕</span></div>
+  <div class="titlebar"><span class="dotmark"></span><span>Altair</span><span class="sp"></span><button id="skin" class="skinbtn" data-act="skin">見た目：ドット</button><span class="wbtn">—</span><span class="wbtn">▢</span><span class="wbtn">✕</span></div>
   <div class="body">
     <nav id="nav">
       <button data-nav>今日の空</button>
@@ -275,7 +289,7 @@
     spaces: {},
     weather: { area: "[地域]", now: "雨", icon: "rain", hi: 13, lo: 9, rain: 80, at: "08:00" },
     snsTab: "tl", posts: [], bookmarks: [], bmGenre: "すべて", snsQuery: "",
-    tickets: 2, shards: 0, owned: ["o_star"], placed: { wall: null, items: [] }, outfitId: "o_star", lastPull: null, earned: {},
+    skin: "dot", tickets: 2, shards: 0, owned: ["o_star"], placed: { wall: null, items: [] }, outfitId: "o_star", lastPull: null, earned: {},
     spaceSel: "room",
   };
   // 支出の見本
@@ -348,6 +362,7 @@
 
   function spaceVars(k) {
     const sp = S.spaces[k]; const p = PALETTES[sp.p];
+    if (S.skin === "night") return `--bg:#0D1322;--surface:#151D30;--accent:${sp.accent || "#F2C46D"};--font-h:var(--ui);`;
     return `--bg:${p.bg};--surface:${p.surface};--accent:${sp.accent || p.accent};--font-h:${sp.font === "dot" ? "var(--dot)" : "var(--ui)"};`;
   }
 
@@ -385,6 +400,10 @@
     SPRITE.forEach((row, j) => [...row].forEach((ch, i) => { if (SC[ch]) s += px(x + i, y + j, 1, 1, SC[ch]); }));
     return s;
   }
+  // 夜空の見た目の色の置き換え（部屋の絵の明るい色 → 夜の部屋の色。星・月・肌はそのまま）
+  const NIGHT = { "#E4E6EE": "#1A2340", "#C9CCDA": "#2E3A5E", "#D3D6E2": "#141B30", "#C3C6D3": "#2A3450", "#C7CAD8": "#111829", "#B6B9C9": "#1E2742",
+    "#A9ACBC": "#26304A", "#F4F5F8": "#3A4566", "#FFFFFF": "#4A5578", "#8E9AC4": "#34427A", "#8E93AC": "#4A5478", "#9AA3C8": "#2E3A66", "#7C84A6": "#253056",
+    "#D7DAE6": "#162038", "#8C90A6": "#5F6B88", "#6C7496": "#8C96B8", "#3A4260": "#0B1020", "#B9A08A": "#5A4A3E", "#8C7563": "#3E332B" };
   function roomSVG() {
     let s = `<svg viewBox="0 0 160 90" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="部屋の絵">`;
     // 壁と床
@@ -456,6 +475,7 @@
     else s += `<g transform="translate(73 45) scale(1.5)">${sprite(0, 0)}</g>`;
     s += px(72, 77, 26, 1, "rgba(43,46,58,.18)") + `</g>`;
     s += `</svg>`;
+    if (S.skin === "night") s = s.replace(/#[0-9A-Fa-f]{6}/g, (m) => NIGHT[m.toUpperCase()] || m);
     return s;
   }
 
@@ -806,6 +826,8 @@
   function render() {
     const app = document.getElementById("app");
     app.setAttribute("style", spaceVars("room"));
+    app.dataset.skin = S.skin;
+    document.getElementById("skin").textContent = "見た目：" + (S.skin === "dot" ? "ドット" : "夜空");
     renderLeft(); renderRight();
   }
   const toast = (t) => { const el = document.getElementById("toast"); el.textContent = t; el.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove("on"), 2200); };
@@ -856,6 +878,7 @@
       case "accent-reset": S.spaces[S.spaceSel].accent = null; break;
       case "font": S.spaces[S.spaceSel].font = v; break;
       case "avatar-reset": S.avatar = null; break;
+      case "skin": S.skin = S.skin === "dot" ? "night" : "dot"; toast(S.skin === "night" ? "夜空の見た目（Altair の世界観）" : "ドットの見た目（スマホと同じ）"); break;
       case "sns-tab": S.snsTab = v; break;
       case "post-del": S.posts = S.posts.filter((x) => x.id !== iid); break;
       case "bm-del": S.bookmarks = S.bookmarks.filter((x) => x.id !== iid); break;
